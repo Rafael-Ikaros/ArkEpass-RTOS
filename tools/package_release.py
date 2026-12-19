@@ -67,6 +67,8 @@ def main() -> None:
         (kit_dir / "flash-linux.sh", "flash-linux.sh"),
         (kit_dir / "FLASH_GUIDE.md", "FLASH_GUIDE.md"),
     ]
+    if (img / "epass-bootloader.epfw").is_file():
+        toolkit_files.insert(2, (img / "epass-bootloader.epfw", "epass-bootloader.epfw"))
     if args.xfel_win and args.xfel_win.is_file():
         toolkit_files.append((args.xfel_win, "xfel.exe"))
 

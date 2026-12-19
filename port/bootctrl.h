@@ -40,6 +40,12 @@ void     bootctrl_prepare_trial(epass_bootctrl_t *bc,
  * Returns true if *bc changed and needs saving. */
 bool     bootctrl_confirm(epass_bootctrl_t *bc, uint8_t booted_slot);
 
+/* Request one-shot entry into Standalone Bootloader on next reboot. */
+void     bootctrl_request_bootloader(epass_bootctrl_t *bc);
+
+/* Consume one-shot bootloader request: returns true and clears boot_mode if requested. */
+bool     bootctrl_consume_bootloader_request(epass_bootctrl_t *bc);
+
 /* Finalize seq++ & CRC32 right before writing to bank = (bc->seq & 1). */
 int      bootctrl_seal_next(epass_bootctrl_t *bc);
 

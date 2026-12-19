@@ -704,12 +704,94 @@ add_custom_command(TARGET epass-spl.elf POST_BUILD
     COMMENT "Generating epass-spl.raw"
 )
 
+# ---- Standalone Resident Bootloader (Stage 1.5 @ 0x81008000, ~150 KiB) ----
+add_executable(epass-bootloader.elf
+    arch/arm926/start.S
+    arch/arm926/mmu.c
+    arch/arm926/port_suniv.c
+    arch/arm926/syscalls.c
+
+    bootloader/bl_jump.S
+    bootloader/bl_ui.c
+    bootloader/bl_diskio.c
+    bootloader/bl_usb_msc.c
+    bootloader/bl_main.c
+
+    bsp/suniv/bsp_ccu.c
+    bsp/suniv/bsp_intc.c
+    bsp/suniv/bsp_timer.c
+    bsp/suniv/bsp_uart.c
+    bsp/suniv/bsp_wdt.c
+    bsp/suniv/bsp_spi.c
+    bsp/suniv/bsp_spinand.c
+    bsp/suniv/bsp_mmc.c
+    bsp/suniv/bsp_dma_pool.c
+    bsp/suniv/bsp_pwm.c
+    bsp/suniv/bsp_lradc.c
+    bsp/suniv/bsp_disp.c
+    bsp/suniv/bsp_usb.c
+    bsp/suniv/plat_soc_suniv.c
+
+    port/bootctrl.c
+    port/nand_dhara.c
+    port/syscfg.c
+
+    third_party/dhara/dhara/error.c
+    third_party/dhara/dhara/journal.c
+    third_party/dhara/dhara/map.c
+    third_party/fatfs/source/ff.c
+    third_party/fatfs/source/ffunicode.c
+
+    ${CUSB_DIR}/core/usbd_core.c
+    ${CUSB_DIR}/port/musb/usb_dc_musb.c
+    ${CUSB_DIR}/osal/usb_osal_freertos.c
+    ${CUSB_DIR}/class/msc/usbd_msc.c
+
+    ${FREERTOS_DIR}/list.c
+    ${FREERTOS_DIR}/queue.c
+    ${FREERTOS_DIR}/tasks.c
+    ${FREERTOS_DIR}/timers.c
+    ${FREERTOS_DIR}/portable/MemMang/heap_3.c
+)
+target_include_directories(epass-bootloader.elf PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/bootloader
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/arch/arm926
+    ${CMAKE_CURRENT_SOURCE_DIR}/bsp/suniv
+    ${CMAKE_CURRENT_SOURCE_DIR}/port
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/dhara/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fatfs/source
+    ${FREERTOS_DIR}/include
+    ${CUSB_DIR}/common
+    ${CUSB_DIR}/core
+    ${CUSB_DIR}/osal
+    ${CUSB_DIR}/class/msc
+    ${CUSB_DIR}/port/musb
+)
+target_compile_definitions(epass-bootloader.elf PRIVATE EPASS_BOOTLOADER_BUILD)
+target_compile_options(epass-bootloader.elf PRIVATE
+    $<$<COMPILE_LANGUAGE:C>:-Wall;-Wextra;-Wno-unused-parameter;-Wno-sign-compare;-Wno-unused-function;-Os;-ffunction-sections;-fdata-sections;-include;${CMAKE_CURRENT_SOURCE_DIR}/bootloader/ffconf_bl.h>
+    $<$<COMPILE_LANGUAGE:ASM>:-Wa,-I${CMAKE_CURRENT_SOURCE_DIR}>
+)
+target_link_options(epass-bootloader.elf PRIVATE
+    -nostartfiles
+    -T${CMAKE_CURRENT_SOURCE_DIR}/bootloader/epass_bl.ld
+    -Wl,--gc-sections
+    -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/epass-bootloader.map
+)
+add_custom_command(TARGET epass-bootloader.elf POST_BUILD
+    COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:epass-bootloader.elf> ${CMAKE_CURRENT_BINARY_DIR}/epass-bootloader.bin
+    COMMAND ${CMAKE_SIZE} $<TARGET_FILE:epass-bootloader.elf>
+    COMMENT "Generating epass-bootloader.bin"
+)
+
 add_custom_target(epass_images ALL
-    DEPENDS epass-spl.elf epass-rtos.elf
+    DEPENDS epass-spl.elf epass-bootloader.elf epass-rtos.elf
     COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_images.py
             --spl-raw ${CMAKE_CURRENT_BINARY_DIR}/epass-spl.raw
+            --bl-bin ${CMAKE_CURRENT_BINARY_DIR}/epass-bootloader.bin
             --rtos-bin ${CMAKE_CURRENT_BINARY_DIR}/epass-rtos.bin
             --out-dir ${CMAKE_CURRENT_BINARY_DIR}/images
             --tag "${EPASS_FW_TAG}"
-    COMMENT "Packaging eGON.BT0 SPL, EPFW, SPI-NAND & SD cold-boot images"
+    COMMENT "Packaging eGON.BT0 SPL, Bootloader, EPFW, SPI-NAND & SD cold-boot images"
 )

@@ -558,4 +558,16 @@ int ota_request_rollback(char *err_buf, size_t err_sz)
     return OTA_OK;
 }
 
+int ota_request_bootloader(void)
+{
+    epass_bootctrl_t bc;
+    (void)nand_load_bootctrl(&bc);
+    bootctrl_request_bootloader(&bc);
+    int rc = nand_save_bootctrl(&bc);
+    if (rc == OTA_OK) {
+        printf("[ota] One-shot Bootloader entry armed (seq=%lu)\n", (unsigned long)bc.seq);
+    }
+    return rc;
+}
+
 #endif /* !EPASS_HOST_TEST */

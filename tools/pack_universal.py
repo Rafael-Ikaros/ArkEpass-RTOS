@@ -29,7 +29,7 @@ ARCH_ARM926 = 0
 ARCH_RV64_C906 = 1
 
 
-def build_epu(entries_spec: list, release_tag: str = "ArkEPass-Next-Universal") -> bytes:
+def build_epu(entries_spec: list, release_tag: str = "ArkEPass-Next-Universal", bl_epfw: bytes = b"") -> bytes:
     """
     entries_spec: list of dicts:
       {
@@ -91,19 +91,34 @@ def build_epu(entries_spec: list, release_tag: str = "ArkEPass-Next-Universal") 
     while len(entry_structs) < EPU_MAX_ENTRIES:
         entry_structs.append(b"\x00" * EPU_ENTRY_SIZE)
 
+    bl_off = 0
+    bl_size = 0
+    bl_crc = 0
+    if bl_epfw:
+        bl_off = cursor
+        bl_size = len(bl_epfw)
+        bl_crc = zlib.crc32(bl_epfw) & 0xFFFFFFFF
+        payload_blobs.extend(bl_epfw)
+        pad_bl = align64(bl_size) - bl_size
+        if pad_bl:
+            payload_blobs.extend(b"\x00" * pad_bl)
+        cursor += align64(bl_size)
+
     tag_bytes = release_tag.encode("ascii", errors="ignore")[:31].ljust(32, b"\x00")
     entries_raw = b"".join(entry_structs)
-    hdr_wo_crc = struct.pack("<4I32s4I", EPU_MAGIC, EPU_VERSION, len(entries_spec), 0, tag_bytes, 0, 0, 0, 0) + entries_raw
+    hdr_wo_crc = struct.pack("<4I32s4I", EPU_MAGIC, EPU_VERSION, len(entries_spec), 0,
+                             tag_bytes, bl_off, bl_size, bl_crc, 0) + entries_raw
     assert len(hdr_wo_crc) == EPU_HEADER_SIZE
     hcrc = zlib.crc32(hdr_wo_crc) & 0xFFFFFFFF
-    hdr = struct.pack("<4I32s4I", EPU_MAGIC, EPU_VERSION, len(entries_spec), hcrc, tag_bytes, 0, 0, 0, 0) + entries_raw
+    hdr = struct.pack("<4I32s4I", EPU_MAGIC, EPU_VERSION, len(entries_spec), hcrc,
+                      tag_bytes, bl_off, bl_size, bl_crc, 0) + entries_raw
     return hdr + bytes(payload_blobs)
 
 
 def parse_epu(data: bytes) -> dict:
     if len(data) < EPU_HEADER_SIZE:
         raise ValueError("EPU file too small")
-    magic, ver, count, hcrc, tag_raw, *_ = struct.unpack_from("<4I32s4I", data, 0)
+    magic, ver, count, hcrc, tag_raw, bl_off, bl_size, bl_crc, _ = struct.unpack_from("<4I32s4I", data, 0)
     if magic != EPU_MAGIC or ver != EPU_VERSION:
         raise ValueError(f"Invalid EPU header magic=0x{magic:08x} ver={ver}")
     if count == 0 or count > EPU_MAX_ENTRIES:
@@ -130,6 +145,9 @@ def parse_epu(data: bytes) -> dict:
         })
     return {
         "release_tag": tag_raw.split(b"\x00", 1)[0].decode("ascii", errors="ignore"),
+        "bl_offset": bl_off,
+        "bl_size": bl_size,
+        "bl_crc32": bl_crc,
         "entries": entries,
     }
 

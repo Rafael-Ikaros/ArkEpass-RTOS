@@ -20,7 +20,7 @@ if [[ -z "$MODE" ]]; then
     echo "  ArkEPass FreeRTOS Next - SPI-NAND First-Time Flasher"
     echo "============================================================"
     echo "  1) First-time Clean Flash (wipe bootctrl & data header -> First-Boot Wizard)"
-    echo "  2) Upgrade Flash (keep NAND data volume, update SPL A/B + Slot A)"
+    echo "  2) Upgrade Flash (keep NAND data volume, update SPL A/B + Bootloader + Slot A)"
     echo "  3) Probe FEL SoC & SPI-NAND only"
     read -r -p "Select [1/2/3]: " CHOICE
     case "$CHOICE" in

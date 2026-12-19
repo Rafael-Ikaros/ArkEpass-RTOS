@@ -9,7 +9,8 @@
 ## 核心特性
 
 - **极速秒启 & 高主频**：自研 16 KiB `eGON.BT0` SPL（SPI0 50 MHz Dual-RX），默认 **CPU 600 MHz / DRAM 204 MHz**（对齐原版 Buildroot），加载 5.2 MiB 完整固件 + IEEE CRC32 校验仅需约 **648 ms**；81 MiB 可用 SPI-NAND 数据区（DHARA FTL + FatFs）。
-- **防变砖 A/B 双槽 OTA**：`SPL A/B` + `bootctrl A/B` + `Slot A (8 MiB)` + `Slot B (8 MiB)` 架构；支持通过 MTP / TF 卡放置 `.epu` 通用包，在「应用 → 系统维护 → 固件更新 (A/B 槽)」屏内实时升级；3 秒自动确认，3 次试启失败自动回滚，并支持一键手动切回旧槽。
+- **独立常驻 Bootloader（Stage-1.5，类 Hekate / Fastboot）**：位于独立 `512 KiB` 分区（`0x080000`），开机按住任意键、系统菜单「重启进入 Bootloader」或双槽异常自动进入；支持**零驱动 USB 虚拟 U 盘 (`EPASS-BOOT`) 拖入 `.epu` 刷机**、TF/本机 `update/` 刷机、手动选择 `Slot A / B / SD` 启动，以及**软件一键直跳全志 FEL (`0xFFFF0020`)**（免拆壳按物理键）。
+- **防变砖 A/B 双槽 OTA**：`SPL A/B` + `bootctrl A/B` + `Bootloader (512 KiB)` + `Slot A (8 MiB)` + `Slot B (8 MiB)` 架构；支持通过 MTP / TF 卡放置 `.epu` 通用包，在「应用 → 系统维护 → 固件更新 (A/B 槽)」屏内实时升级；3 秒自动确认，3 次试启失败自动回滚，并支持一键手动切回旧槽。
 - **通用固件与首次硬件选择向导**：单份通用固件适配主板 `v0.2 ~ v0.6` 与 6 种屏幕驱动（`laowu` / `hsd` / `boe` / `boe_035` / `hsd_nv3052` / `hg4274`）。首次烧录自动进入纯矢量硬件初始化向导（四色红/绿/蓝/白方向校准条、即时红蓝反转、不重启点亮测试、串口盲配），随后无缝衔接 7 页「快速上手」教程。
 - **ArkEPass Next 完整交互体验**：32-bit `ARGB8888` DEBE Layer 2 透明玻璃面板浮于 60 FPS Cedrus H.264 硬解实时视频之上，内置 `Sable Ops` / `孤星 Lone Trail` 双主题、Next 动态叠加层、左上角常驻电量与软时钟、以及 5 款原生应用（快速上手、系统维护、视频播放器、图片查看器、电子书阅读器）+ 嵌入式 MicroPython v1.24。
 - **多模式 USB 与生态兼容**：支持 **MTP**、**ePass 设备管理器 (WinUSB)**、**RNDIS（内置 `http://192.168.7.1` Web 管理页）** 与 **USB CDC Shell** 实时热切换。

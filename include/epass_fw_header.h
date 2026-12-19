@@ -12,6 +12,8 @@
 #define EPASS_FW_VERSION             2U
 #define EPASS_FW_LOAD_ADDR           0x80008000UL
 #define EPASS_FW_MAX_SIZE            (7U * 1024U * 1024U + 768U * 1024U) /* 7.75 MiB (fits 8 MiB slot + bad-block slack) */
+#define EPASS_BL_LOAD_ADDR           0x81008000UL
+#define EPASS_BL_MAX_SIZE            (384U * 1024U) /* 384 KiB (fits 512 KiB Bootloader slot + bad-block slack) */
 
 /* Target SoC identifiers (shared across EPFW v2, EPU universal container, SPL & OTA) */
 #define EPASS_SOC_ANY_F1C            0x00166300UL /* Family mask: Allwinner F1C100s / F1C200s (suniv) */
@@ -20,15 +22,17 @@
 #define EPASS_SOC_SUN20I_D1S         0x00185901UL /* D1s / F133 (64 MiB DDR2, XuanTie C906 RV64GC) */
 #define EPASS_SOC_FAMILY_MASK        0xFFFFFF00UL
 
-/* SPI-NAND W25N01GV A/B Partition Table (128 MiB = 1024 blocks x 128 KiB, 64 pages/block x 2 KiB) */
+/* SPI-NAND W25N01GV A/B + Bootloader Partition Table (128 MiB = 1024 blocks x 128 KiB, 64 pages/block x 2 KiB) */
 #define EPASS_NAND_SPL_BLOCK_A       0U   /* 0x000000 - 0x020000: Primary eGON.BT0 SPL */
 #define EPASS_NAND_SPL_BLOCK_B       1U   /* 0x020000 - 0x040000: Redundant eGON.BT0 SPL */
 #define EPASS_NAND_BOOTCTRL_BLOCK_A  2U   /* 0x040000 - 0x060000: A/B Boot Control Metadata A */
 #define EPASS_NAND_BOOTCTRL_BLOCK_B  3U   /* 0x060000 - 0x080000: A/B Boot Control Metadata B (ping-pong) */
-#define EPASS_NAND_SLOT_A_START      4U   /* 0x080000 - 0x880000: 64 blocks = 8.0 MiB FW Slot A */
-#define EPASS_NAND_SLOT_B_START      68U  /* 0x880000 - 0x1080000: 64 blocks = 8.0 MiB FW Slot B */
+#define EPASS_NAND_BL_START          4U   /* 0x080000 - 0x100000: 4 blocks = 512 KiB Standalone Bootloader */
+#define EPASS_NAND_BL_NUM_BLOCKS     4U
+#define EPASS_NAND_SLOT_A_START      8U   /* 0x100000 - 0x900000: 64 blocks = 8.0 MiB FW Slot A */
+#define EPASS_NAND_SLOT_B_START      72U  /* 0x900000 - 0x1100000: 64 blocks = 8.0 MiB FW Slot B */
 #define EPASS_NAND_SLOT_NUM_BLOCKS   64U
-#define EPASS_NAND_DATA_START_BLOCK  132U /* 0x1080000 - 0x8000000: 892 blocks = 111.5 MiB raw DHARA+FatFs */
+#define EPASS_NAND_DATA_START_BLOCK  136U /* 0x1100000 - 0x8000000: 888 blocks = 111.0 MiB raw DHARA+FatFs */
 
 /* Legacy aliases pointing to Slot A */
 #define EPASS_NAND_FW_START_BLOCK    EPASS_NAND_SLOT_A_START
@@ -67,6 +71,9 @@ _Static_assert(sizeof(epass_fw_hdr_t) == 64U, "epass_fw_hdr_t must be 64 bytes")
 #define EPASS_BOOTCTRL_VERSION       1U
 #define EPASS_BOOTCTRL_DEFAULT_TRIES 3U
 
+#define EPASS_BOOT_MODE_NORMAL       0U
+#define EPASS_BOOT_MODE_BOOTLOADER   1U /* One-shot: SPL enters Standalone Bootloader and clears flag */
+
 typedef struct {
     uint32_t magic;          /* EPASS_BOOTCTRL_MAGIC */
     uint32_t version;        /* EPASS_BOOTCTRL_VERSION */
@@ -78,7 +85,9 @@ typedef struct {
     uint32_t slot_a_crc;     /* Last written payload CRC32 of Slot A (informational) */
     uint32_t slot_b_crc;     /* Last written payload CRC32 of Slot B (informational) */
     uint32_t rollback_count; /* Cumulative auto-rollback counter */
-    uint32_t reserved[8];
+    uint8_t  boot_mode;      /* EPASS_BOOT_MODE_* (one-shot request from RTOS) */
+    uint8_t  boot_mode_pad[3];
+    uint32_t reserved[7];
     uint32_t crc32;          /* IEEE CRC32 of bytes [0 .. offsetof(crc32)) */
 } epass_bootctrl_t;
 
@@ -128,7 +137,10 @@ typedef struct {
     uint32_t entry_count;    /* 1 .. EPASS_EPU_MAX_ENTRIES */
     uint32_t header_crc;     /* IEEE CRC32 of entire header+entries with header_crc=0 */
     char     release_tag[32];
-    uint32_t reserved[4];
+    uint32_t bl_offset;      /* Optional: embedded Standalone Bootloader EPFW offset (0 if omitted) */
+    uint32_t bl_size;        /* Optional: embedded Standalone Bootloader EPFW byte size */
+    uint32_t bl_crc32;       /* Optional: IEEE CRC32 of embedded Bootloader EPFW */
+    uint32_t reserved;
     epass_epu_entry_t entries[EPASS_EPU_MAX_ENTRIES];
 } epass_epu_hdr_t;
 

@@ -136,6 +136,24 @@ bool bootctrl_confirm(epass_bootctrl_t *bc, uint8_t booted_slot)
     return true;
 }
 
+void bootctrl_request_bootloader(epass_bootctrl_t *bc)
+{
+    if (!bc) return;
+    bc->magic = EPASS_BOOTCTRL_MAGIC;
+    bc->version = EPASS_BOOTCTRL_VERSION;
+    bc->boot_mode = EPASS_BOOT_MODE_BOOTLOADER;
+}
+
+bool bootctrl_consume_bootloader_request(epass_bootctrl_t *bc)
+{
+    if (!bc) return false;
+    if (bc->boot_mode == EPASS_BOOT_MODE_BOOTLOADER) {
+        bc->boot_mode = EPASS_BOOT_MODE_NORMAL;
+        return true;
+    }
+    return false;
+}
+
 int bootctrl_seal_next(epass_bootctrl_t *bc)
 {
     bc->magic = EPASS_BOOTCTRL_MAGIC;

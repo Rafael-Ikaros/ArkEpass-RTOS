@@ -129,6 +129,16 @@ static void test_epfw_and_epu_soc_isolation(void)
     syscfg_data_t cfg;
     syscfg_defaults(&cfg);
     assert(cfg.hw_configured == 0U && cfg.onboarding_done == 0U);
+
+    /* One-shot Standalone Bootloader request & consumption */
+    epass_bootctrl_t bc;
+    bootctrl_init_default(&bc);
+    assert(!bootctrl_consume_bootloader_request(&bc));
+    bootctrl_request_bootloader(&bc);
+    (void)bootctrl_seal_next(&bc);
+    assert(bootctrl_is_valid(&bc));
+    assert(bootctrl_consume_bootloader_request(&bc));
+    assert(!bootctrl_consume_bootloader_request(&bc));
 }
 
 int main(void)

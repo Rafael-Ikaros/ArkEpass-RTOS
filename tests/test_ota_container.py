@@ -16,6 +16,7 @@ def main():
     f1c_epfw = pi.wrap_epfw(f1c_bin, "F1C200s-vNext", pu.SOC_SUNIV_F1C200S)
     d1s_epfw = pi.wrap_epfw(d1s_bin, "D1s-vNext", pu.SOC_SUN20I_D1S)
     fake_spl = b"\x55" * 4096
+    fake_bl = pi.wrap_epfw(b"\xAA" * 2048, "Bootloader-Test", pu.SOC_SUNIV_F1C200S, load_addr=pi.EPBL_LOAD_ADDR)
 
     epu = pu.build_epu([
         {
@@ -29,10 +30,13 @@ def main():
             "arch_flags": pu.ARCH_RV64_C906,
             "epfw": d1s_epfw,
         },
-    ], "ArkEPass-Universal-Test")
+    ], "ArkEPass-Universal-Test", bl_epfw=fake_bl)
 
     parsed = pu.parse_epu(epu)
     assert parsed["release_tag"] == "ArkEPass-Universal-Test"
+    assert parsed["bl_size"] == len(fake_bl)
+    assert epu[parsed["bl_offset"]:parsed["bl_offset"] + parsed["bl_size"]] == fake_bl
+    assert (zlib.crc32(fake_bl) & 0xFFFFFFFF) == parsed["bl_crc32"]
     assert len(parsed["entries"]) == 2
 
     e0, e1 = parsed["entries"]

@@ -1107,7 +1107,16 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                        (unsigned)c->onboarding_done);
         }
     } else if (strcmp(argv[0], "reboot") == 0) {
-        cli_printf(out, ctx, "Syncing NAND & rebooting via sunxi watchdog...\n");
+        if (argc >= 2 && (strcmp(argv[1], "bootloader") == 0 || strcmp(argv[1], "bl") == 0)) {
+            int rc = ota_request_bootloader();
+            if (rc != OTA_OK) {
+                cli_printf(out, ctx, "Failed to arm Bootloader entry (rc=%d)\n", rc);
+                return;
+            }
+            cli_printf(out, ctx, "Bootloader one-shot armed -> rebooting into Stage 1.5 Bootloader...\n");
+        } else {
+            cli_printf(out, ctx, "Syncing NAND & rebooting via sunxi watchdog...\n");
+        }
         epass_safe_reboot();
     } else {
         cli_printf(out, ctx, "Unknown command: %s (type 'help')\n", argv[0]);

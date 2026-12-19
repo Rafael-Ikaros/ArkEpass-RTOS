@@ -92,7 +92,7 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE=toolchain-arm-suniv.cmake \
             -DEPASS_FW_TAG="${{ steps.fwtag.outputs.fw_tag }}"
           cmake --build build-arm -j"$(nproc)"
-          arm-none-eabi-size build-arm/epass-spl.elf build-arm/epass-rtos.elf
+          arm-none-eabi-size build-arm/epass-spl.elf build-arm/epass-bootloader.elf build-arm/epass-rtos.elf
           ls -lh build-arm/images/
 
       - name: Fetch official Windows xfel v1.4.0 for First-Time Flash Toolkit
@@ -141,7 +141,7 @@ jobs:
             cat build-changelog-notes.md
             echo ""
             echo "### 固件产物说明"
-            echo "- **SPI-NAND 首次烧录工具包**：\`ArkEPass-RTOS-Flash-Toolkit-${REL_TAG}.zip\`（内置 \`xfel.exe\`、一键脚本、烧录指南、SPL + EPFW + EPU）"
+            echo "- **SPI-NAND 首次烧录工具包**：\`ArkEPass-RTOS-Flash-Toolkit-${REL_TAG}.zip\`（内置 \`xfel.exe\`、一键脚本、烧录指南、SPL + Bootloader + EPFW + EPU）"
             echo "- **TF/SD 卡冷启镜像**：\`ArkEPass-RTOS-SDCard-${REL_TAG}.img.zip\`（\`epass-sdcard.img\`）"
             echo "- **免 FEL A/B OTA 通用更新包**：\`ArkEPass-RTOS-OTA-${REL_TAG}.epu\`"
             echo ""

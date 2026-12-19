@@ -117,18 +117,23 @@ echo [flash] Writing SPL A (0x000000) and SPL B (0x020000)...
 "%XFEL%" spinand write 0x20000 "%~dp0epass-spl-nand.bin" || (pause & exit /b 1)
 
 if "%CHOICE%"=="1" (
-    echo [flash] Erasing bootctrl A/B and NAND data header...
+    echo [flash] Erasing bootctrl A/B and full NAND data area...
     "%XFEL%" spinand erase 0x40000 0x40000 || (pause & exit /b 1)
-    "%XFEL%" spinand erase 0x1080000 0x100000 || (pause & exit /b 1)
+    "%XFEL%" spinand erase 0x1100000 0x6f00000 || (pause & exit /b 1)
+)
+
+if exist "%~dp0epass-bootloader.epfw" (
+    echo [flash] Writing Standalone Bootloader (0x80000)...
+    "%XFEL%" spinand write 0x80000 "%~dp0epass-bootloader.epfw" || (pause & exit /b 1)
 )
 
 for %%A in ("%~dp0epass-fw.epfw") do set "FW_SIZE=%%~zA"
-echo [flash] Writing FW Slot A (0x80000), !FW_SIZE! bytes...
-"%XFEL%" spinand write 0x80000 "%~dp0epass-fw.epfw" || (pause & exit /b 1)
+echo [flash] Writing FW Slot A (0x100000), !FW_SIZE! bytes...
+"%XFEL%" spinand write 0x100000 "%~dp0epass-fw.epfw" || (pause & exit /b 1)
 
 echo [flash] Reading back FW Slot A for SHA-256 verification...
 set "RB_FILE=%TEMP%\epass_fw_readback.bin"
-"%XFEL%" spinand read 0x80000 !FW_SIZE! "!RB_FILE!" || (pause & exit /b 1)
+"%XFEL%" spinand read 0x100000 !FW_SIZE! "!RB_FILE!" || (pause & exit /b 1)
 
 for /f "skip=1 delims=" %%H in ('certutil -hashfile "%~dp0epass-fw.epfw" SHA256') do if not defined H_SRC set "H_SRC=%%H"
 for /f "skip=1 delims=" %%H in ('certutil -hashfile "!RB_FILE!" SHA256') do if not defined H_RB set "H_RB=%%H"

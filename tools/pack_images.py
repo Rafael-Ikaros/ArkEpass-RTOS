@@ -26,6 +26,7 @@ NAND_BLOCK_SIZE = 128 * 1024
 EPFW_MAGIC = 0x57465045  # "EPFW" LE
 EPFW_VERSION = 2
 EPFW_LOAD_ADDR = 0x80008000
+EPBL_LOAD_ADDR = 0x81008000
 EPFW_HEADER_SIZE = 64
 
 SD_SPL_OFFSET = 16 * 512      # 8 KiB
@@ -74,7 +75,8 @@ def pack_spl_for_spinand(spl: bytes) -> bytes:
     return bytes(out)
 
 
-def wrap_epfw(rtos_bin: bytes, tag: str = "ArkEPass-Next-AB", soc_id: int = SOC_SUNIV_F1C200S) -> bytes:
+def wrap_epfw(rtos_bin: bytes, tag: str = "ArkEPass-Next-AB", soc_id: int = SOC_SUNIV_F1C200S,
+              load_addr: int = EPFW_LOAD_ADDR) -> bytes:
     payload_crc = zlib.crc32(rtos_bin) & 0xFFFFFFFF
     tag_bytes = tag.encode("ascii", errors="ignore")[:31].ljust(32, b"\x00")
     hdr_wo_crc = struct.pack(
@@ -82,8 +84,8 @@ def wrap_epfw(rtos_bin: bytes, tag: str = "ArkEPass-Next-AB", soc_id: int = SOC_
         EPFW_MAGIC,
         EPFW_VERSION,
         len(rtos_bin),
-        EPFW_LOAD_ADDR,
-        EPFW_LOAD_ADDR,
+        load_addr,
+        load_addr,
         payload_crc,
         0,       # header_crc placeholder
         soc_id,  # v2 target SoC ID
@@ -96,8 +98,8 @@ def wrap_epfw(rtos_bin: bytes, tag: str = "ArkEPass-Next-AB", soc_id: int = SOC_
         EPFW_MAGIC,
         EPFW_VERSION,
         len(rtos_bin),
-        EPFW_LOAD_ADDR,
-        EPFW_LOAD_ADDR,
+        load_addr,
+        load_addr,
         payload_crc,
         hdr_crc,
         soc_id,
@@ -182,9 +184,10 @@ def build_sd_image(spl: bytes, epfw: bytes, sd_out: Path, data_mib: int = 32) ->
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--spl-raw", type=Path, required=True)
+    ap.add_argument("--bl-bin", type=Path, default=None, help="Optional Standalone Bootloader binary (load @ 0x81008000)")
     ap.add_argument("--rtos-bin", type=Path, required=True)
     ap.add_argument("--out-dir", type=Path, required=True)
-    ap.add_argument("--tag", default="ArkEPass-FreeRTOS-M6")
+    ap.add_argument("--tag", default="ArkEPass-Next-AB")
     ap.add_argument("--sd-data-mib", type=int, default=32)
     args = ap.parse_args()
 
@@ -193,6 +196,13 @@ def main():
     assert verify_egon_spl(spl)
     spl_nand = pack_spl_for_spinand(spl)
     epfw = wrap_epfw(args.rtos_bin.read_bytes(), args.tag)
+
+    bl_epfw = b""
+    bl_path = args.out_dir / "epass-bootloader.epfw"
+    if args.bl_bin and args.bl_bin.is_file():
+        bl_raw = args.bl_bin.read_bytes()
+        bl_epfw = wrap_epfw(bl_raw, f"Bootloader-{args.tag}"[:31], load_addr=EPBL_LOAD_ADDR)
+        bl_path.write_bytes(bl_epfw)
 
     spl_path = args.out_dir / "epass-spl.bin"
     spl_nand_path = args.out_dir / "epass-spl-nand.bin"
@@ -205,7 +215,7 @@ def main():
         "arch_flags": ARCH_ARM926,
         "epfw": epfw,
         "spl": spl_nand,
-    }], args.tag)
+    }], args.tag, bl_epfw=bl_epfw)
 
     spl_path.write_bytes(spl)
     spl_nand_path.write_bytes(spl_nand)
@@ -215,6 +225,8 @@ def main():
 
     print(f"SPL (eGON.BT0): {spl_path} ({len(spl)} B)")
     print(f"SPL (SPI-NAND): {spl_nand_path} ({len(spl_nand)} B, {len(spl_nand)//2048} pages)")
+    if bl_epfw:
+        print(f"BL  (Stage1.5): {bl_path} ({len(bl_epfw)} B, load=0x{EPBL_LOAD_ADDR:08x})")
     print(f"FW  (EPFW v2):  {epfw_path} ({len(epfw)} B, crc=0x{zlib.crc32(args.rtos_bin.read_bytes())&0xFFFFFFFF:08x})")
     print(f"EPU (Universal):{epu_path} ({len(epu)} B, soc=F1C200s)")
     print(f"SD  (hybrid):   {sd_path} ({sd_path.stat().st_size // (1024*1024)} MiB)")

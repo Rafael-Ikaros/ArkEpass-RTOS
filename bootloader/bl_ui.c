@@ -1,0 +1,251 @@
+#include "bl_ui.h"
+#include "bsp_disp.h"
+#include "bsp_pwm.h"
+#include "bsp_dma_pool.h"
+#include <stdio.h>
+#include <string.h>
+
+/* Compact crisp 5x7 ASCII font (0x20..0x7E) rendered cleanly at 1x (6x10) or 2x (12x18) */
+static const uint8_t s_font5x7[95][5] = {
+    {0x00,0x00,0x00,0x00,0x00}, {0x00,0x00,0x5F,0x00,0x00}, {0x00,0x07,0x00,0x07,0x00},
+    {0x14,0x7F,0x14,0x7F,0x14}, {0x24,0x2A,0x7F,0x2A,0x12}, {0x23,0x13,0x08,0x64,0x62},
+    {0x36,0x49,0x55,0x22,0x50}, {0x00,0x05,0x03,0x00,0x00}, {0x00,0x1C,0x22,0x41,0x00},
+    {0x00,0x41,0x22,0x1C,0x00}, {0x14,0x08,0x3E,0x08,0x14}, {0x08,0x08,0x3E,0x08,0x08},
+    {0x00,0x50,0x30,0x00,0x00}, {0x08,0x08,0x08,0x08,0x08}, {0x00,0x60,0x60,0x00,0x00},
+    {0x20,0x10,0x08,0x04,0x02}, {0x3E,0x51,0x49,0x45,0x3E}, {0x00,0x42,0x7F,0x40,0x00},
+    {0x42,0x61,0x51,0x49,0x46}, {0x21,0x41,0x45,0x4B,0x31}, {0x18,0x14,0x12,0x7F,0x10},
+    {0x27,0x45,0x45,0x45,0x39}, {0x3C,0x4A,0x49,0x49,0x30}, {0x01,0x71,0x09,0x05,0x03},
+    {0x36,0x49,0x49,0x49,0x36}, {0x06,0x49,0x49,0x29,0x1E}, {0x00,0x36,0x36,0x00,0x00},
+    {0x00,0x56,0x36,0x00,0x00}, {0x08,0x14,0x22,0x41,0x00}, {0x14,0x14,0x14,0x14,0x14},
+    {0x00,0x41,0x22,0x14,0x08}, {0x02,0x01,0x51,0x09,0x06}, {0x32,0x49,0x79,0x41,0x3E},
+    {0x7E,0x11,0x11,0x11,0x7E}, {0x7F,0x49,0x49,0x49,0x36}, {0x3E,0x41,0x41,0x41,0x22},
+    {0x7F,0x41,0x41,0x22,0x1C}, {0x7F,0x49,0x49,0x49,0x41}, {0x7F,0x09,0x09,0x09,0x01},
+    {0x3E,0x41,0x49,0x49,0x7A}, {0x7F,0x08,0x08,0x08,0x7F}, {0x00,0x41,0x7F,0x41,0x00},
+    {0x20,0x40,0x41,0x3F,0x01}, {0x7F,0x08,0x14,0x22,0x41}, {0x7F,0x40,0x40,0x40,0x40},
+    {0x7F,0x02,0x0C,0x02,0x7F}, {0x7F,0x04,0x08,0x10,0x7F}, {0x3E,0x41,0x41,0x41,0x3E},
+    {0x7F,0x09,0x09,0x09,0x06}, {0x3E,0x41,0x51,0x21,0x5E}, {0x7F,0x09,0x19,0x29,0x46},
+    {0x46,0x49,0x49,0x49,0x31}, {0x01,0x01,0x7F,0x01,0x01}, {0x3F,0x40,0x40,0x40,0x3F},
+    {0x1F,0x20,0x40,0x20,0x1F}, {0x3F,0x40,0x38,0x40,0x3F}, {0x63,0x14,0x08,0x14,0x63},
+    {0x07,0x08,0x70,0x08,0x07}, {0x61,0x51,0x49,0x45,0x43}, {0x00,0x7F,0x41,0x41,0x00},
+    {0x02,0x04,0x08,0x10,0x20}, {0x00,0x41,0x41,0x7F,0x00}, {0x04,0x02,0x01,0x02,0x04},
+    {0x40,0x40,0x40,0x40,0x40}, {0x00,0x01,0x02,0x04,0x00}, {0x20,0x54,0x54,0x54,0x78},
+    {0x7F,0x48,0x44,0x44,0x38}, {0x38,0x44,0x44,0x44,0x20}, {0x38,0x44,0x44,0x48,0x7F},
+    {0x38,0x54,0x54,0x54,0x18}, {0x08,0x7E,0x09,0x01,0x02}, {0x0C,0x52,0x52,0x52,0x3E},
+    {0x7F,0x08,0x04,0x04,0x78}, {0x00,0x44,0x7D,0x40,0x00}, {0x20,0x40,0x44,0x3D,0x00},
+    {0x7F,0x10,0x28,0x44,0x00}, {0x00,0x41,0x7F,0x40,0x00}, {0x7C,0x04,0x18,0x04,0x78},
+    {0x7C,0x08,0x04,0x04,0x78}, {0x38,0x44,0x44,0x44,0x38}, {0x7C,0x14,0x14,0x14,0x08},
+    {0x08,0x14,0x14,0x18,0x7C}, {0x7C,0x08,0x04,0x04,0x08}, {0x48,0x54,0x54,0x54,0x20},
+    {0x04,0x3F,0x44,0x40,0x20}, {0x3C,0x40,0x40,0x20,0x7C}, {0x1C,0x20,0x40,0x20,0x1C},
+    {0x3C,0x40,0x30,0x40,0x3C}, {0x44,0x28,0x10,0x28,0x44}, {0x0C,0x50,0x50,0x50,0x3C},
+    {0x44,0x64,0x54,0x4C,0x44}, {0x00,0x08,0x36,0x41,0x00}, {0x00,0x00,0x7F,0x00,0x00},
+    {0x00,0x41,0x36,0x08,0x00}, {0x10,0x08,0x08,0x10,0x08},
+};
+
+static uint16_t *s_fb = NULL;
+static const int s_w = (int)DISP_SAFE_WIDTH;   /* 360 */
+static const int s_h = (int)DISP_SAFE_HEIGHT;  /* 640 */
+
+static void bind_layer(void)
+{
+    if (!s_fb) return;
+    bsp_disp_layer_config(0, 0, DISP_FMT_RGB565,
+                          DISP_SAFE_OFFSET_X, 0U,
+                          DISP_SAFE_WIDTH, DISP_SAFE_HEIGHT,
+                          DISP_SAFE_WIDTH * 2U, s_fb, 255U, false);
+    bsp_disp_layer_enable(0, true);
+    bsp_disp_layer_enable(1, false);
+    bsp_disp_layer_enable(2, false);
+    bsp_disp_commit();
+}
+
+void bl_ui_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
+{
+    if (!s_fb) {
+        s_fb = (uint16_t *)bsp_dma_pool_alloc((size_t)s_w * (size_t)s_h * 2U, 4096U);
+    }
+    if (s_fb) {
+        bl_ui_clear(BL_COL_BG);
+    }
+    (void)bsp_disp_init(board_rev, screen_type, swap_br);
+    bind_layer();
+    bsp_pwm0_init();
+    bsp_pwm0_set_backlight(220);
+}
+
+void bl_ui_reinit_display(uint32_t board_rev, uint32_t screen_type, bool swap_br)
+{
+    (void)bsp_disp_init(board_rev, screen_type, swap_br);
+    bind_layer();
+    bsp_pwm0_set_backlight(220);
+}
+
+void bl_ui_set_swap_br(bool swap_br)
+{
+    bsp_disp_set_swap_br(swap_br);
+}
+
+void bl_ui_clear(uint16_t color)
+{
+    if (!s_fb) return;
+    size_t total = (size_t)s_w * (size_t)s_h;
+    for (size_t i = 0; i < total; i++) {
+        s_fb[i] = color;
+    }
+}
+
+void bl_ui_fill_rect(int x, int y, int w, int h, uint16_t color)
+{
+    if (!s_fb || w <= 0 || h <= 0) return;
+    int x0 = x < 0 ? 0 : x;
+    int y0 = y < 0 ? 0 : y;
+    int x1 = (x + w) > s_w ? s_w : (x + w);
+    int y1 = (y + h) > s_h ? s_h : (y + h);
+    for (int yy = y0; yy < y1; yy++) {
+        uint16_t *row = s_fb + yy * s_w;
+        for (int xx = x0; xx < x1; xx++) {
+            row[xx] = color;
+        }
+    }
+}
+
+void bl_ui_draw_rect(int x, int y, int w, int h, uint16_t color)
+{
+    bl_ui_fill_rect(x, y, w, 1, color);
+    bl_ui_fill_rect(x, y + h - 1, w, 1, color);
+    bl_ui_fill_rect(x, y, 1, h, color);
+    bl_ui_fill_rect(x + w - 1, y, 1, h, color);
+}
+
+void bl_ui_draw_card(int x, int y, int w, int h, uint16_t bg, uint16_t border)
+{
+    bl_ui_fill_rect(x, y, w, h, bg);
+    bl_ui_draw_rect(x, y, w, h, border);
+}
+
+static void draw_char_impl(int x, int y, char c, uint16_t fg, uint16_t bg, bool opaque, int scale)
+{
+    if (!s_fb || scale < 1) return;
+    uint8_t idx = ((uint8_t)c >= 0x20U && (uint8_t)c <= 0x7EU) ? (uint8_t)(c - 0x20U) : 0U;
+    const uint8_t *cols = s_font5x7[idx];
+
+    for (int cx = 0; cx < 6; cx++) {
+        uint8_t bits = (cx < 5) ? cols[cx] : 0U;
+        for (int cy = 0; cy < 8; cy++) {
+            bool on = (cy < 7) && ((bits >> cy) & 1U);
+            if (!on && !opaque) continue;
+            uint16_t col = on ? fg : bg;
+            int px = x + cx * scale;
+            int py = y + cy * scale;
+            if (scale == 1) {
+                if (px >= 0 && px < s_w && py >= 0 && py < s_h) {
+                    s_fb[py * s_w + px] = col;
+                }
+            } else {
+                bl_ui_fill_rect(px, py, scale, scale, col);
+            }
+        }
+    }
+}
+
+void bl_ui_draw_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int scale)
+{
+    if (!s) return;
+    int cx = x;
+    int adv = 6 * scale;
+    while (*s) {
+        if (*s == '\n') {
+            cx = x;
+            y += 10 * scale;
+            s++;
+            continue;
+        }
+        draw_char_impl(cx, y, *s++, fg, bg, true, scale);
+        cx += adv;
+    }
+}
+
+void bl_ui_draw_text_trans(int x, int y, const char *s, uint16_t fg, int scale)
+{
+    if (!s) return;
+    int cx = x;
+    int adv = 6 * scale;
+    while (*s) {
+        if (*s == '\n') {
+            cx = x;
+            y += 10 * scale;
+            s++;
+            continue;
+        }
+        draw_char_impl(cx, y, *s++, fg, 0, false, scale);
+        cx += adv;
+    }
+}
+
+void bl_ui_draw_header(const char *title, const char *badge)
+{
+    bl_ui_fill_rect(0, 0, s_w, 46, BL_COL_CARD);
+    bl_ui_fill_rect(0, 46, s_w, 2, BL_COL_CYAN);
+    /* Tactical left accent bar */
+    bl_ui_fill_rect(10, 10, 4, 26, BL_COL_AMBER);
+    bl_ui_draw_text_trans(20, 10, title ? title : "ARKEPASS BOOTLOADER", BL_COL_WHITE, 2);
+    bl_ui_draw_text_trans(20, 30, "STAGE 1.5 // RESCUE & A/B LOADER", BL_COL_CYAN, 1);
+    if (badge && badge[0]) {
+        int len = (int)strlen(badge);
+        int bw = len * 6 + 10;
+        int bx = s_w - bw - 10;
+        bl_ui_draw_card(bx, 25, bw, 15, BL_COL_BG, BL_COL_AMBER);
+        bl_ui_draw_text_trans(bx + 5, 29, badge, BL_COL_AMBER, 1);
+    }
+}
+
+void bl_ui_draw_footer(const char *hint)
+{
+    bl_ui_fill_rect(0, s_h - 32, s_w, 1, BL_COL_BORDER);
+    bl_ui_fill_rect(0, s_h - 31, s_w, 31, BL_COL_CARD);
+    bl_ui_draw_text_trans(12, s_h - 20, hint ? hint : "KEY1/2: Move  KEY3: OK  KEY4: Back", BL_COL_MUTED, 1);
+}
+
+void bl_ui_draw_progress(const char *title, const char *subtitle, int pct, const char *detail)
+{
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    bl_ui_clear(BL_COL_BG);
+    bl_ui_draw_header(title ? title : "FLASHING FIRMWARE", "DO NOT UNPLUG");
+
+    bl_ui_draw_card(16, 150, s_w - 32, 170, BL_COL_CARD, BL_COL_CYAN);
+    bl_ui_draw_text_trans(28, 168, subtitle ? subtitle : "Working...", BL_COL_WHITE, 2);
+
+    char pb[16];
+    snprintf(pb, sizeof(pb), "%3d%%", pct);
+    bl_ui_draw_text_trans(28, 198, pb, BL_COL_CYAN, 2);
+
+    int bar_x = 28, bar_y = 228, bar_w = s_w - 56, bar_h = 20;
+    bl_ui_draw_card(bar_x, bar_y, bar_w, bar_h, BL_COL_BG, BL_COL_BORDER);
+    int fill = ((bar_w - 4) * pct) / 100;
+    if (fill > 0) {
+        bl_ui_fill_rect(bar_x + 2, bar_y + 2, fill, bar_h - 4, BL_COL_CYAN);
+    }
+    if (detail && detail[0]) {
+        bl_ui_draw_text_trans(28, 266, detail, BL_COL_MUTED, 1);
+    }
+    bl_ui_draw_footer("Do not cut power during NAND write/verify");
+    bl_ui_present();
+}
+
+void bl_ui_draw_message(const char *title, const char *line1, const char *line2, uint16_t accent)
+{
+    bl_ui_clear(BL_COL_BG);
+    bl_ui_draw_header("ARKEPASS BOOTLOADER", "NOTICE");
+    bl_ui_draw_card(16, 180, s_w - 32, 130, BL_COL_CARD, accent);
+    bl_ui_draw_text_trans(28, 198, title ? title : "", accent, 2);
+    if (line1) bl_ui_draw_text_trans(28, 232, line1, BL_COL_WHITE, 1);
+    if (line2) bl_ui_draw_text_trans(28, 254, line2, BL_COL_MUTED, 1);
+    bl_ui_draw_footer("Press any key to continue...");
+    bl_ui_present();
+}
+
+void bl_ui_present(void)
+{
+    /* Framebuffer is allocated in Non-Cacheable DMA pool -> instant DEBE visibility */
+    bsp_disp_commit();
+}

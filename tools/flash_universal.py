@@ -18,9 +18,11 @@ from pathlib import Path
 
 from pack_universal import parse_epu, SOC_SUNIV_F1C200S, SOC_SUN20I_D1S
 
-SLOT_A_OFFSET = 0x080000
 BOOTCTRL_A_OFFSET = 0x040000
 BOOTCTRL_B_OFFSET = 0x060000
+BL_OFFSET = 0x080000
+SLOT_A_OFFSET = 0x100000
+DATA_START_OFFSET = 0x1100000
 
 
 def run_xfel(xfel: Path, *args: str) -> str:
@@ -67,6 +69,9 @@ def main():
     spl = raw[ent["spl_offset"]:ent["spl_offset"] + ent["spl_size"]] if ent["spl_size"] else b""
     if spl and (zlib.crc32(spl) & 0xFFFFFFFF) != ent["spl_crc32"]:
         raise SystemExit("[flash] ERROR: Embedded SPL CRC32 mismatch")
+    bl = raw[meta["bl_offset"]:meta["bl_offset"] + meta["bl_size"]] if meta.get("bl_size") else b""
+    if bl and (zlib.crc32(bl) & 0xFFFFFFFF) != meta["bl_crc32"]:
+        raise SystemExit("[flash] ERROR: Embedded Bootloader CRC32 mismatch")
 
     print(run_xfel(args.xfel, "spinand").strip())
 
@@ -80,9 +85,20 @@ def main():
             run_xfel(args.xfel, "spinand", "write", "0x20000", str(spl_f))
 
         if args.factory_clean:
-            print("[flash] Erasing bootctrl A/B (0x40000, 0x60000) & DHARA data start (0x1080000)...")
+            print(f"[flash] Erasing bootctrl A/B (0x40000) & full DHARA data area ({hex(DATA_START_OFFSET)}, 0x6f00000)...")
             run_xfel(args.xfel, "spinand", "erase", hex(BOOTCTRL_A_OFFSET), "0x40000")
-            run_xfel(args.xfel, "spinand", "erase", "0x1080000", "0x100000")
+            run_xfel(args.xfel, "spinand", "erase", hex(DATA_START_OFFSET), "0x6f00000")
+
+        if bl:
+            bl_f = td_p / "bootloader.epfw"
+            bl_rb = td_p / "bootloader.readback"
+            bl_f.write_bytes(bl)
+            print(f"[flash] Writing Standalone Bootloader ({hex(BL_OFFSET)}), {len(bl)} B...")
+            run_xfel(args.xfel, "spinand", "write", hex(BL_OFFSET), str(bl_f))
+            run_xfel(args.xfel, "spinand", "read", hex(BL_OFFSET), str(len(bl)), str(bl_rb))
+            if hashlib.sha256(bl).hexdigest() != hashlib.sha256(bl_rb.read_bytes()).hexdigest():
+                raise SystemExit("[flash] FATAL: Bootloader SHA-256 readback mismatch!")
+            print("[flash] Bootloader SHA-256 VERIFIED OK!")
 
         fw_f = td_p / "fw.epfw"
         rb_f = td_p / "fw.readback"

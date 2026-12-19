@@ -80,7 +80,7 @@ typedef enum {
 
 #define SM_MENU_COUNT   8
 #define SM_HW_ROW_COUNT 5
-#define SM_OTA_ROW_COUNT 2
+#define SM_OTA_ROW_COUNT 3
 
 typedef struct {
     bool      running;
@@ -560,6 +560,16 @@ static void render_view(sm_ctx_t *ctx)
         add_lbl(b1, rb_txt, sm_fbody(13), other_ok ? SM_AMBER : SM_TEXT_MUTED, 0);
         ctx->ota_rows[1] = b1;
 
+        lv_obj_t *b2 = lv_obj_create(ctx->body);
+        lv_obj_remove_style_all(b2);
+        lv_obj_set_size(b2, cw, 44);
+        lv_obj_set_style_bg_opa(b2, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(b2, 11, 0);
+        lv_obj_set_flex_flow(b2, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(b2, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        add_lbl(b2, "重启进入 Bootloader", sm_fbody(13), SM_ACCENT, 0);
+        ctx->ota_rows[2] = b2;
+
         refresh_ota_focus(ctx);
         lv_label_set_text(ctx->footer_lbl, "KEY1/2 选择  ·  KEY3 执行  ·  KEY4 返回");
         break;
@@ -957,8 +967,17 @@ static void handle_key(sm_ctx_t *ctx, hal_key_t k)
                                  err[0] ? err : "写入或校验失败，当前系统槽未被修改。",
                                  SM_RED_BG, SM_RED, SM_VIEW_OTA);
                 }
-            } else {
+            } else if (ctx->ota_idx == 1) {
                 open_confirm(ctx, SM_ACT_OTA_ROLLBACK);
+            } else if (ctx->ota_idx == 2) {
+                if (ota_request_bootloader() == OTA_OK) {
+                    vTaskDelay(pdMS_TO_TICKS(150));
+                    epass_safe_reboot();
+                    return;
+                }
+                show_message(ctx, "Bootloader 触发失败",
+                             "写入 bootctrl 元数据失败，请检查 SPI-NAND 状态。",
+                             SM_RED_BG, SM_RED, SM_VIEW_OTA);
             }
         }
         break;

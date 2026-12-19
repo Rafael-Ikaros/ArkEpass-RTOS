@@ -241,28 +241,60 @@ static bool spl_write_bootctrl(const spinand_info_t *info, epass_bootctrl_t *bc)
     return (rc == 0);
 }
 
-/* ---------- Boot source 2: SPI-NAND A/B Slots (Block 4 & Block 68) ---------- */
-static bool load_spinand_slot(const spinand_info_t *info, uint8_t slot,
-                              uint32_t soc_id, epass_fw_hdr_t *hdr_out, uint32_t *dt_ms_out)
+/* ---------- Lightweight LRADC + UART0 Bootloader trigger check ---------- */
+#define SPL_LRADC_CTRL  (SUNIV_LRADC_BASE + 0x00UL)
+#define SPL_LRADC_INTC  (SUNIV_LRADC_BASE + 0x04UL)
+#define SPL_LRADC_INTS  (SUNIV_LRADC_BASE + 0x08UL)
+#define SPL_LRADC_DATA0 (SUNIV_LRADC_BASE + 0x0CUL)
+
+static bool spl_bootloader_trigger_held(void)
+{
+    /* UART0 hotkey ('b' / 'B' / space) */
+    while (REG32(UART0_LSR) & BIT(0)) {
+        uint8_t c = (uint8_t)(REG32(UART0_RBR) & 0xFFU);
+        if (c == 'b' || c == 'B' || c == ' ') {
+            return true;
+        }
+    }
+    /* LRADC ch0: enable 250 Hz sampling, 20ms settle + 2 consecutive depressed reads (<= ~1587 mV) */
+    REG32(SPL_LRADC_INTC) = 0U;
+    REG32(SPL_LRADC_INTS) = 0xFFFFFFFFUL;
+    REG32(SPL_LRADC_CTRL) = (2UL << 24) | (1UL << 8) | BIT(6) | BIT(0);
+    bsp_udelay(20000);
+    uint32_t s1 = REG32(SPL_LRADC_DATA0) & 0x3FU;
+    bsp_udelay(5000);
+    uint32_t s2 = REG32(SPL_LRADC_DATA0) & 0x3FU;
+    /* Idle pull-up is 62..63 (~2000 mV); any physical key pulls <= 50 (~1587 mV).
+     * Reject s1==0 && s2==0 only if LRADC wasn't ready? KEY1/Power on some revs pulls near 0V,
+     * so require key_down interrupt bit (BIT(1) in LRADC_INTS) OR both samples in [0..50] with VREF settled. */
+    if (s1 <= 50U && s2 <= 50U && (s1 != 0U || (REG32(SPL_LRADC_INTS) & (BIT(0) | BIT(1))))) {
+        return true;
+    }
+    return false;
+}
+
+/* ---------- SPI-NAND Region Loader (Bootloader / Slot A / Slot B) ---------- */
+static bool load_spinand_region(const spinand_info_t *info, uint32_t start_blk, uint32_t num_blocks,
+                                const char *name, uint32_t soc_id,
+                                epass_fw_hdr_t *hdr_out, uint32_t *dt_ms_out)
 {
     static uint8_t page_buf[2048];
-    uint32_t start_blk = (slot == 0U) ? EPASS_NAND_SLOT_A_START : EPASS_NAND_SLOT_B_START;
-    uint32_t end_blk = start_blk + EPASS_NAND_SLOT_NUM_BLOCKS;
+    uint32_t end_blk = start_blk + num_blocks;
     uint32_t blk = start_blk;
 
     while (blk < end_blk && bsp_spinand_is_bad_block(blk)) {
         blk++;
     }
     if (blk >= end_blk) {
-        spl_puts("[SPL] No good block in Slot ");
-        spl_putc(slot == 0U ? 'A' : 'B');
+        spl_puts("[SPL] No good block in ");
+        spl_puts(name);
         spl_puts("\n");
         return false;
     }
 
     if (bsp_spinand_read_page(blk * info->pages_per_block, 0U, page_buf, 2048U, NULL) != 0) {
-        spl_puts("[SPL] Header read err in Slot ");
-        spl_putc(slot == 0U ? 'A' : 'B');
+        spl_puts("[SPL] Header read err in ");
+        spl_puts(name);
         spl_puts("\n");
         return false;
     }
@@ -270,16 +302,16 @@ static bool load_spinand_slot(const spinand_info_t *info, uint8_t slot,
     epass_fw_hdr_t hdr;
     memcpy(&hdr, page_buf, sizeof(hdr));
     if (!epfw_header_is_valid(&hdr, soc_id)) {
-        spl_puts("[SPL] Invalid EPFW in Slot ");
-        spl_putc(slot == 0U ? 'A' : 'B');
+        spl_puts("[SPL] Invalid EPFW in ");
+        spl_puts(name);
         spl_puts(" (magic=");
         spl_puthex(hdr.magic);
         spl_puts(")\n");
         return false;
     }
 
-    spl_puts("[SPL] Slot ");
-    spl_putc(slot == 0U ? 'A' : 'B');
+    spl_puts("[SPL] ");
+    spl_puts(name);
     spl_puts(" EPFW: ");
     spl_putdec(hdr.payload_len);
     spl_puts(" B (");
@@ -305,7 +337,7 @@ static bool load_spinand_slot(const spinand_info_t *info, uint8_t slot,
                 blk++;
             }
             if (blk >= end_blk) {
-                spl_puts("[SPL] NAND slot truncated\n");
+                spl_puts("[SPL] NAND region truncated\n");
                 return false;
             }
         }
@@ -332,8 +364,8 @@ static bool load_spinand_slot(const spinand_info_t *info, uint8_t slot,
     uint32_t dt_ms = (uint32_t)((bsp_timer_get_us64() - t0) / 1000ULL);
     uint32_t got_crc = crc32_fast(dst, hdr.payload_len);
     if (got_crc != hdr.payload_crc) {
-        spl_puts("[SPL] Slot ");
-        spl_putc(slot == 0U ? 'A' : 'B');
+        spl_puts("[SPL] ");
+        spl_puts(name);
         spl_puts(" CRC mismatch: got=");
         spl_puthex(got_crc);
         spl_puts(" exp=");
@@ -347,7 +379,35 @@ static bool load_spinand_slot(const spinand_info_t *info, uint8_t slot,
     return true;
 }
 
-static bool try_boot_spinand_ab(uint32_t dram_mib, uint32_t soc_id, uint32_t *entry_out)
+static bool load_spinand_slot(const spinand_info_t *info, uint8_t slot,
+                              uint32_t soc_id, epass_fw_hdr_t *hdr_out, uint32_t *dt_ms_out)
+{
+    uint32_t start_blk = (slot == 0U) ? EPASS_NAND_SLOT_A_START : EPASS_NAND_SLOT_B_START;
+    return load_spinand_region(info, start_blk, EPASS_NAND_SLOT_NUM_BLOCKS,
+                               slot == 0U ? "Slot A" : "Slot B", soc_id, hdr_out, dt_ms_out);
+}
+
+static bool try_boot_bootloader(const spinand_info_t *info, uint32_t dram_mib, uint32_t soc_id,
+                                uint32_t bc_seq, uint32_t *entry_out)
+{
+    epass_fw_hdr_t hdr;
+    uint32_t dt_ms = 0U;
+    if (!load_spinand_region(info, EPASS_NAND_BL_START, EPASS_NAND_BL_NUM_BLOCKS,
+                             "Bootloader", soc_id, &hdr, &dt_ms)) {
+        return false;
+    }
+    spl_puts("[SPL] Bootloader loaded in ");
+    spl_putdec(dt_ms);
+    spl_puts(" ms -> jumping to ");
+    spl_puthex(hdr.entry_addr);
+    spl_puts("\n");
+    write_boot_handoff(0U, EPASS_BOOT_SRC_UNKNOWN, false, false,
+                       dram_mib, soc_id, dt_ms, bc_seq, hdr.build_tag);
+    *entry_out = hdr.entry_addr;
+    return true;
+}
+
+static bool try_boot_spinand_ab(uint32_t dram_mib, uint32_t soc_id, bool key_held, uint32_t *entry_out)
 {
     if (bsp_spinand_init(true) != 0) {
         spl_puts("[SPL] SPI-NAND probe failed\n");
@@ -363,6 +423,21 @@ static bool try_boot_spinand_ab(uint32_t dram_mib, uint32_t soc_id, uint32_t *en
     bool vb = spl_read_bootctrl_bank(info, EPASS_NAND_BOOTCTRL_BLOCK_B, &bank_b);
     int cur_bank = -1;
     (void)bootctrl_select(va ? &bank_a : NULL, vb ? &bank_b : NULL, &bc, &cur_bank);
+
+    bool req_bl = bootctrl_consume_bootloader_request(&bc);
+    if (req_bl) {
+        spl_puts("[SPL] One-shot Bootloader request in bootctrl\n");
+        (void)spl_write_bootctrl(info, &bc);
+    }
+    if (key_held || req_bl) {
+        if (key_held) {
+            spl_puts("[SPL] Bootloader key/UART trigger detected\n");
+        }
+        if (try_boot_bootloader(info, dram_mib, soc_id, bc.seq, entry_out)) {
+            return true;
+        }
+        spl_puts("[SPL] Bootloader not installed, continuing normal boot...\n");
+    }
 
     bool was_trial = (bc.trial_pending != 0U);
     uint8_t primary_slot = 0U;
@@ -398,7 +473,8 @@ static bool try_boot_spinand_ab(uint32_t dram_mib, uint32_t soc_id, uint32_t *en
         spl_puts("\n");
         ok = load_spinand_slot(info, backup, soc_id, &hdr, &dt_ms);
         if (!ok) {
-            return false;
+            spl_puts("[SPL] Both A/B slots failed -> launching Bootloader rescue!\n");
+            return try_boot_bootloader(info, dram_mib, soc_id, bc.seq, entry_out);
         }
         chosen = backup;
         rolled_back = true;
@@ -450,8 +526,10 @@ void spl_main(void)
     spl_putdec(dram_mb);
     spl_puts(" MiB @ 204 MHz OK\n");
 
+    bool key_held = spl_bootloader_trigger_held();
     uint32_t entry = 0U;
-    if (try_boot_sd(dram_mb, soc_id, &entry) || try_boot_spinand_ab(dram_mb, soc_id, &entry)) {
+    if ((!key_held && try_boot_sd(dram_mb, soc_id, &entry)) ||
+        try_boot_spinand_ab(dram_mb, soc_id, key_held, &entry)) {
         spl_jump_to(entry);
     }
 

@@ -64,5 +64,8 @@ int  ota_confirm_current_slot(void);
 /* Switch active slot back to the opposite valid slot (for manual rollback) */
 int  ota_request_rollback(char *err_buf, size_t err_sz);
 
+/* Arm one-shot entry into Standalone Bootloader (Stage 1.5) on next reboot */
+int  ota_request_bootloader(void);
+
 /* Check if current boot still needs auto-confirmation after healthy uptime */
 bool ota_needs_confirm(void);

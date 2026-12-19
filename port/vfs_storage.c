@@ -213,6 +213,24 @@ int vfs_storage_mount_nand(bool mkfs_if_empty)
                (unsigned)EPASS_NAND_DATA_START_BLOCK);
         MKFS_PARM opt = { FM_ANY | FM_SFD, 0, 0, 0, 0 };
         FRESULT fr = f_mkfs("1:", &opt, s_mkfs_work, sizeof(s_mkfs_work));
+#ifndef EPASS_HOST_TEST
+        if (fr != FR_OK) {
+            /* Stale UBIFS or shifted-partition DHARA journal pages can cause FR_DISK_ERR:
+             * cleanly erase all non-bad blocks in the data partition and re-init DHARA once. */
+            printf("[vfs] f_mkfs failed (fr=%d) -> wiping stale data blocks %u..%u & retrying...\n",
+                   (int)fr, (unsigned)EPASS_NAND_DATA_START_BLOCK, (unsigned)(info->num_blocks - 1U));
+            for (uint32_t blk = EPASS_NAND_DATA_START_BLOCK; blk < info->num_blocks; blk++) {
+                if (!bsp_spinand_is_bad_block(blk)) {
+                    (void)bsp_spinand_erase_block(blk);
+                }
+            }
+            nand_dhara_deinit(&s_nand_dhara);
+            if (nand_dhara_init(&s_nand_dhara, &ops, 4U) == 0) {
+                diskio_rtos_bind_nand(&s_nand_dhara);
+                fr = f_mkfs("1:", &opt, s_mkfs_work, sizeof(s_mkfs_work));
+            }
+        }
+#endif
         if (fr == FR_OK && f_mount(&s_fs_nand, "1:", 1) == FR_OK) {
             (void)f_setlabel("1:EPASS-NAND");
             (void)f_mkdir("1:/assets");
