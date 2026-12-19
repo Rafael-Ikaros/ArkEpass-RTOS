@@ -19,7 +19,7 @@
 
 ## 固件产物与烧录方式
 
-每次推送或发布 Tag 后，GitHub Actions 会自动构建并产出以下三类固件（详见 [tools/flash_kit/FLASH_GUIDE.md](tools/flash_kit/FLASH_GUIDE.md)）：
+本项目通过根目录 [CHANGELOG.md](CHANGELOG.md) 自动识别版本号（从 `1.0.0` 起依次递增）并发布**正式版 GitHub Release**，每次发布均包含以下三类固件（详见 [tools/flash_kit/FLASH_GUIDE.md](tools/flash_kit/FLASH_GUIDE.md)）：
 
 | 产物 | 用途 | 烧录 / 更新方式 |
 | --- | --- | --- |

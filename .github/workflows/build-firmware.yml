@@ -58,40 +58,39 @@ jobs:
             gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi \
             cmake ninja-build python3 python3-pil p7zip-full curl
 
-      - name: Resolve firmware version & tag
+      - name: Resolve release version & notes from CHANGELOG.md
         id: ver
         shell: bash
         run: |
-          SHORT_SHA="${GITHUB_SHA::7}"
+          TAG_ARG=()
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            VERSION="${GITHUB_REF_NAME}"
-            RELEASE_TAG="${GITHUB_REF_NAME}"
-            IS_PRERELEASE="false"
-          else
-            VERSION="latest-dev"
-            RELEASE_TAG="latest-dev"
-            IS_PRERELEASE="true"
+            TAG_ARG=(--tag "${GITHUB_REF_NAME}")
           fi
+          python3 tools/extract_changelog.py \
+            --changelog CHANGELOG.md \
+            "${TAG_ARG[@]}" \
+            --write-notes build-changelog-notes.md \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Compute firmware embedded tag
+        id: fwtag
+        shell: bash
+        run: |
+          REL_TAG="${{ steps.ver.outputs.tag }}"
           if [[ -n "${{ inputs.fw_tag }}" ]]; then
             FW_TAG="${{ inputs.fw_tag }}"
-          elif [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            FW_TAG="ArkEPass-Next-${GITHUB_REF_NAME}"
           else
-            FW_TAG="ArkEPass-Next-${SHORT_SHA}"
+            FW_TAG="ArkEPass-Next-${REL_TAG}"
           fi
           FW_TAG="${FW_TAG:0:31}"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
-          echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
-          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "fw_tag=${FW_TAG}" >> "$GITHUB_OUTPUT"
-          echo "Resolved VERSION=${VERSION}, RELEASE_TAG=${RELEASE_TAG}, FW_TAG=${FW_TAG}"
+          echo "Resolved RELEASE_TAG=${REL_TAG}, FW_TAG=${FW_TAG}"
 
       - name: Configure & build ARM SPL + FreeRTOS Next
         run: |
           cmake -S . -B build-arm -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE=toolchain-arm-suniv.cmake \
-            -DEPASS_FW_TAG="${{ steps.ver.outputs.fw_tag }}"
+            -DEPASS_FW_TAG="${{ steps.fwtag.outputs.fw_tag }}"
           cmake --build build-arm -j"$(nproc)"
           arm-none-eabi-size build-arm/epass-spl.elf build-arm/epass-rtos.elf
           ls -lh build-arm/images/
@@ -116,14 +115,14 @@ jobs:
             --images-dir build-arm/images \
             --tools-dir tools \
             --out-dir dist \
-            --version "${{ steps.ver.outputs.version }}" \
+            --version "${{ steps.ver.outputs.tag }}" \
             "${XFEL_ARG[@]}"
           cat dist/SHA256SUMS
 
       - name: Upload firmware build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: arkepass-rtos-firmware-${{ steps.ver.outputs.version }}
+          name: arkepass-rtos-firmware-${{ steps.ver.outputs.tag }}
           path: |
             dist/ArkEPass-RTOS-Flash-Toolkit-*.zip
             dist/ArkEPass-RTOS-SDCard-*.img.zip
@@ -131,36 +130,46 @@ jobs:
             dist/SHA256SUMS
           if-no-files-found: error
 
-      - name: Prepare Release Notes
+      - name: Prepare formal Release Notes from CHANGELOG.md
         if: github.event_name != 'pull_request'
         shell: bash
         run: |
+          REL_TAG="${{ steps.ver.outputs.tag }}"
           {
-            echo "## ArkEPass FreeRTOS Next (${{ steps.ver.outputs.fw_tag }})"
+            echo "## ArkEPass FreeRTOS Next ${REL_TAG}"
             echo ""
-            echo "- **Commit**: \`${GITHUB_SHA}\`"
-            echo "- **Default Clocks**: CPU \`600 MHz\` / DRAM \`204 MHz\` / AHB \`200 MHz\`"
-            echo "- **Deliverables**:"
-            echo "  - \`ArkEPass-RTOS-Flash-Toolkit-${{ steps.ver.outputs.version }}.zip\`: SPI-NAND Flash 首次烧录工具包（含 \`xfel.exe\`、一键脚本、烧录指南、SPL + EPFW + EPU）"
-            echo "  - \`ArkEPass-RTOS-SDCard-${{ steps.ver.outputs.version }}.img.zip\`: TF/SD 卡冷启镜像（\`epass-sdcard.img\`）"
-            echo "  - \`ArkEPass-RTOS-OTA-${{ steps.ver.outputs.version }}.epu\`: 免 FEL A/B 通用 OTA 更新包"
+            cat build-changelog-notes.md
             echo ""
-            echo "### SHA-256"
+            echo "### 固件产物说明"
+            echo "- **SPI-NAND 首次烧录工具包**：\`ArkEPass-RTOS-Flash-Toolkit-${REL_TAG}.zip\`（内置 \`xfel.exe\`、一键脚本、烧录指南、SPL + EPFW + EPU）"
+            echo "- **TF/SD 卡冷启镜像**：\`ArkEPass-RTOS-SDCard-${REL_TAG}.img.zip\`（\`epass-sdcard.img\`）"
+            echo "- **免 FEL A/B OTA 通用更新包**：\`ArkEPass-RTOS-OTA-${REL_TAG}.epu\`"
+            echo ""
+            echo "### SHA-256 校验"
             echo '```text'
             cat dist/SHA256SUMS
             echo '```'
           } > dist/RELEASE_NOTES.md
 
-      - name: Publish GitHub Release (formal tag or rolling latest-dev on main)
+      - name: Remove legacy latest-dev prerelease if present
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view latest-dev >/dev/null 2>&1; then
+            gh release delete latest-dev --yes --cleanup-tag || true
+          fi
+
+      - name: Publish formal GitHub Release
         if: github.event_name != 'pull_request' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.ver.outputs.release_tag }}
+          tag_name: ${{ steps.ver.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: ${{ steps.ver.outputs.is_prerelease == 'true' && format('ArkEPass FreeRTOS Next (Latest Dev - {0})', steps.ver.outputs.short_sha) || format('ArkEPass FreeRTOS Next {0}', steps.ver.outputs.release_tag) }}
-          prerelease: ${{ steps.ver.outputs.is_prerelease == 'true' }}
+          name: ArkEPass FreeRTOS Next ${{ steps.ver.outputs.tag }}
+          prerelease: false
+          make_latest: true
           body_path: dist/RELEASE_NOTES.md
-          generate_release_notes: ${{ steps.ver.outputs.is_prerelease == 'false' }}
           files: |
             dist/ArkEPass-RTOS-Flash-Toolkit-*.zip
             dist/ArkEPass-RTOS-SDCard-*.img.zip
