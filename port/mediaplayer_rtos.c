@@ -1,0 +1,569 @@
+#include "render/mediaplayer.h"
+#include "bsp_cedrus.h"
+#include "bsp_disp.h"
+#include "bsp_timer.h"
+#include "config.h"
+#include "utils/log.h"
+#include "vdec/h264_dpb.h"
+#include "vdec/h264_parser.h"
+#include "vdec/mp4_demux.h"
+#include "vdec/nalu.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+extern buffer_object_t g_video_buf;
+
+typedef struct {
+    struct mp4_demux     demux;
+    bool                 demux_open;
+    struct h264_parser   parser;
+    struct h264_dpb      dpb;
+    bsp_cedrus_session_t cedrus;
+    bool                 video_plane_parked;
+    atomic_bool          background_covered;
+    int                  cap_count;
+} mp_rtos_priv_t;
+
+static inline void *slot_to_userdata(mediaplayer_t *mp, int slot)
+{
+    return (void *)(uintptr_t)(((uintptr_t)mp->session_gen << 8) | (uint32_t)(slot + 1));
+}
+
+static void mp_reclaim_free_items(mediaplayer_t *mp)
+{
+    mp_rtos_priv_t *p = (mp_rtos_priv_t *)mp->priv;
+    drm_warpper_queue_item_t *item = NULL;
+
+    while (drm_warpper_try_dequeue_free_item(mp->drm_warpper,
+                                             DRM_WARPPER_LAYER_VIDEO, &item) == 0 && item) {
+        uintptr_t ud = (uintptr_t)item->userdata;
+        int slot = (int)(ud & 0xFFU) - 1;
+        bool mine = (ud >> 8) == mp->session_gen;
+        if (slot >= 0 && mine) {
+            h264_dpb_set_on_screen(&p->dpb, slot, false);
+        }
+        mp->items_in_flight--;
+        free(item);
+    }
+}
+
+static drm_warpper_queue_item_t *mp_make_frame_item(mediaplayer_t *mp, int slot)
+{
+    mp_rtos_priv_t *p = (mp_rtos_priv_t *)mp->priv;
+    drm_warpper_queue_item_t *item = (drm_warpper_queue_item_t *)calloc(1, sizeof(*item));
+    if (!item) {
+        return NULL;
+    }
+    const uint8_t *y = (const uint8_t *)p->cedrus.cap_bufs[slot];
+    item->mount.type = DRM_SRGN_ATOMIC_COMMIT_MOUNT_FB_YUV;
+    item->mount.arg0 = (uint32_t)(uintptr_t)y;
+    item->mount.arg1 = (uint32_t)(uintptr_t)(y + p->cedrus.cap_uv_offset);
+    item->mount.arg2 = ((uint32_t)p->cedrus.height << 16) | (uint32_t)p->cedrus.width;
+    item->userdata = slot_to_userdata(mp, slot);
+    item->on_heap = false;
+    item->is_real_content_frame = true;
+
+    h264_dpb_set_on_screen(&p->dpb, slot, true);
+    h264_dpb_mark_displayed(&p->dpb, slot);
+    mp->items_in_flight++;
+    return item;
+}
+
+static void mp_pace_wait(mediaplayer_t *mp, uint64_t *next_us)
+{
+    uint64_t now = bsp_timer_get_us64();
+    if (*next_us == 0ULL) {
+        *next_us = now;
+    } else if (now < *next_us) {
+        usleep((useconds_t)(*next_us - now));
+    } else if (now > *next_us + 2000000ULL) {
+        *next_us = now;
+    }
+    *next_us += mp->frame_duration_us;
+}
+
+static void mp_emit_frame(mediaplayer_t *mp, int slot, uint64_t *next_us)
+{
+    drm_warpper_queue_item_t *item = mp_make_frame_item(mp, slot);
+    if (!item) {
+        return;
+    }
+    mp_pace_wait(mp, next_us);
+
+    if (drm_warpper_enqueue_display_item(mp->drm_warpper,
+                                         DRM_WARPPER_LAYER_VIDEO, item) != 0) {
+        mp_rtos_priv_t *p = (mp_rtos_priv_t *)mp->priv;
+        h264_dpb_set_on_screen(&p->dpb, slot, false);
+        mp->items_in_flight--;
+        free(item);
+        return;
+    }
+
+    if (!atomic_exchange(&mp->startup_first_frame_notified, 1)) {
+        drm_warpper_note_startup_fallback_video_ready(mp->drm_warpper);
+        drm_warpper_request_prts_first_content_ready(mp->drm_warpper);
+        drm_warpper_mark_prts_first_content_ready(mp->drm_warpper);
+    }
+}
+
+static void *mp_decode_thread(void *param)
+{
+    mediaplayer_t *mp = (mediaplayer_t *)param;
+    mp_rtos_priv_t *p = (mp_rtos_priv_t *)mp->priv;
+    unsigned int sample_idx = 0;
+    bool pending_flush = false;
+    uint64_t next_frame_us = 0;
+
+    log_info("mediaplayer: decode start path=%s (%ux%u samples=%u dur=%luus)",
+             mp->input_path, p->demux.width, p->demux.height,
+             p->demux.samples_count, (unsigned long)mp->frame_duration_us);
+
+    for (;;) {
+        pthread_rwlock_rdlock(&mp->thread.rwlock);
+        int stop = mp->thread.requested_stop;
+        pthread_rwlock_unlock(&mp->thread.rwlock);
+        if (stop) {
+            break;
+        }
+
+        if (atomic_load(&p->background_covered)) {
+            usleep(20000);
+            mp_reclaim_free_items(mp);
+            next_frame_us = 0;
+            continue;
+        }
+
+        mp_reclaim_free_items(mp);
+
+        int out = h264_dpb_next_output(&p->dpb, pending_flush);
+        if (pending_flush && out < 0) {
+            pending_flush = false;
+        }
+
+        while (out < 0 && !pending_flush) {
+            pthread_rwlock_rdlock(&mp->thread.rwlock);
+            stop = mp->thread.requested_stop;
+            pthread_rwlock_unlock(&mp->thread.rwlock);
+            if (stop) {
+                break;
+            }
+
+            if (sample_idx >= p->demux.samples_count) {
+                sample_idx = 0;
+                pending_flush = true;
+                out = h264_dpb_next_output(&p->dpb, true);
+                break;
+            }
+
+            if (sample_idx > 0 && p->demux.samples[sample_idx].sync) {
+                out = h264_dpb_next_output(&p->dpb, true);
+                if (out >= 0) {
+                    break;
+                }
+            }
+
+            const uint8_t *au = NULL;
+            uint32_t au_sz = 0;
+            int rd = MP4_ERR_IO;
+            for (int io_try = 0; io_try < 3; io_try++) {
+                rd = mp4_read_sample(&p->demux, sample_idx, &au, &au_sz);
+                if (rd == MP4_OK && au) break;
+                if (rd != MP4_ERR_IO) break;
+                usleep(25000);
+            }
+            if (rd != MP4_OK || !au) {
+                mediaplayer_set_error(mp, MEDIAPLAYER_ERROR_FATAL,
+                                      (rd == MP4_ERR_IO) ? MP_PLAY_SOURCE_LOST : MP_PLAY_UNAVAILABLE);
+                pthread_rwlock_wrlock(&mp->thread.rwlock);
+                mp->thread.state |= MEDIAPLAYER_DECODER_ERROR |
+                    ((rd == MP4_ERR_IO) ? MEDIAPLAYER_SOURCE_LOST : 0);
+                pthread_rwlock_unlock(&mp->thread.rwlock);
+                goto exit_thread;
+            }
+
+            unsigned int cursor = 0;
+            struct nalu n, vcl = {0};
+            struct h264_slice_hdr hdr;
+            struct h264_poc poc;
+            bool have_hdr = false;
+
+            while (nalu_next_length_prefixed(au, au_sz, p->demux.nal_length_size, &cursor, &n)) {
+                unsigned int t = nalu_h264_type(&n);
+                if (t == H264_NAL_SPS || t == H264_NAL_PPS) {
+                    h264_parser_parse_param_nal(&p->parser, &n);
+                } else if ((t == H264_NAL_SLICE || t == H264_NAL_IDR) && !have_hdr) {
+                    if (h264_parser_parse_slice(&p->parser, &n, &hdr) == 0) {
+                        h264_parser_compute_poc(&p->parser, &hdr, &poc);
+                        vcl = n;
+                        have_hdr = true;
+                    }
+                }
+            }
+
+            sample_idx++;
+            if (!have_hdr) {
+                continue;
+            }
+
+            struct vdec_h264_ctrls ctrls;
+            if (h264_parser_fill_controls(&p->parser, &hdr, &poc, &ctrls) != 0) {
+                mediaplayer_set_error(mp, MEDIAPLAYER_ERROR_FATAL, MP_PLAY_UNAVAILABLE);
+                goto exit_thread;
+            }
+
+            int slot = -1;
+            uint64_t ts = 0;
+            for (int retry = 0; retry < 120; ) {
+                pthread_rwlock_rdlock(&mp->thread.rwlock);
+                stop = mp->thread.requested_stop;
+                pthread_rwlock_unlock(&mp->thread.rwlock);
+                if (stop) {
+                    goto exit_thread;
+                }
+                slot = h264_dpb_begin_frame(&p->dpb, &hdr, &poc, &ts, &ctrls);
+                if (slot >= 0) break;
+                usleep(5000);
+                mp_reclaim_free_items(mp);
+                if (!atomic_load(&p->background_covered)) {
+                    retry++;
+                }
+            }
+            if (slot < 0) {
+                log_warn("mediaplayer: DPB slot wait timeout for %s", mp->input_path);
+                mediaplayer_set_error(mp, MEDIAPLAYER_ERROR_FATAL, MP_PLAY_UNAVAILABLE);
+                goto exit_thread;
+            }
+
+            if (bsp_cedrus_h264_decode_slice(&p->cedrus, slot, ts,
+                                             vcl.data, vcl.size, &ctrls, true) != 0) {
+                h264_dpb_abort_frame(&p->dpb);
+                log_warn("mediaplayer: Cedrus slice decode error for %s", mp->input_path);
+                mediaplayer_set_error(mp, MEDIAPLAYER_ERROR_FATAL, MP_PLAY_UNAVAILABLE);
+                goto exit_thread;
+            }
+            h264_dpb_end_frame(&p->dpb, &hdr);
+            out = h264_dpb_next_output(&p->dpb, false);
+        }
+
+        if (out >= 0) {
+            mp_emit_frame(mp, out, &next_frame_us);
+        }
+    }
+
+exit_thread:
+    pthread_rwlock_wrlock(&mp->thread.rwlock);
+    mp->thread.state |= MEDIAPLAYER_DECODER_EXIT;
+    pthread_rwlock_unlock(&mp->thread.rwlock);
+    log_info("mediaplayer: decode ended");
+    return NULL;
+}
+
+static int mp_open_and_spawn_locked(mediaplayer_t *mp)
+{
+    mp_rtos_priv_t *p = (mp_rtos_priv_t *)mp->priv;
+
+    if (p->demux_open) {
+        mp4_close(&p->demux);
+        p->demux_open = false;
+    }
+    if (mp4_open(&p->demux, mp->input_path) != 0) {
+        log_error("mediaplayer: mp4_open failed: %s", mp->input_path);
+        return MP_PLAY_UNAVAILABLE;
+    }
+    p->demux_open = true;
+
+    if (p->demux.codec != MP4_CODEC_H264 || p->demux.width == 0U || p->demux.height == 0U) {
+        mp4_close(&p->demux);
+        p->demux_open = false;
+        return MP_PLAY_UNSUPPORTED;
+    }
+
+    h264_parser_init(&p->parser);
+    if (p->demux.extradata_size &&
+        h264_parser_parse_avcc(&p->parser, p->demux.extradata, p->demux.extradata_size) != 0) {
+        mp4_close(&p->demux);
+        p->demux_open = false;
+        return MP_PLAY_UNSUPPORTED;
+    }
+
+    const struct h264_sps *sps = h264_parser_get_sps(&p->parser, 0);
+    int max_ref = (sps && sps->max_num_ref_frames) ? sps->max_num_ref_frames : 2;
+    int reorder = (sps && sps->vui_reorder_valid) ? sps->vui_max_num_reorder_frames : max_ref;
+    bool is_hd = ((uint32_t)p->demux.width * (uint32_t)p->demux.height) > (512U * 512U);
+    int cap_count = max_ref + reorder + (is_hd ? 2 : 3);
+    if (is_hd) {
+        if (cap_count < 6) cap_count = 6;
+        if (cap_count > 8) cap_count = 8;
+    } else {
+        if (cap_count < 8) cap_count = 8;
+        if (cap_count > 14) cap_count = 14;
+    }
+
+    bool can_reuse = p->cedrus.active &&
+                     p->cedrus.width == p->demux.width &&
+                     p->cedrus.height == p->demux.height &&
+                     p->cedrus.cap_count >= (uint32_t)cap_count &&
+                     p->cedrus.max_nal_size >= p->demux.max_sample_size + 64U;
+    if (!can_reuse) {
+        if (p->cedrus.active) {
+            bsp_cedrus_session_close(&p->cedrus);
+        }
+        uint32_t alloc_nal = p->demux.max_sample_size;
+        if (alloc_nal < 128U * 1024U) alloc_nal = 128U * 1024U;
+        if (bsp_cedrus_session_open(&p->cedrus, p->demux.width, p->demux.height,
+                                    (uint32_t)cap_count, alloc_nal) != 0) {
+            log_error("mediaplayer: Cedrus session open failed (%ux%u cap=%d)",
+                      p->demux.width, p->demux.height, cap_count);
+            mp4_close(&p->demux);
+            p->demux_open = false;
+            return MP_PLAY_UNAVAILABLE;
+        }
+    } else {
+        memset(p->cedrus.cap_ts, 0, sizeof(p->cedrus.cap_ts));
+    }
+
+    p->cap_count = (int)p->cedrus.cap_count;
+    int max_fnum = sps ? (1 << (sps->log2_max_frame_num_minus4 + 4)) : 16;
+    h264_dpb_init(&p->dpb, p->cap_count, max_ref, max_fnum, reorder);
+
+    mp->frame_duration_us = p->demux.frame_duration_us ? p->demux.frame_duration_us : 33333U;
+    mp->session_gen++;
+    if (mp->session_gen == 0U) mp->session_gen = 1U;
+    mp->session_open = true;
+
+    pthread_rwlock_wrlock(&mp->thread.rwlock);
+    mp->thread.state = 0;
+    mp->thread.requested_stop = 0;
+    pthread_rwlock_unlock(&mp->thread.rwlock);
+
+    drm_warpper_open_layer_fb_gate(mp->drm_warpper, DRM_WARPPER_LAYER_VIDEO);
+    p->video_plane_parked = false;
+
+    if (pthread_create(&mp->decode_thread, NULL, mp_decode_thread, mp) != 0) {
+        return MP_PLAY_UNAVAILABLE;
+    }
+    mp->decode_thread_started = 1;
+    atomic_store(&mp->running, 1);
+    return 0;
+}
+
+static int mp_stop_locked(mediaplayer_t *mp)
+{
+    mp_rtos_priv_t *p = (mp_rtos_priv_t *)mp->priv;
+    if (!mp->session_open && !mp->decode_thread_started) {
+        return 0;
+    }
+
+    pthread_rwlock_wrlock(&mp->thread.rwlock);
+    mp->thread.requested_stop = 1;
+    pthread_rwlock_unlock(&mp->thread.rwlock);
+
+    if (mp->decode_thread_started) {
+        pthread_join(mp->decode_thread, NULL);
+        mp->decode_thread_started = 0;
+    }
+
+    drm_warpper_close_layer_fb_gate(mp->drm_warpper, DRM_WARPPER_LAYER_VIDEO);
+    if (g_video_buf.vaddr != NULL) {
+        drm_warpper_park_video_buffer(mp->drm_warpper, &g_video_buf);
+    }
+    p->video_plane_parked = true;
+    mp_reclaim_free_items(mp);
+
+    if (p->demux_open) {
+        mp4_close(&p->demux);
+        p->demux_open = false;
+    }
+
+    mp->session_open = false;
+    atomic_store(&mp->running, 0);
+    return 0;
+}
+
+int mediaplayer_init(mediaplayer_t *mp, drm_warpper_t *drm_warpper)
+{
+    if (!mp || !drm_warpper) return -1;
+    memset(mp, 0, sizeof(*mp));
+    mp->drm_warpper = drm_warpper;
+    mp->priv = calloc(1, sizeof(mp_rtos_priv_t));
+    if (!mp->priv) return -1;
+    pthread_mutex_init(&mp->state_mutex, NULL);
+    pthread_rwlock_init(&mp->thread.rwlock, NULL);
+    mp->session_gen = 1;
+    return 0;
+}
+
+int mediaplayer_destroy(mediaplayer_t *mp)
+{
+    if (!mp) return 0;
+    mediaplayer_stop(mp);
+    mp_rtos_priv_t *p = (mp_rtos_priv_t *)mp->priv;
+    if (p) {
+        if (p->cedrus.active) {
+            bsp_cedrus_session_close(&p->cedrus);
+        }
+        free(p);
+        mp->priv = NULL;
+    }
+    pthread_rwlock_destroy(&mp->thread.rwlock);
+    pthread_mutex_destroy(&mp->state_mutex);
+    return 0;
+}
+
+int mediaplayer_set_video(mediaplayer_t *mp, const char *path)
+{
+    if (!mp || !path) return -1;
+    pthread_mutex_lock(&mp->state_mutex);
+    snprintf(mp->input_path, sizeof(mp->input_path), "%s", path);
+    snprintf(mp->video_path, sizeof(mp->video_path), "%s", path);
+    pthread_mutex_unlock(&mp->state_mutex);
+    return 0;
+}
+
+int mediaplayer_start(mediaplayer_t *mp)
+{
+    if (!mp || !mp->input_path[0]) return -1;
+    pthread_mutex_lock(&mp->state_mutex);
+    mp_stop_locked(mp);
+    mediaplayer_clear_error(mp);
+    int rc = mp_open_and_spawn_locked(mp);
+    pthread_mutex_unlock(&mp->state_mutex);
+    return rc;
+}
+
+int mediaplayer_play_video(mediaplayer_t *mp, const char *file, bool prts_owned)
+{
+    if (!mp || !file) return MP_PLAY_ERROR;
+    if (atomic_load(&mp->held)) return MP_PLAY_BUSY;
+    pthread_mutex_lock(&mp->state_mutex);
+    mp_stop_locked(mp);
+    mediaplayer_clear_error(mp);
+    mp->prts_owned = prts_owned;
+    snprintf(mp->input_path, sizeof(mp->input_path), "%s", file);
+    snprintf(mp->video_path, sizeof(mp->video_path), "%s", file);
+    int rc = mp_open_and_spawn_locked(mp);
+    pthread_mutex_unlock(&mp->state_mutex);
+    return rc;
+}
+
+int mediaplayer_switch_video(mediaplayer_t *mp, const char *file)
+{
+    return mediaplayer_play_video(mp, file, true);
+}
+
+int mediaplayer_stop(mediaplayer_t *mp)
+{
+    if (!mp) return 0;
+    pthread_mutex_lock(&mp->state_mutex);
+    int rc = mp_stop_locked(mp);
+    pthread_mutex_unlock(&mp->state_mutex);
+    return rc;
+}
+
+void mediaplayer_release_dma(mediaplayer_t *mp)
+{
+    if (!mp) return;
+    pthread_mutex_lock(&mp->state_mutex);
+    mp_stop_locked(mp);
+    mp_rtos_priv_t *p = (mp_rtos_priv_t *)mp->priv;
+    if (p && p->cedrus.active) {
+        bsp_cedrus_session_close(&p->cedrus);
+    }
+    pthread_mutex_unlock(&mp->state_mutex);
+}
+
+int mediaplayer_hold(mediaplayer_t *mp)
+{
+    if (!mp) return 0;
+    atomic_store(&mp->held, 1);
+    return mediaplayer_stop(mp);
+}
+
+void mediaplayer_release(mediaplayer_t *mp)
+{
+    if (mp) {
+        atomic_store(&mp->held, 0);
+    }
+}
+
+bool mediaplayer_playback_held(const mediaplayer_t *mp)
+{
+    return mp && atomic_load(&mp->held) != 0;
+}
+
+int mediaplayer_reap_decode_error(mediaplayer_t *mp, char *prts_path, size_t path_size)
+{
+    if (prts_path && path_size > 0U) {
+        prts_path[0] = '\0';
+    }
+    if (!mp) return 0;
+    if (atomic_load(&mp->error_level) == MEDIAPLAYER_ERROR_NONE) {
+        return 0;
+    }
+    int code = atomic_exchange(&mp->error_code, 0);
+    atomic_store(&mp->error_level, MEDIAPLAYER_ERROR_NONE);
+    atomic_store(&mp->fatal_error, 0);
+    if (mp->prts_owned && prts_path && path_size > 0U) {
+        snprintf(prts_path, path_size, "%s", mp->input_path);
+    }
+    return code;
+}
+
+int mediaplayer_has_fatal_error(mediaplayer_t *mp)
+{
+    return mp ? (atomic_load(&mp->error_level) == MEDIAPLAYER_ERROR_FATAL) : 0;
+}
+
+void mediaplayer_clear_error(mediaplayer_t *mp)
+{
+    if (!mp) return;
+    atomic_store(&mp->fatal_error, 0);
+    atomic_store(&mp->error_level, MEDIAPLAYER_ERROR_NONE);
+    atomic_store(&mp->error_code, 0);
+}
+
+void mediaplayer_set_error(mediaplayer_t *mp, mediaplayer_error_level_t level, int code)
+{
+    if (!mp) return;
+    atomic_store(&mp->error_code, code);
+    atomic_store(&mp->error_level, level);
+    atomic_store(&mp->fatal_error, level == MEDIAPLAYER_ERROR_FATAL ? 1 : 0);
+}
+
+mediaplayer_error_level_t mediaplayer_get_error_level(mediaplayer_t *mp)
+{
+    return mp ? (mediaplayer_error_level_t)atomic_load(&mp->error_level) : MEDIAPLAYER_ERROR_NONE;
+}
+
+void mediaplayer_set_background_covered(mediaplayer_t *mp, bool covered)
+{
+    if (!mp || !mp->priv) return;
+    mp_rtos_priv_t *p = (mp_rtos_priv_t *)mp->priv;
+    atomic_store(&p->background_covered, covered);
+}
+
+void mediaplayer_update_background(mediaplayer_t *mp) { (void)mp; }
+void mediaplayer_wait_for_background_change(mediaplayer_t *mp, unsigned int timeout_ms) {
+    (void)mp; (void)timeout_ms;
+}
+void mediaplayer_start_startup_cma_quiet(mediaplayer_t *mp, const char *reason) {
+    (void)mp; (void)reason;
+}
+void mediaplayer_end_startup_cma_quiet(mediaplayer_t *mp, const char *reason) {
+    (void)mp; (void)reason;
+}
+
+mp_status_t mediaplayer_get_status(mediaplayer_t *mp)
+{
+    if (!mp) return MP_STATUS_STOPPED;
+    if (mediaplayer_has_fatal_error(mp)) return MP_STATUS_ERROR;
+    return atomic_load(&mp->running) ? MP_STATUS_PLAYING : MP_STATUS_STOPPED;
+}
+
+bool mediaplayer_source_lost(mediaplayer_t *mp)
+{
+    if (!mp) return false;
+    return (mp->thread.state & MEDIAPLAYER_SOURCE_LOST) != 0;
+}

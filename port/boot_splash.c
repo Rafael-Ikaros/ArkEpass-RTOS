@@ -1,0 +1,752 @@
+#include "boot_splash.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifndef EPASS_HOST_TEST
+#include "FreeRTOS.h"
+#include "task.h"
+#include "bsp_ccu.h"
+#include "bsp_disp.h"
+#include "bsp_spinand.h"
+#include "bsp_timer.h"
+#include "boot_splash_defaults.h"
+#include "ff.h"
+#include "utils/stb_image.h"
+#include "vfs_storage.h"
+
+extern const uint8_t blob_boot_logo_zlib_start[];
+extern const uint8_t blob_boot_logo_zlib_end[];
+#endif
+
+#define SPLASH_FONT_W              8
+#define SPLASH_FONT_H              16
+#define SPLASH_TEXT_BOTTOM_MARGIN  80
+#define SPLASH_TEXT_COLOR_565      ((uint16_t)(((180U >> 3) << 11) | ((180U >> 2) << 5) | (180U >> 3)))
+#define SPLASH_MAX_USER_FILE_BYTES (8U * 1024U * 1024U)
+#define SPLASH_STATIC_HOLD_MS      1200U
+
+/* Embedded 8x16 Consolas-derived bitmap font (ASCII 32..126), matching fb-splash.c */
+static const uint8_t s_font_8x16[95][16] = {
+    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x18, 0x18, 0x10, 0x10, 0x10, 0x10, 0x10, 0x00, 0x18, 0x18, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x2C, 0x24, 0x24, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x24, 0x24, 0x7E, 0x24, 0x24, 0xFE, 0x28, 0x28, 0x28, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x08, 0x3C, 0x68, 0x48, 0x70, 0x18, 0x16, 0x12, 0x16, 0x7C, 0x10, 0x10, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x62, 0x96, 0x94, 0x68, 0x08, 0x10, 0x2E, 0x2A, 0x4A, 0xCE, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x38, 0x6C, 0x4C, 0x68, 0x30, 0x72, 0x4A, 0xCE, 0x4E, 0x7A, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x18, 0x18, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x04, 0x08, 0x10, 0x10, 0x30, 0x20, 0x20, 0x20, 0x30, 0x10, 0x18, 0x08, 0x04, 0x00, 0x00 },
+    { 0x00, 0x20, 0x30, 0x10, 0x08, 0x08, 0x0C, 0x0C, 0x0C, 0x08, 0x08, 0x18, 0x30, 0x20, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x10, 0x54, 0x38, 0x38, 0x54, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x10, 0x10, 0x10, 0x7E, 0x10, 0x10, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x18, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x04, 0x04, 0x0C, 0x08, 0x08, 0x10, 0x10, 0x20, 0x20, 0x60, 0x40, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x3C, 0x64, 0x46, 0x46, 0x5A, 0x62, 0x42, 0x64, 0x38, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x18, 0x38, 0x48, 0x08, 0x08, 0x08, 0x08, 0x08, 0x7E, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x38, 0x44, 0x04, 0x04, 0x0C, 0x18, 0x10, 0x20, 0x7E, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x78, 0x04, 0x04, 0x04, 0x38, 0x04, 0x06, 0x04, 0x78, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x0C, 0x1C, 0x14, 0x24, 0x44, 0x44, 0xFE, 0x04, 0x04, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x7C, 0x40, 0x40, 0x40, 0x7C, 0x04, 0x06, 0x04, 0x78, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x1C, 0x20, 0x40, 0x5C, 0x66, 0x42, 0x42, 0x66, 0x3C, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x7E, 0x06, 0x04, 0x0C, 0x08, 0x18, 0x10, 0x30, 0x20, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x3C, 0x66, 0x46, 0x64, 0x38, 0x64, 0x42, 0x46, 0x3C, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x38, 0x64, 0x46, 0x42, 0x46, 0x3E, 0x04, 0x0C, 0x78, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x00, 0x00, 0x00, 0x18, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x18, 0x18, 0x00, 0x00, 0x00, 0x18, 0x18, 0x18, 0x30, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x04, 0x08, 0x10, 0x20, 0x20, 0x10, 0x08, 0x04, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x7E, 0x00, 0x7E, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x20, 0x30, 0x18, 0x04, 0x04, 0x18, 0x30, 0x20, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x30, 0x0C, 0x04, 0x04, 0x04, 0x18, 0x10, 0x00, 0x10, 0x10, 0x00, 0x00, 0x00 },
+    { 0x00, 0x1C, 0x22, 0x42, 0x42, 0x9D, 0xB5, 0xA9, 0xAA, 0xAA, 0xB6, 0xC0, 0x44, 0x38, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x18, 0x18, 0x2C, 0x24, 0x24, 0x44, 0x7E, 0x42, 0x82, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x7C, 0x44, 0x46, 0x44, 0x7C, 0x46, 0x42, 0x46, 0x7C, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x1C, 0x22, 0x40, 0x40, 0x40, 0x40, 0x40, 0x62, 0x3C, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x78, 0x44, 0x42, 0x42, 0x42, 0x42, 0x46, 0x44, 0x78, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x7C, 0x60, 0x60, 0x60, 0x7C, 0x60, 0x60, 0x60, 0x7C, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x7C, 0x60, 0x60, 0x60, 0x7C, 0x60, 0x60, 0x60, 0x60, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x1C, 0x62, 0x40, 0x40, 0xCE, 0x42, 0x42, 0x62, 0x3E, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x42, 0x42, 0x42, 0x42, 0x7E, 0x42, 0x42, 0x42, 0x42, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x7E, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x7E, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x7C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x4C, 0x38, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x46, 0x44, 0x48, 0x50, 0x70, 0x50, 0x48, 0x4C, 0x46, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x3E, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x46, 0x66, 0x62, 0x4A, 0x5A, 0xD2, 0xC2, 0xC2, 0x82, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x62, 0x62, 0x42, 0x52, 0x52, 0x4A, 0x4A, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x3C, 0x66, 0x42, 0xC2, 0xC2, 0xC2, 0x42, 0x66, 0x3C, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x7C, 0x46, 0x42, 0x42, 0x44, 0x78, 0x40, 0x40, 0x40, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x3C, 0x66, 0x42, 0xC2, 0xC2, 0xC2, 0x42, 0x66, 0x3C, 0x18, 0x0E, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x78, 0x44, 0x44, 0x44, 0x78, 0x48, 0x44, 0x44, 0x42, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x3C, 0x60, 0x40, 0x60, 0x18, 0x04, 0x06, 0x06, 0x78, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x7E, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x64, 0x3C, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0xC2, 0x42, 0x42, 0x64, 0x24, 0x24, 0x28, 0x18, 0x18, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x82, 0xC2, 0xC2, 0x52, 0x5A, 0x4A, 0x6A, 0x66, 0x66, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x42, 0x64, 0x2C, 0x18, 0x18, 0x38, 0x2C, 0x66, 0xC2, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0xC2, 0x42, 0x64, 0x24, 0x38, 0x18, 0x10, 0x10, 0x10, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x7E, 0x04, 0x0C, 0x08, 0x10, 0x10, 0x20, 0x60, 0x7E, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x3C, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x3C, 0x00, 0x00 },
+    { 0x00, 0x00, 0x40, 0x20, 0x20, 0x10, 0x10, 0x18, 0x08, 0x08, 0x04, 0x04, 0x02, 0x00, 0x00, 0x00 },
+    { 0x00, 0x38, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x38, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x18, 0x28, 0x24, 0x46, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x20, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x3C, 0x04, 0x06, 0x3E, 0x46, 0x46, 0x3E, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x40, 0x40, 0x40, 0x5C, 0x66, 0x42, 0x42, 0x42, 0x44, 0x78, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x1C, 0x20, 0x60, 0x40, 0x40, 0x20, 0x1C, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x06, 0x06, 0x06, 0x3E, 0x66, 0x46, 0x46, 0x46, 0x4E, 0x3E, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x3C, 0x64, 0x42, 0x7E, 0x40, 0x60, 0x3E, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x0E, 0x10, 0x10, 0x10, 0x7E, 0x10, 0x10, 0x10, 0x10, 0x10, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x3E, 0x64, 0x44, 0x64, 0x78, 0x40, 0x7C, 0x42, 0x46, 0x7C, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x40, 0x40, 0x40, 0x5C, 0x64, 0x46, 0x46, 0x46, 0x46, 0x46, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x18, 0x18, 0x00, 0x78, 0x18, 0x18, 0x18, 0x18, 0x18, 0x7E, 0x00, 0x00, 0x00 },
+    { 0x00, 0x0C, 0x0C, 0x00, 0x7C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0C, 0x08, 0x70, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x40, 0x40, 0x40, 0x46, 0x4C, 0x78, 0x70, 0x48, 0x4C, 0x46, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x78, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x7E, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x76, 0x5A, 0x52, 0x52, 0x52, 0x52, 0x52, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x5C, 0x64, 0x46, 0x46, 0x46, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x3C, 0x66, 0x42, 0x42, 0x42, 0x64, 0x38, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x5C, 0x66, 0x42, 0x42, 0x42, 0x44, 0x78, 0x40, 0x40, 0x40, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x3E, 0x66, 0x46, 0x46, 0x46, 0x6E, 0x3E, 0x06, 0x06, 0x06, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x4C, 0x76, 0x62, 0x60, 0x60, 0x60, 0x60, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x3C, 0x60, 0x60, 0x38, 0x04, 0x04, 0x7C, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x30, 0x30, 0xFE, 0x30, 0x30, 0x30, 0x30, 0x10, 0x1E, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x46, 0x46, 0x46, 0x46, 0x46, 0x66, 0x3E, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x42, 0x46, 0x64, 0x24, 0x28, 0x18, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x82, 0xC2, 0x52, 0x5A, 0x4A, 0x66, 0x66, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x46, 0x24, 0x38, 0x18, 0x38, 0x24, 0x46, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x42, 0x46, 0x64, 0x24, 0x28, 0x18, 0x18, 0x10, 0x30, 0xE0, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x7C, 0x04, 0x08, 0x10, 0x10, 0x20, 0x7E, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x0C, 0x18, 0x10, 0x10, 0x10, 0x10, 0x60, 0x10, 0x10, 0x10, 0x10, 0x18, 0x0C, 0x00, 0x00 },
+    { 0x00, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x00 },
+    { 0x00, 0x30, 0x10, 0x08, 0x08, 0x08, 0x08, 0x0E, 0x08, 0x08, 0x08, 0x08, 0x18, 0x30, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x72, 0x5A, 0xCC, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
+};
+
+static inline uint16_t rd_le16(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+bool boot_splash_parse_header(const uint8_t *buf, size_t len, boot_splash_header_t *out)
+{
+    if (!buf || !out || len < 4U) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+
+    if (len >= 12U && buf[0] == 'E' && buf[1] == 'S' && buf[2] == 'P' && buf[3] == 'L') {
+        uint16_t w = rd_le16(buf + 4);
+        uint16_t h = rd_le16(buf + 6);
+        uint16_t nframes = rd_le16(buf + 8);
+        uint16_t delay_ms = rd_le16(buf + 10);
+        if (w == 0U || h == 0U || w > 4096U || h > 4096U ||
+            nframes == 0U || nframes > 1000U || delay_ms == 0U) {
+            return false;
+        }
+        uint64_t frame_bytes = (uint64_t)w * (uint64_t)h * 2ULL;
+        uint64_t total_bytes = 12ULL + frame_bytes * (uint64_t)nframes;
+        if (total_bytes > (uint64_t)len) {
+            return false;
+        }
+        out->is_animated = true;
+        out->width = w;
+        out->height = h;
+        out->frame_count = nframes;
+        out->delay_ms = delay_ms;
+        out->data_offset = 12U;
+        out->frame_bytes = (size_t)frame_bytes;
+        return true;
+    }
+
+    uint16_t w = rd_le16(buf + 0);
+    uint16_t h = rd_le16(buf + 2);
+    if (w == 0U || h == 0U || w > 4096U || h > 4096U) {
+        return false;
+    }
+    uint64_t frame_bytes = (uint64_t)w * (uint64_t)h * 2ULL;
+    if (4ULL + frame_bytes > (uint64_t)len) {
+        return false;
+    }
+    out->is_animated = false;
+    out->width = w;
+    out->height = h;
+    out->frame_count = 1U;
+    out->delay_ms = SPLASH_STATIC_HOLD_MS;
+    out->data_offset = 4U;
+    out->frame_bytes = (size_t)frame_bytes;
+    return true;
+}
+
+void boot_splash_blit_rgb565_centered(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
+                                      const uint16_t *img, uint32_t img_w, uint32_t img_h)
+{
+    if (!fb || !img || fb_w == 0U || fb_h == 0U || img_w == 0U || img_h == 0U) {
+        return;
+    }
+    uint32_t off_x = (fb_w > img_w) ? ((fb_w - img_w) / 2U) : 0U;
+    uint32_t off_y = (fb_h > img_h) ? ((fb_h - img_h) / 2U) : 0U;
+    uint32_t sx = (img_w > fb_w) ? ((img_w - fb_w) / 2U) : 0U;
+    uint32_t sy = (img_h > fb_h) ? ((img_h - fb_h) / 2U) : 0U;
+    uint32_t cw = (img_w < fb_w) ? img_w : fb_w;
+    uint32_t ch = (img_h < fb_h) ? img_h : fb_h;
+
+    for (uint32_t y = 0; y < ch; y++) {
+        memcpy(fb + (off_y + y) * fb_w + off_x,
+               img + (sy + y) * img_w + sx,
+               cw * sizeof(uint16_t));
+    }
+}
+
+static void draw_char_565(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
+                          int cx, int cy, char ch, uint16_t color565)
+{
+    if (ch < 32 || ch > 126) {
+        ch = ' ';
+    }
+    const uint8_t *glyph = s_font_8x16[ch - 32];
+    for (int row = 0; row < SPLASH_FONT_H; row++) {
+        int py = cy + row;
+        if (py < 0 || py >= (int)fb_h) {
+            continue;
+        }
+        uint8_t bits = glyph[row];
+        if (!bits) {
+            continue;
+        }
+        for (int col = 0; col < SPLASH_FONT_W; col++) {
+            if (!(bits & (1U << (7 - col)))) {
+                continue;
+            }
+            int px = cx + col;
+            if (px >= 0 && px < (int)fb_w) {
+                fb[(uint32_t)py * fb_w + (uint32_t)px] = color565;
+            }
+        }
+    }
+}
+
+void boot_splash_draw_text_centered(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
+                                    int cy, const char *text, uint16_t color565)
+{
+    if (!fb || !text || !text[0] || fb_w == 0U || fb_h == 0U) {
+        return;
+    }
+    int len = (int)strlen(text);
+    int first_px = len * SPLASH_FONT_W;
+    int last_px = 0;
+    for (int i = 0; i < len; i++) {
+        char ch = text[i];
+        if (ch < 32 || ch > 126) {
+            ch = ' ';
+        }
+        const uint8_t *glyph = s_font_8x16[ch - 32];
+        for (int row = 0; row < SPLASH_FONT_H; row++) {
+            uint8_t bits = glyph[row];
+            if (!bits) {
+                continue;
+            }
+            for (int col = 0; col < SPLASH_FONT_W; col++) {
+                if (bits & (1U << (7 - col))) {
+                    int px = i * SPLASH_FONT_W + col;
+                    if (px < first_px) first_px = px;
+                    if (px > last_px) last_px = px;
+                }
+            }
+        }
+    }
+    if (last_px < first_px) {
+        return;
+    }
+    int visual_w = last_px - first_px + 1;
+    int sx = ((int)fb_w - visual_w) / 2 - first_px;
+    for (int i = 0; i < len; i++) {
+        draw_char_565(fb, fb_w, fb_h, sx + i * SPLASH_FONT_W, cy, text[i], color565);
+    }
+}
+
+static void draw_text_left(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
+                           int x, int y, const char *text, uint16_t color565)
+{
+    if (!fb || !text) return;
+    for (int i = 0; text[i]; i++) {
+        draw_char_565(fb, fb_w, fb_h, x + i * SPLASH_FONT_W, y, text[i], color565);
+    }
+}
+
+static void fill_rect_565(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
+                          int x0, int y0, int w, int h, uint16_t color565)
+{
+    if (!fb || w <= 0 || h <= 0) return;
+    if (x0 < 0) { w += x0; x0 = 0; }
+    if (y0 < 0) { h += y0; y0 = 0; }
+    if (x0 + w > (int)fb_w) w = (int)fb_w - x0;
+    if (y0 + h > (int)fb_h) h = (int)fb_h - y0;
+    for (int y = y0; y < y0 + h; y++) {
+        uint16_t *row = fb + (uint32_t)y * fb_w + (uint32_t)x0;
+        for (int x = 0; x < w; x++) {
+            row[x] = color565;
+        }
+    }
+}
+
+/* Style 2: srgnboot-inspired BIOS text header + 4-stage Rhodes Cyan progress bar */
+void boot_splash_draw_bios_chrome(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
+                                  uint32_t stage, uint32_t max_stage,
+                                  const char *hw_line, const char *status_text)
+{
+    if (!fb || fb_w < 160U || fb_h < 200U) {
+        return;
+    }
+    if (max_stage == 0U) max_stage = 4U;
+    if (stage > max_stage) stage = max_stage;
+
+    const uint16_t col_cyan  = 0x1E9FU; /* Rhodes Cyan */
+    const uint16_t col_white = 0xFFFFU;
+    const uint16_t col_dim   = 0x9CD3U;
+    const uint16_t col_barbg = 0x2124U;
+    const uint16_t col_black = 0x0000U;
+
+    /* Top srgnboot BIOS header (y = 14..96) */
+    fill_rect_565(fb, fb_w, fb_h, 0, 0, (int)fb_w, 96, col_black);
+    draw_text_left(fb, fb_w, fb_h, 16, 16, "ARKEPASS SRGNBOOT // RTOS", col_cyan);
+    fill_rect_565(fb, fb_w, fb_h, 16, 36, (int)fb_w - 32, 2, col_cyan);
+    draw_text_left(fb, fb_w, fb_h, 16, 44,
+                   (hw_line && hw_line[0]) ? hw_line : "F1C200s 408MHz | 64MiB DDR1", col_white);
+    draw_text_left(fb, fb_w, fb_h, 16, 64, "SPI-NAND 50MHz Dual-RX | FreeRTOS 11.3", col_dim);
+
+    /* Bottom 4-stage progress bar & status caption (y = fb_h - 92 .. fb_h) */
+    int bar_y = (int)fb_h - 62;
+    int bar_x = 32;
+    int bar_w = (int)fb_w - 64;
+    int bar_h = 10;
+    fill_rect_565(fb, fb_w, fb_h, 0, bar_y - 30, (int)fb_w, 92, col_black);
+
+    /* Outer border */
+    fill_rect_565(fb, fb_w, fb_h, bar_x - 2, bar_y - 2, bar_w + 4, bar_h + 4, col_dim);
+    fill_rect_565(fb, fb_w, fb_h, bar_x, bar_y, bar_w, bar_h, col_barbg);
+    int fill_w = (int)(((uint32_t)bar_w * stage) / max_stage);
+    if (fill_w > 0) {
+        fill_rect_565(fb, fb_w, fb_h, bar_x, bar_y, fill_w, bar_h, col_cyan);
+    }
+
+    char caption[64];
+    snprintf(caption, sizeof(caption), "[%lu/%lu] %s",
+             (unsigned long)stage, (unsigned long)max_stage,
+             (status_text && status_text[0]) ? status_text : "Booting...");
+    boot_splash_draw_text_centered(fb, fb_w, fb_h, bar_y - 22, caption, col_white);
+    boot_splash_draw_text_centered(fb, fb_w, fb_h, bar_y + 20, "RHODES ISLAND TERMINAL", col_dim);
+}
+
+#ifndef EPASS_HOST_TEST
+
+static inline uint16_t rgba_to_rgb565(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+{
+    if (a != 255U) {
+        r = (uint8_t)(((unsigned int)r * a) / 255U);
+        g = (uint8_t)(((unsigned int)g * a) / 255U);
+        b = (uint8_t)(((unsigned int)b * a) / 255U);
+    }
+    return (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+}
+
+static void blit_rgba_centered(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
+                               const uint8_t *rgba, uint32_t img_w, uint32_t img_h)
+{
+    if (!fb || !rgba || fb_w == 0U || fb_h == 0U || img_w == 0U || img_h == 0U) {
+        return;
+    }
+    uint32_t off_x = (fb_w > img_w) ? ((fb_w - img_w) / 2U) : 0U;
+    uint32_t off_y = (fb_h > img_h) ? ((fb_h - img_h) / 2U) : 0U;
+    uint32_t sx = (img_w > fb_w) ? ((img_w - fb_w) / 2U) : 0U;
+    uint32_t sy = (img_h > fb_h) ? ((img_h - fb_h) / 2U) : 0U;
+    uint32_t cw = (img_w < fb_w) ? img_w : fb_w;
+    uint32_t ch = (img_h < fb_h) ? img_h : fb_h;
+
+    for (uint32_t y = 0; y < ch; y++) {
+        uint16_t *dst = fb + (off_y + y) * fb_w + off_x;
+        const uint8_t *src = rgba + ((sy + y) * img_w + sx) * 4U;
+        for (uint32_t x = 0; x < cw; x++) {
+            dst[x] = rgba_to_rgb565(src[0], src[1], src[2], src[3]);
+            src += 4;
+        }
+    }
+}
+
+static uint8_t *read_fatfs_file_alloc(const char *logical_path, size_t *out_len)
+{
+    char fpath[256];
+    FIL fil;
+    if (!vfs_resolve_path(logical_path, fpath, sizeof(fpath))) {
+        return NULL;
+    }
+    if (f_open(&fil, fpath, FA_READ) != FR_OK) {
+        return NULL;
+    }
+    FSIZE_t fsz = f_size(&fil);
+    if (fsz == 0U || fsz > SPLASH_MAX_USER_FILE_BYTES) {
+        f_close(&fil);
+        return NULL;
+    }
+    uint8_t *buf = (uint8_t *)malloc((size_t)fsz);
+    if (!buf) {
+        f_close(&fil);
+        return NULL;
+    }
+    UINT br = 0;
+    FRESULT fr = f_read(&fil, buf, (UINT)fsz, &br);
+    f_close(&fil);
+    if (fr != FR_OK || br != (UINT)fsz) {
+        free(buf);
+        return NULL;
+    }
+    if (out_len) {
+        *out_len = (size_t)fsz;
+    }
+    return buf;
+}
+
+static void read_overlay_text(char *out, size_t out_sz)
+{
+    snprintf(out, out_sz, "%s", BOOT_SPLASH_DEFAULT_TEXT);
+    size_t len = 0;
+    uint8_t *data = read_fatfs_file_alloc("/mnt/epass-data/boot-animation/splash.txt", &len);
+    if (!data) {
+        return;
+    }
+    size_t n = 0;
+    while (n < len && n + 1U < out_sz && data[n] != '\r' && data[n] != '\n') {
+        out[n] = (char)data[n];
+        n++;
+    }
+    out[n] = '\0';
+    free(data);
+    if (out[0] == '\0') {
+        snprintf(out, out_sz, "%s", BOOT_SPLASH_DEFAULT_TEXT);
+    }
+}
+
+static void present_frame(uint16_t *rgb565_fb, const uint16_t *stage, size_t fb_bytes)
+{
+    (void)bsp_disp_wait_vsync(25U);
+    memcpy(rgb565_fb, stage, fb_bytes);
+}
+
+static void sleep_ms_rtos(uint32_t ms)
+{
+    if (ms == 0U) {
+        return;
+    }
+    if (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
+        vTaskDelay(pdMS_TO_TICKS(ms));
+    } else {
+        bsp_mdelay(ms);
+    }
+}
+
+bool boot_splash_show_logo(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h)
+{
+    if (!rgb565_fb || fb_w == 0U || fb_h == 0U) {
+        return false;
+    }
+    size_t zlen = (size_t)(blob_boot_logo_zlib_end - blob_boot_logo_zlib_start);
+    int raw_len = 0;
+    char *raw = stbi_zlib_decode_malloc_guesssize(
+        (const char *)blob_boot_logo_zlib_start, (int)zlen,
+        (int)BOOT_LOGO_RAW_SIZE, &raw_len);
+    if (!raw || raw_len <= 0) {
+        free(raw);
+        return false;
+    }
+
+    boot_splash_header_t hdr;
+    if (!boot_splash_parse_header((const uint8_t *)raw, (size_t)raw_len, &hdr)) {
+        free(raw);
+        return false;
+    }
+
+    size_t fb_bytes = (size_t)fb_w * (size_t)fb_h * sizeof(uint16_t);
+    uint16_t *stage = (uint16_t *)calloc(1, fb_bytes);
+    if (stage) {
+        boot_splash_blit_rgb565_centered(stage, fb_w, fb_h,
+                                         (const uint16_t *)(raw + hdr.data_offset),
+                                         hdr.width, hdr.height);
+        present_frame(rgb565_fb, stage, fb_bytes);
+        free(stage);
+    } else {
+        memset(rgb565_fb, 0, fb_bytes);
+        boot_splash_blit_rgb565_centered(rgb565_fb, fb_w, fb_h,
+                                         (const uint16_t *)(raw + hdr.data_offset),
+                                         hdr.width, hdr.height);
+    }
+    free(raw);
+    printf("[splash] Boot logo displayed (%ux%u)\n", hdr.width, hdr.height);
+    return true;
+}
+
+static void format_bios_hw_line(char *out, size_t sz)
+{
+    uint32_t mhz = bsp_ccu_get_cpu_hz() / 1000000UL;
+    const spinand_info_t *ni = bsp_spinand_get_info();
+    uint32_t up_ms = (uint32_t)(bsp_timer_get_us64() / 1000ULL);
+    snprintf(out, sz, "F1C200s %luMHz | 64MB | %s | +%lums",
+             (unsigned long)mhz, ni ? ni->name : "NAND", (unsigned long)up_ms);
+}
+
+bool boot_splash_show_logo_styled(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h,
+                                  uint8_t boot_style, uint32_t stage, const char *status_text)
+{
+    bool ok = boot_splash_show_logo(rgb565_fb, fb_w, fb_h);
+    if (boot_style == 1U) {
+        char hw[64];
+        format_bios_hw_line(hw, sizeof(hw));
+        boot_splash_draw_bios_chrome(rgb565_fb, fb_w, fb_h, stage, 4U, hw, status_text);
+        printf("[splash] Style 1 (srgnboot BIOS) stage=%lu '%s'\n",
+               (unsigned long)stage, status_text ? status_text : "");
+    }
+    return ok;
+}
+
+void boot_splash_update_progress(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h,
+                                 uint32_t stage, const char *status_text)
+{
+    if (!rgb565_fb) return;
+    char hw[64];
+    format_bios_hw_line(hw, sizeof(hw));
+    boot_splash_draw_bios_chrome(rgb565_fb, fb_w, fb_h, stage, 4U, hw, status_text);
+}
+
+void boot_splash_alpha_fade_out(int layer, uint32_t frames)
+{
+    if (frames == 0U) frames = 18U;
+    for (uint32_t i = 1U; i <= frames; i++) {
+        uint8_t alpha = (uint8_t)((255U * (frames - i)) / frames);
+        bsp_disp_layer_set_alpha(layer, alpha);
+        bsp_disp_commit();
+        if (!bsp_disp_wait_vsync(25U)) {
+            sleep_ms_rtos(14U);
+        }
+    }
+}
+
+static bool play_espl_buffer(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h,
+                             const uint8_t *buf, size_t len,
+                             const char *overlay_text, uint32_t default_loops,
+                             const char *src_tag)
+{
+    boot_splash_header_t hdr;
+    if (!boot_splash_parse_header(buf, len, &hdr)) {
+        return false;
+    }
+
+    size_t fb_bytes = (size_t)fb_w * (size_t)fb_h * sizeof(uint16_t);
+    uint16_t *stage = (uint16_t *)malloc(fb_bytes);
+    if (!stage) {
+        return false;
+    }
+
+    int text_y = (int)fb_h - SPLASH_TEXT_BOTTOM_MARGIN;
+    uint32_t loops = 1U;
+    if (hdr.is_animated) {
+        loops = (hdr.frame_count >= 40U) ? 1U : (default_loops ? default_loops : 1U);
+    }
+
+    printf("[splash] Playing %s (%s %ux%u frames=%u delay=%ums loops=%lu text='%s')\n",
+           src_tag, hdr.is_animated ? "ESPL" : "static",
+           hdr.width, hdr.height, hdr.frame_count, hdr.delay_ms,
+           (unsigned long)loops, overlay_text ? overlay_text : "");
+
+    for (uint32_t lp = 0; lp < loops; lp++) {
+        for (uint16_t fi = 0; fi < hdr.frame_count; fi++) {
+            uint64_t t0 = bsp_timer_get_us64();
+            const uint16_t *fpx = (const uint16_t *)(buf + hdr.data_offset + (size_t)fi * hdr.frame_bytes);
+            memset(stage, 0, fb_bytes);
+            boot_splash_blit_rgb565_centered(stage, fb_w, fb_h, fpx, hdr.width, hdr.height);
+            if (overlay_text && overlay_text[0]) {
+                boot_splash_draw_text_centered(stage, fb_w, fb_h, text_y,
+                                               overlay_text, SPLASH_TEXT_COLOR_565);
+            }
+            present_frame(rgb565_fb, stage, fb_bytes);
+            uint32_t elapsed_ms = (uint32_t)((bsp_timer_get_us64() - t0) / 1000ULL);
+            if (hdr.delay_ms > elapsed_ms) {
+                sleep_ms_rtos(hdr.delay_ms - elapsed_ms);
+            }
+        }
+    }
+
+    free(stage);
+    return true;
+}
+
+static bool try_play_user_gif(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h,
+                              const char *path, const char *overlay_text,
+                              uint32_t default_loops)
+{
+    size_t len = 0;
+    uint8_t *raw = read_fatfs_file_alloc(path, &len);
+    if (!raw) {
+        return false;
+    }
+    int *delays = NULL;
+    int w = 0, h = 0, nframes = 0, comp = 0;
+    stbi_uc *frames = stbi_load_gif_from_memory(raw, (int)len, &delays, &w, &h, &nframes, &comp, 4);
+    free(raw);
+    if (!frames || w <= 0 || h <= 0 || nframes <= 0) {
+        if (frames) stbi_image_free(frames);
+        free(delays);
+        return false;
+    }
+
+    size_t fb_bytes = (size_t)fb_w * (size_t)fb_h * sizeof(uint16_t);
+    uint16_t *stage = (uint16_t *)malloc(fb_bytes);
+    if (!stage) {
+        stbi_image_free(frames);
+        free(delays);
+        return false;
+    }
+
+    int text_y = (int)fb_h - SPLASH_TEXT_BOTTOM_MARGIN;
+    int max_f = (nframes > 100) ? 100 : nframes;
+    uint32_t loops = (max_f >= 40) ? 1U : (default_loops ? default_loops : 1U);
+    printf("[splash] Playing %s (GIF %dx%d frames=%d loops=%lu)\n",
+           path, w, h, max_f, (unsigned long)loops);
+
+    size_t frame_rgba_sz = (size_t)w * (size_t)h * 4U;
+    for (uint32_t lp = 0; lp < loops; lp++) {
+        for (int fi = 0; fi < max_f; fi++) {
+            uint64_t t0 = bsp_timer_get_us64();
+            memset(stage, 0, fb_bytes);
+            blit_rgba_centered(stage, fb_w, fb_h, frames + (size_t)fi * frame_rgba_sz,
+                               (uint32_t)w, (uint32_t)h);
+            if (overlay_text && overlay_text[0]) {
+                boot_splash_draw_text_centered(stage, fb_w, fb_h, text_y,
+                                               overlay_text, SPLASH_TEXT_COLOR_565);
+            }
+            present_frame(rgb565_fb, stage, fb_bytes);
+            uint32_t dms = (delays && delays[fi] >= 10) ? (uint32_t)delays[fi] : 40U;
+            uint32_t elapsed_ms = (uint32_t)((bsp_timer_get_us64() - t0) / 1000ULL);
+            if (dms > elapsed_ms) {
+                sleep_ms_rtos(dms - elapsed_ms);
+            }
+        }
+    }
+
+    free(stage);
+    stbi_image_free(frames);
+    free(delays);
+    return true;
+}
+
+static bool try_play_user_static_img(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h,
+                                     const char *path, const char *overlay_text)
+{
+    size_t len = 0;
+    uint8_t *raw = read_fatfs_file_alloc(path, &len);
+    if (!raw) {
+        return false;
+    }
+    int w = 0, h = 0, comp = 0;
+    stbi_uc *rgba = stbi_load_from_memory(raw, (int)len, &w, &h, &comp, 4);
+    free(raw);
+    if (!rgba || w <= 0 || h <= 0) {
+        if (rgba) stbi_image_free(rgba);
+        return false;
+    }
+
+    size_t fb_bytes = (size_t)fb_w * (size_t)fb_h * sizeof(uint16_t);
+    uint16_t *stage = (uint16_t *)calloc(1, fb_bytes);
+    if (!stage) {
+        stbi_image_free(rgba);
+        return false;
+    }
+    int text_y = (int)fb_h - SPLASH_TEXT_BOTTOM_MARGIN;
+    blit_rgba_centered(stage, fb_w, fb_h, rgba, (uint32_t)w, (uint32_t)h);
+    if (overlay_text && overlay_text[0]) {
+        boot_splash_draw_text_centered(stage, fb_w, fb_h, text_y,
+                                       overlay_text, SPLASH_TEXT_COLOR_565);
+    }
+    printf("[splash] Showing %s (%dx%d hold=%ums)\n", path, w, h, SPLASH_STATIC_HOLD_MS);
+    present_frame(rgb565_fb, stage, fb_bytes);
+    sleep_ms_rtos(SPLASH_STATIC_HOLD_MS);
+    free(stage);
+    stbi_image_free(rgba);
+    return true;
+}
+
+bool boot_splash_play_animation(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h,
+                                uint32_t default_loops)
+{
+    if (!rgb565_fb || fb_w == 0U || fb_h == 0U) {
+        return false;
+    }
+
+    char overlay_text[128];
+    read_overlay_text(overlay_text, sizeof(overlay_text));
+
+    /* Priority matches epass-boot-splash-sync.sh:
+     * 1. splash.splash  2. boot_anim.gif  3. boot.png  4. boot.jpg  5. built-in default ESPL */
+    size_t ulen = 0;
+    uint8_t *ubuf = read_fatfs_file_alloc("/mnt/epass-data/boot-animation/splash.splash", &ulen);
+    if (ubuf) {
+        bool ok = play_espl_buffer(rgb565_fb, fb_w, fb_h, ubuf, ulen,
+                                   overlay_text, default_loops, "user splash.splash");
+        free(ubuf);
+        if (ok) return true;
+    }
+    if (try_play_user_gif(rgb565_fb, fb_w, fb_h,
+                          "/mnt/epass-data/boot-animation/boot_anim.gif",
+                          overlay_text, default_loops)) {
+        return true;
+    }
+    if (try_play_user_static_img(rgb565_fb, fb_w, fb_h,
+                                 "/mnt/epass-data/boot-animation/boot.png", overlay_text)) {
+        return true;
+    }
+    if (try_play_user_static_img(rgb565_fb, fb_w, fb_h,
+                                 "/mnt/epass-data/boot-animation/boot.jpg", overlay_text)) {
+        return true;
+    }
+
+    /* No user custom animation in boot-animation/: skip straight to PRTS with zero extra delay */
+    return false;
+}
+
+void boot_splash_ensure_readme(const char *drive_prefix)
+{
+    if (!drive_prefix || !drive_prefix[0]) {
+        return;
+    }
+    char dir_path[64];
+    char file_path[96];
+    FILINFO fno;
+    snprintf(dir_path, sizeof(dir_path), "%s/boot-animation", drive_prefix);
+    (void)f_mkdir(dir_path);
+
+    snprintf(file_path, sizeof(file_path), "%s/boot-animation/README.txt", drive_prefix);
+    if (f_stat(file_path, &fno) == FR_OK) {
+        return;
+    }
+    static const char s_readme[] =
+        "=== ArkEPass Boot Animation ===\n\n"
+        "Put custom boot animation files here.\n\n"
+        "Priority:\n"
+        "  1. splash.splash   - pre-converted ArkEPass ESPL/static splash file\n"
+        "  2. boot_anim.gif   - animated GIF, decoded at boot\n"
+        "  3. boot.png        - static PNG, decoded at boot\n"
+        "  4. boot.jpg        - static JPEG, decoded at boot\n\n"
+        "Optional:\n"
+        "  splash.txt         - one-line overlay text shown near the bottom\n\n"
+        "Recommended size:\n"
+        "  360x640 for full screen, or 300x300 for centered animation.\n";
+    FIL fil;
+    if (f_open(&fil, file_path, FA_CREATE_NEW | FA_WRITE) == FR_OK) {
+        UINT bw = 0;
+        (void)f_write(&fil, s_readme, (UINT)(sizeof(s_readme) - 1U), &bw);
+        (void)f_sync(&fil);
+        (void)f_close(&fil);
+    }
+}
+#endif

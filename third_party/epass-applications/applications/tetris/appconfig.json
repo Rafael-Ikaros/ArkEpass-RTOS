@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "app_ver": 1,
+  "name": "俄罗斯方块",
+  "uuid": "bdaae862-afa6-46ba-8678-e93a2cbfee09",
+  "description": "经典俄罗斯方块，支持移动、旋转、软降、消行和计分。",
+  "icon": "icon.png",
+  "executable": {
+    "file": "tetris"
+  },
+  "type": "fg",
+  "screens": ["360x640", "480x854", "720x1280"]
+}

@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "app_ver": 1,
+  "name": "快速上手",
+  "uuid": "91ac0edf-448a-408d-9d2d-3b0b3bafb0cb",
+  "description": "新手教程：按键布局、设备自检与主程序各屏用法。",
+  "icon": "icon.png",
+  "executable": {
+    "file": "quick_start"
+  },
+  "type": "fg",
+  "screens": ["360x640", "720x1280"]
+}

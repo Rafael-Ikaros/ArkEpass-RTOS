@@ -1,0 +1,525 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+#include "FreeRTOS.h"
+#include "task.h"
+
+#include "apps/apps.h"
+#include "boot_splash.h"
+#include "bsp_disp.h"
+#include "bsp_dma_pool.h"
+#include "bsp_lradc.h"
+#include "bsp_pwm.h"
+#include "bsp_timer.h"
+#include "config.h"
+#include "driver/drm_warpper.h"
+#include "key_rtos.h"
+#include "lv_fs_epass.h"
+#include "lvgl.h"
+#include "mpy_app_host.h"
+#include "operator_catalog.h"
+#include "ota_updater.h"
+#include "overlay/overlay.h"
+#include "prts/operators.h"
+#include "prts/prts.h"
+#include "render/layer_animation.h"
+#include "render/mediaplayer.h"
+#include "soft_clock.h"
+#include "syscfg.h"
+#include "ui/font_registry.h"
+#include "ui/ui_theme.h"
+#include "epass_apps/epass_apps_rtos.h"
+#include "next_ui/ui_status_bar_next.h"
+#include "ui_host.h"
+#include "ui_screens/screen_manager.h"
+#include "ui_screens/ui_backend.h"
+#include "ui_screens/ui_services.h"
+#include "usb_service.h"
+#include "utils/cacheassets.h"
+#include "utils/respath.h"
+#include "utils/settings.h"
+#include "utils/timer.h"
+#include "vfs_storage.h"
+#include "ff.h"
+
+extern void ui_plane_rtos_bind(int debe_layer, int x_offset);
+extern void filemanager_init(void *apps);
+
+#define UI_FB_W           DISP_SAFE_WIDTH
+#define UI_FB_H           DISP_SAFE_HEIGHT
+#define UI_FB_BYTES       (UI_FB_W * UI_FB_H * 4U)
+#define UI_DRAW_BUF_ROWS  64U
+#define UI_DRAW_BUF_BYTES (UI_FB_W * UI_DRAW_BUF_ROWS * 4U)
+
+static TaskHandle_t s_ui_task = NULL;
+static volatile bool s_running = false;
+static uint32_t *s_ui_scanout_fb = NULL;  /* Non-cacheable DMA pool (ARGB8888) */
+static uint8_t  *s_draw_buf_1 = NULL;     /* Cacheable DDR1 draw buffer 1 */
+static uint8_t  *s_draw_buf_2 = NULL;     /* Cacheable DDR1 draw buffer 2 */
+static uint32_t  s_flush_count = 0;
+static volatile bool s_boot_splash_active = false;
+
+extern settings_t g_settings;
+extern apps_t     g_apps;
+
+/* Global media / overlay / PRTS singletons (referenced by prts.c) */
+drm_warpper_t      g_drm_warpper;
+prts_timer_t       g_prts_timer;
+layer_animation_t  g_layer_animation;
+cacheassets_t      g_cacheassets;
+mediaplayer_t      g_mediaplayer;
+overlay_t          g_overlay;
+prts_t             g_prts;
+buffer_object_t    g_video_buf;
+static uint8_t    *s_cache_assets_buf = NULL;
+
+static volatile bool     s_usb_dirty_pending = false;
+static volatile uint32_t s_usb_dirty_seq = 0U;
+static volatile uint64_t s_usb_dirty_us = 0ULL;
+static int               s_deferred_op_switch = -1;
+
+void epass_safe_reboot_quiesce(void)
+{
+    mediaplayer_stop(&g_mediaplayer);
+}
+
+void ui_host_defer_operator_switch(int idx)
+{
+    s_deferred_op_switch = idx;
+}
+
+void epass_storage_will_modify_path(const char *fatfs_path)
+{
+    if (!fatfs_path || !fatfs_path[0] || !g_mediaplayer.input_path[0]) {
+        return;
+    }
+    char playing[256];
+    if (!vfs_resolve_path(g_mediaplayer.input_path, playing, sizeof(playing))) {
+        return;
+    }
+    size_t plen = strlen(fatfs_path);
+    while (plen > 0U && fatfs_path[plen - 1U] == '/') {
+        plen--;
+    }
+    if (plen == 0U) return;
+    if (strncasecmp(playing, fatfs_path, plen) == 0 &&
+        (playing[plen] == '\0' || playing[plen] == '/')) {
+        printf("[vfs] stopping live playback before modifying %s\n", fatfs_path);
+        mediaplayer_stop(&g_mediaplayer);
+    }
+}
+
+uint32_t *ui_host_get_scanout_fb(void)
+{
+    return s_ui_scanout_fb;
+}
+
+static void on_usb_storage_dirty(void)
+{
+    s_usb_dirty_us = bsp_timer_get_us64();
+    s_usb_dirty_seq++;
+    s_usb_dirty_pending = true;
+}
+
+/* Request heap-safe PRTS catalog reload via Next prts_tick_thread */
+int ui_host_reload_catalog(bool use_sd)
+{
+    (void)use_sd;
+    prts_request_reload_assets(&g_prts);
+    return 0;
+}
+
+void mount_video_layer_callback(void *userdata, bool is_last)
+{
+    (void)userdata;
+    (void)is_last;
+    drm_warpper_mount_layer(&g_drm_warpper, DRM_WARPPER_LAYER_VIDEO, 0, 0, &g_video_buf);
+    drm_warpper_set_layer_coord(&g_drm_warpper, DRM_WARPPER_LAYER_OVERLAY, 0, 0);
+}
+
+static uint32_t lv_tick_cb(void)
+{
+    return (uint32_t)(bsp_timer_get_us64() / 1000ULL);
+}
+
+static void disp_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
+{
+    if (s_boot_splash_active || !s_ui_scanout_fb || !area || !px_map) {
+        lv_display_flush_ready(disp);
+        return;
+    }
+
+    int32_t x1 = area->x1 < 0 ? 0 : area->x1;
+    int32_t y1 = area->y1 < 0 ? 0 : area->y1;
+    int32_t x2 = area->x2 >= (int32_t)UI_FB_W ? ((int32_t)UI_FB_W - 1) : area->x2;
+    int32_t y2 = area->y2 >= (int32_t)UI_FB_H ? ((int32_t)UI_FB_H - 1) : area->y2;
+
+    if (x1 <= x2 && y1 <= y2) {
+        uint32_t copy_px = (uint32_t)(x2 - x1 + 1);
+        uint32_t src_stride_px = (uint32_t)(area->x2 - area->x1 + 1);
+        const uint32_t *src = (const uint32_t *)px_map;
+
+        /* Skip out-of-bounds top/left rows if any */
+        src += (uint32_t)(y1 - area->y1) * src_stride_px + (uint32_t)(x1 - area->x1);
+
+        for (int32_t y = y1; y <= y2; y++) {
+            uint32_t *dst = s_ui_scanout_fb + ((uint32_t)y * UI_FB_W) + (uint32_t)x1;
+            memcpy(dst, src, copy_px * 4U);
+            src += src_stride_px;
+        }
+        s_flush_count++;
+    }
+
+    lv_display_flush_ready(disp);
+}
+
+static void ui_task_entry(void *arg)
+{
+    (void)arg;
+    syscfg_data_t *cfg = vfs_get_syscfg();
+    uint32_t rev   = cfg ? cfg->board_rev : EPASS_BOARD_REV_0_5;
+    uint32_t scr   = cfg ? cfg->screen_type : EPASS_SCREEN_LAOWU;
+    bool swap_br   = cfg ? (cfg->swap_br != 0U) : true;
+    int brightness = cfg ? cfg->brightness : 6;
+    uint8_t boot_style = cfg ? cfg->boot_style : 0U;
+
+    s_ui_scanout_fb = (uint32_t *)bsp_dma_pool_alloc(UI_FB_BYTES, 4096U);
+    s_draw_buf_1 = (uint8_t *)malloc(UI_DRAW_BUF_BYTES);
+    s_draw_buf_2 = (uint8_t *)malloc(UI_DRAW_BUF_BYTES);
+
+    if (!s_ui_scanout_fb || !s_draw_buf_1 || !s_draw_buf_2) {
+        printf("[ui] buffer alloc failed\n");
+        vTaskDelete(NULL);
+        return;
+    }
+
+    memset(s_ui_scanout_fb, 0, UI_FB_BYTES);
+
+    bsp_pwm0_init();
+    bsp_lradc_init();
+    bsp_gpadc_init();
+    bsp_disp_init(rev, scr, swap_br);
+
+    /* Present chosen boot style (0 = Clean Logo, 1 = srgnboot BIOS + progress bar) on Layer 2 RGB565 */
+    uint16_t *splash_fb = (uint16_t *)s_ui_scanout_fb;
+    s_boot_splash_active = true;
+    bsp_disp_layer_config(DRM_WARPPER_LAYER_UI, 2, DISP_FMT_RGB565,
+                          DISP_SAFE_OFFSET_X, 0U, UI_FB_W, UI_FB_H, UI_FB_W * 2U,
+                          splash_fb, 255, false);
+    bsp_disp_layer_enable(DRM_WARPPER_LAYER_UI, true);
+    bsp_disp_commit();
+    (void)boot_splash_show_logo_styled(splash_fb, UI_FB_W, UI_FB_H,
+                                       boot_style, 1U, "Display & DEBE Ready");
+    bsp_pwm0_set_brightness_level(brightness);
+
+    /* Init DRM/DEBE wrapper + animation/timer + video park buffer + cacheassets + overlay */
+    respath_init();
+    (void)f_mkdir("1:/.epass");
+    drm_warpper_init(&g_drm_warpper);
+    prts_timer_init(&g_prts_timer);
+    layer_animation_init(&g_layer_animation, &g_drm_warpper);
+
+    drm_warpper_init_layer(&g_drm_warpper, DRM_WARPPER_LAYER_VIDEO,
+                           VIDEO_WIDTH, VIDEO_HEIGHT, DRM_WARPPER_LAYER_MODE_MB32_NV12);
+    if (drm_warpper_allocate_buffer(&g_drm_warpper, DRM_WARPPER_LAYER_VIDEO, &g_video_buf) == 0) {
+        uint32_t aw = (VIDEO_WIDTH + 31U) & ~31U;
+        uint32_t ah = (VIDEO_HEIGHT + 31U) & ~31U;
+        bsp_disp_fill_tiled_nv12_black(g_video_buf.vaddr, aw, aw * ah, g_video_buf.size);
+        drm_warpper_mount_layer(&g_drm_warpper, DRM_WARPPER_LAYER_VIDEO, 0, 0, &g_video_buf);
+    }
+    mediaplayer_init(&g_mediaplayer, &g_drm_warpper);
+
+    s_cache_assets_buf = (uint8_t *)malloc(CACHED_ASSETS_MAX_SIZE);
+    if (s_cache_assets_buf) {
+        cacheassets_init(&g_cacheassets, s_cache_assets_buf, CACHED_ASSETS_MAX_SIZE);
+        cacheassets_put_asset(&g_cacheassets, CACHE_ASSETS_AK_BAR, (char *)respath(CACHED_ASSETS_FILE_AK_BAR));
+        cacheassets_put_asset(&g_cacheassets, CACHE_ASSETS_BTM_LEFT_BAR, (char *)respath(CACHED_ASSETS_FILE_BTM_LEFT_BAR));
+        cacheassets_put_asset(&g_cacheassets, CACHE_ASSETS_TOP_LEFT_RECT, (char *)respath(CACHED_ASSETS_FILE_TOP_LEFT_RECT));
+        cacheassets_put_asset(&g_cacheassets, CACHE_ASSETS_TOP_LEFT_RHODES, (char *)respath(CACHED_ASSETS_FILE_TOP_LEFT_RHODES));
+        cacheassets_put_asset(&g_cacheassets, CACHE_ASSETS_TOP_RIGHT_BAR, (char *)respath(CACHED_ASSETS_FILE_TOP_RIGHT_BAR));
+        cacheassets_put_asset(&g_cacheassets, CACHE_ASSETS_TOP_RIGHT_ARROW, (char *)respath(CACHED_ASSETS_FILE_TOP_RIGHT_ARROW));
+    }
+
+    if (boot_style == 1U) {
+        boot_splash_update_progress(splash_fb, UI_FB_W, UI_FB_H, 2U, "Media & Assets");
+    }
+
+    drm_warpper_init_layer(&g_drm_warpper, DRM_WARPPER_LAYER_OVERLAY,
+                           UI_WIDTH, UI_HEIGHT, DRM_WARPPER_LAYER_MODE_ARGB8888);
+    overlay_init(&g_overlay, &g_drm_warpper, &g_layer_animation);
+
+    drm_warpper_init_layer(&g_drm_warpper, DRM_WARPPER_LAYER_UI,
+                           UI_WIDTH, UI_HEIGHT, DRM_WARPPER_LAYER_MODE_ARGB8888);
+
+    lv_init();
+    lv_tick_set_cb(lv_tick_cb);
+    lv_fs_epass_init();
+
+    lv_display_t *disp = lv_display_create(UI_FB_W, UI_FB_H);
+    lv_display_set_color_format(disp, LV_COLOR_FORMAT_ARGB8888);
+    lv_display_set_buffers(disp, s_draw_buf_1, s_draw_buf_2, UI_DRAW_BUF_BYTES,
+                           LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(disp, disp_flush_cb);
+
+    settings_init(&g_settings);
+    font_registry_init();
+    ui_theme_apply(cfg ? (int)cfg->ui_theme : 0);
+    ui_services_init();
+    filemanager_init(&g_apps);
+
+    screens_init();
+    key_rtos_init();
+    lv_indev_set_group(key_rtos_get_indev(), screens_group());
+    ui_status_bar_next_init();
+
+    if (boot_style == 1U) {
+        boot_splash_update_progress(splash_fb, UI_FB_W, UI_FB_H, 3U, "LVGL & PRTS");
+    }
+
+    soft_clock_init(cfg ? cfg->tz_offset_hours : 8);
+    prts_init(&g_prts, &g_overlay);
+    (void)prts_ui_ready(&g_prts);
+    (void)operator_catalog_save_cache();
+    ui_backend_init(&g_prts, &g_apps);
+    mpy_app_host_init();
+
+    uint32_t init_usb_raw = cfg ? cfg->usb_mode : (uint32_t)USB_SVC_MODE_MTP;
+    usb_svc_mode_t init_usb = (init_usb_raw <= (uint32_t)USB_SVC_MODE_EPASS)
+        ? (usb_svc_mode_t)init_usb_raw : USB_SVC_MODE_MTP;
+    usb_service_init(init_usb, on_usb_storage_dirty);
+
+    /* Play custom user boot animation only if placed in boot-animation/; otherwise keep
+     * boot splash visible until PRTS/Cedrus first frame is live, then smooth 18-frame alpha fade-out. */
+    if (!boot_splash_play_animation(splash_fb, UI_FB_W, UI_FB_H, 2U)) {
+        if (boot_style == 1U) {
+            boot_splash_update_progress(splash_fb, UI_FB_W, UI_FB_H, 4U, "Video Ready");
+        }
+        for (uint32_t wait_i = 0; wait_i < 60U; wait_i++) {
+            if (drm_warpper_is_prts_first_content_ready(&g_drm_warpper) ||
+                drm_warpper_is_startup_fallback_first_frame_visible(&g_drm_warpper)) {
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+        /* Next-style 18-frame (~260 ms) DEBE global alpha fade-out over live video */
+        boot_splash_alpha_fade_out(DRM_WARPPER_LAYER_UI, 18U);
+    }
+
+    /* Switch Layer 2 cleanly to transparent ARGB8888 Next UI (disabled until a menu opens) */
+    (void)bsp_disp_wait_vsync(25U);
+    memset(s_ui_scanout_fb, 0, UI_FB_BYTES);
+    bsp_disp_layer_config(DRM_WARPPER_LAYER_UI, 2, DISP_FMT_ARGB8888,
+                          DISP_SAFE_OFFSET_X, 0U, UI_FB_W, UI_FB_H, UI_FB_W * 4U,
+                          s_ui_scanout_fb, 255U, false);
+    ui_plane_rtos_bind(DRM_WARPPER_LAYER_UI, (int)DISP_SAFE_OFFSET_X);
+    s_boot_splash_active = false;
+    lv_obj_invalidate(lv_screen_active());
+
+    /* Start on SCREEN_SPINNER so live 60 FPS video + PRTS overlay take center stage */
+    screen_show(SCREEN_SPINNER);
+    drm_warpper_mark_gui_ready(&g_drm_warpper);
+
+    /* Stage 1/2 First-boot orchestration:
+     *  - hw_configured == 0 -> launch universal hardware & screen selection wizard
+     *  - hw_configured == 1 && onboarding_done == 0 -> launch 7-page quick_start tutorial */
+    bool onboarding_auto_queued = false;
+    if (cfg && cfg->hw_configured == 0U) {
+        printf("[ui] universal first boot (hw_configured=0) -> launching hardware/screen wizard\n");
+        (void)epass_apps_request_launch(EPASS_APP_FIRSTBOOT_HW, NULL);
+    } else if (cfg && cfg->onboarding_done == 0U) {
+        extern void quick_start_set_first_boot_mode(bool is_first_boot);
+        printf("[ui] first boot onboarding (onboarding_done=0) -> launching quick_start tutorial\n");
+        onboarding_auto_queued = true;
+        quick_start_set_first_boot_mode(true);
+        (void)epass_apps_request_launch(EPASS_APP_QUICK_START, NULL);
+    }
+
+    s_running = true;
+    printf("[ui] LVGL 9.6 + Cedrus Video + PRTS + USB(%s) + MPy(apps=%d) started (operators=%d)\n",
+           usb_service_mode_name(usb_service_get_mode()),
+           mpy_app_host_count(),
+           g_prts.operator_count);
+
+    bool handoff_promoted = false;
+    bool ota_confirm_checked = false;
+    uint64_t ui_started_us = bsp_timer_get_us64();
+    TickType_t last_tick = xTaskGetTickCount();
+    while (s_running) {
+        if (epass_apps_poll_and_run_pending()) {
+            /* If Stage-1 hardware wizard just completed without needing reboot,
+             * seamlessly launch Stage-2 7-page onboarding tutorial next. */
+            if (!onboarding_auto_queued && cfg &&
+                cfg->hw_configured == 1U && cfg->onboarding_done == 0U) {
+                extern void quick_start_set_first_boot_mode(bool is_first_boot);
+                onboarding_auto_queued = true;
+                quick_start_set_first_boot_mode(true);
+                (void)epass_apps_request_launch(EPASS_APP_QUICK_START, NULL);
+            }
+            last_tick = xTaskGetTickCount();
+            continue;
+        }
+        /* A/B OTA auto-confirm once UI, VFS, Display & PRTS have stayed healthy for 3s */
+        if (!ota_confirm_checked && (bsp_timer_get_us64() - ui_started_us) >= 3000000ULL) {
+            ota_confirm_checked = true;
+            if (ota_needs_confirm()) {
+                (void)ota_confirm_current_slot();
+            }
+        }
+        if (s_usb_dirty_pending && (bsp_timer_get_us64() - s_usb_dirty_us) >= 1500000ULL) {
+            if (usb_service_is_transfer_active()) {
+                /* Wait until active WebUSB / MTP file upload completes before scanning NAND */
+                s_usb_dirty_us = bsp_timer_get_us64();
+            } else if (g_prts.state == PRTS_STATE_IDLE) {
+                extern void displayimg_backend_request_refresh(void);
+                uint32_t seq_before = s_usb_dirty_seq;
+                (void)vfs_storage_sync_nand();
+                (void)ui_host_reload_catalog(vfs_storage_is_sd_mounted());
+                (void)operator_catalog_save_cache();
+                mpy_app_host_rescan();
+                displayimg_backend_request_refresh();
+                screens_rebuild(SCREEN_OPLIST);
+                screens_rebuild(SCREEN_APPLIST);
+                screens_rebuild(SCREEN_FILEMANAGER);
+                if (s_usb_dirty_seq == seq_before) {
+                    s_usb_dirty_pending = false;
+                }
+            }
+        }
+        if (s_deferred_op_switch >= 0 &&
+            screens_current() == SCREEN_SPINNER &&
+            g_prts.state == PRTS_STATE_IDLE) {
+            int idx = s_deferred_op_switch;
+            s_deferred_op_switch = -1;
+            if (idx < g_prts.operator_count) {
+                prts_request_set_operator(&g_prts, idx);
+            }
+        }
+        /* Phase C4: Poll MUSB FRAME counter every 250ms to detect cable unplug/replug */
+        static uint64_t s_last_usb_poll_us = 0;
+        uint64_t now_us = bsp_timer_get_us64();
+        if (now_us - s_last_usb_poll_us >= 250000ULL) {
+            s_last_usb_poll_us = now_us;
+            int link_ev = usb_service_poll_frame_link();
+            if (link_ev < 0) {
+                printf("[usb] cable disconnected (SOF frozen)\n");
+            } else if (link_ev > 0) {
+                printf("[usb] cable replugged -> active mode=%s\n",
+                       usb_service_mode_name(usb_service_get_mode()));
+            }
+        }
+        if (!handoff_promoted && drm_warpper_is_boot_handoff_ready(&g_drm_warpper)) {
+            handoff_promoted = true;
+        }
+        screen_id_t cur = screens_current();
+        /* Keep live 60 FPS video animating smoothly behind transparent Next glass panels! */
+        bool covered = (cur == SCREEN_DISPLAYIMG);
+        mediaplayer_set_background_covered(&g_mediaplayer, covered);
+
+        uint32_t wait_ms = lv_timer_handler();
+        screens_tick();
+        if (wait_ms > 15U) wait_ms = 15U;
+        if (wait_ms < 5U)  wait_ms = 5U;
+        vTaskDelayUntil(&last_tick, pdMS_TO_TICKS(wait_ms));
+    }
+    vTaskDelete(NULL);
+}
+
+int ui_host_start(void)
+{
+    if (s_ui_task != NULL) {
+        return 0;
+    }
+    /* FreeType OTF outline/autohinting runs either in LVGL draw thread or ui_task;
+     * give ui_task 64 KiB + LVGL draw thread 256 KiB (from lv_conf.h). */
+    BaseType_t rc = xTaskCreate(ui_task_entry, "lvgl_ui", 16384, NULL, 5, &s_ui_task);
+    return (rc == pdPASS) ? 0 : -1;
+}
+
+bool ui_host_is_running(void)
+{
+    return s_running;
+}
+
+void ui_host_show_screen(const char *name)
+{
+    if (!s_running || !name) {
+        return;
+    }
+    curr_screen_t target = curr_screen_t_SCREEN_MAINMENU;
+    if (strcasecmp(name, "main") == 0 || strcasecmp(name, "mainmenu") == 0) {
+        target = curr_screen_t_SCREEN_MAINMENU;
+    } else if (strcasecmp(name, "op") == 0 || strcasecmp(name, "oplist") == 0) {
+        target = curr_screen_t_SCREEN_OPLIST;
+    } else if (strcasecmp(name, "sys") == 0 || strcasecmp(name, "sysinfo") == 0) {
+        target = curr_screen_t_SCREEN_SYSINFO;
+    } else if (strcasecmp(name, "sys2") == 0 || strcasecmp(name, "sysinfo2") == 0) {
+        target = curr_screen_t_SCREEN_SYSINFO2;
+    } else if (strcasecmp(name, "set") == 0 || strcasecmp(name, "settings") == 0) {
+        target = curr_screen_t_SCREEN_SETTINGS;
+    } else if (strcasecmp(name, "app") == 0 || strcasecmp(name, "applist") == 0) {
+        target = curr_screen_t_SCREEN_APPLIST;
+    } else if (strcasecmp(name, "file") == 0 || strcasecmp(name, "files") == 0) {
+        target = curr_screen_t_SCREEN_FILEMANAGER;
+    } else if (strcasecmp(name, "img") == 0 || strcasecmp(name, "dispimg") == 0) {
+        target = curr_screen_t_SCREEN_DISPLAYIMG;
+    } else if (strcasecmp(name, "shell") == 0) {
+        target = curr_screen_t_SCREEN_SHELL;
+    } else if (strcasecmp(name, "hide") == 0 || strcasecmp(name, "spinner") == 0) {
+        target = curr_screen_t_SCREEN_SPINNER;
+    } else {
+        printf("Unknown screen '%s'. Valid: main, op, sys, sys2, set, app, file, img, shell, hide\n",
+               name);
+        return;
+    }
+    ui_schedule_screen_transition(target);
+}
+
+void ui_host_inject_key(const char *key_name)
+{
+    if (!s_running || !key_name) {
+        return;
+    }
+    uint32_t k = 0;
+    if (strcasecmp(key_name, "left") == 0 || strcasecmp(key_name, "up") == 0 ||
+        strcmp(key_name, "1") == 0) {
+        k = LV_KEY_LEFT;
+    } else if (strcasecmp(key_name, "right") == 0 || strcasecmp(key_name, "down") == 0 ||
+               strcmp(key_name, "2") == 0) {
+        k = LV_KEY_RIGHT;
+    } else if (strcasecmp(key_name, "enter") == 0 || strcasecmp(key_name, "ok") == 0 ||
+               strcmp(key_name, "3") == 0) {
+        k = LV_KEY_ENTER;
+    } else if (strcasecmp(key_name, "esc") == 0 || strcasecmp(key_name, "back") == 0 ||
+               strcmp(key_name, "4") == 0) {
+        k = LV_KEY_ESC;
+    } else if (strcasecmp(key_name, "end") == 0 || strcasecmp(key_name, "pwr") == 0 ||
+               strcmp(key_name, "0") == 0) {
+        k = EPASS_LV_KEY_PWR_SHORT;
+    } else if (strcasecmp(key_name, "pwr_long") == 0 || strcasecmp(key_name, "power_long") == 0 ||
+               strcasecmp(key_name, "shutdown") == 0) {
+        k = EPASS_LV_KEY_PWR_LONG;
+    } else {
+        printf("Unknown key '%s'. Valid: left(1), right(2), enter(3), esc(4), pwr(0), pwr_long\n",
+               key_name);
+        return;
+    }
+    if (epass_apps_is_running()) {
+        epass_apps_inject_key(k);
+        return;
+    }
+    key_rtos_inject(k);
+}
+
+void ui_host_print_status(void)
+{
+    printf("UI: running=%d cur_screen=%d flushes=%lu vsync=%lu bl=%u/255 lradc=%lumV gpadc=%d\n",
+           s_running ? 1 : 0,
+           (int)screens_current(),
+           (unsigned long)s_flush_count,
+           (unsigned long)bsp_disp_get_vsync_count(),
+           (unsigned)bsp_pwm0_get_backlight(),
+           (unsigned long)bsp_lradc_read_mv(),
+           bsp_gpadc_read_battery_raw());
+}

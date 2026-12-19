@@ -1,0 +1,9 @@
+/build/
+/build_*/
+/build-*/
+/dist/
+compile_commands.json
+.cache/
+cloud/data/
+
+__pycache__/

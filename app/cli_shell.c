@@ -1,0 +1,1162 @@
+#include <ctype.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "cli_shell.h"
+
+#ifndef EPASS_HOST_TEST
+#include "FreeRTOS.h"
+#include "task.h"
+#include "bsp_ccu.h"
+#include "bsp_timer.h"
+#include "bsp_uart.h"
+#include "bsp_wdt.h"
+#include "bsp_mmc.h"
+#include "bsp_spinand.h"
+#include "bsp_dma_pool.h"
+#include "bsp_pwm.h"
+#include "bsp_lradc.h"
+#include "bsp_disp.h"
+#include "bsp_cedrus.h"
+#include "config.h"
+#include "suniv_regs.h"
+#include "vfs_storage.h"
+#include "ff.h"
+#include "ui_host.h"
+#include "ui_screens/ui_services.h"
+#include "vdec/mp4_demux.h"
+#include "vdec/h264_parser.h"
+#include "vdec/h264_dpb.h"
+#include "vdec/nalu.h"
+#include "prts/prts.h"
+#include "render/mediaplayer.h"
+#include "usb_service.h"
+#include "net_service.h"
+#include "mpy_app_host.h"
+#include "boot_splash.h"
+#include "operator_catalog.h"
+#include "screenshot_rtos.h"
+#include "soft_clock.h"
+#include "ota_updater.h"
+#include "plat_soc.h"
+#include "epass_apps/epass_apps_rtos.h"
+
+extern bool firstboot_wizard_is_active(void);
+extern void firstboot_wizard_remote_set(int rev, int screen, int swap_br, bool preview, bool confirm);
+
+extern prts_t g_prts;
+extern mediaplayer_t g_mediaplayer;
+
+extern size_t bsp_heap_total_bytes(void);
+extern size_t bsp_heap_used_bytes(void);
+extern uint8_t __dma_pool_start__[];
+extern uint8_t __dma_pool_end__[];
+#endif
+
+int cli_shell_tokenize(char *buf, char **argv, int max_args)
+{
+    int argc = 0;
+    char *p = buf;
+
+    while (*p && argc < max_args) {
+        while (*p && isspace((unsigned char)*p)) {
+            p++;
+        }
+        if (!*p) {
+            break;
+        }
+        if (*p == '"' || *p == '\'') {
+            char q = *p++;
+            argv[argc++] = p;
+            while (*p && *p != q) {
+                p++;
+            }
+            if (*p == q) {
+                *p++ = '\0';
+            }
+        } else {
+            argv[argc++] = p;
+            while (*p && !isspace((unsigned char)*p)) {
+                p++;
+            }
+            if (*p) {
+                *p++ = '\0';
+            }
+        }
+    }
+    return argc;
+}
+
+static void cli_printf(cli_write_fn_t out, void *ctx, const char *fmt, ...)
+{
+    char buf[384];
+    va_list ap;
+
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    out(buf, ctx);
+}
+
+#ifndef EPASS_HOST_TEST
+static void cmd_cache_bench(cli_write_fn_t out, void *ctx)
+{
+    volatile uint32_t *cached = (volatile uint32_t *)malloc(256U * 1024U);
+    volatile uint32_t *uncached = (volatile uint32_t *)__dma_pool_start__;
+    uint64_t t0, t1, t2, t3;
+    uint32_t sum1 = 0, sum2 = 0;
+
+    if (!cached) {
+        cli_printf(out, ctx, "malloc(256K) failed\n");
+        return;
+    }
+    for (uint32_t i = 0; i < 65536U; i++) {
+        cached[i] = i;
+        uncached[i] = i;
+    }
+
+    t0 = bsp_timer_get_us64();
+    for (int r = 0; r < 16; r++) {
+        for (uint32_t i = 0; i < 65536U; i++) {
+            sum1 += cached[i];
+        }
+    }
+    t1 = bsp_timer_get_us64();
+
+    t2 = bsp_timer_get_us64();
+    for (int r = 0; r < 16; r++) {
+        for (uint32_t i = 0; i < 65536U; i++) {
+            sum2 += uncached[i];
+        }
+    }
+    t3 = bsp_timer_get_us64();
+
+    free((void *)cached);
+    cli_printf(out, ctx,
+               "4 MiB read bench:\n"
+               "  Cacheable DDR1   (0x80400000+): %llu us (sum=0x%08lx)\n"
+               "  Non-Cacheable DMA(0x83000000) : %llu us (sum=0x%08lx)\n",
+               (unsigned long long)(t1 - t0), (unsigned long)sum1,
+               (unsigned long long)(t3 - t2), (unsigned long)sum2);
+}
+
+static void cmd_ps(cli_write_fn_t out, void *ctx)
+{
+    char *stats_buf = (char *)malloc(2048);
+    if (!stats_buf) {
+        cli_printf(out, ctx, "OOM\n");
+        return;
+    }
+    cli_printf(out, ctx, "Name            State   Prio    Stack   Num\n");
+    cli_printf(out, ctx, "-------------------------------------------\n");
+    vTaskList(stats_buf);
+    out(stats_buf, ctx);
+    free(stats_buf);
+}
+#endif
+
+void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
+{
+    char work[256];
+    char *argv[16];
+    int argc;
+
+    if (!line || !out) {
+        return;
+    }
+    snprintf(work, sizeof(work), "%s", line);
+    argc = cli_shell_tokenize(work, argv, 16);
+    if (argc == 0) {
+        return;
+    }
+
+    if (strcmp(argv[0], "help") == 0) {
+        out("ArkEPass FreeRTOS CLI commands:\n"
+            "  help          - Show this help\n"
+            "  info          - SoC clocks, uptime, MMU/DMA & heap summary\n"
+            "  ps            - List FreeRTOS tasks and stack watermarks\n"
+            "  oc <mhz>      - Set CPU PLL frequency (48..600 MHz)\n"
+            "  bench         - Compare Cacheable DDR1 vs Non-Cacheable DMA pool speed\n"
+            "  dbg           - Dump Timer0/INTC/CPSR diagnostic registers\n"
+            "  sd [test]     - Probe/mount TF card and run non-destructive R/W test\n"
+            "  nand [read p] - Probe SPI-NAND (read-only) or dump page p\n"
+            "  ls [path]     - List FatFs directory (e.g. ls 0:/ or ls /assets)\n"
+            "  df            - Show mounted storage volume sizes & syscfg\n"
+            "  syscfg [set k v|save] - View/update persistent config\n"
+            "  disp [init|test|swap|stat] - Init ST7701/TCON0/DEBE & draw test bars\n"
+            "  bl <0..255>   - Set PWM0 backlight brightness\n"
+            "  adc           - Read LRADC keys & GPADC battery ADC\n"
+            "  bat           - Read calibrated GPADC battery voltage, OCV%% & charging\n"
+            "  hwc [on <pct> [chrg]|off] - Control DEBE 64x64 HWC battery overlay\n"
+            "  sdrot [deg]   - Self-test Cedrus VE SDROT hardware rotation (0/90/180/270)\n"
+            "  panic [preview|hard] - Preview DEBE visual panic screen (or trigger panic)\n"
+            "  ui [start|status|scr <name>|key <k>] - Control LVGL UI & inject keys\n"
+            "  prts [status|op <i>|reload] - Inspect/control PRTS & live video\n"
+            "  vdec [test [path] [loops]|park] - Cedrus H.264 decode + DEFE scanout\n"
+            "  usb [status|mode <epm|mtp|cdc|rndis|msc|none>] - Control CherryUSB gadget\n"
+            "  net           - Show RNDIS + LwIP IP/DHCP/Telnet/HTTP status\n"
+            "  mpy [list|demo|eval <code>|run <path>] - Run MicroPython v1.24 + epass API\n"
+            "  app [list|run <slug> [path]|stop] - Launch/stop native C apps\n"
+            "  splash [0|1|preview <0|1>] - Switch/preview boot style (0=clean, 1=BIOS)\n"
+            "  screenshot [path]          - Capture full-layer DEBE composite BMP\n"
+            "  time [set <epoch> [tz]]    - Show or set soft wall-clock\n"
+            "  catalog [save|dump]        - Inspect/refresh operator .catalog.json\n"
+            "  reboot        - Reboot SoC via watchdog\n",
+            ctx);
+        return;
+    }
+
+#ifdef EPASS_HOST_TEST
+    cli_printf(out, ctx, "OK:%s:%d\n", argv[0], argc);
+#else
+    if (strcmp(argv[0], "info") == 0) {
+        uint64_t up_ms = bsp_timer_get_us64() / 1000ULL;
+        cli_printf(out, ctx,
+                   "ArkEPass FreeRTOS Milestone 6 (F1C200s / ARM926EJ-S)\n"
+                   "  CPU=%lu MHz  PLL_PERIPH=%lu MHz  AHB=%lu MHz  APB=%lu MHz\n"
+                   "  Uptime=%llu ms  Tick=%lu Hz (%lu ticks)\n"
+                   "  Heap=%u / %u KiB used   DMA Pool=%u MiB @ 0x%08lx\n",
+                   (unsigned long)(bsp_ccu_get_cpu_hz() / 1000000UL),
+                   (unsigned long)(bsp_ccu_get_periph_hz() / 1000000UL),
+                   (unsigned long)(bsp_ccu_get_ahb_hz() / 1000000UL),
+                   (unsigned long)(bsp_ccu_get_apb_hz() / 1000000UL),
+                   (unsigned long long)up_ms,
+                   (unsigned long)configTICK_RATE_HZ,
+                   (unsigned long)xTaskGetTickCount(),
+                   (unsigned int)(bsp_heap_used_bytes() / 1024U),
+                   (unsigned int)(bsp_heap_total_bytes() / 1024U),
+                   (unsigned int)((__dma_pool_end__ - __dma_pool_start__) / (1024U * 1024U)),
+                   (unsigned long)(uintptr_t)__dma_pool_start__);
+    } else if (strcmp(argv[0], "ps") == 0) {
+        cmd_ps(out, ctx);
+    } else if (strcmp(argv[0], "oc") == 0) {
+        if (argc < 2) {
+            cli_printf(out, ctx, "Usage: oc <mhz> (e.g. oc 408 / oc 528 / oc 600)\n");
+        } else {
+            uint32_t mhz = (uint32_t)strtoul(argv[1], NULL, 10);
+            uint32_t actual = bsp_ccu_set_cpu_mhz(mhz);
+            cli_printf(out, ctx, "CPU clock updated: %lu Hz\n", (unsigned long)actual);
+        }
+    } else if (strcmp(argv[0], "bench") == 0) {
+        cmd_cache_bench(out, ctx);
+    } else if (strcmp(argv[0], "dbg") == 0) {
+        extern volatile uint32_t ulCriticalNesting;
+        uint32_t cpsr;
+        __asm volatile ("mrs %0, cpsr" : "=r"(cpsr));
+        cli_printf(out, ctx,
+                   "TMR: IRQ_EN=0x%08lx IRQ_ST=0x%08lx CTL0=0x%08lx INTVAL0=0x%08lx CNT0=0x%08lx\n"
+                   "INTC: EN0=0x%08lx MASK0=0x%08lx PEND0=0x%08lx\n"
+                   "CPU: CPSR=0x%08lx critNest=%lu sched=%d tick=%lu\n",
+                   (unsigned long)REG32(SUNIV_TIMER_BASE + 0x00),
+                   (unsigned long)REG32(SUNIV_TIMER_BASE + 0x04),
+                   (unsigned long)REG32(SUNIV_TIMER_BASE + 0x10),
+                   (unsigned long)REG32(SUNIV_TIMER_BASE + 0x14),
+                   (unsigned long)REG32(SUNIV_TIMER_BASE + 0x18),
+                   (unsigned long)REG32(SUNIV_INTC_BASE + 0x20),
+                   (unsigned long)REG32(SUNIV_INTC_BASE + 0x30),
+                   (unsigned long)REG32(SUNIV_INTC_BASE + 0x10),
+                   (unsigned long)cpsr,
+                   (unsigned long)ulCriticalNesting,
+                   (int)xTaskGetSchedulerState(),
+                   (unsigned long)xTaskGetTickCount());
+    } else if (strcmp(argv[0], "sd") == 0) {
+        if (argc >= 2 && strcmp(argv[1], "init") == 0) {
+            int rc = vfs_storage_mount_sd();
+            cli_printf(out, ctx, "sd mount rc=%d\n", rc);
+        }
+        const mmc_card_info_t *ci = bsp_mmc_get_info();
+        if (!ci) {
+            int rc = vfs_storage_mount_sd();
+            ci = bsp_mmc_get_info();
+            if (!ci) {
+                cli_printf(out, ctx, "No SD card detected (init rc=%d)\n", rc);
+                return;
+            }
+        }
+        cli_printf(out, ctx,
+                   "SD Card: %lu MiB (%lu sectors), width=%u-bit, clk=%lu MHz, %s\n",
+                   (unsigned long)(ci->capacity_bytes / (1024ULL * 1024ULL)),
+                   (unsigned long)ci->sector_count,
+                   (unsigned int)ci->bus_width,
+                   (unsigned long)(ci->clock_hz / 1000000UL),
+                   ci->high_capacity ? "SDHC/SDXC" : "SDSC");
+        if (argc >= 2 && strcmp(argv[1], "test") == 0) {
+            FIL fil;
+            UINT bw = 0, br = 0;
+            uint8_t tx[256], rx[256];
+            for (int i = 0; i < 256; i++) {
+                tx[i] = (uint8_t)(i ^ 0x5AU);
+            }
+            if (f_open(&fil, "0:/.rtos_m2_test.bin", FA_CREATE_ALWAYS | FA_WRITE) == FR_OK) {
+                FRESULT fr1 = f_write(&fil, tx, sizeof(tx), &bw);
+                f_close(&fil);
+                FRESULT fr2 = f_open(&fil, "0:/.rtos_m2_test.bin", FA_READ);
+                FRESULT fr3 = (fr2 == FR_OK) ? f_read(&fil, rx, sizeof(rx), &br) : fr2;
+                if (fr2 == FR_OK) {
+                    f_close(&fil);
+                }
+                f_unlink("0:/.rtos_m2_test.bin");
+                bool ok = (fr1 == FR_OK && fr3 == FR_OK && bw == sizeof(tx) && br == sizeof(rx) && memcmp(tx, rx, sizeof(tx)) == 0);
+                cli_printf(out, ctx, "SD FatFs R/W verify: %s (bw=%u br=%u)\n", ok ? "PASS" : "FAIL", (unsigned)bw, (unsigned)br);
+            } else {
+                cli_printf(out, ctx, "SD FatFs open failed (is card FAT/exFAT formatted?)\n");
+            }
+        }
+    } else if (strcmp(argv[0], "nand") == 0) {
+        const spinand_info_t *ni = bsp_spinand_get_info();
+        if (!ni) {
+            int rc = bsp_spinand_init(true);
+            ni = bsp_spinand_get_info();
+            if (!ni) {
+                cli_printf(out, ctx, "SPI-NAND probe failed (rc=%d)\n", rc);
+                return;
+            }
+        }
+        cli_printf(out, ctx,
+                   "SPI-NAND: %s ID=%02x:%02x:%02x page=%lu oob=%lu ppb=%lu blocks=%lu ro=%d\n",
+                   ni->name, ni->id[0], ni->id[1], ni->id[2],
+                   (unsigned long)ni->page_size, (unsigned long)ni->oob_size,
+                   (unsigned long)ni->pages_per_block, (unsigned long)ni->num_blocks,
+                   bsp_spinand_is_read_only() ? 1 : 0);
+        if (argc >= 3 && strcmp(argv[1], "read") == 0) {
+            uint32_t page = (uint32_t)strtoul(argv[2], NULL, 0);
+            uint8_t head[32];
+            uint8_t ecc = 0;
+            int rc = bsp_spinand_read_page(page, 0, head, sizeof(head), &ecc);
+            cli_printf(out, ctx, "page %lu rc=%d ecc=0x%02x:", (unsigned long)page, rc, ecc);
+            for (int i = 0; i < 16; i++) {
+                cli_printf(out, ctx, " %02x", head[i]);
+            }
+            cli_printf(out, ctx, "\n");
+        }
+    } else if (strcmp(argv[0], "ls") == 0) {
+        char fpath[128];
+        const char *arg_path = (argc >= 2) ? argv[1] : "0:/";
+        if (!vfs_resolve_path(arg_path, fpath, sizeof(fpath))) {
+            cli_printf(out, ctx, "Invalid path\n");
+            return;
+        }
+        DIR dir;
+        FILINFO fno;
+        FRESULT fr = f_opendir(&dir, fpath);
+        if (fr != FR_OK) {
+            cli_printf(out, ctx, "f_opendir(%s) err=%d\n", fpath, (int)fr);
+            return;
+        }
+        cli_printf(out, ctx, "Listing %s:\n", fpath);
+        while (f_readdir(&dir, &fno) == FR_OK && fno.fname[0] != '\0') {
+            cli_printf(out, ctx, "  %s %10llu %s\n",
+                       (fno.fattrib & AM_DIR) ? "<DIR>" : "     ",
+                       (unsigned long long)fno.fsize,
+                       fno.fname);
+        }
+        f_closedir(&dir);
+    } else if (strcmp(argv[0], "df") == 0) {
+        vfs_status_t st;
+        vfs_storage_get_status(&st);
+        cli_printf(out, ctx,
+                   "Storage: SD=%s (%lu/%lu MiB free)  NAND=%s (%lu/%lu MiB free, ro=%d)\n",
+                   st.sd_mounted ? "mounted" : "no",
+                   (unsigned long)(st.sd_free_kib / 1024U),
+                   (unsigned long)(st.sd_total_kib / 1024U),
+                   st.nand_mounted ? "mounted" : "no",
+                   (unsigned long)(st.nand_free_kib / 1024U),
+                   (unsigned long)(st.nand_total_kib / 1024U),
+                   st.nand_read_only ? 1 : 0);
+    } else if (strcmp(argv[0], "syscfg") == 0) {
+        syscfg_data_t *c = vfs_get_syscfg();
+        if (argc >= 4 && strcmp(argv[1], "set") == 0) {
+            if (strcmp(argv[2], "brightness") == 0) {
+                c->brightness = (int32_t)strtol(argv[3], NULL, 10);
+            } else if (strcmp(argv[2], "cpu_mhz") == 0) {
+                c->cpu_mhz = (uint32_t)strtoul(argv[3], NULL, 10);
+            } else if (strcmp(argv[2], "screen") == 0) {
+                if (strcmp(argv[3], "laowu") == 0) c->screen_type = EPASS_SCREEN_LAOWU;
+                else if (strcmp(argv[3], "hsd") == 0) c->screen_type = EPASS_SCREEN_HSD;
+                else if (strcmp(argv[3], "boe") == 0) c->screen_type = EPASS_SCREEN_BOE;
+                else if (strcmp(argv[3], "boe_035") == 0) c->screen_type = EPASS_SCREEN_BOE_035;
+                else if (strcmp(argv[3], "hsd_nv3052") == 0) c->screen_type = EPASS_SCREEN_HSD_NV3052;
+                else if (strcmp(argv[3], "hg4274") == 0 || strcmp(argv[3], "hg4274_fix") == 0) c->screen_type = EPASS_SCREEN_HG4274;
+                else c->screen_type = (uint32_t)strtoul(argv[3], NULL, 10);
+            } else if (strcmp(argv[2], "rev") == 0) {
+                c->board_rev = (uint32_t)strtoul(argv[3], NULL, 10);
+            } else if (strcmp(argv[2], "swap_br") == 0) {
+                c->swap_br = (uint32_t)strtoul(argv[3], NULL, 10) ? 1U : 0U;
+            }
+        } else if (argc >= 2 && strcmp(argv[1], "save") == 0) {
+            int rc = vfs_save_syscfg();
+            cli_printf(out, ctx, "syscfg save rc=%d seq=%lu\n", rc, (unsigned long)c->seq);
+            return;
+        }
+        cli_printf(out, ctx,
+                   "SysCfg seq=%lu rev=%s screen=%s swap_br=%lu cpu=%luMHz bright=%ld usb=%lu onboard=%u\n",
+                   (unsigned long)c->seq, syscfg_board_rev_name(c->board_rev),
+                   syscfg_screen_name(c->screen_type), (unsigned long)c->swap_br,
+                   (unsigned long)c->cpu_mhz, (long)c->brightness, (unsigned long)c->usb_mode,
+                   (unsigned)c->onboarding_done);
+    } else if (strcmp(argv[0], "disp") == 0) {
+        static uint16_t *s_test_fb = NULL;
+        syscfg_data_t *c = vfs_get_syscfg();
+        if (s_test_fb == NULL) {
+            s_test_fb = (uint16_t *)bsp_dma_pool_alloc(DISP_SAFE_WIDTH * DISP_SAFE_HEIGHT * 2U, 64U);
+            if (!s_test_fb) {
+                cli_printf(out, ctx, "DMA pool OOM for framebuffer\n");
+                return;
+            }
+            bsp_disp_draw_test_pattern(s_test_fb, DISP_SAFE_WIDTH, DISP_SAFE_HEIGHT);
+        }
+        if (argc < 2 || strcmp(argv[1], "init") == 0 || strcmp(argv[1], "test") == 0) {
+            uint32_t rev = c->board_rev;
+            uint32_t scr = c->screen_type;
+            bool swap = (c->swap_br != 0U);
+            if (argc >= 3 && strcmp(argv[2], "boe") == 0) {
+                scr = EPASS_SCREEN_BOE;
+                swap = false;
+            } else if (argc >= 3 && strcmp(argv[2], "hsd") == 0) {
+                scr = EPASS_SCREEN_HSD;
+                swap = false;
+            } else if (argc >= 3 && strcmp(argv[2], "laowu") == 0) {
+                scr = EPASS_SCREEN_LAOWU;
+                swap = true;
+            } else if (argc >= 3 && (strcmp(argv[2], "hg4274") == 0 || strcmp(argv[2], "hg4274_fix") == 0)) {
+                scr = EPASS_SCREEN_HG4274;
+            }
+            bsp_disp_init(rev, scr, swap);
+            bsp_disp_layer_config(2, 2, DISP_FMT_RGB565,
+                                  DISP_SAFE_OFFSET_X, 0, DISP_SAFE_WIDTH, DISP_SAFE_HEIGHT,
+                                  DISP_SAFE_WIDTH * 2U, s_test_fb, 255, false);
+            bsp_disp_layer_enable(2, true);
+            bsp_disp_commit();
+            bsp_pwm0_set_backlight(196);
+            uint32_t v0 = bsp_disp_get_vsync_count();
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            uint32_t v1 = bsp_disp_get_vsync_count();
+            cli_printf(out, ctx, "Display ON: screen=%s rev=%s swap_br=%d vsync=%lu Hz fb=0x%08lx bl=%u\n",
+                       syscfg_screen_name(scr), syscfg_board_rev_name(rev), swap ? 1 : 0,
+                       (unsigned long)(v1 - v0), (unsigned long)(uintptr_t)s_test_fb,
+                       (unsigned int)bsp_pwm0_get_backlight());
+        } else if (strcmp(argv[1], "swap") == 0 && argc >= 3) {
+            bool sw = (atoi(argv[2]) != 0);
+            bsp_disp_set_swap_br(sw);
+            cli_printf(out, ctx, "TCON0 swap_br=%d\n", sw ? 1 : 0);
+        } else if (strcmp(argv[1], "stat") == 0) {
+            uint32_t v0 = bsp_disp_get_vsync_count();
+            vTaskDelay(pdMS_TO_TICKS(500));
+            uint32_t v1 = bsp_disp_get_vsync_count();
+            cli_printf(out, ctx, "VSync=%lu (~%lu Hz) DMA used=%u/%u KiB\n",
+                       (unsigned long)v1, (unsigned long)((v1 - v0) * 2U),
+                       (unsigned int)(bsp_dma_pool_used() / 1024U),
+                       (unsigned int)(bsp_dma_pool_total() / 1024U));
+        }
+    } else if (strcmp(argv[0], "bl") == 0) {
+        if (argc < 2) {
+            cli_printf(out, ctx, "Backlight=%u/255\n", (unsigned int)bsp_pwm0_get_backlight());
+        } else {
+            uint32_t v = (uint32_t)strtoul(argv[1], NULL, 10);
+            if (v > 255U) v = 255U;
+            bsp_pwm0_set_backlight((uint8_t)v);
+            cli_printf(out, ctx, "Backlight=%u/255\n", (unsigned int)v);
+        }
+    } else if (strcmp(argv[0], "adc") == 0) {
+        syscfg_data_t *c = vfs_get_syscfg();
+        uint32_t raw = bsp_lradc_read_raw();
+        uint32_t mv = bsp_lradc_read_mv();
+        epass_key_t k = bsp_lradc_poll_key(c->board_rev);
+        int bat = bsp_gpadc_read_battery_raw();
+        cli_printf(out, ctx, "LRADC raw=%lu (%lu mV) key=%s (rev=%s) | GPADC bat_raw=%d\n",
+                   (unsigned long)raw, (unsigned long)mv, bsp_key_name(k),
+                   syscfg_board_rev_name(c->board_rev), bat);
+    } else if (strcmp(argv[0], "ui") == 0) {
+        if (argc < 2 || strcmp(argv[1], "status") == 0) {
+            ui_host_print_status();
+        } else if (strcmp(argv[1], "start") == 0) {
+            int rc = ui_host_start();
+            cli_printf(out, ctx, "UI start rc=%d\n", rc);
+        } else if (strcmp(argv[1], "scr") == 0 && argc >= 3) {
+            ui_host_show_screen(argv[2]);
+            cli_printf(out, ctx, "UI switch -> %s\n", argv[2]);
+        } else if (strcmp(argv[1], "key") == 0 && argc >= 3) {
+            ui_host_inject_key(argv[2]);
+            cli_printf(out, ctx, "UI key -> %s\n", argv[2]);
+        } else if (strcmp(argv[1], "warn") == 0) {
+            ui_warning(UI_WARNING_NO_ASSETS);
+            cli_printf(out, ctx, "UI warning -> NO_ASSETS\n");
+        } else {
+            cli_printf(out, ctx, "Usage: ui [start|status|scr <main|op|sys|sys2|set|app|file|img|shell|hide>|key <left|right|enter|esc|end>|warn]\n");
+        }
+    } else if (strcmp(argv[0], "prts") == 0) {
+        if (argc < 2 || strcmp(argv[1], "status") == 0) {
+            const char *op_name = (g_prts.operator_index >= 0 && g_prts.operator_index < g_prts.operator_count &&
+                                   g_prts.operators[g_prts.operator_index])
+                ? g_prts.operators[g_prts.operator_index]->operator_name : "-";
+            cli_printf(out, ctx,
+                       "PRTS: state=%d ops=%d cur=%d (%s) fallback=%d | mp_status=%d in_flight=%d dur=%luus\n",
+                       (int)g_prts.state, g_prts.operator_count, g_prts.operator_index, op_name,
+                       g_prts.using_fallback ? 1 : 0,
+                       (int)mediaplayer_get_status(&g_mediaplayer),
+                       g_mediaplayer.items_in_flight,
+                       (unsigned long)g_mediaplayer.frame_duration_us);
+            uint32_t defe_a0 = REG32(SUNIV_DEFE_BASE + 0x020);
+            uint32_t ymin = 255U, ymax = 0U, ynonblk = 0U;
+            if (defe_a0 >= 0x03000000UL && defe_a0 < 0x03F80000UL) {
+                const uint8_t *yb = (const uint8_t *)(0x80000000UL + defe_a0);
+                for (uint32_t i = 0; i < 384U * 640U; i += 64U) {
+                    uint8_t v = yb[i];
+                    if (v < ymin) ymin = v;
+                    if (v > ymax) ymax = v;
+                    if (v > 0x18U) ynonblk++;
+                }
+            }
+            cli_printf(out, ctx,
+                       "DISP: MOD=0x%08lX ATT0=[0x%08lX 0x%08lX 0x%08lX] DEFE_EN=0x%lX FRM=0x%lX A0=0x%08lX Y=[%lu..%lu >24:%lu]\n",
+                       (unsigned long)REG32(SUNIV_DEBE_BASE + 0x800),
+                       (unsigned long)REG32(SUNIV_DEBE_BASE + 0x890),
+                       (unsigned long)REG32(SUNIV_DEBE_BASE + 0x894),
+                       (unsigned long)REG32(SUNIV_DEBE_BASE + 0x898),
+                       (unsigned long)REG32(SUNIV_DEFE_BASE + 0x000),
+                       (unsigned long)REG32(SUNIV_DEFE_BASE + 0x004),
+                       (unsigned long)defe_a0,
+                       (unsigned long)ymin, (unsigned long)ymax, (unsigned long)ynonblk);
+        } else if (strcmp(argv[1], "op") == 0 && argc >= 3) {
+            int idx = atoi(argv[2]);
+            prts_request_set_operator(&g_prts, idx);
+            cli_printf(out, ctx, "PRTS switch -> op %d\n", idx);
+        } else if (strcmp(argv[1], "reload") == 0) {
+            vfs_status_t vst;
+            vfs_storage_get_status(&vst);
+            int rc = ui_host_reload_catalog(vst.sd_mounted);
+            cli_printf(out, ctx, "PRTS reload rc=%d ops=%d\n", rc, g_prts.operator_count);
+        } else {
+            cli_printf(out, ctx, "Usage: prts [status|op <idx>|reload]\n");
+        }
+    } else if (strcmp(argv[0], "vdec") == 0) {
+        if (argc >= 2 && strcmp(argv[1], "park") == 0) {
+            bsp_disp_video_enable(false);
+            cli_printf(out, ctx, "DEFE video layer parked/disabled\n");
+        } else {
+            const char *path = (argc >= 3) ? argv[2] : "A:/root/res/fallback/loop_1.mp4";
+            uint32_t loops = (argc >= 4) ? (uint32_t)strtoul(argv[3], NULL, 10) : 2U;
+            if (loops == 0U) loops = 1U;
+
+            struct mp4_demux m;
+            if (mp4_open(&m, path) != 0) {
+                cli_printf(out, ctx, "mp4_open failed: %s\n", path);
+                return;
+            }
+            if (m.codec != MP4_CODEC_H264) {
+                cli_printf(out, ctx, "unsupported codec %d\n", (int)m.codec);
+                mp4_close(&m);
+                return;
+            }
+
+            struct h264_parser *parser = (struct h264_parser *)calloc(1, sizeof(*parser));
+            struct h264_dpb *dpb = (struct h264_dpb *)calloc(1, sizeof(*dpb));
+            bsp_cedrus_session_t *sess = (bsp_cedrus_session_t *)calloc(1, sizeof(*sess));
+            if (!parser || !dpb || !sess) {
+                cli_printf(out, ctx, "vdec: OOM\n");
+                free(parser); free(dpb); free(sess); mp4_close(&m);
+                return;
+            }
+
+            h264_parser_init(parser);
+            if (m.extradata_size &&
+                h264_parser_parse_avcc(parser, m.extradata, m.extradata_size) != 0) {
+                cli_printf(out, ctx, "avcC parse failed\n");
+                free(parser); free(dpb); free(sess); mp4_close(&m);
+                return;
+            }
+
+            const struct h264_sps *sps = h264_parser_get_sps(parser, 0);
+            int max_ref = (sps && sps->max_num_ref_frames) ? sps->max_num_ref_frames : 2;
+            int reorder = (sps && sps->vui_reorder_valid) ? sps->vui_max_num_reorder_frames : max_ref;
+            int cap_count = max_ref + reorder + 3;
+            if (cap_count < 6) cap_count = 6;
+            if (cap_count > 16) cap_count = 16;
+
+            if (bsp_cedrus_session_open(sess, m.width, m.height, (uint32_t)cap_count, m.max_sample_size) != 0) {
+                cli_printf(out, ctx, "cedrus session open failed\n");
+                free(parser); free(dpb); free(sess); mp4_close(&m);
+                return;
+            }
+
+            uint32_t dur_us = m.frame_duration_us ? m.frame_duration_us : 33333U;
+            cli_printf(out, ctx, "vdec: playing %s (%ux%u samples=%u dur=%luus cap=%d loops=%lu)\n",
+                       path, m.width, m.height, m.samples_count, (unsigned long)dur_us, cap_count, (unsigned long)loops);
+
+            uint32_t total_dec = 0, total_err = 0;
+            uint64_t sum_ve_us = 0, max_ve_us = 0;
+            int on_screen_slot = -1;
+
+            for (uint32_t lp = 0; lp < loops && total_err == 0U; lp++) {
+                int max_fnum = sps ? (1 << (sps->log2_max_frame_num_minus4 + 4)) : 16;
+                h264_dpb_init(dpb, cap_count, max_ref, max_fnum, reorder);
+                on_screen_slot = -1;
+
+                for (unsigned int si = 0; si < m.samples_count; si++) {
+                    const uint8_t *au = NULL;
+                    uint32_t au_sz = 0;
+                    if (mp4_read_sample(&m, si, &au, &au_sz) != MP4_OK || !au) {
+                        total_err++;
+                        break;
+                    }
+
+                    unsigned int cursor = 0;
+                    struct nalu n, vcl = {0};
+                    struct h264_slice_hdr hdr;
+                    struct h264_poc poc;
+                    bool have_hdr = false;
+
+                    while (nalu_next_length_prefixed(au, au_sz, m.nal_length_size, &cursor, &n)) {
+                        unsigned int t = nalu_h264_type(&n);
+                        if (t == H264_NAL_SPS || t == H264_NAL_PPS) {
+                            h264_parser_parse_param_nal(parser, &n);
+                        } else if ((t == H264_NAL_SLICE || t == H264_NAL_IDR) && !have_hdr) {
+                            if (h264_parser_parse_slice(parser, &n, &hdr) == 0) {
+                                h264_parser_compute_poc(parser, &hdr, &poc);
+                                vcl = n;
+                                have_hdr = true;
+                            }
+                        }
+                    }
+
+                    if (!have_hdr) {
+                        continue;
+                    }
+
+                    struct vdec_h264_ctrls ctrls;
+                    uint64_t ts = 0;
+                    if (h264_parser_fill_controls(parser, &hdr, &poc, &ctrls) != 0) {
+                        total_err++;
+                        break;
+                    }
+
+                    int slot = h264_dpb_begin_frame(dpb, &hdr, &poc, &ts, &ctrls);
+                    if (slot < 0) {
+                        total_err++;
+                        break;
+                    }
+
+                    uint64_t t0 = bsp_timer_get_us64();
+                    int drc = bsp_cedrus_h264_decode_slice(sess, slot, ts, vcl.data, vcl.size, &ctrls, true);
+                    uint64_t dt = bsp_timer_get_us64() - t0;
+
+                    if (drc != 0) {
+                        h264_dpb_abort_frame(dpb);
+                        total_err++;
+                        break;
+                    }
+                    h264_dpb_end_frame(dpb, &hdr);
+                    total_dec++;
+                    sum_ve_us += dt;
+                    if (dt > max_ve_us) max_ve_us = dt;
+
+                    int out_slot;
+                    uint32_t dst_w = (m.width == DISP_PANEL_WIDTH) ? DISP_PANEL_WIDTH : DISP_SAFE_WIDTH;
+                    uint32_t dst_x = (dst_w == DISP_PANEL_WIDTH) ? 0U : DISP_SAFE_OFFSET_X;
+                    while ((out_slot = h264_dpb_next_output(dpb, false)) >= 0) {
+                        const uint8_t *y = (const uint8_t *)sess->cap_bufs[out_slot];
+                        bsp_disp_video_set_fb(m.width, m.height,
+                                              dst_x, 0,
+                                              dst_w, DISP_SAFE_HEIGHT,
+                                              sess->cap_stride,
+                                              y, y + sess->cap_uv_offset);
+                        h264_dpb_set_on_screen(dpb, out_slot, true);
+                        h264_dpb_mark_displayed(dpb, out_slot);
+                        (void)bsp_disp_wait_vsync(40U);
+                        if (on_screen_slot >= 0 && on_screen_slot != out_slot) {
+                            h264_dpb_set_on_screen(dpb, on_screen_slot, false);
+                        }
+                        on_screen_slot = out_slot;
+                        vTaskDelay(pdMS_TO_TICKS(dur_us / 1000U));
+                    }
+                }
+
+                int out_slot;
+                uint32_t dst_w = (m.width == DISP_PANEL_WIDTH) ? DISP_PANEL_WIDTH : DISP_SAFE_WIDTH;
+                uint32_t dst_x = (dst_w == DISP_PANEL_WIDTH) ? 0U : DISP_SAFE_OFFSET_X;
+                while ((out_slot = h264_dpb_next_output(dpb, true)) >= 0) {
+                    const uint8_t *y = (const uint8_t *)sess->cap_bufs[out_slot];
+                    bsp_disp_video_set_fb(m.width, m.height,
+                                          dst_x, 0,
+                                          dst_w, DISP_SAFE_HEIGHT,
+                                          sess->cap_stride,
+                                          y, y + sess->cap_uv_offset);
+                    h264_dpb_set_on_screen(dpb, out_slot, true);
+                    h264_dpb_mark_displayed(dpb, out_slot);
+                    (void)bsp_disp_wait_vsync(40U);
+                    if (on_screen_slot >= 0 && on_screen_slot != out_slot) {
+                        h264_dpb_set_on_screen(dpb, on_screen_slot, false);
+                    }
+                    on_screen_slot = out_slot;
+                    vTaskDelay(pdMS_TO_TICKS(dur_us / 1000U));
+                }
+            }
+
+            /* Restore black Layer 0 before freeing Cedrus DMA pool buffers */
+            bsp_disp_video_enable(false);
+            bsp_disp_layer_enable(DRM_WARPPER_LAYER_VIDEO, true);
+            bsp_disp_commit();
+
+            cli_printf(out, ctx, "vdec done: decoded=%lu err=%lu avg_ve=%llu us max_ve=%llu us dma_used=%u KiB\n",
+                       (unsigned long)total_dec, (unsigned long)total_err,
+                       total_dec ? (unsigned long long)(sum_ve_us / total_dec) : 0ULL,
+                       (unsigned long long)max_ve_us,
+                       (unsigned)(bsp_dma_pool_used() / 1024U));
+
+            bsp_cedrus_session_close(sess);
+            free(sess);
+            free(dpb);
+            free(parser);
+            mp4_close(&m);
+        }
+    } else if (strcmp(argv[0], "usb") == 0) {
+        if (argc >= 3 && strcmp(argv[1], "mode") == 0) {
+            usb_svc_mode_t m = USB_SVC_MODE_MTP;
+            if (strcmp(argv[2], "epm") == 0 || strcmp(argv[2], "epass") == 0) {
+                m = USB_SVC_MODE_EPASS;
+            } else if (strcmp(argv[2], "mtp") == 0) {
+                m = USB_SVC_MODE_MTP;
+            } else if (strcmp(argv[2], "cdc") == 0 || strcmp(argv[2], "serial") == 0) {
+                m = USB_SVC_MODE_SERIAL;
+            } else if (strcmp(argv[2], "rndis") == 0) {
+                m = USB_SVC_MODE_RNDIS;
+            } else if (strcmp(argv[2], "msc") == 0) {
+                m = USB_SVC_MODE_MSC;
+            } else if (strcmp(argv[2], "none") == 0 || strcmp(argv[2], "off") == 0) {
+                m = USB_SVC_MODE_NONE;
+            } else {
+                cli_printf(out, ctx, "Unknown USB mode '%s' (epm|mtp|cdc|rndis|msc|none)\n", argv[2]);
+                return;
+            }
+            int rc = usb_service_set_mode(m);
+            cli_printf(out, ctx, "USB mode -> %s (rc=%d)\n", usb_service_mode_name(m), rc);
+        } else {
+            cli_printf(out, ctx, "USB: mode=%s configured=%d\n",
+                       usb_service_mode_name(usb_service_get_mode()),
+                       usb_service_is_configured() ? 1 : 0);
+        }
+    } else if (strcmp(argv[0], "net") == 0) {
+        char sbuf[256];
+        net_service_format_summary(sbuf, sizeof(sbuf));
+        cli_printf(out, ctx, "%s\n", sbuf);
+    } else if (strcmp(argv[0], "mpy") == 0) {
+        if (argc < 2 || strcmp(argv[1], "list") == 0) {
+            int n = mpy_app_host_count();
+            cli_printf(out, ctx, "MicroPython apps (%d):\n", n);
+            for (int i = 0; i < n; i++) {
+                const mpy_app_entry_t *e = mpy_app_host_get(i);
+                if (e) {
+                    cli_printf(out, ctx, "  [%d] %s - %s (%s)\n",
+                               i, e->name, e->desc,
+                               e->builtin_src ? "builtin" : e->script_path);
+                }
+            }
+        } else if (strcmp(argv[1], "demo") == 0) {
+            char *obuf = (char *)malloc(1024);
+            if (!obuf) {
+                cli_printf(out, ctx, "OOM\n");
+                return;
+            }
+            static const char k_mpy_selftest[] =
+                "import epass\n"
+                "st = epass.prts_status()\n"
+                "print('[mpy] ok ops=%d bat=%d up=%dms' % (st['operator_count'], epass.battery_raw(), epass.uptime_ms()))\n";
+            int rc = mpy_app_host_eval(k_mpy_selftest, obuf, 1024);
+            cli_printf(out, ctx, "%s[mpy demo rc=%d]\n", obuf, rc);
+            free(obuf);
+        } else if (strcmp(argv[1], "eval") == 0 && argc >= 3) {
+            const char *p = strstr(line, "eval");
+            if (p) {
+                p += 4;
+                while (*p == ' ' || *p == '\t') p++;
+                if (*p == '"' || *p == '\'') {
+                    /* Allow raw or quoted code */
+                }
+            }
+            const char *code = (argc == 3) ? argv[2] : (p ? p : argv[2]);
+            char *obuf = (char *)malloc(1024);
+            if (!obuf) {
+                cli_printf(out, ctx, "OOM\n");
+                return;
+            }
+            int rc = mpy_app_host_eval(code, obuf, 1024);
+            cli_printf(out, ctx, "%s[mpy eval rc=%d]\n", obuf, rc);
+            free(obuf);
+        } else if (strcmp(argv[1], "run") == 0 && argc >= 3) {
+            char *obuf = (char *)malloc(1024);
+            if (!obuf) {
+                cli_printf(out, ctx, "OOM\n");
+                return;
+            }
+            int rc = mpy_app_host_run_file(argv[2], obuf, 1024);
+            cli_printf(out, ctx, "%s[mpy run rc=%d]\n", obuf, rc);
+            free(obuf);
+        } else {
+            cli_printf(out, ctx, "Usage: mpy [list|demo|eval <code>|run <path>]\n");
+        }
+    } else if (strcmp(argv[0], "bat") == 0) {
+        bsp_battery_info_t bi;
+        bool ok = bsp_battery_read(&bi);
+        cli_printf(out, ctx,
+                   "Battery: ok=%d raw=%d voltage=%lu mV pct=%d%% present=%d charging=%d reliable=%d\n",
+                   ok ? 1 : 0, bi.raw, (unsigned long)bi.voltage_mv, bi.percent,
+                   bi.present ? 1 : 0, bi.charging ? 1 : 0, bi.capacity_reliable ? 1 : 0);
+    } else if (strcmp(argv[0], "hwc") == 0) {
+        extern void ui_battery_set_hwc_manual(bool manual_on);
+        if (argc >= 2 && strcmp(argv[1], "off") == 0) {
+            ui_battery_set_hwc_manual(false);
+            bsp_disp_hwc_battery_set(false, 0, false, true, 0xFFFFFFFFUL);
+            cli_printf(out, ctx, "HWC battery overlay disabled (auto mode restored)\n");
+        } else if (argc >= 2 && strcmp(argv[1], "on") == 0) {
+            int pct = (argc >= 3) ? atoi(argv[2]) : 85;
+            bool chrg = (argc >= 4 && strcmp(argv[3], "chrg") == 0);
+            uint32_t col = chrg ? 0xFF33FF88UL : ((pct < 15) ? 0xFFFF3333UL : 0xFFFFFFFFUL);
+            ui_battery_set_hwc_manual(true);
+            bsp_disp_hwc_battery_set(true, pct, chrg, !chrg, col);
+            cli_printf(out, ctx, "HWC battery overlay ON: pct=%d%% chrg=%d color=0x%08lx\n",
+                       pct, chrg ? 1 : 0, (unsigned long)col);
+        } else {
+            bool en = false, chrg = false, sp = false;
+            int pct = 0;
+            uint32_t col = 0;
+            bsp_disp_hwc_battery_get(&en, &pct, &chrg, &sp, &col);
+            cli_printf(out, ctx, "HWC: en=%d pct=%d%% chrg=%d show_pct=%d color=0x%08lx yflip=%d\n",
+                       en ? 1 : 0, pct, chrg ? 1 : 0, sp ? 1 : 0,
+                       (unsigned long)col, bsp_disp_get_yflip() ? 1 : 0);
+        }
+    } else if (strcmp(argv[0], "sdrot") == 0) {
+        uint32_t deg = (argc >= 2) ? (uint32_t)strtoul(argv[1], NULL, 10) : 90U;
+        uint32_t sz_src = 0, sz_dst = 0, uv_src = 0;
+        bsp_cedrus_st12_layout(360U, 640U, NULL, &uv_src, &sz_src);
+        bsp_cedrus_st12_layout((deg == 90U || deg == 270U) ? 640U : 360U,
+                               (deg == 90U || deg == 270U) ? 360U : 640U,
+                               NULL, NULL, &sz_dst);
+        void *src = bsp_dma_pool_alloc(sz_src, 4096U);
+        void *dst = bsp_dma_pool_alloc(sz_dst, 4096U);
+        if (!src || !dst) {
+            cli_printf(out, ctx, "sdrot DMA alloc failed (%lu + %lu B)\n",
+                       (unsigned long)sz_src, (unsigned long)sz_dst);
+        } else {
+            memset(src, 0x5A, uv_src);
+            memset((uint8_t *)src + uv_src, 0x80, sz_src - uv_src);
+            memset(dst, 0x00, sz_dst);
+            uint64_t t0 = bsp_timer_get_us64();
+            int rc = bsp_cedrus_sdrot(src, dst, 360U, 640U, deg, false, false);
+            uint64_t dt = bsp_timer_get_us64() - t0;
+            uint32_t non_zero = 0;
+            const uint8_t *dp = (const uint8_t *)dst;
+            for (uint32_t i = 0; i < sz_dst; i += 64U) {
+                if (dp[i] != 0U) non_zero++;
+            }
+            cli_printf(out, ctx, "SDROT 360x640 deg=%lu: rc=%d time=%llu us sampled_nonzero=%lu\n",
+                       (unsigned long)deg, rc, (unsigned long long)dt, (unsigned long)non_zero);
+        }
+        bsp_dma_pool_free(dst);
+        bsp_dma_pool_free(src);
+    } else if (strcmp(argv[0], "panic") == 0) {
+        if (argc >= 2 && strcmp(argv[1], "hard") == 0) {
+            extern void bsp_panic(const char *msg);
+            bsp_panic("CLI requested hard panic");
+        } else {
+            uint32_t ms = (argc >= 3) ? (uint32_t)strtoul(argv[2], NULL, 10) : 2000U;
+            cli_printf(out, ctx, "Showing recoverable DEBE panic screen for %lu ms...\n",
+                       (unsigned long)ms);
+            bsp_disp_panic_preview(ms);
+            cli_printf(out, ctx, "DEBE panic preview restored.\n");
+        }
+    } else if (strcmp(argv[0], "app") == 0) {
+        if (argc < 2 || strcmp(argv[1], "list") == 0) {
+            int n = epass_apps_native_count();
+            cli_printf(out, ctx, "Native C apps (%d, running=%d):\n", n, epass_apps_is_running() ? 1 : 0);
+            for (int i = 0; i < n; i++) {
+                epass_app_meta_t m;
+                if (epass_apps_get_meta(i, &m)) {
+                    cli_printf(out, ctx, "  [%d] %-20s %s (%s)\n",
+                               i, m.slug, m.name, m.needs_file ? "fg_ext" : "fg");
+                }
+            }
+        } else if (strcmp(argv[1], "run") == 0 && argc >= 3) {
+            epass_app_id_t id = epass_apps_find_by_slug(argv[2]);
+            if (id == EPASS_APP_NONE) {
+                cli_printf(out, ctx, "Unknown app '%s'. Try: app list\n", argv[2]);
+            } else {
+                const char *arg = (argc >= 4) ? argv[3] : NULL;
+                bool ok = epass_apps_request_launch(id, arg);
+                cli_printf(out, ctx, "Launch '%s' arg='%s': %s\n",
+                           argv[2], arg ? arg : "", ok ? "QUEUED" : "BUSY");
+            }
+        } else if (strcmp(argv[1], "stop") == 0) {
+            epass_apps_request_stop();
+            cli_printf(out, ctx, "Stop requested for running native app\n");
+        } else {
+            cli_printf(out, ctx, "Usage: app [list|run <slug> [path]|stop]\n");
+        }
+    } else if (strcmp(argv[0], "splash") == 0) {
+        syscfg_data_t *cfg = vfs_get_syscfg();
+        if (argc >= 2 && (strcmp(argv[1], "0") == 0 || strcmp(argv[1], "1") == 0)) {
+            uint8_t st = (uint8_t)atoi(argv[1]);
+            if (cfg) {
+                cfg->boot_style = st;
+                int rc = vfs_save_syscfg();
+                cli_printf(out, ctx, "boot_style set to %u (%s) save rc=%d\n",
+                           (unsigned)st, st ? "srgnboot BIOS" : "clean logo", rc);
+            }
+        } else if (argc >= 2 && strcmp(argv[1], "preview") == 0) {
+            uint8_t st = (argc >= 3) ? (uint8_t)atoi(argv[2]) : (cfg ? cfg->boot_style : 0U);
+            extern uint32_t *ui_host_get_scanout_fb(void);
+            uint16_t *fb = (uint16_t *)ui_host_get_scanout_fb();
+            if (fb) {
+                bsp_disp_layer_config(2, 2, DISP_FMT_RGB565, DISP_SAFE_OFFSET_X, 0,
+                                      DISP_SAFE_WIDTH, DISP_SAFE_HEIGHT, DISP_SAFE_WIDTH * 2U,
+                                      fb, 255, false);
+                bsp_disp_layer_enable(2, true);
+                bsp_disp_commit();
+                boot_splash_show_logo_styled(fb, DISP_SAFE_WIDTH, DISP_SAFE_HEIGHT,
+                                             st, 1U, "Display & DEBE Ready");
+                if (st == 1U) {
+                    vTaskDelay(pdMS_TO_TICKS(300));
+                    boot_splash_update_progress(fb, DISP_SAFE_WIDTH, DISP_SAFE_HEIGHT, 2U, "Media & Assets");
+                    vTaskDelay(pdMS_TO_TICKS(300));
+                    boot_splash_update_progress(fb, DISP_SAFE_WIDTH, DISP_SAFE_HEIGHT, 3U, "LVGL & PRTS");
+                    vTaskDelay(pdMS_TO_TICKS(300));
+                    boot_splash_update_progress(fb, DISP_SAFE_WIDTH, DISP_SAFE_HEIGHT, 4U, "Video Ready");
+                }
+                vTaskDelay(pdMS_TO_TICKS(500));
+                boot_splash_alpha_fade_out(2, 18U);
+                bsp_disp_layer_enable(2, false);
+                bsp_disp_layer_config(2, 2, DISP_FMT_ARGB8888, DISP_SAFE_OFFSET_X, 0,
+                                      DISP_SAFE_WIDTH, DISP_SAFE_HEIGHT, DISP_SAFE_WIDTH * 4U,
+                                      fb, 255, false);
+                bsp_disp_commit();
+                cli_printf(out, ctx, "Boot splash style %u preview + 18-frame fade done\n", (unsigned)st);
+            }
+        } else {
+            uint8_t st = cfg ? cfg->boot_style : 0U;
+            cli_printf(out, ctx, "boot_style=%u (%s). Usage: splash [0|1|preview <0|1>]\n",
+                       (unsigned)st, st ? "srgnboot BIOS" : "clean logo");
+        }
+    } else if (strcmp(argv[0], "screenshot") == 0) {
+        const char *path = (argc >= 2) ? argv[1] : "1:/screenshot.bmp";
+        uint64_t t0 = bsp_timer_get_us64();
+        int rc = screenshot_save_bmp(path);
+        uint64_t dt = (bsp_timer_get_us64() - t0) / 1000ULL;
+        cli_printf(out, ctx, "screenshot '%s': %s (%llu ms, %u B)\n",
+                   path, rc == 0 ? "OK" : "FAIL",
+                   (unsigned long long)dt, (unsigned)SCREENSHOT_BMP_TOTAL_SIZE);
+    } else if (strcmp(argv[0], "time") == 0) {
+        if (argc >= 3 && strcmp(argv[1], "set") == 0) {
+            uint64_t ep = strtoull(argv[2], NULL, 10);
+            int8_t tz = (argc >= 4) ? (int8_t)atoi(argv[3]) : soft_clock_get_tz();
+            soft_clock_set(ep, tz);
+            syscfg_data_t *cfg = vfs_get_syscfg();
+            if (cfg && cfg->tz_offset_hours != tz) {
+                cfg->tz_offset_hours = tz;
+                (void)vfs_save_syscfg();
+            }
+        }
+        char iso[48], hm[16];
+        soft_clock_format_iso(iso, sizeof(iso));
+        soft_clock_format_hm(hm, sizeof(hm));
+        cli_printf(out, ctx, "SoftClock: %s (HM=%s, set=%d)\n",
+                   iso, hm, soft_clock_is_set() ? 1 : 0);
+    } else if (strcmp(argv[0], "catalog") == 0) {
+        if (argc >= 2 && strcmp(argv[1], "save") == 0) {
+            bool ok = operator_catalog_save_cache();
+            cli_printf(out, ctx, "catalog cache 1:/assets/.catalog.json: %s\n", ok ? "SAVED" : "FAIL");
+        } else {
+            char *j = (char *)malloc(2048);
+            if (j) {
+                (void)operator_catalog_build_json(j, 2048);
+                out(j, ctx);
+                free(j);
+            }
+        }
+    } else if (strcmp(argv[0], "ota") == 0) {
+        if (argc < 2 || strcmp(argv[1], "status") == 0) {
+            ota_status_t st;
+            (void)ota_get_status(&st);
+            const plat_soc_info_t *soc = plat_soc_get_info();
+            cli_printf(out, ctx,
+                       "OTA A/B Status (SoC=%s %luMiB):\n"
+                       "  booted=Slot %c (src=%u load=%lu ms) active=Slot %c confirmed=Slot %c\n"
+                       "  trial=%d tries_left=%u rolled_back=%d rollbacks=%lu bc_seq=%lu\n"
+                       "  Slot A: %s (%s)\n"
+                       "  Slot B: %s (%s)\n",
+                       soc->soc_name, (unsigned long)soc->dram_mib,
+                       st.booted_slot == 0U ? 'A' : 'B', (unsigned)st.boot_source, (unsigned long)st.spl_load_ms,
+                       st.active_slot == 0U ? 'A' : 'B', st.confirmed_slot == 0U ? 'A' : 'B',
+                       st.trial_pending ? 1 : 0, (unsigned)st.tries_left,
+                       st.rolled_back ? 1 : 0, (unsigned long)st.rollback_count, (unsigned long)st.bootctrl_seq,
+                       st.slot_a_valid ? "VALID" : "EMPTY", st.slot_a_valid ? st.slot_a_tag : "-",
+                       st.slot_b_valid ? "VALID" : "EMPTY", st.slot_b_valid ? st.slot_b_tag : "-");
+        } else if (strcmp(argv[1], "inspect") == 0 && argc >= 3) {
+            ota_image_info_t info;
+            char err[128] = "";
+            int rc = ota_inspect_file(argv[2], &info, err, sizeof(err));
+            if (rc == OTA_OK) {
+                cli_printf(out, ctx, "OTA image OK: %s soc=%s len=%lu B crc=0x%08lx tag=%s\n",
+                           info.is_epu ? "EPU(universal)" : "EPFW",
+                           plat_soc_name_from_id(info.soc_id),
+                           (unsigned long)info.payload_len, (unsigned long)info.payload_crc,
+                           info.build_tag);
+            } else {
+                cli_printf(out, ctx, "OTA inspect FAIL (rc=%d): %s\n", rc, err);
+            }
+        } else if (strcmp(argv[1], "flash") == 0 && argc >= 3) {
+            char err[128] = "";
+            cli_printf(out, ctx, "Flashing inactive A/B slot from '%s'...\n", argv[2]);
+            int rc = ota_flash_file(argv[2], NULL, NULL, err, sizeof(err));
+            if (rc == OTA_OK) {
+                cli_printf(out, ctx, "OTA flash & readback CRC32 PASS! Run 'reboot' to trial-boot new slot.\n");
+            } else {
+                cli_printf(out, ctx, "OTA flash FAIL (rc=%d): %s\n", rc, err);
+            }
+        } else if (strcmp(argv[1], "confirm") == 0) {
+            int rc = ota_confirm_current_slot();
+            cli_printf(out, ctx, "OTA confirm rc=%d\n", rc);
+        } else if (strcmp(argv[1], "rollback") == 0) {
+            char err[128] = "";
+            int rc = ota_request_rollback(err, sizeof(err));
+            if (rc == OTA_OK) {
+                cli_printf(out, ctx, "OTA rollback armed! Run 'reboot' to switch slot.\n");
+            } else {
+                cli_printf(out, ctx, "OTA rollback FAIL (rc=%d): %s\n", rc, err);
+            }
+        } else {
+            cli_printf(out, ctx, "Usage: ota [status|inspect <path>|flash <path>|confirm|rollback]\n");
+        }
+    } else if (strcmp(argv[0], "firstboot") == 0) {
+        syscfg_data_t *c = vfs_get_syscfg();
+        if (argc >= 2 && strcmp(argv[1], "reset") == 0) {
+            c->hw_configured = 0U;
+            int rc = vfs_save_syscfg();
+            cli_printf(out, ctx, "hw_configured=0 saved (rc=%d); will run HW wizard on next boot\n", rc);
+        } else if (argc >= 2 && strcmp(argv[1], "run") == 0) {
+            bool ok = epass_apps_request_launch(EPASS_APP_FIRSTBOOT_HW, NULL);
+            cli_printf(out, ctx, "firstboot wizard launch: %s\n", ok ? "QUEUED" : "BUSY");
+        } else if (argc >= 3 && strcmp(argv[1], "rev") == 0) {
+            int r = -1;
+            if (strcmp(argv[2], "0.2") == 0) r = EPASS_BOARD_REV_0_2;
+            else if (strcmp(argv[2], "0.3") == 0) r = EPASS_BOARD_REV_0_3;
+            else if (strcmp(argv[2], "0.5") == 0) r = EPASS_BOARD_REV_0_5;
+            else if (strcmp(argv[2], "0.6") == 0) r = EPASS_BOARD_REV_0_6;
+            if (r >= 0 && firstboot_wizard_is_active()) {
+                firstboot_wizard_remote_set(r, -1, -1, false, false);
+                cli_printf(out, ctx, "firstboot draft rev=v%s\n", argv[2]);
+            } else {
+                cli_printf(out, ctx, "Invalid rev or wizard not active\n");
+            }
+        } else if (argc >= 3 && strcmp(argv[1], "screen") == 0) {
+            int s = -1;
+            if (strcmp(argv[2], "laowu") == 0) s = EPASS_SCREEN_LAOWU;
+            else if (strcmp(argv[2], "hsd") == 0) s = EPASS_SCREEN_HSD;
+            else if (strcmp(argv[2], "boe") == 0) s = EPASS_SCREEN_BOE;
+            else if (strcmp(argv[2], "boe_035") == 0) s = EPASS_SCREEN_BOE_035;
+            else if (strcmp(argv[2], "hsd_nv3052") == 0) s = EPASS_SCREEN_HSD_NV3052;
+            else if (strcmp(argv[2], "hg4274") == 0) s = EPASS_SCREEN_HG4274;
+            if (s >= 0 && firstboot_wizard_is_active()) {
+                firstboot_wizard_remote_set(-1, s, -1, false, false);
+                cli_printf(out, ctx, "firstboot draft screen=%s\n", argv[2]);
+            } else {
+                cli_printf(out, ctx, "Invalid screen or wizard not active\n");
+            }
+        } else if (argc >= 3 && strcmp(argv[1], "swap") == 0) {
+            if (firstboot_wizard_is_active()) {
+                firstboot_wizard_remote_set(-1, -1, atoi(argv[2]) ? 1 : 0, false, false);
+                cli_printf(out, ctx, "firstboot draft swap_br=%d\n", atoi(argv[2]) ? 1 : 0);
+            } else {
+                cli_printf(out, ctx, "Wizard not active\n");
+            }
+        } else if (argc >= 2 && strcmp(argv[1], "preview") == 0) {
+            if (firstboot_wizard_is_active()) {
+                firstboot_wizard_remote_set(-1, -1, -1, true, false);
+                cli_printf(out, ctx, "firstboot live panel preview requested\n");
+            } else {
+                cli_printf(out, ctx, "Wizard not active\n");
+            }
+        } else if (argc >= 2 && strcmp(argv[1], "confirm") == 0) {
+            if (firstboot_wizard_is_active()) {
+                firstboot_wizard_remote_set(-1, -1, -1, false, true);
+                cli_printf(out, ctx, "firstboot confirm requested\n");
+            } else {
+                cli_printf(out, ctx, "Wizard not active\n");
+            }
+        } else {
+            cli_printf(out, ctx, "hw_configured=%u wizard_active=%d (use: firstboot [run|reset|rev|screen|swap|preview|confirm])\n",
+                       (unsigned)c->hw_configured, firstboot_wizard_is_active() ? 1 : 0);
+        }
+    } else if (strcmp(argv[0], "onboarding") == 0) {
+        syscfg_data_t *c = vfs_get_syscfg();
+        if (argc >= 2 && strcmp(argv[1], "reset") == 0) {
+            c->onboarding_done = 0U;
+            int rc = vfs_save_syscfg();
+            cli_printf(out, ctx, "onboarding_done=0 saved (rc=%d); will auto-launch on next boot\n", rc);
+        } else if (argc >= 2 && strcmp(argv[1], "done") == 0) {
+            c->onboarding_done = 1U;
+            int rc = vfs_save_syscfg();
+            cli_printf(out, ctx, "onboarding_done=1 saved (rc=%d)\n", rc);
+        } else if (argc >= 2 && strcmp(argv[1], "run") == 0) {
+            extern void quick_start_set_first_boot_mode(bool is_first_boot);
+            quick_start_set_first_boot_mode(true);
+            bool ok = epass_apps_request_launch(EPASS_APP_QUICK_START, NULL);
+            cli_printf(out, ctx, "onboarding launch: %s\n", ok ? "QUEUED" : "BUSY");
+        } else {
+            cli_printf(out, ctx, "onboarding_done=%u (use: onboarding reset|done|run)\n",
+                       (unsigned)c->onboarding_done);
+        }
+    } else if (strcmp(argv[0], "reboot") == 0) {
+        cli_printf(out, ctx, "Syncing NAND & rebooting via sunxi watchdog...\n");
+        epass_safe_reboot();
+    } else {
+        cli_printf(out, ctx, "Unknown command: %s (type 'help')\n", argv[0]);
+    }
+#endif
+}
+
+#ifndef EPASS_HOST_TEST
+static void uart_out_cb(const char *s, void *ctx)
+{
+    (void)ctx;
+    bsp_uart0_puts(s);
+}
+
+static void cli_task(void *arg)
+{
+    char line[256];
+    size_t pos = 0;
+
+    (void)arg;
+    bsp_uart0_enable_rx_irq();
+    bsp_uart0_puts("\nepass-freertos> ");
+
+    for (;;) {
+        char buf[32];
+        size_t n = bsp_uart0_read_isr_buffered(buf, sizeof(buf), portMAX_DELAY);
+        for (size_t i = 0; i < n; i++) {
+            char ch = buf[i];
+            if (ch == '\r' || ch == '\n') {
+                bsp_uart0_puts("\n");
+                line[pos] = '\0';
+                cli_shell_process_line(line, uart_out_cb, NULL);
+                pos = 0;
+                bsp_uart0_puts("epass-freertos> ");
+            } else if (ch == '\b' || ch == 0x7F) {
+                if (pos > 0U) {
+                    pos--;
+                    bsp_uart0_puts("\b \b");
+                }
+            } else if ((unsigned char)ch >= 0x20U && pos + 1U < sizeof(line)) {
+                line[pos++] = ch;
+                bsp_uart0_putc(ch);
+            }
+        }
+    }
+}
+
+void cli_shell_start_task(void)
+{
+    xTaskCreate(cli_task, "cli", 8192, NULL, 4, NULL);
+}
+#endif

@@ -1,0 +1,64 @@
+#include "bsp_wdt.h"
+#include "suniv_regs.h"
+
+#define WDT_CTRL_REG        (SUNIV_WDT_BASE + 0x10)
+#define WDT_CFG_REG         (SUNIV_WDT_BASE + 0x14)
+#define WDT_MODE_REG        (SUNIV_WDT_BASE + 0x18)
+
+#define WDT_CTRL_RELOAD     ((0x0A57UL << 1) | BIT(0))
+#define WDT_CFG_SYS_RESET   0x01UL
+#define WDT_MODE_EN         BIT(0)
+
+static uint32_t wdt_sec_to_sel(uint32_t sec)
+{
+    if (sec <= 1U)  return 0x1U;
+    if (sec <= 2U)  return 0x2U;
+    if (sec <= 3U)  return 0x3U;
+    if (sec <= 4U)  return 0x4U;
+    if (sec <= 5U)  return 0x5U;
+    if (sec <= 6U)  return 0x6U;
+    if (sec <= 8U)  return 0x7U;
+    if (sec <= 10U) return 0x8U;
+    if (sec <= 12U) return 0x9U;
+    if (sec <= 14U) return 0xAU;
+    return 0xBU; /* 16s */
+}
+
+void bsp_wdt_enable(uint32_t timeout_sec)
+{
+    uint32_t sel = wdt_sec_to_sel(timeout_sec);
+    REG32(WDT_CFG_REG) = WDT_CFG_SYS_RESET;
+    REG32(WDT_MODE_REG) = (sel << 4) | WDT_MODE_EN;
+    bsp_wdt_kick();
+}
+
+void bsp_wdt_kick(void)
+{
+    REG32(WDT_CTRL_REG) = WDT_CTRL_RELOAD;
+}
+
+void bsp_wdt_disable(void)
+{
+    REG32(WDT_MODE_REG) = 0;
+}
+
+void bsp_wdt_reboot_now(void)
+{
+    REG32(WDT_CFG_REG) = WDT_CFG_SYS_RESET;
+    REG32(WDT_MODE_REG) = (0x0UL << 4) | WDT_MODE_EN; /* 0.5s shortest interval */
+    for (;;) {
+        suniv_wfi();
+    }
+}
+
+void bsp_poweroff_assert_pe2(void)
+{
+    /* ArkEPass v0.5 / v0.6 DTS gpio-poweroff: PE2 (Port E pin 2), GPIO_ACTIVE_HIGH */
+    uint32_t pe_cfg0 = SUNIV_PIO_BASE + 0x90UL;
+    uint32_t pe_dat  = SUNIV_PIO_BASE + 0xA0UL;
+    uint32_t v = REG32(pe_cfg0);
+    v &= ~(0x7UL << 8);
+    v |= (0x1UL << 8); /* PE2 = Output */
+    REG32(pe_cfg0) = v;
+    REG32(pe_dat) |= BIT(2);
+}
