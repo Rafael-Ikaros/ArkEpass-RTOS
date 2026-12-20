@@ -177,7 +177,7 @@ lv_obj_t *screen_sysinfo_create(void)
     lv_obj_t *panel = hf_panel(root, 16, 90, 328, 460, ui_theme_is_dark() ? 235 : 245);
     for (int i = 0; i < 2; ++i) {
         int x = 15 + i * 156;
-        hf_label(panel, x, 14, 140, UI_FONT_UI, i ? "数据盘" : "系统盘");
+        hf_label(panel, x, 14, 140, UI_FONT_UI, i ? "外置 TF 卡" : "板载闪存");
         ui.storage[i] = hf_label(panel, x, 42, 149, UI_FONT_BODY, "读取中…");
         lv_label_set_long_mode(ui.storage[i], LV_LABEL_LONG_WRAP);
     }

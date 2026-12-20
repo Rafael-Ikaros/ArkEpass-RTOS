@@ -12,6 +12,9 @@
   - 首次挂载 `epass-sdcard.img` 出厂 `40 MiB` FAT32 数据区时，自动保留 `0..12 MiB` 引导区（MBR / SPL / RTOS / Bootloader 零触碰），约 1.7 秒内将分区 1 扩展至整张 TF 卡实际物理容量并按容量自适应 FAT32 簇大小（支持 32 GB ~ 2 TB SDXC；实机 32 GB TF 卡自动从 `39 MiB` 扩容至 **`29,793 MiB`**），后续重启自动跳过零损数据。
   - 「系统维护 → 格式化 TF 卡」同步升级为保留引导区的全容量安全重建。
   - **数据盘容量自动换算 GB / MB**：统一设置设备页、系统维护总览、快速上手、启动日志与串口 `df` 的容量显示逻辑，达到 `≥ 1 GB` 时自动换算为 `GB`（如 `29.1/29.1 GB`），小于 `1 GB` 仍保留 `MB`（如 `80/80 MB`）。
+- **Windows 中文图形化烧录软件 `ArkEPass-Flasher.exe` 与完整 `libusb-1.0.dll` / `Zadig` 打包**：
+  - 新增纯原生零依赖 Windows 中文桌面烧录软件 **`ArkEPass-Flasher.exe`**（Go 1.24 原生 Win32，免安装 Python 或任何运行库，支持高分屏 DPI 自适应与深色界面），提供 **SPI-NAND 一键烧录**（实时自动探测 FEL 芯片与闪存、自动解析 `.epu`/`.epfw`、首次全新烧录/保留数据升级、进度条与 100% SHA-256 逐字节回读校验）、**TF / SD 卡系统制作**（严格仅列出 USB 读卡器防误刷系统盘，支持 `.img` 与 `.img.zip` 免解压直写并回读校验）以及 **设备检测与一键启动 Zadig 驱动助手**三大标签页。
+  - 修复此前发行版 `ArkEPass-RTOS-Flash-Toolkit` 漏打包 `libusb-1.0.dll` 导致运行报错的问题：CI 现完整提取并打包 `xfel.exe`、`libusb-1.0.dll` 与 `Drivers/zadig-2.9.exe`，并在打包阶段强制校验缺文件拦截；命令行备用脚本 `flash-windows.bat` / `flash-linux.sh` 与 `FLASH_GUIDE.md` 同步全面汉化。
 - **TF 卡镜像内置 Stage-1.5 Bootloader 与 `Boot=TF/SD` 标识**：`epass-sdcard.img` 在 `LBA 20480`（`10 MiB` 偏移）嵌入独立中文 Bootloader；即使插入 TF 卡，`reboot bootloader` 与按键触发均优先进入 TF 卡内置 Bootloader，空 SPI-NAND 设备也可纯靠 TF 卡进入救砖与引导界面。
 
 ### 修复与稳定性
@@ -20,6 +23,9 @@
   2. 在 `OSC24M / 1`（`24 MHz`, `div=1, n=0`）直通分频下将采样相位修正为 `oclk_dly=0, sclk_dly=0`（避免写入 `sclk_dly=5` 导致 `CMD17` `RESP_ERR / RTO`），实机 32 GB SDHC 24 MHz 4-bit 读写校验 100% 通过。
 - **修复 `epass-sdcard.img` FAT32 分区规范问题 (`tools/pack_images.py`)**：将数据区调整为 `40 MiB`（`spc=1`，`80,628` 簇 `≥ 65,525`）并写入 `EPASS-SD` 卷标，解决 Windows 提示格式化与 FatFs `FR_NO_FILESYSTEM` 无法挂载 `0:` 的问题，挂载 `0:` 时自动初始化 `assets/`、`apps/`、`dispimg/`、`update/` 等标准目录。
 - **修复 Bootloader / SPL 读取 TF 卡固件尾块越界 Bug (`bootloader/bl_main.c`, `spl/spl_main.c`)**：修正非 512 字节整数倍尾块长度计算（`rem / 512` 向下取整），实机验证 TF 卡纯 BROM 冷启（`1273 ms`）与 Bootloader `boot sd` 链式启动（`729 ms`）均 100% 通过 CRC32 校验。
+- **修复每次开机误入 Bootloader 问题 (`spl/spl_main.c`)**：ArkEPass v0.6 电源键 (`KEY0`) 对应 LRADC `raw=0`（同时也是冷启未稳定时的复位值），此前 SPL 按键触发条件包含 `raw=0` 导致正常按电源键开机即误入 Bootloader；现已限定仅在按住非电源功能键（`raw 9..50` 且连续两次稳定采样差值 `≤ 3`）时进入 Bootloader，日常正常开机直达系统。
+- **修复仅向 TF 卡上传干员素材却在 Flash 与 SD 同时重复显示的问题 (`port/vfs_storage.c`)**：严格隔离 `/mnt/epass-data`（始终映射至板载 SPI-NAND `1:`）与 `/sd`（始终映射至外置 TF 卡 `0:`），彻底避免插卡时 PRTS 扫描两次同一张 TF 卡并把 SD 素材误标为板载 Flash 素材。
+- **修复设备信息与系统维护界面误报启动源与存储标签问题 (`port/next_ui/ui_backend_next.c`, `port/epass_apps/sysmaint_next.c`, `screen_sysinfo.c`)**：依据真实 `epass_boot_handoff_get()->boot_src` 准确显示当前引导方式（`TF / SD 卡冷启` vs `SPI-NAND 槽 A/B`），并将存储双卡片清晰标识为「板载闪存」与「外置 TF 卡」，插卡冷启一目了然。
 
 ## [1.0.0] - 2026-12-20
 

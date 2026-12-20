@@ -292,7 +292,7 @@ static bool spl_bootloader_trigger_held(void)
             return true;
         }
     }
-    /* LRADC ch0: enable 250 Hz sampling, 20ms settle + 2 consecutive depressed reads (<= ~1587 mV) */
+    /* LRADC ch0: enable 250 Hz sampling, 20ms settle + 2 consecutive depressed reads */
     REG32(SPL_LRADC_INTC) = 0U;
     REG32(SPL_LRADC_INTS) = 0xFFFFFFFFUL;
     REG32(SPL_LRADC_CTRL) = (2UL << 24) | (1UL << 8) | BIT(6) | BIT(0);
@@ -300,10 +300,18 @@ static bool spl_bootloader_trigger_held(void)
     uint32_t s1 = REG32(SPL_LRADC_DATA0) & 0x3FU;
     bsp_udelay(5000);
     uint32_t s2 = REG32(SPL_LRADC_DATA0) & 0x3FU;
-    /* Idle pull-up is 62..63 (~2000 mV); any physical key pulls <= 50 (~1587 mV).
-     * Reject s1==0 && s2==0 only if LRADC wasn't ready? KEY1/Power on some revs pulls near 0V,
-     * so require key_down interrupt bit (BIT(1) in LRADC_INTS) OR both samples in [0..50] with VREF settled. */
-    if (s1 <= 50U && s2 <= 50U && (s1 != 0U || (REG32(SPL_LRADC_INTS) & (BIT(0) | BIT(1))))) {
+    /* Idle pull-up is 62..63 (~2000 mV).
+     * On ArkEPass v0.6, raw 0 (~0 mV) is KEY0 (the physical Power-On button!) and is also
+     * the cold-reset LRADC_DATA0 value before VREF settles. Ignore raw 0..8 (< ~254 mV)
+     * so normal power-on NEVER falsely enters Bootloader; require a stable functional key
+     * (KEY1/KEY2/KEY3/KEY4 on v0.6, KEY1..KEY3 on v0.3/v0.5, KEY2..KEY6 on v0.2 -> raw 9..50). */
+    uint32_t diff = (s1 >= s2) ? (s1 - s2) : (s2 - s1);
+    if (s1 >= 9U && s1 <= 50U && s2 >= 9U && s2 <= 50U && diff <= 3U) {
+        spl_puts("[SPL] Functional key held (lradc=");
+        spl_putdec(s1);
+        spl_putc('/');
+        spl_putdec(s2);
+        spl_puts(") -> Bootloader\n");
         return true;
     }
     return false;

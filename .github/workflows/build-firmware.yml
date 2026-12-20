@@ -86,6 +86,12 @@ jobs:
           echo "fw_tag=${FW_TAG}" >> "$GITHUB_OUTPUT"
           echo "Resolved RELEASE_TAG=${REL_TAG}, FW_TAG=${FW_TAG}"
 
+      - name: Setup Go 1.24 for Windows Chinese GUI Flasher
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+
       - name: Configure & build ARM SPL + FreeRTOS Next
         run: |
           cmake -S . -B build-arm -G Ninja \
@@ -95,28 +101,44 @@ jobs:
           arm-none-eabi-size build-arm/epass-spl.elf build-arm/epass-bootloader.elf build-arm/epass-rtos.elf
           ls -lh build-arm/images/
 
-      - name: Fetch official Windows xfel v1.4.0 for First-Time Flash Toolkit
+      - name: Build & test ArkEPass-Flasher.exe (Windows Chinese GUI)
+        working-directory: tools/flasher_gui
+        run: |
+          go test -v ./...
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
+            go build -ldflags="-H=windowsgui -s -w" \
+            -o ../../build-arm/ArkEPass-Flasher.exe .
+          ls -lh ../../build-arm/ArkEPass-Flasher.exe
+
+      - name: Fetch official Windows xfel v1.4.0 (with libusb-1.0.dll & Zadig)
         id: xfel
-        continue-on-error: true
         run: |
           mkdir -p build-arm/xfel-win
-          curl -fSL -o build-arm/xfel-win/xfel.7z \
+          curl -fSL --retry 3 -o build-arm/xfel-win/xfel.7z \
             "https://github.com/xboot/xfel/releases/download/v1.4.0/xfel-windows-v1.4.0.7z"
-          7z e -y -obuild-arm/xfel-win build-arm/xfel-win/xfel.7z xfel.exe -r
-          ls -lh build-arm/xfel-win/xfel.exe
+          7z x -y -obuild-arm/xfel-win build-arm/xfel-win/xfel.7z
+          find build-arm/xfel-win -maxdepth 4 -type f
+          find build-arm/xfel-win -iname 'xfel.exe' | grep -q .
+          find build-arm/xfel-win -iname 'libusb-1.0.dll' | grep -q .
 
       - name: Package Flash Toolkit, SD Card Image, and OTA EPU
         run: |
-          XFEL_ARG=()
-          if [[ -f build-arm/xfel-win/xfel.exe ]]; then
-            XFEL_ARG=(--xfel-win build-arm/xfel-win/xfel.exe)
-          fi
           python3 tools/package_release.py \
             --images-dir build-arm/images \
             --tools-dir tools \
             --out-dir dist \
             --version "${{ steps.ver.outputs.tag }}" \
-            "${XFEL_ARG[@]}"
+            --xfel-dir build-arm/xfel-win \
+            --gui-exe build-arm/ArkEPass-Flasher.exe
+          python3 -c '
+          import glob, zipfile
+          zpath = glob.glob("dist/ArkEPass-RTOS-Flash-Toolkit-*.zip")[0]
+          with zipfile.ZipFile(zpath) as zf:
+              names = zf.namelist()
+              print("Toolkit ZIP contents:", names)
+              for req in ("ArkEPass-Flasher.exe", "xfel.exe", "libusb-1.0.dll"):
+                  assert req in names, f"Missing {req} in {zpath}"
+          '
           cat dist/SHA256SUMS
 
       - name: Upload firmware build artifacts
@@ -141,7 +163,7 @@ jobs:
             cat build-changelog-notes.md
             echo ""
             echo "### 固件产物说明"
-            echo "- **SPI-NAND 首次烧录工具包**：\`ArkEPass-RTOS-Flash-Toolkit-${REL_TAG}.zip\`（内置 \`xfel.exe\`、一键脚本、烧录指南、SPL + Bootloader + EPFW + EPU）"
+            echo "- **SPI-NAND 图形化首次烧录工具包**：\`ArkEPass-RTOS-Flash-Toolkit-${REL_TAG}.zip\`（内置 Windows 中文图形化烧录软件 \`ArkEPass-Flasher.exe\`、\`xfel.exe\` + \`libusb-1.0.dll\` + \`Drivers/zadig-2.9.exe\`、中文备用脚本、烧录指南、SPL + 中文 Bootloader + EPFW + EPU）"
             echo "- **TF/SD 卡冷启镜像**：\`ArkEPass-RTOS-SDCard-${REL_TAG}.img.zip\`（\`epass-sdcard.img\`）"
             echo "- **免 FEL A/B OTA 通用更新包**：\`ArkEPass-RTOS-OTA-${REL_TAG}.epu\`"
             echo ""

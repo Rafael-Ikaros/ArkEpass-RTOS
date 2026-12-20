@@ -16,6 +16,7 @@
 #include "task.h"
 
 #include "app_leave.h"
+#include "bootctrl.h"
 #include "bsp_ccu.h"
 #include "bsp_disp.h"
 #include "bsp_dma_pool.h"
@@ -26,6 +27,7 @@
 #include "bsp_wdt.h"
 #include "config.h"
 #include "epass_apps/epass_apps_rtos.h"
+#include "epass_fw_header.h"
 #include "ff.h"
 #include "mpy_app_host.h"
 #include "net_service.h"
@@ -181,6 +183,21 @@ void ui_backend_brightness_set(int32_t value)
     save_cfg_best_effort();
 }
 
+static const char *boot_source_label(void)
+{
+    const epass_boot_handoff_t *bh =
+        (const epass_boot_handoff_t *)(uintptr_t)EPASS_BOOT_HANDOFF_ADDR;
+    if (boot_handoff_is_valid(bh)) {
+        switch (bh->boot_source) {
+        case EPASS_BOOT_SRC_SD:     return "TF / SD 卡冷启";
+        case EPASS_BOOT_SRC_NAND_A: return "SPI-NAND 槽 A";
+        case EPASS_BOOT_SRC_NAND_B: return "SPI-NAND 槽 B";
+        default: break;
+        }
+    }
+    return bsp_spinand_get_info() ? "SPI-NAND (50MHz Dual-RX)" : "TF / SD 卡";
+}
+
 /* ---- Device Info (Next screen_sysinfo.c) ---- */
 void boot_info_load(boot_info_t *info)
 {
@@ -190,11 +207,12 @@ void boot_info_load(boot_info_t *info)
              syscfg_board_rev_name(c->board_rev), syscfg_screen_name(c->screen_type));
     snprintf(info->cmdline, sizeof(info->cmdline),
              "ArkEPass FreeRTOS 11.3.3 (ARM926EJ-S @ %lu MHz)\n"
-             "Board: v%s  Panel: %s (360x640, swap_br=%lu)\n"
+             "Boot: %s  Board: v%s  Panel: %s (swap_br=%lu)\n"
              "SPI0: 50 MHz Dual-RX (0x3B)  NAND: W25N01GV 128 MiB\n"
              "BootStyle: %u (%s)  Theme: %s\n"
              "DMA Pool: %u / %u KiB  USB: %s",
              (unsigned long)(bsp_ccu_get_cpu_hz() / 1000000UL),
+             boot_source_label(),
              syscfg_board_rev_name(c->board_rev),
              syscfg_screen_name(c->screen_type),
              (unsigned long)c->swap_br,
@@ -258,7 +276,7 @@ void ui_backend_device_read(ui_device_info_t *info)
     snprintf(info->value[UI_DEVICE_MODEL], sizeof(info->value[0]), "ArkEPass v%s (%s)",
              syscfg_board_rev_name(c->board_rev), syscfg_screen_name(c->screen_type));
     snprintf(info->value[UI_DEVICE_BOOT], sizeof(info->value[0]), "%s",
-             bsp_spinand_get_info() ? "SPI-NAND (50MHz Dual-RX)" : "SD 卡");
+             boot_source_label());
 }
 
 bool ui_backend_has_data_card(void)

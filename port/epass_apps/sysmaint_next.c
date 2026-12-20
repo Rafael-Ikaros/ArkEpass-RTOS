@@ -370,10 +370,16 @@ static void render_view(sm_ctx_t *ctx)
     const plat_soc_info_t *soc = plat_soc_get_info();
     const int cw = 328;
 
+    bool booted_sd = (ost.boot_source == EPASS_BOOT_SRC_SD);
     char badge[40];
-    snprintf(badge, sizeof(badge), "Slot %c · v%s",
-             ost.booted_slot == 0U ? 'A' : 'B',
-             syscfg_board_rev_name(cfg ? cfg->board_rev : EPASS_BOARD_REV_0_6));
+    if (booted_sd) {
+        snprintf(badge, sizeof(badge), "TF 卡 · v%s",
+                 syscfg_board_rev_name(cfg ? cfg->board_rev : EPASS_BOARD_REV_0_6));
+    } else {
+        snprintf(badge, sizeof(badge), "Slot %c · v%s",
+                 ost.booted_slot == 0U ? 'A' : 'B',
+                 syscfg_board_rev_name(cfg ? cfg->board_rev : EPASS_BOARD_REV_0_6));
+    }
     lv_label_set_text(ctx->hdr_badge, badge);
 
     switch (ctx->view) {
@@ -386,9 +392,13 @@ static void render_view(sm_ctx_t *ctx)
         snprintf(v_hw, sizeof(v_hw), "v%s / %s",
                  syscfg_board_rev_name(cfg ? cfg->board_rev : EPASS_BOARD_REV_0_6),
                  syscfg_screen_name(cfg ? cfg->screen_type : EPASS_SCREEN_LAOWU));
-        snprintf(v_ota, sizeof(v_ota), "Slot %c%s",
-                 ost.booted_slot == 0U ? 'A' : 'B',
-                 ost.trial_pending ? "(试启)" : "(确认)");
+        if (booted_sd) {
+            snprintf(v_ota, sizeof(v_ota), "TF 冷启");
+        } else {
+            snprintf(v_ota, sizeof(v_ota), "Slot %c%s",
+                     ost.booted_slot == 0U ? 'A' : 'B',
+                     ost.trial_pending ? "(试启)" : "(确认)");
+        }
         if (vst.sd_mounted && vst.sd_total_kib > 0U) {
             char sz[24];
             vfs_format_kib_pair(vst.sd_free_kib, vst.sd_total_kib, sz, sizeof(sz));

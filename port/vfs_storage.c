@@ -649,10 +649,13 @@ bool vfs_resolve_path(const char *logical_path, char *out_fatfs_path, size_t out
     }
 
     bool force_sd = false;
+    bool force_nand = false;
     if (has_prefix(logical_path, "/mnt/epass-data/", &rest)) {
         rel = rest;
+        force_nand = true;
     } else if (strcmp(logical_path, "/mnt/epass-data") == 0) {
         rel = "";
+        force_nand = true;
     } else if (has_prefix(logical_path, "/sd/", &rest)) {
         rel = rest;
         force_sd = true;
@@ -688,9 +691,12 @@ bool vfs_resolve_path(const char *logical_path, char *out_fatfs_path, size_t out
     }
     rel = rel_buf;
 
-    const char *drv = force_sd ? "0:" :
+    /* Strict isolation: /mnt/epass-data ALWAYS targets SPI-NAND (1:), /sd ALWAYS targets TF/SD (0:).
+     * Otherwise PRTS scanning both directories would read SD assets twice (as both Flash and SD). */
+    const char *drv = force_sd   ? "0:" :
+                      force_nand ? "1:" :
                       (s_sd_mounted ? "0:" : (s_nand_mounted ? "1:" : "0:"));
-    if (!force_sd && s_sd_mounted && s_nand_mounted && rel[0] != '\0') {
+    if (!force_sd && !force_nand && s_sd_mounted && s_nand_mounted && rel[0] != '\0') {
         char cand[256];
         FILINFO fno;
         snprintf(cand, sizeof(cand), "0:/%s", rel);

@@ -277,6 +277,9 @@ static void test_vfs_path_mapping(void)
     char out[128];
 
     assert(vfs_resolve_path("/mnt/epass-data/assets/amiya.mp4", out, sizeof(out)));
+    assert(strcmp(out, "1:/assets/amiya.mp4") == 0);
+
+    assert(vfs_resolve_path("/sd/assets/amiya.mp4", out, sizeof(out)));
     assert(strcmp(out, "0:/assets/amiya.mp4") == 0);
 
     assert(vfs_resolve_path("/root/themes/rhodes.json", out, sizeof(out)));

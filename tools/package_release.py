@@ -27,13 +27,23 @@ def write_sha256sums(files: list[Path], out_file: Path) -> None:
     out_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def find_first(root: Path, filename: str) -> Path | None:
+    target = filename.lower()
+    for p in sorted(root.rglob("*")):
+        if p.is_file() and p.name.lower() == target:
+            return p
+    return None
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--images-dir", type=Path, required=True, help="Path to build-arm/images")
     ap.add_argument("--tools-dir", type=Path, required=True, help="Path to repo tools/ directory")
     ap.add_argument("--out-dir", type=Path, required=True, help="Output directory for release artifacts")
     ap.add_argument("--version", default="dev", help="Version label for artifact filenames")
-    ap.add_argument("--xfel-win", type=Path, default=None, help="Optional Windows xfel.exe to bundle into flash toolkit")
+    ap.add_argument("--xfel-win", type=Path, default=None, help="Optional Windows xfel.exe (legacy single-file flag)")
+    ap.add_argument("--xfel-dir", type=Path, default=None, help="Directory with extracted Windows xfel (xfel.exe, libusb-1.0.dll, Drivers/zadig-*.exe)")
+    ap.add_argument("--gui-exe", type=Path, default=None, help="Optional standalone ArkEPass-Flasher.exe Windows GUI")
     args = ap.parse_args()
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
@@ -57,7 +67,11 @@ def main() -> None:
 
     # 2. SPI-NAND Flash Toolkit ZIP
     toolkit_zip = args.out_dir / f"ArkEPass-RTOS-Flash-Toolkit-{args.version}.zip"
-    toolkit_files = [
+    toolkit_files: list[tuple[Path, str]] = []
+    if args.gui_exe and args.gui_exe.is_file():
+        toolkit_files.append((args.gui_exe, "ArkEPass-Flasher.exe"))
+
+    toolkit_files.extend([
         (img / "epass-universal.epu", "epass-universal.epu"),
         (img / "epass-spl-nand.bin", "epass-spl-nand.bin"),
         (img / "epass-fw.epfw", "epass-fw.epfw"),
@@ -66,11 +80,31 @@ def main() -> None:
         (kit_dir / "flash-windows.bat", "flash-windows.bat"),
         (kit_dir / "flash-linux.sh", "flash-linux.sh"),
         (kit_dir / "FLASH_GUIDE.md", "FLASH_GUIDE.md"),
-    ]
+    ])
     if (img / "epass-bootloader.epfw").is_file():
-        toolkit_files.insert(2, (img / "epass-bootloader.epfw", "epass-bootloader.epfw"))
-    if args.xfel_win and args.xfel_win.is_file():
-        toolkit_files.append((args.xfel_win, "xfel.exe"))
+        # Keep Bootloader right beside SPL/FW
+        idx = next(i for i, (_, arc) in enumerate(toolkit_files) if arc == "epass-fw.epfw")
+        toolkit_files.insert(idx, (img / "epass-bootloader.epfw", "epass-bootloader.epfw"))
+
+    xfel_search_root = args.xfel_dir if (args.xfel_dir and args.xfel_dir.is_dir()) else (
+        args.xfel_win.parent if (args.xfel_win and args.xfel_win.is_file()) else None
+    )
+    if xfel_search_root is not None:
+        xfel_exe = args.xfel_win if (args.xfel_win and args.xfel_win.is_file()) else find_first(xfel_search_root, "xfel.exe")
+        libusb_dll = find_first(xfel_search_root, "libusb-1.0.dll")
+        if xfel_exe is not None:
+            if libusb_dll is None:
+                raise SystemExit(
+                    f"FATAL: Found {xfel_exe} but missing required libusb-1.0.dll under {xfel_search_root}!"
+                )
+            toolkit_files.append((xfel_exe, "xfel.exe"))
+            toolkit_files.append((libusb_dll, "libusb-1.0.dll"))
+            for p in sorted(xfel_search_root.rglob("zadig*.exe")):
+                toolkit_files.append((p, f"Drivers/{p.name}"))
+                break
+            zadig_png = find_first(xfel_search_root, "zadig.png")
+            if zadig_png is not None:
+                toolkit_files.append((zadig_png, "Drivers/zadig.png"))
 
     inner_sums = "\n".join(
         f"{sha256_file(src)}  {arc}" for src, arc in toolkit_files
