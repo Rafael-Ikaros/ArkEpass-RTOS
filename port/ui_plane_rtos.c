@@ -22,10 +22,12 @@ void ui_plane_device_bind(void *layer_animation)
 
 void ui_plane_rtos_bind(int debe_layer, int x_offset)
 {
+    uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
+    bsp_disp_get_safe_size(&sw, &sh);
     s_layer = debe_layer;
     s_x_off = x_offset;
     s_bound = true;
-    s_cur_y = DISP_PANEL_HEIGHT;
+    s_cur_y = (int32_t)sh;
     bsp_disp_layer_set_pos(s_layer, s_x_off, s_cur_y);
     bsp_disp_commit();
 }

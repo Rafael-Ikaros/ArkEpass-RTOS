@@ -472,7 +472,7 @@ void bsp_disp_panic_screen(const char *title, const char *detail)
     modctl &= ~(DEBE_MODCTL_HWC_EN | BIT(8) | BIT(9) | BIT(10) | BIT(11));
     modctl |= BIT(8 + cv.layer) | BIT(0) | BIT(1);
     REG32(DEBE_MODCTL) = modctl;
-    REG32(DEBE_REGBUFFCTL) = BIT(0);
+    REG32(DEBE_REGBUFFCTL) = BIT(1) | BIT(0);
 }
 
 void bsp_disp_panic_preview(uint32_t duration_ms)
@@ -510,7 +510,7 @@ void bsp_disp_panic_preview(uint32_t duration_ms)
     REG32(DEBE_LAYSIZE(cv.layer)) = ((cv.height - 1U) << 16) | (cv.width - 1U);
     REG32(DEBE_MODCTL) = (saved_modctl & ~(DEBE_MODCTL_HWC_EN | BIT(8) | BIT(9) | BIT(10) | BIT(11))) |
                          BIT(8 + cv.layer) | BIT(0) | BIT(1);
-    REG32(DEBE_REGBUFFCTL) = BIT(0);
+    REG32(DEBE_REGBUFFCTL) = BIT(1) | BIT(0);
 
     bsp_mdelay(duration_ms ? duration_ms : 2000U);
 
@@ -522,5 +522,5 @@ void bsp_disp_panic_preview(uint32_t duration_ms)
         REG32(DEBE_LAYLINEWIDTH(l)) = saved_lw[l];
     }
     REG32(DEBE_MODCTL) = saved_modctl;
-    REG32(DEBE_REGBUFFCTL) = BIT(0);
+    REG32(DEBE_REGBUFFCTL) = BIT(1) | BIT(0);
 }

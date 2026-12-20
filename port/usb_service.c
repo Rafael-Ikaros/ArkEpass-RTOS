@@ -933,6 +933,31 @@ int usb_service_set_mode(usb_svc_mode_t mode)
 usb_svc_mode_t usb_service_get_mode(void) { return s_mode; }
 bool usb_service_is_configured(void) { return s_configured; }
 
+int usb_service_enter_temp_rndis(usb_svc_mode_t *saved_mode)
+{
+    usb_svc_mode_t prev = usb_service_get_mode();
+    if (saved_mode) {
+        *saved_mode = prev;
+    }
+    if (prev == USB_SVC_MODE_RNDIS) {
+        return 0;
+    }
+    printf("[usb] temp switch %s -> RNDIS (will restore on app exit)\n",
+           usb_service_mode_name(prev));
+    return usb_service_set_mode(USB_SVC_MODE_RNDIS);
+}
+
+void usb_service_restore_temp_mode(usb_svc_mode_t saved_mode)
+{
+    if (saved_mode == USB_SVC_MODE_RNDIS || saved_mode > USB_SVC_MODE_EPASS) {
+        return;
+    }
+    if (usb_service_get_mode() == USB_SVC_MODE_RNDIS) {
+        printf("[usb] restore temp RNDIS -> %s\n", usb_service_mode_name(saved_mode));
+        (void)usb_service_set_mode(saved_mode);
+    }
+}
+
 bool usb_service_is_transfer_active(void)
 {
     if (s_mode == USB_SVC_MODE_EPASS && s_epm && epm_responder_has_active_upload(s_epm)) {

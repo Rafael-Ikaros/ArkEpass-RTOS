@@ -172,13 +172,15 @@ func BoardRevName(rev uint8) string {
 		return "v0.5"
 	case 3:
 		return "v0.6"
+	case 4:
+		return "B0.1 (10\"价签)"
 	default:
 		return "v0.6"
 	}
 }
 
 func ScreenName(scr uint8) string {
-	names := []string{"laowu", "hsd", "boe", "boe_035", "hsd_nv3052", "hg4274"}
+	names := []string{"laowu", "hsd", "boe", "boe_035", "hsd_nv3052", "hg4274", "lcd10"}
 	if int(scr) < len(names) {
 		return names[scr]
 	}

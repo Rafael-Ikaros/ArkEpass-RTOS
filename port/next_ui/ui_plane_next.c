@@ -15,10 +15,13 @@
 #include "bsp_pwm.h"
 #include "config.h"
 #include "overlay/overlay.h"
+#include "render/mediaplayer.h"
+#include "ui_host.h"
 #include "ui_screens/ui_plane.h"
 
-extern uint32_t *ui_host_get_scanout_fb(void);
-extern overlay_t g_overlay;
+extern uint32_t     *ui_host_get_scanout_fb(void);
+extern overlay_t     g_overlay;
+extern mediaplayer_t g_mediaplayer;
 
 static int           s_layer = DRM_WARPPER_LAYER_UI;
 static int           s_x_off = (int)DISP_SAFE_OFFSET_X;
@@ -50,14 +53,17 @@ bool ui_plane_acquire(void)
         return false;
     }
     /* Cooperate with Next overlay engine so active opinfo/transitions pause cleanly
-     * without fighting Layer 2, then hard-gate DEBE Layer 1 off while menus are open. */
+     * without fighting Layer 2, then hard-gate DEBE Layer 1 off while menus are open.
+     * On high-res RGB565 panels (B0.1 800x1280), also disable Layer 0 while opaque UI
+     * covers the screen to keep DDR1 DEBE scanout bandwidth well below saturation. */
     (void)overlay_ui_acquire(&g_overlay);
     s_acquired = true;
     bsp_disp_layer_enable(DRM_WARPPER_LAYER_OVERLAY, false);
-    bsp_disp_layer_config(s_layer, 2, DISP_FMT_ARGB8888,
-                          (uint32_t)s_x_off, 0U,
-                          DISP_SAFE_WIDTH, DISP_SAFE_HEIGHT,
-                          DISP_SAFE_WIDTH * 4U, fb, 255U, false);
+    if (ui_host_is_rgb565()) {
+        mediaplayer_set_background_covered(&g_mediaplayer, true);
+        bsp_disp_video_enable(false);
+    }
+    ui_host_bind_ui_layer();
     bsp_disp_layer_enable(s_layer, true);
     bsp_disp_commit();
     return true;
@@ -67,6 +73,10 @@ bool ui_plane_release(void)
 {
     s_acquired = false;
     bsp_disp_layer_enable(s_layer, false);
+    if (ui_host_is_rgb565()) {
+        bsp_disp_video_enable(true);
+        mediaplayer_set_background_covered(&g_mediaplayer, false);
+    }
     bsp_disp_commit();
     (void)overlay_ui_release(&g_overlay);
     return true;
@@ -83,8 +93,12 @@ void ui_plane_position(int x, int y, int alpha)
         return;
     }
     /* Keep use_global_alpha=false on ARGB8888 so A=0 pixels stay 100% transparent
-     * over live video on suniv DEBE while sliding smoothly into place. */
-    bsp_disp_layer_set_pos(s_layer, s_x_off + x, y);
+     * over live video on suniv DEBE while sliding smoothly into place.
+     * On >=640px full-width RGB565 panels (B0.1 800x1280), never set x != 0 because
+     * x + panel_w > DEBE_DISSIZE overflows the suniv DEBE line DMA accumulator! */
+    int pos_x = ui_host_is_rgb565() ? s_x_off : (s_x_off + x);
+    int pos_y = ui_host_is_rgb565() ? 0 : y;
+    bsp_disp_layer_set_pos(s_layer, pos_x, pos_y);
     bsp_disp_layer_enable(s_layer, true);
     bsp_disp_commit();
 }

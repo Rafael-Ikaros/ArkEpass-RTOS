@@ -8,19 +8,21 @@
 #define SYSCFG_VERSION          1U
 
 typedef enum {
-    EPASS_BOARD_REV_0_2 = 0,
-    EPASS_BOARD_REV_0_3 = 1,
-    EPASS_BOARD_REV_0_5 = 2,
-    EPASS_BOARD_REV_0_6 = 3,
+    EPASS_BOARD_REV_0_2  = 0,
+    EPASS_BOARD_REV_0_3  = 1,
+    EPASS_BOARD_REV_0_5  = 2,
+    EPASS_BOARD_REV_0_6  = 3,
+    EPASS_BOARD_REV_B0_1 = 4, /* 保资 10" 电子价签 (F1C200s + SSD2828 + XR819) */
 } epass_board_rev_t;
 
 typedef enum {
-    EPASS_SCREEN_LAOWU      = 0,
-    EPASS_SCREEN_HSD        = 1,
-    EPASS_SCREEN_BOE        = 2,
-    EPASS_SCREEN_BOE_035    = 3,
-    EPASS_SCREEN_HSD_NV3052 = 4,
-    EPASS_SCREEN_HG4274     = 5,
+    EPASS_SCREEN_LAOWU         = 0,
+    EPASS_SCREEN_HSD           = 1,
+    EPASS_SCREEN_BOE           = 2,
+    EPASS_SCREEN_BOE_035       = 3,
+    EPASS_SCREEN_HSD_NV3052    = 4,
+    EPASS_SCREEN_HG4274        = 5,
+    EPASS_SCREEN_LCD10_SSD2828 = 6, /* 10" 800x1280 MIPI via SSD2828 bridge (B0.1) */
 } epass_screen_type_t;
 
 typedef struct {

@@ -97,6 +97,28 @@ int main(int argc, char **argv)
 
     assert(vcl_frames == m.samples_count);
     assert(out_frames == vcl_frames);
+
+    /* Regression test: Annex-B 4-byte & 3-byte start codes must preserve NAL header byte */
+    {
+        static const uint8_t annexb[] = {
+            0x00, 0x00, 0x00, 0x01, 0x09, 0x10,             /* AUD (type 9) */
+            0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xC0, 0x1F, /* SPS (type 7) */
+            0x00, 0x00, 0x01,       0x68, 0xCE, 0x38, 0x80, /* PPS (type 8, 3-byte sc) */
+            0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x21  /* IDR (type 5) */
+        };
+        unsigned int cur = 0;
+        struct nalu nn;
+        assert(nalu_next_annexb(annexb, sizeof(annexb), &cur, &nn));
+        assert(nalu_h264_type(&nn) == 9 && nn.size == 2 && nn.data[0] == 0x09);
+        assert(nalu_next_annexb(annexb, sizeof(annexb), &cur, &nn));
+        assert(nalu_h264_type(&nn) == 7 && nn.size == 4 && nn.data[0] == 0x67);
+        assert(nalu_next_annexb(annexb, sizeof(annexb), &cur, &nn));
+        assert(nalu_h264_type(&nn) == 8 && nn.size == 4 && nn.data[0] == 0x68);
+        assert(nalu_next_annexb(annexb, sizeof(annexb), &cur, &nn));
+        assert(nalu_h264_type(&nn) == 5 && nn.size == 4 && nn.data[0] == 0x65);
+        assert(!nalu_next_annexb(annexb, sizeof(annexb), &cur, &nn));
+    }
+
     printf("test_vdec_demux OK (%s: %ux%u %u frames dur=%u us cap=%d)\n",
            mp4_path, m.width, m.height, vcl_frames, m.frame_duration_us, cap_count);
     mp4_close(&m);

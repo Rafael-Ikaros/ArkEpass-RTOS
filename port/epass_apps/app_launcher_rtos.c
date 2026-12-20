@@ -1,6 +1,12 @@
 /*
- * Native App Registry, File-Extension Matcher & Foreground App Runner
- * for the 5 selected rhodesepass/epass-applications on ArkEPass FreeRTOS.
+ * ArkEPass App Registry, Dynamic ".epapp" Package Scanner & Foreground Runner
+ *
+ * Built-in core (2 apps):
+ *   - quick_start        (快速上手)
+ *   - system_maintenance (系统维护)
+ *
+ * Dynamically installed optional native apps (".epapp" under 1:/apps/ or 0:/apps/):
+ *   - bilibili, usb_cast, pc_monitor, video_player, image_viewer, ebook_reader, ...
  */
 
 #include <ctype.h>
@@ -9,49 +15,50 @@
 #include <string.h>
 
 #include "epass_apps_rtos.h"
+#include "utils/cJSON.h"
 
-static const epass_app_meta_t s_native_apps[EPASS_APP_NATIVE_COUNT] = {
+static const epass_app_meta_t s_builtin_apps[EPASS_APP_BUILTIN_COUNT] = {
     {
         .id             = EPASS_APP_QUICK_START,
         .slug           = "quick_start",
         .name           = "快速上手",
-        .desc           = "新手教程：按键布局、F1C200s 硬件自检与各屏用法",
+        .desc           = "新手教程：按键布局、F1C 硬件自检与各屏用法",
+        .version        = "内置",
         .icon_lvgl_path = "A:/root/apps/quick_start/icon.png",
         .needs_file     = false,
+        .is_dynamic     = false,
+        .from_sd        = false,
     },
     {
         .id             = EPASS_APP_SYSTEM_MAINTENANCE,
         .slug           = "system_maintenance",
         .name           = "系统维护",
         .desc           = "硬件/屏幕版本切换、系统存储总览、TF 格式化与恢复出厂",
+        .version        = "内置",
         .icon_lvgl_path = "A:/root/apps/system_maintenance/icon.png",
         .needs_file     = false,
-    },
-    {
-        .id             = EPASS_APP_VIDEO_PLAYER,
-        .slug           = "video_player",
-        .name           = "视频播放器",
-        .desc           = "MP4/H.264 硬解播放器，支持暂停、拖动与 SDROT 旋转",
-        .icon_lvgl_path = "A:/root/apps/video_player/icon.png",
-        .needs_file     = true,
-    },
-    {
-        .id             = EPASS_APP_IMAGE_VIEWER,
-        .slug           = "image_viewer",
-        .name           = "图片查看器",
-        .desc           = "支持 JPG/PNG/BMP/GIF，同目录四键翻页查看",
-        .icon_lvgl_path = "A:/root/apps/image_viewer/icon.png",
-        .needs_file     = true,
-    },
-    {
-        .id             = EPASS_APP_EBOOK_READER,
-        .slug           = "ebook_reader",
-        .name           = "电子书阅读器",
-        .desc           = "支持 UTF-8 与 GBK 编码 TXT/LOG/JSON/MD 阅读",
-        .icon_lvgl_path = "A:/root/apps/ebook_reader/icon.png",
-        .needs_file     = true,
+        .is_dynamic     = false,
+        .from_sd        = false,
     },
 };
+
+typedef struct {
+    char slug[32];
+    char name[48];
+    char desc[128];
+    char version[16];
+    char epapp_ff_path[96];
+    char icon_lvgl_path[128];
+    char default_file[128];
+    char exts[6][12];
+    int  ext_count;
+    bool needs_file;
+    bool needs_dma;
+    bool from_sd;
+} dyn_app_entry_t;
+
+static dyn_app_entry_t s_dyn_apps[EPASS_APP_MAX_DYNAMIC];
+static int             s_dyn_count = 0;
 
 static bool ext_eq_ci(const char *a, const char *b)
 {
@@ -65,41 +72,131 @@ static bool ext_eq_ci(const char *a, const char *b)
     return (*a == '\0' && *b == '\0');
 }
 
+void epass_apps_clear_dynamic(void)
+{
+    memset(s_dyn_apps, 0, sizeof(s_dyn_apps));
+    s_dyn_count = 0;
+}
+
+bool epass_apps_register_dynamic_json(const char *slug_hint, const char *json_str,
+                                      const char *epapp_ff_path, const char *icon_lvgl_path,
+                                      bool from_sd)
+{
+    if (!json_str || !epapp_ff_path || s_dyn_count >= EPASS_APP_MAX_DYNAMIC) {
+        return false;
+    }
+    cJSON *root = cJSON_Parse(json_str);
+    if (!root) return false;
+
+    cJSON *jslug = cJSON_GetObjectItemCaseSensitive(root, "slug");
+    const char *slug = (cJSON_IsString(jslug) && jslug->valuestring && jslug->valuestring[0])
+        ? jslug->valuestring : slug_hint;
+    if (!slug || !slug[0]) {
+        cJSON_Delete(root);
+        return false;
+    }
+
+    /* Deduplicate against built-in and already-registered dynamic apps */
+    for (int i = 0; i < EPASS_APP_BUILTIN_COUNT; i++) {
+        if (strcmp(s_builtin_apps[i].slug, slug) == 0) {
+            cJSON_Delete(root);
+            return false;
+        }
+    }
+    for (int i = 0; i < s_dyn_count; i++) {
+        if (strcmp(s_dyn_apps[i].slug, slug) == 0) {
+            cJSON_Delete(root);
+            return false;
+        }
+    }
+
+    dyn_app_entry_t *e = &s_dyn_apps[s_dyn_count];
+    memset(e, 0, sizeof(*e));
+    snprintf(e->slug, sizeof(e->slug), "%s", slug);
+
+    cJSON *jname = cJSON_GetObjectItemCaseSensitive(root, "name");
+    cJSON *jdesc = cJSON_GetObjectItemCaseSensitive(root, "desc");
+    cJSON *jver  = cJSON_GetObjectItemCaseSensitive(root, "version");
+    cJSON *jnf   = cJSON_GetObjectItemCaseSensitive(root, "needs_file");
+    cJSON *jndma = cJSON_GetObjectItemCaseSensitive(root, "needs_dma");
+    cJSON *jdef  = cJSON_GetObjectItemCaseSensitive(root, "default_file");
+    cJSON *jexts = cJSON_GetObjectItemCaseSensitive(root, "exts");
+
+    snprintf(e->name, sizeof(e->name), "%s",
+             (cJSON_IsString(jname) && jname->valuestring && jname->valuestring[0]) ? jname->valuestring : slug);
+    snprintf(e->desc, sizeof(e->desc), "%s",
+             (cJSON_IsString(jdesc) && jdesc->valuestring) ? jdesc->valuestring : "动态安装应用");
+    snprintf(e->version, sizeof(e->version), "%s",
+             (cJSON_IsString(jver) && jver->valuestring && jver->valuestring[0]) ? jver->valuestring : "扩展");
+    snprintf(e->epapp_ff_path, sizeof(e->epapp_ff_path), "%s", epapp_ff_path);
+    snprintf(e->icon_lvgl_path, sizeof(e->icon_lvgl_path), "%s",
+             (icon_lvgl_path && icon_lvgl_path[0]) ? icon_lvgl_path : "A:/root/res/defaulticon.png");
+    if (cJSON_IsString(jdef) && jdef->valuestring) {
+        snprintf(e->default_file, sizeof(e->default_file), "%s", jdef->valuestring);
+    }
+    e->needs_file = cJSON_IsTrue(jnf);
+    e->needs_dma  = cJSON_IsTrue(jndma) ||
+                    strcmp(slug, "video_player") == 0 ||
+                    strcmp(slug, "usb_cast") == 0 ||
+                    strcmp(slug, "bilibili") == 0;
+    e->from_sd = from_sd;
+
+    if (cJSON_IsArray(jexts)) {
+        cJSON *it = NULL;
+        cJSON_ArrayForEach(it, jexts) {
+            if (e->ext_count >= 6) break;
+            if (cJSON_IsString(it) && it->valuestring && it->valuestring[0]) {
+                snprintf(e->exts[e->ext_count], sizeof(e->exts[0]), "%s", it->valuestring);
+                e->ext_count++;
+            }
+        }
+    }
+
+    cJSON_Delete(root);
+    s_dyn_count++;
+    return true;
+}
+
 int epass_apps_native_count(void)
 {
-    return (int)EPASS_APP_NATIVE_COUNT;
+    return EPASS_APP_BUILTIN_COUNT + s_dyn_count;
 }
 
 bool epass_apps_get_meta(int idx, epass_app_meta_t *out)
 {
-    if (!out || idx < 0 || idx >= (int)EPASS_APP_NATIVE_COUNT) {
-        return false;
+    if (!out || idx < 0) return false;
+    if (idx < EPASS_APP_BUILTIN_COUNT) {
+        *out = s_builtin_apps[idx];
+        return true;
     }
-    *out = s_native_apps[idx];
+    int di = idx - EPASS_APP_BUILTIN_COUNT;
+    if (di >= s_dyn_count) return false;
+    const dyn_app_entry_t *e = &s_dyn_apps[di];
+    out->id             = idx;
+    out->slug           = e->slug;
+    out->name           = e->name;
+    out->desc           = e->desc;
+    out->version        = e->version;
+    out->icon_lvgl_path = e->icon_lvgl_path;
+    out->needs_file     = e->needs_file;
+    out->is_dynamic     = true;
+    out->from_sd        = e->from_sd;
     return true;
 }
 
 epass_app_id_t epass_apps_match_extension(const char *filename)
 {
-    if (!filename || !filename[0]) {
-        return EPASS_APP_NONE;
-    }
+    if (!filename || !filename[0]) return EPASS_APP_NONE;
     const char *base = strrchr(filename, '/');
     const char *dot = strrchr(base ? base + 1 : filename, '.');
-    if (!dot || !dot[1]) {
-        return EPASS_APP_NONE;
-    }
+    if (!dot || !dot[1]) return EPASS_APP_NONE;
 
-    if (ext_eq_ci(dot, ".mp4")) {
-        return EPASS_APP_VIDEO_PLAYER;
-    }
-    if (ext_eq_ci(dot, ".jpg") || ext_eq_ci(dot, ".jpeg") ||
-        ext_eq_ci(dot, ".png") || ext_eq_ci(dot, ".bmp") || ext_eq_ci(dot, ".gif")) {
-        return EPASS_APP_IMAGE_VIEWER;
-    }
-    if (ext_eq_ci(dot, ".txt") || ext_eq_ci(dot, ".log") ||
-        ext_eq_ci(dot, ".json") || ext_eq_ci(dot, ".md")) {
-        return EPASS_APP_EBOOK_READER;
+    for (int i = 0; i < s_dyn_count; i++) {
+        for (int k = 0; k < s_dyn_apps[i].ext_count; k++) {
+            if (ext_eq_ci(dot, s_dyn_apps[i].exts[k])) {
+                return EPASS_APP_BUILTIN_COUNT + i;
+            }
+        }
     }
     return EPASS_APP_NONE;
 }
@@ -107,9 +204,14 @@ epass_app_id_t epass_apps_match_extension(const char *filename)
 epass_app_id_t epass_apps_find_by_slug(const char *slug)
 {
     if (!slug) return EPASS_APP_NONE;
-    for (int i = 0; i < (int)EPASS_APP_NATIVE_COUNT; i++) {
-        if (strcmp(s_native_apps[i].slug, slug) == 0) {
-            return s_native_apps[i].id;
+    for (int i = 0; i < EPASS_APP_BUILTIN_COUNT; i++) {
+        if (strcmp(s_builtin_apps[i].slug, slug) == 0) {
+            return s_builtin_apps[i].id;
+        }
+    }
+    for (int i = 0; i < s_dyn_count; i++) {
+        if (strcmp(s_dyn_apps[i].slug, slug) == 0) {
+            return EPASS_APP_BUILTIN_COUNT + i;
         }
     }
     return EPASS_APP_NONE;
@@ -121,6 +223,8 @@ epass_app_id_t epass_apps_find_by_slug(const char *slug)
 #include "task.h"
 #include "lvgl.h"
 #include "bsp_disp.h"
+#include "epapp_loader.h"
+#include "ff.h"
 #include "key_rtos.h"
 #include "next_ui/ui_status_bar_next.h"
 #include "prts/prts.h"
@@ -133,15 +237,12 @@ extern prts_t g_prts;
 extern void mediaplayer_set_background_covered(mediaplayer_t *mp, bool covered);
 extern void mediaplayer_release_dma(mediaplayer_t *mp);
 extern uint32_t *ui_host_get_scanout_fb(void);
+extern void ui_host_set_landscape(bool landscape);
 extern void hal_freertos_reset_stop_flag(void);
 extern bool hal_freertos_stop_requested(void);
 
-/* Entry points compiled with -Dmain=app_<slug>_main */
 extern int app_quick_start_main(void);
 extern int app_system_maintenance_main(void);
-extern int app_image_viewer_main(int argc, char **argv);
-extern int app_ebook_reader_main(int argc, char **argv);
-extern int app_video_player_main(int argc, char **argv);
 extern int app_firstboot_hw_main(void);
 
 static volatile epass_app_id_t s_pending_id = EPASS_APP_NONE;
@@ -149,21 +250,70 @@ static char s_pending_arg[256];
 static volatile screen_id_t s_return_screen = SCREEN_SPINNER;
 static volatile bool s_running = false;
 
-bool epass_apps_request_launch(epass_app_id_t id, const char *file_path)
+static void scan_epapp_root(const char *ff_root, const char *lvgl_prefix, bool from_sd)
 {
-    if (id < 0 || id > EPASS_APP_FIRSTBOOT_HW || s_running) {
-        return false;
+    DIR dir;
+    if (f_opendir(&dir, ff_root) != FR_OK) {
+        return;
     }
-    if (id < EPASS_APP_NATIVE_COUNT && s_native_apps[id].needs_file && (!file_path || !file_path[0])) {
-        /* Launch via file manager for file-associated apps without an argument */
-        if (id == EPASS_APP_VIDEO_PLAYER) {
-            file_path = "/root/res/fallback/loop_1.mp4";
-        } else if (id == EPASS_APP_IMAGE_VIEWER) {
-            file_path = "/root/res/fallback/pr_glitch.jpg";
-        } else if (id == EPASS_APP_EBOOK_READER) {
-            file_path = "/mnt/epass-data/boot-animation/README.txt";
+    FILINFO fno;
+    while (s_dyn_count < EPASS_APP_MAX_DYNAMIC && f_readdir(&dir, &fno) == FR_OK && fno.fname[0]) {
+        if (!(fno.fattrib & AM_DIR) || fno.fname[0] == '.') continue;
+
+        char man_path[128], bin_path[128], ico_ff[128], ico_lv[160];
+        snprintf(man_path, sizeof(man_path), "%s/%s/manifest.json", ff_root, fno.fname);
+        snprintf(bin_path, sizeof(bin_path), "%s/%s/app.epapp", ff_root, fno.fname);
+        snprintf(ico_ff,   sizeof(ico_ff),   "%s/%s/icon.png", ff_root, fno.fname);
+
+        FILINFO st;
+        if (f_stat(bin_path, &st) != FR_OK || (st.fattrib & AM_DIR) || st.fsize < EPAPP_HDR_SIZE) {
+            continue;
+        }
+
+        FIL mf;
+        if (f_open(&mf, man_path, FA_READ) != FR_OK) continue;
+        char jbuf[1024];
+        UINT br = 0;
+        memset(jbuf, 0, sizeof(jbuf));
+        (void)f_read(&mf, jbuf, sizeof(jbuf) - 1U, &br);
+        f_close(&mf);
+
+        const char *ico_use = "A:/root/res/defaulticon.png";
+        if (f_stat(ico_ff, &st) == FR_OK && !(st.fattrib & AM_DIR) && st.fsize > 32U) {
+            snprintf(ico_lv, sizeof(ico_lv), "A:%s/%s/icon.png", lvgl_prefix, fno.fname);
+            ico_use = ico_lv;
+        }
+        if (epass_apps_register_dynamic_json(fno.fname, jbuf, bin_path, ico_use, from_sd)) {
+            printf("[apps] discovered .epapp '%s' (%s)\n", fno.fname, bin_path);
         }
     }
+    f_closedir(&dir);
+}
+
+int epass_apps_rescan(void)
+{
+    epass_apps_clear_dynamic();
+    scan_epapp_root("1:/apps", "/mnt/epass-data/apps", false);
+    scan_epapp_root("0:/apps", "/sd/apps", true);
+    printf("[apps] registry ready: %d builtin + %d installed .epapp\n",
+           EPASS_APP_BUILTIN_COUNT, s_dyn_count);
+    return s_dyn_count;
+}
+
+bool epass_apps_request_launch(epass_app_id_t id, const char *file_path)
+{
+    if (s_running) return false;
+    if (id != EPASS_APP_FIRSTBOOT_HW && (id < 0 || id >= epass_apps_native_count())) {
+        return false;
+    }
+
+    if (id >= EPASS_APP_BUILTIN_COUNT && id != EPASS_APP_FIRSTBOOT_HW) {
+        const dyn_app_entry_t *e = &s_dyn_apps[id - EPASS_APP_BUILTIN_COUNT];
+        if (e->needs_file && (!file_path || !file_path[0]) && e->default_file[0]) {
+            file_path = e->default_file;
+        }
+    }
+
     screen_id_t caller_scr = screens_current();
     taskENTER_CRITICAL();
     s_pending_id = id;
@@ -175,13 +325,10 @@ bool epass_apps_request_launch(epass_app_id_t id, const char *file_path)
 
 int epass_apps_try_launch_by_file(const char *working_dir, const char *basename)
 {
-    if (!basename || !basename[0]) {
-        return -1;
-    }
+    if (!basename || !basename[0]) return -1;
     epass_app_id_t id = epass_apps_match_extension(basename);
-    if (id == EPASS_APP_NONE) {
-        return -1;
-    }
+    if (id == EPASS_APP_NONE) return -1;
+
     char full[256];
     const char *wd = (working_dir && working_dir[0]) ? working_dir : "/";
     size_t wlen = strlen(wd);
@@ -211,84 +358,73 @@ bool epass_apps_poll_and_run_pending(void)
     memcpy(arg, s_pending_arg, sizeof(arg));
     taskEXIT_CRITICAL();
 
-    if (id == EPASS_APP_NONE) {
-        return false;
-    }
+    if (id == EPASS_APP_NONE) return false;
 
     s_running = true;
     hal_freertos_reset_stop_flag();
 
-    const char *app_slug = (id == EPASS_APP_FIRSTBOOT_HW)
-        ? "firstboot_hw" : s_native_apps[id].slug;
+    bool is_dyn = (id >= EPASS_APP_BUILTIN_COUNT && id != EPASS_APP_FIRSTBOOT_HW &&
+                   (id - EPASS_APP_BUILTIN_COUNT) < s_dyn_count);
+    const dyn_app_entry_t *dyn = is_dyn ? &s_dyn_apps[id - EPASS_APP_BUILTIN_COUNT] : NULL;
+    const char *app_slug = (id == EPASS_APP_FIRSTBOOT_HW) ? "firstboot_hw"
+                         : (is_dyn ? dyn->slug : s_builtin_apps[id].slug);
 
-    printf("[apps] launching '%s' arg='%s' (ret_scr=%d)\n",
-           app_slug, arg, (int)return_scr);
+    printf("[apps] launching '%s' (%s) arg='%s' (ret_scr=%d)\n",
+           app_slug, is_dyn ? "epapp" : "builtin", arg, (int)return_scr);
 
-    /* 1. Cancel any pending UI plane animation, hide status bar & HWC battery, pause PRTS & overlay. */
     key_rtos_mute(true);
     ui_status_bar_next_set_visible(false);
     screens_force_hide_for_app();
     bsp_disp_hwc_battery_set(false, 0, false, true, 0xFFFFFFFFUL);
     mediaplayer_set_background_covered(&g_mediaplayer, true);
-    bsp_disp_layer_enable(1, false); /* Hide PRTS overlay */
+    bsp_disp_video_enable(false);
+    bsp_disp_layer_enable(1, false);
+    bsp_disp_commit();
 
-    /* For video_player, stop PRTS mediaplayer and free its Cedrus DMA pool buffers */
     bool stopped_bg_mp = false;
-    if (id == EPASS_APP_VIDEO_PLAYER) {
+    if (is_dyn && dyn->needs_dma) {
         mediaplayer_release_dma(&g_mediaplayer);
         stopped_bg_mp = true;
     }
 
-    /* 2. Switch to an isolated temporary LVGL screen */
     lv_display_t *disp = lv_display_get_default();
     lv_obj_t *prev_scr = lv_screen_active();
     lv_obj_t *app_scr = lv_obj_create(NULL);
     lv_screen_load(app_scr);
 
-    /* 3. Execute the upstream app synchronously inside ui_task */
     char *argv[2] = { (char *)app_slug, arg };
     int rc = 0;
-    switch (id) {
-    case EPASS_APP_QUICK_START:
+    if (id == EPASS_APP_QUICK_START) {
         rc = app_quick_start_main();
-        break;
-    case EPASS_APP_SYSTEM_MAINTENANCE:
+    } else if (id == EPASS_APP_SYSTEM_MAINTENANCE) {
         rc = app_system_maintenance_main();
-        break;
-    case EPASS_APP_IMAGE_VIEWER:
-        rc = app_image_viewer_main(2, argv);
-        break;
-    case EPASS_APP_EBOOK_READER:
-        rc = app_ebook_reader_main(2, argv);
-        break;
-    case EPASS_APP_VIDEO_PLAYER:
-        rc = app_video_player_main(2, argv);
-        break;
-    case EPASS_APP_FIRSTBOOT_HW:
+    } else if (id == EPASS_APP_FIRSTBOOT_HW) {
         rc = app_firstboot_hw_main();
-        break;
-    default:
+    } else if (is_dyn) {
+        rc = epapp_run_file(dyn->epapp_ff_path, 2, argv);
+    } else {
         rc = -1;
-        break;
     }
 
     printf("[apps] '%s' exited rc=%d\n", app_slug, rc);
 
-    /* 4. Tear down app screen and restore Next UI + PRTS cleanly */
+    ui_host_set_landscape(false);
     if (disp) {
-        lv_display_set_resolution(disp, DISP_SAFE_WIDTH, DISP_SAFE_HEIGHT);
+        uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
+        bsp_disp_get_safe_size(&sw, &sh);
+        lv_display_set_resolution(disp, (int32_t)sw, (int32_t)sh);
     }
-    if (prev_scr) {
-        lv_screen_load(prev_scr);
-    }
-    if (app_scr) {
-        lv_obj_delete(app_scr);
-    }
+    if (prev_scr) lv_screen_load(prev_scr);
+    if (app_scr) lv_obj_delete(app_scr);
 
     if (stopped_bg_mp) {
         prts_request_set_operator(&g_prts, g_prts.operator_index);
     }
     mediaplayer_set_background_covered(&g_mediaplayer, return_scr == SCREEN_DISPLAYIMG);
+    if (return_scr != SCREEN_DISPLAYIMG) {
+        bsp_disp_video_enable(true);
+    }
+    bsp_disp_commit();
     ui_status_bar_next_set_visible(true);
     screens_restore_after_app(return_scr);
     key_rtos_mute(false);

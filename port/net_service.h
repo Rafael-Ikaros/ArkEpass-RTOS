@@ -27,6 +27,38 @@ void net_service_notify_tx_done_from_isr(void);
 void net_service_get_status(net_status_t *out);
 void net_service_format_summary(char *buf, size_t sz);
 
+/* UDP :9001 callback for PC Performance Monitor telemetry */
+typedef void (*net_udp_rx_cb_t)(const uint8_t *data, uint16_t len,
+                                uint32_t src_ip_be, uint16_t src_port, void *ctx);
+void net_service_set_pcmon_cb(net_udp_rx_cb_t cb, void *ctx);
+
+/* TCP :9000 high-throughput stream channel for USB Screen Casting */
+#define NET_CAST_TCP_PORT   9000U
+#define NET_PCMON_UDP_PORT  9001U
+#define NET_TUNNEL_TCP_PORT 9002U
+
+int  net_cast_start(void);
+void net_cast_stop(void);
+bool net_cast_is_connected(void);
+int  net_cast_recv(uint8_t *dst, size_t max_len, uint32_t timeout_ms);
+int  net_cast_send_ctrl(const uint8_t *data, size_t len);
+
+/* Blocking multi-channel (2 concurrent slots) outbound TCP client (thread-safe over NO_SYS LwIP) */
+#define NET_TCP_MAX_CH 2
+
+int  net_tcp_connect_ch(int ch, const char *host_or_ip, uint16_t port, uint32_t timeout_ms);
+int  net_tunnel_acquire_ch(int ch, uint32_t timeout_ms);
+int  net_tcp_send_ch(int ch, const uint8_t *data, size_t len, uint32_t timeout_ms);
+int  net_tcp_recv_ch(int ch, uint8_t *buf, size_t max_len, uint32_t timeout_ms);
+void net_tcp_close_ch(int ch);
+
+int  net_tcp_connect(const char *host_or_ip, uint16_t port, uint32_t timeout_ms);
+int  net_tunnel_acquire(uint32_t timeout_ms);
+bool net_tunnel_has_peer(void);
+int  net_tcp_send(const uint8_t *data, size_t len, uint32_t timeout_ms);
+int  net_tcp_recv(uint8_t *buf, size_t max_len, uint32_t timeout_ms);
+void net_tcp_close(void);
+
 #ifdef __cplusplus
 }
 #endif

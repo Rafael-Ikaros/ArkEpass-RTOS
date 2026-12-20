@@ -3,10 +3,10 @@ ENTRY(_start)
 MEMORY
 {
     /* 3 MiB Cacheable Bootloader RAM @ 0x81008000 (safely above 0x80008000 RTOS load zone,
-     * and safely below 0x81300000 10 MiB Virtual USB Rescue Disk + 0x81E00000 2 MiB DMA pool;
+     * and safely below 0x81300000 10 MiB Virtual USB Rescue Disk + 0x81D00000 3 MiB DMA pool;
      * fits completely inside 32 MiB F1C100s as well as 64 MiB F1C200s!) */
     RAM (rwx) : ORIGIN = 0x81008000, LENGTH = 0x002F8000
-    DMA (rw)  : ORIGIN = 0x81E00000, LENGTH = 0x00200000
+    DMA (rw)  : ORIGIN = 0x81D00000, LENGTH = 0x00300000
 }
 
 __svc_stack_size = 0x4000;

@@ -47,11 +47,13 @@
 extern void ui_plane_rtos_bind(int debe_layer, int x_offset);
 extern void filemanager_init(void *apps);
 
-#define UI_FB_W           DISP_SAFE_WIDTH
-#define UI_FB_H           DISP_SAFE_HEIGHT
-#define UI_FB_BYTES       (UI_FB_W * UI_FB_H * 4U)
-#define UI_DRAW_BUF_ROWS  64U
-#define UI_DRAW_BUF_BYTES (UI_FB_W * UI_DRAW_BUF_ROWS * 4U)
+#define UI_DRAW_BUF_ROWS  48U
+
+static uint32_t  s_ui_w = DISP_SAFE_WIDTH;
+static uint32_t  s_ui_h = DISP_SAFE_HEIGHT;
+static bool      s_ui_rgb565 = false; /* True on >=640px wide panels (B0.1 800x1280) to halve DDR1 scanout BW */
+static size_t    s_ui_fb_bytes = DISP_SAFE_WIDTH * DISP_SAFE_HEIGHT * 4U;
+static size_t    s_ui_draw_bytes = DISP_SAFE_WIDTH * UI_DRAW_BUF_ROWS * 4U;
 
 static TaskHandle_t s_ui_task = NULL;
 static volatile bool s_running = false;
@@ -60,6 +62,7 @@ static uint8_t  *s_draw_buf_1 = NULL;     /* Cacheable DDR1 draw buffer 1 */
 static uint8_t  *s_draw_buf_2 = NULL;     /* Cacheable DDR1 draw buffer 2 */
 static uint32_t  s_flush_count = 0;
 static volatile bool s_boot_splash_active = false;
+static volatile bool s_ui_landscape = false;
 
 extern settings_t g_settings;
 extern apps_t     g_apps;
@@ -116,6 +119,64 @@ uint32_t *ui_host_get_scanout_fb(void)
     return s_ui_scanout_fb;
 }
 
+bool ui_host_is_rgb565(void)
+{
+    return s_ui_rgb565;
+}
+
+bool ui_host_is_boot_splash_active(void)
+{
+    return s_boot_splash_active;
+}
+
+size_t ui_host_get_fb_bytes(void)
+{
+    return s_ui_fb_bytes;
+}
+
+void ui_host_bind_ui_layer(void)
+{
+    if (!s_ui_scanout_fb) {
+        return;
+    }
+    uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
+    bsp_disp_get_safe_size(&sw, &sh);
+    disp_pixfmt_t fmt = s_ui_rgb565 ? DISP_FMT_RGB565 : DISP_FMT_ARGB8888;
+    uint32_t pitch = sw * (s_ui_rgb565 ? 2U : 4U);
+    bsp_disp_layer_config(DRM_WARPPER_LAYER_UI, 2, fmt,
+                          bsp_disp_get_safe_offset_x(), 0U, sw, sh, pitch,
+                          s_ui_scanout_fb, 255U, false);
+}
+
+int ui_host_get_scale(void)
+{
+    return (s_ui_w >= 640U) ? 2 : 1;
+}
+
+bool ui_host_is_landscape(void)
+{
+    return s_ui_landscape;
+}
+
+void ui_host_set_landscape(bool landscape)
+{
+    if (s_ui_landscape == landscape) {
+        return;
+    }
+    s_ui_landscape = landscape;
+    if (s_ui_scanout_fb) {
+        memset(s_ui_scanout_fb, 0, s_ui_fb_bytes);
+    }
+    lv_display_t *disp = lv_display_get_default();
+    if (disp) {
+        if (landscape) {
+            lv_display_set_resolution(disp, (int32_t)s_ui_h, (int32_t)s_ui_w);
+        } else {
+            lv_display_set_resolution(disp, (int32_t)s_ui_w, (int32_t)s_ui_h);
+        }
+    }
+}
+
 static void on_usb_storage_dirty(void)
 {
     s_usb_dirty_us = bsp_timer_get_us64();
@@ -151,25 +212,74 @@ static void disp_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px
         return;
     }
 
-    int32_t x1 = area->x1 < 0 ? 0 : area->x1;
-    int32_t y1 = area->y1 < 0 ? 0 : area->y1;
-    int32_t x2 = area->x2 >= (int32_t)UI_FB_W ? ((int32_t)UI_FB_W - 1) : area->x2;
-    int32_t y2 = area->y2 >= (int32_t)UI_FB_H ? ((int32_t)UI_FB_H - 1) : area->y2;
+    if (!s_ui_landscape) {
+        int32_t x1 = area->x1 < 0 ? 0 : area->x1;
+        int32_t y1 = area->y1 < 0 ? 0 : area->y1;
+        int32_t x2 = area->x2 >= (int32_t)s_ui_w ? ((int32_t)s_ui_w - 1) : area->x2;
+        int32_t y2 = area->y2 >= (int32_t)s_ui_h ? ((int32_t)s_ui_h - 1) : area->y2;
 
-    if (x1 <= x2 && y1 <= y2) {
-        uint32_t copy_px = (uint32_t)(x2 - x1 + 1);
-        uint32_t src_stride_px = (uint32_t)(area->x2 - area->x1 + 1);
-        const uint32_t *src = (const uint32_t *)px_map;
-
-        /* Skip out-of-bounds top/left rows if any */
-        src += (uint32_t)(y1 - area->y1) * src_stride_px + (uint32_t)(x1 - area->x1);
-
-        for (int32_t y = y1; y <= y2; y++) {
-            uint32_t *dst = s_ui_scanout_fb + ((uint32_t)y * UI_FB_W) + (uint32_t)x1;
-            memcpy(dst, src, copy_px * 4U);
-            src += src_stride_px;
+        if (x1 <= x2 && y1 <= y2) {
+            uint32_t copy_px = (uint32_t)(x2 - x1 + 1);
+            uint32_t src_stride_px = (uint32_t)(area->x2 - area->x1 + 1);
+            if (s_ui_rgb565) {
+                const uint16_t *src = (const uint16_t *)px_map;
+                uint16_t *fb16 = (uint16_t *)s_ui_scanout_fb;
+                src += (uint32_t)(y1 - area->y1) * src_stride_px + (uint32_t)(x1 - area->x1);
+                for (int32_t y = y1; y <= y2; y++) {
+                    uint16_t *dst = fb16 + ((uint32_t)y * s_ui_w) + (uint32_t)x1;
+                    memcpy(dst, src, copy_px * 2U);
+                    src += src_stride_px;
+                }
+            } else {
+                const uint32_t *src = (const uint32_t *)px_map;
+                src += (uint32_t)(y1 - area->y1) * src_stride_px + (uint32_t)(x1 - area->x1);
+                for (int32_t y = y1; y <= y2; y++) {
+                    uint32_t *dst = s_ui_scanout_fb + ((uint32_t)y * s_ui_w) + (uint32_t)x1;
+                    memcpy(dst, src, copy_px * 4U);
+                    src += src_stride_px;
+                }
+            }
+            s_flush_count++;
         }
-        s_flush_count++;
+    } else {
+        /* 90 deg CW landscape mapping: logical (s_ui_h x s_ui_w) -> physical (s_ui_w x s_ui_h) */
+        int32_t x1 = area->x1 < 0 ? 0 : area->x1;
+        int32_t y1 = area->y1 < 0 ? 0 : area->y1;
+        int32_t x2 = area->x2 >= (int32_t)s_ui_h ? ((int32_t)s_ui_h - 1) : area->x2;
+        int32_t y2 = area->y2 >= (int32_t)s_ui_w ? ((int32_t)s_ui_w - 1) : area->y2;
+
+        if (x1 <= x2 && y1 <= y2) {
+            uint32_t src_stride_px = (uint32_t)(area->x2 - area->x1 + 1);
+            if (s_ui_rgb565) {
+                const uint16_t *src = (const uint16_t *)px_map;
+                uint16_t *fb16 = (uint16_t *)s_ui_scanout_fb;
+                src += (uint32_t)(y1 - area->y1) * src_stride_px + (uint32_t)(x1 - area->x1);
+                for (int32_t y = y1; y <= y2; y++) {
+                    uint32_t px = (s_ui_w - 1U) - (uint32_t)y;
+                    uint16_t *dst_col = fb16 + ((uint32_t)x1 * s_ui_w) + px;
+                    const uint16_t *srow = src;
+                    for (int32_t x = x1; x <= x2; x++) {
+                        *dst_col = *srow++;
+                        dst_col += s_ui_w;
+                    }
+                    src += src_stride_px;
+                }
+            } else {
+                const uint32_t *src = (const uint32_t *)px_map;
+                src += (uint32_t)(y1 - area->y1) * src_stride_px + (uint32_t)(x1 - area->x1);
+                for (int32_t y = y1; y <= y2; y++) {
+                    uint32_t px = (s_ui_w - 1U) - (uint32_t)y;
+                    uint32_t *dst_col = s_ui_scanout_fb + ((uint32_t)x1 * s_ui_w) + px;
+                    const uint32_t *srow = src;
+                    for (int32_t x = x1; x <= x2; x++) {
+                        *dst_col = *srow++;
+                        dst_col += s_ui_w;
+                    }
+                    src += src_stride_px;
+                }
+            }
+            s_flush_count++;
+        }
     }
 
     lv_display_flush_ready(disp);
@@ -185,32 +295,51 @@ static void ui_task_entry(void *arg)
     int brightness = cfg ? cfg->brightness : 6;
     uint8_t boot_style = cfg ? cfg->boot_style : 0U;
 
-    s_ui_scanout_fb = (uint32_t *)bsp_dma_pool_alloc(UI_FB_BYTES, 4096U);
-    s_draw_buf_1 = (uint8_t *)malloc(UI_DRAW_BUF_BYTES);
-    s_draw_buf_2 = (uint8_t *)malloc(UI_DRAW_BUF_BYTES);
+    /* Auto-detect ArkEPass B0.1 (SSD2828 chip ID 0x2828) on first unconfigured boot */
+    if (cfg && !cfg->hw_configured && bsp_disp_probe_ssd2828()) {
+        printf("[disp] Auto-detected ArkEPass B0.1 (SSD2828 0x2828, 800x1280 LCD10)\n");
+        rev = EPASS_BOARD_REV_B0_1;
+        scr = EPASS_SCREEN_LCD10_SSD2828;
+        swap_br = true;
+        cfg->board_rev = rev;
+        cfg->screen_type = scr;
+        cfg->swap_br = 1U;
+        cfg->usb_mode = 2U; /* B0.1 has no physical buttons: default to USB RNDIS (192.168.7.1) remote control */
+        (void)vfs_save_syscfg();
+    }
+
+    bsp_pwm0_init();
+    bsp_lradc_init();
+    bsp_gpadc_init_for_board(rev);
+    bsp_disp_init(rev, scr, swap_br);
+
+    bsp_disp_get_safe_size(&s_ui_w, &s_ui_h);
+    s_ui_rgb565 = (s_ui_w >= 640U);
+    uint32_t ui_bpp = s_ui_rgb565 ? 2U : 4U;
+    s_ui_fb_bytes = (size_t)s_ui_w * (size_t)s_ui_h * ui_bpp;
+    s_ui_draw_bytes = (size_t)s_ui_w * UI_DRAW_BUF_ROWS * ui_bpp;
+
+    s_ui_scanout_fb = (uint32_t *)bsp_dma_pool_alloc(s_ui_fb_bytes, 4096U);
+    s_draw_buf_1 = (uint8_t *)malloc(s_ui_draw_bytes);
+    s_draw_buf_2 = (uint8_t *)malloc(s_ui_draw_bytes);
 
     if (!s_ui_scanout_fb || !s_draw_buf_1 || !s_draw_buf_2) {
-        printf("[ui] buffer alloc failed\n");
+        printf("[ui] buffer alloc failed (%ux%u)\n", (unsigned)s_ui_w, (unsigned)s_ui_h);
         vTaskDelete(NULL);
         return;
     }
 
-    memset(s_ui_scanout_fb, 0, UI_FB_BYTES);
-
-    bsp_pwm0_init();
-    bsp_lradc_init();
-    bsp_gpadc_init();
-    bsp_disp_init(rev, scr, swap_br);
+    memset(s_ui_scanout_fb, 0, s_ui_fb_bytes);
 
     /* Present chosen boot style (0 = Clean Logo, 1 = srgnboot BIOS + progress bar) on Layer 2 RGB565 */
     uint16_t *splash_fb = (uint16_t *)s_ui_scanout_fb;
     s_boot_splash_active = true;
     bsp_disp_layer_config(DRM_WARPPER_LAYER_UI, 2, DISP_FMT_RGB565,
-                          DISP_SAFE_OFFSET_X, 0U, UI_FB_W, UI_FB_H, UI_FB_W * 2U,
+                          bsp_disp_get_safe_offset_x(), 0U, s_ui_w, s_ui_h, s_ui_w * 2U,
                           splash_fb, 255, false);
     bsp_disp_layer_enable(DRM_WARPPER_LAYER_UI, true);
     bsp_disp_commit();
-    (void)boot_splash_show_logo_styled(splash_fb, UI_FB_W, UI_FB_H,
+    (void)boot_splash_show_logo_styled(splash_fb, s_ui_w, s_ui_h,
                                        boot_style, 1U, "Display & DEBE Ready");
     bsp_pwm0_set_brightness_level(brightness);
 
@@ -243,7 +372,7 @@ static void ui_task_entry(void *arg)
     }
 
     if (boot_style == 1U) {
-        boot_splash_update_progress(splash_fb, UI_FB_W, UI_FB_H, 2U, "Media & Assets");
+        boot_splash_update_progress(splash_fb, s_ui_w, s_ui_h, 2U, "Media & Assets");
     }
 
     drm_warpper_init_layer(&g_drm_warpper, DRM_WARPPER_LAYER_OVERLAY,
@@ -251,15 +380,15 @@ static void ui_task_entry(void *arg)
     overlay_init(&g_overlay, &g_drm_warpper, &g_layer_animation);
 
     drm_warpper_init_layer(&g_drm_warpper, DRM_WARPPER_LAYER_UI,
-                           UI_WIDTH, UI_HEIGHT, DRM_WARPPER_LAYER_MODE_ARGB8888);
+                           s_ui_w, s_ui_h, DRM_WARPPER_LAYER_MODE_ARGB8888);
 
     lv_init();
     lv_tick_set_cb(lv_tick_cb);
     lv_fs_epass_init();
 
-    lv_display_t *disp = lv_display_create(UI_FB_W, UI_FB_H);
-    lv_display_set_color_format(disp, LV_COLOR_FORMAT_ARGB8888);
-    lv_display_set_buffers(disp, s_draw_buf_1, s_draw_buf_2, UI_DRAW_BUF_BYTES,
+    lv_display_t *disp = lv_display_create((int32_t)s_ui_w, (int32_t)s_ui_h);
+    lv_display_set_color_format(disp, s_ui_rgb565 ? LV_COLOR_FORMAT_RGB565 : LV_COLOR_FORMAT_ARGB8888);
+    lv_display_set_buffers(disp, s_draw_buf_1, s_draw_buf_2, (uint32_t)s_ui_draw_bytes,
                            LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(disp, disp_flush_cb);
 
@@ -275,7 +404,7 @@ static void ui_task_entry(void *arg)
     ui_status_bar_next_init();
 
     if (boot_style == 1U) {
-        boot_splash_update_progress(splash_fb, UI_FB_W, UI_FB_H, 3U, "LVGL & PRTS");
+        boot_splash_update_progress(splash_fb, s_ui_w, s_ui_h, 3U, "LVGL & PRTS");
     }
 
     soft_clock_init(cfg ? cfg->tz_offset_hours : 8);
@@ -292,9 +421,9 @@ static void ui_task_entry(void *arg)
 
     /* Play custom user boot animation only if placed in boot-animation/; otherwise keep
      * boot splash visible until PRTS/Cedrus first frame is live, then smooth 18-frame alpha fade-out. */
-    if (!boot_splash_play_animation(splash_fb, UI_FB_W, UI_FB_H, 2U)) {
+    if (!boot_splash_play_animation(splash_fb, s_ui_w, s_ui_h, 2U)) {
         if (boot_style == 1U) {
-            boot_splash_update_progress(splash_fb, UI_FB_W, UI_FB_H, 4U, "Video Ready");
+            boot_splash_update_progress(splash_fb, s_ui_w, s_ui_h, 4U, "Video Ready");
         }
         for (uint32_t wait_i = 0; wait_i < 60U; wait_i++) {
             if (drm_warpper_is_prts_first_content_ready(&g_drm_warpper) ||
@@ -303,19 +432,35 @@ static void ui_task_entry(void *arg)
             }
             vTaskDelay(pdMS_TO_TICKS(10));
         }
-        /* Next-style 18-frame (~260 ms) DEBE global alpha fade-out over live video */
-        boot_splash_alpha_fade_out(DRM_WARPPER_LAYER_UI, 18U);
+        /* On 360px panels, run Next-style 18-frame alpha fade-out over live video.
+         * On >=640px RGB565 panels (B0.1 800x1280), never enable Layer 0 + Layer 2 at the same time
+         * (exceeds 16-bit DDR1 DEBE scanout bandwidth): hold splash cleanly, turn Layer 2 off first,
+         * wait one VSync, then release Layer 0 video cleanly with zero offset or glitching. */
+        if (s_ui_rgb565) {
+            vTaskDelay(pdMS_TO_TICKS(280));
+            bsp_disp_layer_enable(DRM_WARPPER_LAYER_UI, false);
+            bsp_disp_commit();
+            (void)bsp_disp_wait_vsync(25U);
+            s_boot_splash_active = false;
+            bsp_disp_video_enable(true);
+        } else {
+            boot_splash_alpha_fade_out(DRM_WARPPER_LAYER_UI, 18U);
+        }
     }
 
-    /* Switch Layer 2 cleanly to transparent ARGB8888 Next UI (disabled until a menu opens) */
+    /* Switch Layer 2 cleanly to Next UI format (RGB565 on >=640px panels, ARGB8888 on 360px) */
     (void)bsp_disp_wait_vsync(25U);
-    memset(s_ui_scanout_fb, 0, UI_FB_BYTES);
-    bsp_disp_layer_config(DRM_WARPPER_LAYER_UI, 2, DISP_FMT_ARGB8888,
-                          DISP_SAFE_OFFSET_X, 0U, UI_FB_W, UI_FB_H, UI_FB_W * 4U,
-                          s_ui_scanout_fb, 255U, false);
-    ui_plane_rtos_bind(DRM_WARPPER_LAYER_UI, (int)DISP_SAFE_OFFSET_X);
+    memset(s_ui_scanout_fb, 0, s_ui_fb_bytes);
+    ui_host_bind_ui_layer();
+    ui_plane_rtos_bind(DRM_WARPPER_LAYER_UI, (int)bsp_disp_get_safe_offset_x());
     s_boot_splash_active = false;
+    if (s_ui_rgb565) {
+        bsp_disp_video_enable(true);
+    }
     lv_obj_invalidate(lv_screen_active());
+
+    /* Scan installed dynamic .epapp packages before building Next UI screens */
+    (void)epass_apps_rescan();
 
     /* Start on SCREEN_SPINNER so live 60 FPS video + PRTS overlay take center stage */
     screen_show(SCREEN_SPINNER);
@@ -377,6 +522,7 @@ static void ui_task_entry(void *arg)
                 (void)vfs_storage_sync_nand();
                 (void)ui_host_reload_catalog(vfs_storage_is_sd_mounted());
                 (void)operator_catalog_save_cache();
+                (void)epass_apps_rescan();
                 mpy_app_host_rescan();
                 displayimg_backend_request_refresh();
                 screens_rebuild(SCREEN_OPLIST);

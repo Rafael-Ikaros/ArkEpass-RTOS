@@ -1,6 +1,7 @@
 #include "screenshot_rtos.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static inline uint8_t clamp_u8(int v)
@@ -217,10 +218,12 @@ static void snapshot_live_scene(screenshot_scene_t *sc)
     bool hwc_en = false, hwc_chrg = false, hwc_sp = false;
     int hwc_pct = 0;
     uint32_t hwc_col = 0xFFFFFFFFUL;
+    uint32_t sw = SCREENSHOT_W, sh = SCREENSHOT_H;
+    bsp_disp_get_safe_size(&sw, &sh);
     bsp_disp_hwc_battery_get(&hwc_en, &hwc_pct, &hwc_chrg, &hwc_sp, &hwc_col);
     if (hwc_en) {
         sc->has_hwc = true;
-        sc->hwc_x = (int32_t)SCREENSHOT_W - 64 - 8;
+        sc->hwc_x = (int32_t)sw - 64 - 8;
         sc->hwc_y = 8;
         sc->hwc_argb = hwc_col;
         bsp_hwc_battery_render_bitmap(sc->hwc_pat, hwc_pct, hwc_chrg, hwc_sp, false);
@@ -238,21 +241,30 @@ int screenshot_capture_stream(screenshot_write_fn_t write_cb, void *ctx)
     screenshot_scene_t sc;
     snapshot_live_scene(&sc);
 
+    uint32_t sw = SCREENSHOT_W, sh = SCREENSHOT_H;
+    bsp_disp_get_safe_size(&sw, &sh);
+    uint32_t row_bytes = (sw * 3U + 3U) & ~3U;
+
     uint8_t hdr[54];
-    screenshot_build_bmp_header(hdr, SCREENSHOT_W, SCREENSHOT_H);
+    screenshot_build_bmp_header(hdr, sw, sh);
     if (write_cb(hdr, sizeof(hdr), ctx) != 0) {
         return -1;
     }
 
-    uint8_t row_bgr[SCREENSHOT_W * 3U];
+    uint8_t *row_bgr = (uint8_t *)calloc(1, row_bytes);
+    if (!row_bgr) return -1;
+
     /* Standard bottom-up BMP scan order */
-    for (int32_t y = (int32_t)SCREENSHOT_H - 1; y >= 0; y--) {
-        screenshot_composite_row_bgr(&sc, (uint32_t)y, row_bgr, SCREENSHOT_W);
-        if (write_cb(row_bgr, sizeof(row_bgr), ctx) != 0) {
-            return -1;
+    int rc = 0;
+    for (int32_t y = (int32_t)sh - 1; y >= 0; y--) {
+        screenshot_composite_row_bgr(&sc, (uint32_t)y, row_bgr, sw);
+        if (write_cb(row_bgr, row_bytes, ctx) != 0) {
+            rc = -1;
+            break;
         }
     }
-    return 0;
+    free(row_bgr);
+    return rc;
 }
 
 static int file_write_cb(const uint8_t *data, size_t len, void *ctx)

@@ -12,3 +12,7 @@ extern uint32_t  g_arm926_dram_mib;
 extern uintptr_t g_arm926_heap_end;
 extern uintptr_t g_arm926_dma_start;
 extern uintptr_t g_arm926_dma_end;
+
+void arm926_dcache_clean_all(void);
+void arm926_dcache_clean_invalidate_all(void);
+void arm926_icache_invalidate_all(void);

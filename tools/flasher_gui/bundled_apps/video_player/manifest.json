@@ -1,0 +1,14 @@
+{
+  "slug": "video_player",
+  "name": "视频播放器",
+  "desc": "MP4/H.264 硬解播放器，支持暂停、拖动与 SDROT 旋转",
+  "version": "1.1.0",
+  "entry": "app_video_player_main",
+  "needs_file": true,
+  "exts": [
+    ".mp4"
+  ],
+  "default_file": "/root/res/fallback/loop_1.mp4",
+  "size": 10196,
+  "crc32": "0x8699278e"
+}

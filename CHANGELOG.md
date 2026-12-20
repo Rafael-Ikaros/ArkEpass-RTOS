@@ -2,6 +2,35 @@
 
 本项目遵循语义化版本号规则，从 **`1.0.0`** 起依次递增发布。GitHub Actions 会自动识别本文件顶部最新版本号与对应日志内容并发布正式版 GitHub Release。
 
+## [1.1.0] - 2026-12-20
+
+### 新增特性
+- **应用生态解耦合（独立动态 `.epapp` 包架构 + 应用商店按需安装）**：
+  - 板端固件瘦身为仅内置「快速上手」与「系统维护」2 个核心必备应用；其余 7 款独立应用（`bilibili`、`USB 副屏投屏`、`电脑性能监控`、`拓竹副屏`、`视频播放器`、`图片查看器`、`电子书阅读器`）改为可重定位动态 `.epapp` 包（含真实图标与 `manifest.json`），支持通过统一桌面工具箱按 `epm.iccmc.cc` WinUSB EPM 协议一键在线安装/卸载至板载 Flash 或 TF 卡。
+- **全新 WebView2 统一桌面工具箱（`ArkEPass-Flasher.exe`）**：
+  - 全面重构为 Edge WebView2 现代化暗色桌面界面（纯 Go `CGO_ENABLED=0` 单文件，旧系统自动回退默认浏览器），整合五大功能区：
+    1. **设备总览与虚拟遥控**：同时支持 USB RNDIS（`192.168.7.1`）与 WinUSB EPM 双通路识别、一键切换 USB 模式、无按键设备虚拟遥控器（`KEY1–KEY4` / 快捷跳转 / 快捷启停应用）与实时截屏预览；
+    2. **固件烧录中心**：单机 SPI-NAND 极速 RAM 刷写、产测批量预配置连刷与 TF 卡冷启写卡；
+    3. **应用商店与拓竹副屏中心**：7 款带图标 `.epapp` 应用勾选安装/卸载、内置拓竹云端验证码登录、局域网 SSDP / 云端打印机发现与一键写入 `bambulab.txt`；
+    4. **60 FPS 副屏投屏与电脑性能监控**：Media Foundation H.264 硬编 60 FPS 高清投屏、MttVDD 虚拟扩展屏一键管理、CPU/GPU/温度/内存/网速实时推送，以及免防火墙/免 Windows ICS 的反向网络隧道（同时服务 B 站联网与拓竹 X2D 摄像头实时桥接）；
+    5. **驱动修复与调试工具**：`xfel` / `libusb` / `Zadig` / `MttVDD` 环境自检与免串口 CLI 终端。
+- **60 FPS USB 副屏投屏（`usb_cast`）**：
+  - 基于 USB RNDIS + Windows Media Foundation 硬件 H.264 编码 + F1C Cedrus VPU 硬解 + DEFE 零拷贝显示管线，支持 30/60 FPS、横竖屏自适应、画质档位与 MttVDD 虚拟扩展屏；并保留免驱 RLE565 轻量模式。
+- **横竖屏电脑性能监控（`pc_monitor`）**：
+  - 支持通过 USB RNDIS 实时展示主机 CPU、GPU、温度、内存、显存与网络速率，按键一键自由切换横屏与竖屏仪表板。
+- **手机风纯板端 `bilibili` 客户端（`bilibili`）**：
+  - 内置裁剪版 mbedTLS 2.28 LTS，支持扫码登录、双列带封面瀑布流推荐、搜索、详情页、Cedrus H.264 硬解播放与滚动弹幕，配合桌面工具箱免配置反向网络隧道即插联网。
+- **拓竹 3D 打印机副屏监控（`bambu_panel`）**：
+  - 支持竖屏完整仪表盘（实时进度、层数、喷嘴/热床/腔温、AMS 耗材槽与暂停/照明/速度控制）与横屏全屏实时相机 + 可移动悬浮 HUD；支持 A1/P1 本地 TLS:6000 相机与 X2D RTSPS H.264 经桌面工具箱实时硬解桥接（已在 F1C200s v0.6 + X2D 实机验证通过）。
+- **ArkEPass B0.1 10 寸价签（800×1280 SSD2828）实验性预览支持（Experimental）**：
+  - 通用固件新增 B0.1 硬件自动识别（SSD2828 `0x2828` 探测、跳过浮空 LRADC、PA1 GPADC1 电池采样、`76.2857 MHz` 60 Hz 时序与无缝 live handover）、原生 RGB565 扫描与 RNDIS 虚拟网卡遥控（含板端 `http://192.168.7.1/` 内置虚拟按键）。
+  - *注：B0.1 当前为实验性预览支持，大屏原生高分排版、高清素材与深度适配将在后续版本继续完善。*
+
+### 修复与优化
+- **移除电源键短按弹出主菜单行为 (`port/next_ui/screen_manager_next.c`)**：播放主界面短按电源键不再误弹菜单，仅在菜单/应用打开时收起界面；长按电源键保持关机/重启确认弹窗。
+- **对齐 F1C DEBE 寄存器 VBlank 原子提交 (`bsp/suniv/bsp_disp.c`, `bsp/suniv/bsp_panic_screen.c`)** 与 **非 384 宽屏幕水平安全偏移归零 (`bsp_disp_get_safe_offset_x`)**，避免宽屏/360 宽屏幕 12px 偏移。
+- **免配置反向网络隧道 (`port/net_service.c`, `tools/flasher_gui/pcmon_proto.go`)**：彻底摆脱 Windows ICS 共享与防火墙拦截，B 站、拓竹云与 X2D 局域网摄像头均可即插即通。
+
 ## [1.0.2] - 2026-12-20
 
 ### 新增特性

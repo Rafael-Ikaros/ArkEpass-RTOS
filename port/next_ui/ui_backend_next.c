@@ -529,13 +529,13 @@ bool ui_backend_applist_get(int idx, ui_app_entry_t *out)
         out->name           = m.name;
         out->desc           = m.desc;
         out->logo_path      = m.icon_lvgl_path;
-        out->version        = "内置";
-        out->kind           = "前台";
+        out->version        = m.version ? m.version : "内置";
+        out->kind           = m.is_dynamic ? "应用" : "系统";
         out->state          = UI_APP_FG;
         out->autostart      = UI_APP_AUTOSTART_UNAVAILABLE;
-        out->sd             = false;
+        out->sd             = m.from_sd;
         out->extension_only = false;
-        out->deletable      = false;
+        out->deletable      = m.is_dynamic;
         out->uuid.data[0]  = (uint8_t)(0xA0 + idx);
         return true;
     }
@@ -576,6 +576,7 @@ bool ui_backend_applist_set_autostart(int idx, const uuid_t *uuid, bool enabled)
 
 void ui_backend_reload_applist(void)
 {
+    epass_apps_rescan();
     mpy_app_host_rescan();
     screens_rebuild(SCREEN_APPLIST);
 }
@@ -599,11 +600,15 @@ bool ui_backend_catalog_delete(bool applications, int index, const uuid_t *uuid,
     return operator_catalog_delete_index(index) == 0;
 }
 
-bool ui_backend_log_viewer_available(void) { return true; }
+bool ui_backend_log_viewer_available(void)
+{
+    return epass_apps_find_by_slug("ebook_reader") != EPASS_APP_NONE;
+}
 void ui_backend_open_log(const char *abs_path)
 {
-    if (abs_path && abs_path[0]) {
-        (void)epass_apps_request_launch(EPASS_APP_EBOOK_READER, abs_path);
+    epass_app_id_t id = epass_apps_find_by_slug("ebook_reader");
+    if (abs_path && abs_path[0] && id != EPASS_APP_NONE) {
+        (void)epass_apps_request_launch(id, abs_path);
     }
 }
 

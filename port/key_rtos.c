@@ -106,7 +106,7 @@ static void key_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 
     /* Dedicated press/hold timing for EPASS_KEY_0 (Power button, LRADC 0mV on v0.6):
      *   - hold >= 800 ms -> EPASS_LV_KEY_PWR_LONG  (opens Power Dialog: Cancel/Reboot/PowerOff)
-     *   - release < 800 ms -> EPASS_LV_KEY_PWR_SHORT (toggle Main Menu / dismiss dialog) */
+     *   - release < 800 ms -> EPASS_LV_KEY_PWR_SHORT (dismiss dialog / return to playback; never opens menu) */
     static bool s_pwr_down = false;
     static bool s_pwr_long_fired = false;
     static TickType_t s_pwr_down_tick = 0;

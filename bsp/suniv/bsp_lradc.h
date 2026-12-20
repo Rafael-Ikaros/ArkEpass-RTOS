@@ -33,6 +33,7 @@ uint32_t bsp_lradc_read_mv(void);
 epass_key_t bsp_lradc_poll_key(uint32_t board_rev);
 
 void bsp_gpadc_init(void);
+void bsp_gpadc_init_for_board(uint32_t board_rev);
 int  bsp_gpadc_read_battery_raw(void);
 void bsp_battery_calc_from_raw(int raw, bsp_battery_info_t *out);
 bool bsp_battery_read(bsp_battery_info_t *out);

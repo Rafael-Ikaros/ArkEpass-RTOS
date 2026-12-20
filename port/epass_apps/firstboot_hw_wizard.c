@@ -33,6 +33,7 @@
 #include "epass_apps_rtos.h"
 
 extern bool hal_freertos_stop_requested(void);
+#include "ui_host.h"
 extern uint32_t *ui_host_get_scanout_fb(void);
 extern void quick_start_set_first_boot_mode(bool is_first_boot);
 
@@ -116,8 +117,9 @@ static const char *fb_screen_label(uint32_t scr)
     case EPASS_SCREEN_BOE:        return "boe (ST7701)";
     case EPASS_SCREEN_BOE_035:    return "boe_035 (720p)";
     case EPASS_SCREEN_HSD_NV3052: return "hsd_nv3052 (720p)";
-    case EPASS_SCREEN_HG4274:     return "hg4274 (G6 倒装)";
-    default:                      return "unknown";
+    case EPASS_SCREEN_HG4274:        return "hg4274 (G6 倒装)";
+    case EPASS_SCREEN_LCD10_SSD2828: return "lcd10 (B0.1 10\" 800x1280)";
+    default:                         return "unknown";
     }
 }
 
@@ -127,8 +129,9 @@ static const char *fb_rev_note(uint32_t rev)
     case EPASS_BOARD_REV_0_2: return "Rev 0.2: 屏 CS=PE3 · 早期分压按键";
     case EPASS_BOARD_REV_0_3: return "Rev 0.3: 屏 CS=PE3 · 早期分压按键";
     case EPASS_BOARD_REV_0_5: return "Rev 0.5: 屏 CS=PE11 · 5键 LRADC";
-    case EPASS_BOARD_REV_0_6: return "Rev 0.6: 屏 CS=PE11 · 5键 LRADC · PE2断电";
-    default:                  return "未知主板版本";
+    case EPASS_BOARD_REV_0_6:  return "Rev 0.6: 屏 CS=PE11 · 5键 LRADC · PE2断电";
+    case EPASS_BOARD_REV_B0_1: return "B0.1 保资10寸价签: SSD2828 · PA1电量 · 5键LRADC";
+    default:                   return "未知主板版本";
     }
 }
 
@@ -140,8 +143,9 @@ static const char *fb_screen_note(uint32_t scr)
     case EPASS_SCREEN_BOE:        return "boe: 384x640 ST7701 · 24MHz";
     case EPASS_SCREEN_BOE_035:    return "boe_035: 720x1280 高分屏 · 60MHz";
     case EPASS_SCREEN_HSD_NV3052: return "hsd_nv3052: 720x1280 高分屏 · 40MHz";
-    case EPASS_SCREEN_HG4274:     return "hg4274 G6: 360x640 · 21MHz · 倒装翻转+G6 Gamma";
-    default:                      return "未知屏幕驱动";
+    case EPASS_SCREEN_HG4274:        return "hg4274 G6: 360x640 · 21MHz · 倒装翻转+G6 Gamma";
+    case EPASS_SCREEN_LCD10_SSD2828: return "lcd10: 800x1280 SSD2828 MIPI桥 · 76MHz · PD19 DE";
+    default:                         return "未知屏幕驱动";
     }
 }
 
@@ -209,12 +213,9 @@ static void apply_live_preview(fb_ctx_t *ctx)
            syscfg_screen_name(ctx->draft_screen),
            (unsigned long)ctx->draft_swap_br);
     (void)bsp_disp_init(ctx->draft_rev, ctx->draft_screen, ctx->draft_swap_br != 0U);
-    uint32_t *fb = ui_host_get_scanout_fb();
-    if (fb) {
+    if (ui_host_get_scanout_fb()) {
         bsp_disp_layer_enable(1, false);
-        bsp_disp_layer_config(2, 2, DISP_FMT_ARGB8888,
-                              DISP_SAFE_OFFSET_X, 0U, DISP_SAFE_WIDTH, DISP_SAFE_HEIGHT,
-                              DISP_SAFE_WIDTH * 4U, fb, 255U, false);
+        ui_host_bind_ui_layer();
         bsp_disp_layer_enable(2, true);
         bsp_disp_commit();
     }
@@ -266,11 +267,11 @@ static void handle_key(fb_ctx_t *ctx, hal_key_t k)
         refresh_ui(ctx);
     } else if (k == HAL_KEY_3) {
         if (ctx->focus == 0) {
-            ctx->draft_rev = (ctx->draft_rev + 1U) % 4U;
+            ctx->draft_rev = (ctx->draft_rev + 1U) % 5U;
             refresh_ui(ctx);
             print_serial_prompt(ctx);
         } else if (ctx->focus == 1) {
-            ctx->draft_screen = (ctx->draft_screen + 1U) % 6U;
+            ctx->draft_screen = (ctx->draft_screen + 1U) % 7U;
             refresh_ui(ctx);
             print_serial_prompt(ctx);
         } else if (ctx->focus == 2) {

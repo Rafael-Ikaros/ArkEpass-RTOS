@@ -37,10 +37,13 @@ typedef struct {
 } disp_layer_snapshot_t;
 
 int  bsp_disp_init(uint32_t board_rev, uint32_t screen_type, bool swap_br);
+bool bsp_disp_probe_ssd2828(void);
 void bsp_disp_set_swap_br(bool swap_br);
 void bsp_disp_set_yflip(bool enable);
 bool bsp_disp_get_yflip(void);
 void bsp_disp_get_panel_size(uint32_t *out_w, uint32_t *out_h);
+void bsp_disp_get_safe_size(uint32_t *out_w, uint32_t *out_h);
+uint32_t bsp_disp_get_safe_offset_x(void);
 void bsp_disp_layer_config(int layer, int zpos, disp_pixfmt_t fmt,
                            uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                            uint32_t pitch_bytes, const void *dma_buf,
@@ -86,3 +89,6 @@ bool bsp_disp_video_get_state(uint32_t *src_w, uint32_t *src_h,
                               const void **y_dma, const void **uv_dma);
 void bsp_disp_fill_tiled_nv12_black(void *buf, uint32_t tiled_stride,
                                     uint32_t uv_offset, uint32_t total_bytes);
+
+/* B0.1 SSD2828 diagnostic readback (non-destructive; assumes PA2 already high) */
+uint16_t bsp_disp_ssd2828_read_reg(uint8_t reg);

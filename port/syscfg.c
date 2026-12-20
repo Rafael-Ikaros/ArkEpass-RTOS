@@ -104,8 +104,9 @@ const char *syscfg_board_rev_name(uint32_t rev)
     case EPASS_BOARD_REV_0_2: return "0.2";
     case EPASS_BOARD_REV_0_3: return "0.3";
     case EPASS_BOARD_REV_0_5: return "0.5";
-    case EPASS_BOARD_REV_0_6: return "0.6";
-    default:                  return "unknown";
+    case EPASS_BOARD_REV_0_6:  return "0.6";
+    case EPASS_BOARD_REV_B0_1: return "b0.1";
+    default:                   return "unknown";
     }
 }
 
@@ -117,7 +118,8 @@ const char *syscfg_screen_name(uint32_t screen)
     case EPASS_SCREEN_BOE:        return "boe";
     case EPASS_SCREEN_BOE_035:    return "boe_035";
     case EPASS_SCREEN_HSD_NV3052: return "hsd_nv3052";
-    case EPASS_SCREEN_HG4274:     return "hg4274";
-    default:                      return "unknown";
+    case EPASS_SCREEN_HG4274:        return "hg4274";
+    case EPASS_SCREEN_LCD10_SSD2828: return "lcd10";
+    default:                         return "unknown";
     }
 }

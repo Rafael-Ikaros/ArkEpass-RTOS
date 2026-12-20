@@ -181,10 +181,52 @@ bool boot_splash_parse_header(const uint8_t *buf, size_t len, boot_splash_header
     return true;
 }
 
+static uint16_t rgb565_avg2(uint16_t a, uint16_t b)
+{
+    uint32_t r = (((a >> 11) & 0x1FU) + ((b >> 11) & 0x1FU) + 1U) >> 1;
+    uint32_t g = (((a >> 5) & 0x3FU) + ((b >> 5) & 0x3FU) + 1U) >> 1;
+    uint32_t bl = ((a & 0x1FU) + (b & 0x1FU) + 1U) >> 1;
+    return (uint16_t)((r << 11) | (g << 5) | bl);
+}
+
+static void blit_rgb565_centered_2x(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
+                                    const uint16_t *img, uint32_t img_w, uint32_t img_h)
+{
+    uint32_t dw = img_w * 2U;
+    uint32_t dh = img_h * 2U;
+    uint32_t off_x = (fb_w > dw) ? ((fb_w - dw) / 2U) : 0U;
+    uint32_t off_y = (fb_h > dh) ? ((fb_h - dh) / 2U) : 0U;
+    for (uint32_t y = 0; y < img_h; y++) {
+        uint32_t ny = (y + 1U < img_h) ? (y + 1U) : y;
+        const uint16_t *r0 = img + y * img_w;
+        const uint16_t *r1 = img + ny * img_w;
+        uint16_t *d0 = fb + (off_y + y * 2U) * fb_w + off_x;
+        uint16_t *d1 = fb + (off_y + y * 2U + 1U) * fb_w + off_x;
+        for (uint32_t x = 0; x < img_w; x++) {
+            uint32_t nx = (x + 1U < img_w) ? (x + 1U) : x;
+            uint16_t c00 = r0[x];
+            uint16_t c10 = r0[nx];
+            uint16_t c01 = r1[x];
+            uint16_t c11 = r1[nx];
+            uint16_t h0 = rgb565_avg2(c00, c10);
+            uint16_t v0 = rgb565_avg2(c00, c01);
+            uint16_t hv = rgb565_avg2(h0, rgb565_avg2(c01, c11));
+            d0[x * 2U]      = c00;
+            d0[x * 2U + 1U] = h0;
+            d1[x * 2U]      = v0;
+            d1[x * 2U + 1U] = hv;
+        }
+    }
+}
+
 void boot_splash_blit_rgb565_centered(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
                                       const uint16_t *img, uint32_t img_w, uint32_t img_h)
 {
     if (!fb || !img || fb_w == 0U || fb_h == 0U || img_w == 0U || img_h == 0U) {
+        return;
+    }
+    if (fb_w >= 640U && fb_h >= 1000U && img_w * 2U <= fb_w && img_h * 2U <= fb_h) {
+        blit_rgb565_centered_2x(fb, fb_w, fb_h, img, img_w, img_h);
         return;
     }
     uint32_t off_x = (fb_w > img_w) ? ((fb_w - img_w) / 2U) : 0U;

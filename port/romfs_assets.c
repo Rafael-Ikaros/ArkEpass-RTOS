@@ -25,9 +25,6 @@ DECL_BLOB(blob_font_fa)
 DECL_BLOB(blob_font_sans)
 DECL_BLOB(blob_font_serif)
 #endif
-DECL_BLOB(blob_app_icon_vp)
-DECL_BLOB(blob_app_icon_iv)
-DECL_BLOB(blob_app_icon_eb)
 DECL_BLOB(blob_app_icon_sm)
 DECL_BLOB(blob_app_icon_qs)
 DECL_BLOB(blob_next_logo_1x)
@@ -60,9 +57,6 @@ static const romfs_desc_t s_descs[] = {
     { "/usr/share/fonts/epass/SourceHanSansSC-Regular.otf",        blob_font_sans_start,  blob_font_sans_end },
     { "/usr/share/fonts/epass/SourceHanSerifSC-Heavy.otf",         blob_font_serif_start, blob_font_serif_end },
 #endif
-    { "/root/apps/video_player/icon.png",                          blob_app_icon_vp_start,       blob_app_icon_vp_end },
-    { "/root/apps/image_viewer/icon.png",                          blob_app_icon_iv_start,       blob_app_icon_iv_end },
-    { "/root/apps/ebook_reader/icon.png",                          blob_app_icon_eb_start,       blob_app_icon_eb_end },
     { "/root/apps/system_maintenance/icon.png",                    blob_app_icon_sm_start,       blob_app_icon_sm_end },
     { "/root/apps/quick_start/icon.png",                           blob_app_icon_qs_start,       blob_app_icon_qs_end },
     { "/root/res/epass-logo-1x.png",                               blob_next_logo_1x_start,      blob_next_logo_1x_end },

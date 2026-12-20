@@ -841,8 +841,8 @@ static int bl_execute_ramflash_job(const epass_ramflash_job_t *job)
                 s_nand_fs_ok = true;
                 syscfg_data_t cfg;
                 syscfg_defaults(&cfg);
-                cfg.board_rev       = (job->board_rev <= EPASS_BOARD_REV_0_6) ? job->board_rev : EPASS_BOARD_REV_0_6;
-                cfg.screen_type     = (job->screen_type <= EPASS_SCREEN_HG4274) ? job->screen_type : EPASS_SCREEN_LAOWU;
+                cfg.board_rev       = (job->board_rev <= EPASS_BOARD_REV_B0_1) ? job->board_rev : EPASS_BOARD_REV_0_6;
+                cfg.screen_type     = (job->screen_type <= EPASS_SCREEN_LCD10_SSD2828) ? job->screen_type : EPASS_SCREEN_LAOWU;
                 cfg.swap_br         = job->swap_br ? 1U : 0U;
                 cfg.brightness      = (job->brightness >= 1U && job->brightness <= 9U) ? (int32_t)job->brightness : 6;
                 cfg.hw_configured   = (job->boot_mode >= EPASS_RAMFLASH_BOOT_QUICK_START) ? 1U : 0U;
@@ -1259,13 +1259,13 @@ static void handle_key(bl_key_t k)
             render_main();
         } else if (k == BL_KEY_OK) {
             if (s_maint_focus == 0) {
-                s_cfg.board_rev = (s_cfg.board_rev + 1U) % 4U;
+                s_cfg.board_rev = (s_cfg.board_rev + 1U) % 5U;
                 bl_persist_syscfg();
                 bl_ui_reinit_display(s_cfg.board_rev, s_cfg.screen_type, s_cfg.swap_br != 0U);
                 snprintf(s_status_line, sizeof(s_status_line), "已切换主板版本 -> %s（已保存）", syscfg_board_rev_name(s_cfg.board_rev));
                 render_maint();
             } else if (s_maint_focus == 1) {
-                s_cfg.screen_type = (s_cfg.screen_type + 1U) % 6U;
+                s_cfg.screen_type = (s_cfg.screen_type + 1U) % 7U;
                 bl_persist_syscfg();
                 bl_ui_reinit_display(s_cfg.board_rev, s_cfg.screen_type, s_cfg.swap_br != 0U);
                 snprintf(s_status_line, sizeof(s_status_line), "已切换屏驱 -> %s（已保存）", syscfg_screen_name(s_cfg.screen_type));
@@ -1421,14 +1421,19 @@ static void process_cli_line(char *line)
         else if (strcmp(argv[1], "v0.3") == 0 || strcmp(argv[1], "0.3") == 0) s_cfg.board_rev = EPASS_BOARD_REV_0_3;
         else if (strcmp(argv[1], "v0.5") == 0 || strcmp(argv[1], "0.5") == 0) s_cfg.board_rev = EPASS_BOARD_REV_0_5;
         else if (strcmp(argv[1], "v0.6") == 0 || strcmp(argv[1], "0.6") == 0) s_cfg.board_rev = EPASS_BOARD_REV_0_6;
-        else { printf("Unknown board rev: %s (use v0.2|v0.3|v0.5|v0.6)\n", argv[1]); return; }
+        else if (strcasecmp(argv[1], "b0.1") == 0 || strcasecmp(argv[1], "b01") == 0) {
+            s_cfg.board_rev = EPASS_BOARD_REV_B0_1;
+            s_cfg.screen_type = EPASS_SCREEN_LCD10_SSD2828;
+            s_cfg.swap_br = 1U;
+        }
+        else { printf("Unknown board rev: %s (use v0.2|v0.3|v0.5|v0.6|b0.1)\n", argv[1]); return; }
         bl_persist_syscfg();
         bl_ui_reinit_display(s_cfg.board_rev, s_cfg.screen_type, s_cfg.swap_br != 0U);
         printf("board_rev=%s (saved)\n", syscfg_board_rev_name(s_cfg.board_rev));
         render_current();
     } else if (strcmp(argv[0], "screen") == 0 && argc >= 2) {
         int found_s = -1;
-        for (uint32_t i = 0; i < 6U; i++) {
+        for (uint32_t i = 0; i < 7U; i++) {
             if (strcasecmp(argv[1], syscfg_screen_name(i)) == 0) { found_s = (int)i; break; }
         }
         if (found_s < 0) { printf("Unknown screen: %s\n", argv[1]); return; }
@@ -1564,12 +1569,18 @@ int main(void)
             mount_storage_and_cfg();
         }
         if (s_rfj.flags & EPASS_RAMFLASH_FLAG_PRECONFIG) {
-            if (s_rfj.board_rev <= EPASS_BOARD_REV_0_6) s_cfg.board_rev = s_rfj.board_rev;
-            if (s_rfj.screen_type <= EPASS_SCREEN_HG4274) s_cfg.screen_type = s_rfj.screen_type;
+            if (s_rfj.board_rev <= EPASS_BOARD_REV_B0_1) s_cfg.board_rev = s_rfj.board_rev;
+            if (s_rfj.screen_type <= EPASS_SCREEN_LCD10_SSD2828) s_cfg.screen_type = s_rfj.screen_type;
             s_cfg.swap_br = s_rfj.swap_br ? 1U : 0U;
         }
     } else {
         mount_storage_and_cfg();
+    }
+    if (!s_cfg.hw_configured && bsp_disp_probe_ssd2828()) {
+        printf("[bl] Auto-detected ArkEPass B0.1 (SSD2828 0x2828, LCD10 800x1280)\n");
+        s_cfg.board_rev = EPASS_BOARD_REV_B0_1;
+        s_cfg.screen_type = EPASS_SCREEN_LCD10_SSD2828;
+        s_cfg.swap_br = 1U;
     }
     refresh_state();
     bsp_lradc_init();

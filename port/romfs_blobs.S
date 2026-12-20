@@ -32,10 +32,7 @@
 
     ROMFS_BLOB blob_boot_logo_zlib,      "generated/boot_logo.zlib"
 
-    /* Phase B: 5 selected epass-applications icons (18 KiB; quick_start now pure Next LVGL vector) */
-    ROMFS_BLOB blob_app_icon_vp,         "third_party/epass-applications/applications/video_player/icon.png"
-    ROMFS_BLOB blob_app_icon_iv,         "third_party/epass-applications/applications/image_viewer/icon.png"
-    ROMFS_BLOB blob_app_icon_eb,         "third_party/epass-applications/applications/ebook_reader/icon.png"
+    /* Built-in core app icons only (optional apps carry their own icon.png in apps/<slug>/) */
     ROMFS_BLOB blob_app_icon_sm,         "third_party/epass-applications/applications/system_maintenance/icon.png"
     ROMFS_BLOB blob_app_icon_qs,         "third_party/epass-applications/applications/quick_start/icon.png"
 

@@ -4,24 +4,40 @@
 #include <stddef.h>
 #include <stdint.h>
 
-typedef enum {
-    EPASS_APP_NONE               = -1,
-    EPASS_APP_QUICK_START        = 0,
-    EPASS_APP_SYSTEM_MAINTENANCE = 1,
-    EPASS_APP_VIDEO_PLAYER       = 2,
-    EPASS_APP_IMAGE_VIEWER       = 3,
-    EPASS_APP_EBOOK_READER       = 4,
-    EPASS_APP_NATIVE_COUNT       = 5,
-    EPASS_APP_FIRSTBOOT_HW       = 5, /* Internal first-boot HW/screen wizard (not in user app list) */
-} epass_app_id_t;
+/*
+ * Built-in core apps vs. Dynamically Installed ".epapp" native packages.
+ *
+ * Base firmware keeps ONLY the 2 essential system apps built-in:
+ *   0: quick_start        (快速上手)
+ *   1: system_maintenance (系统维护)
+ *
+ * All optional apps (bilibili, usb_cast, pc_monitor, video_player,
+ * image_viewer, ebook_reader, and future community apps) live as relocatable
+ * ARM926 ".epapp" packages under:
+ *   1:/apps/<slug>/{manifest.json, icon.png, app.epapp}  (Flash data volume)
+ *   0:/apps/<slug>/{manifest.json, icon.png, app.epapp}  (TF card)
+ * installed/uninstalled cleanly via the Desktop Toolbox over WinUSB EPM!
+ */
+
+#define EPASS_APP_BUILTIN_COUNT   2
+#define EPASS_APP_MAX_DYNAMIC     16
+#define EPASS_APP_FIRSTBOOT_HW    100 /* Internal first-boot HW/screen wizard */
+
+typedef int epass_app_id_t;
+#define EPASS_APP_NONE               (-1)
+#define EPASS_APP_QUICK_START        (0)
+#define EPASS_APP_SYSTEM_MAINTENANCE (1)
 
 typedef struct {
     epass_app_id_t id;
     const char    *slug;
     const char    *name;
     const char    *desc;
+    const char    *version;
     const char    *icon_lvgl_path;
     bool           needs_file;
+    bool           is_dynamic;
+    bool           from_sd;
 } epass_app_meta_t;
 
 /* Pure registry & extension matching (host-testable) */
@@ -30,7 +46,16 @@ bool epass_apps_get_meta(int idx, epass_app_meta_t *out);
 epass_app_id_t epass_apps_match_extension(const char *filename);
 epass_app_id_t epass_apps_find_by_slug(const char *slug);
 
+/* Parse a manifest.json string into dynamic slot fields (host-testable) */
+bool epass_apps_register_dynamic_json(const char *slug_hint, const char *json_str,
+                                      const char *epapp_ff_path, const char *icon_lvgl_path,
+                                      bool from_sd);
+void epass_apps_clear_dynamic(void);
+
 #ifndef EPASS_HOST_TEST
+
+/* Scan 1:/apps/ and 0:/apps/ for installed .epapp packages (hot-reload safe) */
+int  epass_apps_rescan(void);
 
 /* Queue a native foreground app launch (executed synchronously in ui_task_entry) */
 bool epass_apps_request_launch(epass_app_id_t id, const char *file_path);

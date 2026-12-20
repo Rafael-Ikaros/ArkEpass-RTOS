@@ -10,6 +10,29 @@
 #include <string.h>
 
 extern bool ui_plane_is_acquired(void);
+extern bool ui_host_is_rgb565(void);
+extern bool ui_host_is_boot_splash_active(void);
+extern bool epass_apps_is_running(void);
+
+static inline bool video_layer_suppressed(void)
+{
+    if (epass_apps_is_running()) {
+        return true;
+    }
+    if (ui_host_is_rgb565() && (ui_plane_is_acquired() || ui_host_is_boot_splash_active())) {
+        return true;
+    }
+    return false;
+}
+
+static inline bool overlay_layer_suppressed(int layer_id)
+{
+    if (layer_id != DRM_WARPPER_LAYER_OVERLAY) {
+        return false;
+    }
+    /* On 800x1280 B0.1, Layer 0 DEFE + Layer 1 ARGB8888 simultaneously exceeds DDR1 DEBE budget */
+    return ui_plane_is_acquired() || ui_host_is_rgb565();
+}
 
 #define DRM_WARPPER_QUEUE_DEPTH 16U
 
@@ -42,14 +65,20 @@ static void apply_layer_fb(drm_warpper_t *w, int layer_id, drm_warpper_queue_ite
     layer_hw_state_t *hs = &s_hw_state[layer_id];
 
     if (item->mount.type == DRM_SRGN_ATOMIC_COMMIT_MOUNT_FB_YUV) {
+        if (video_layer_suppressed()) {
+            hs->enabled = false;
+            return;
+        }
         uint32_t src_w = item->mount.arg2 ? (item->mount.arg2 & 0xFFFFU) : VIDEO_WIDTH;
         uint32_t src_h = item->mount.arg2 ? (item->mount.arg2 >> 16) : VIDEO_HEIGHT;
         uint32_t stride = (src_w + 31U) & ~31U;
-        uint32_t dst_w = (src_w == DISP_PANEL_WIDTH) ? DISP_PANEL_WIDTH : DISP_SAFE_WIDTH;
-        uint32_t dst_x = (dst_w == DISP_PANEL_WIDTH) ? 0U : DISP_SAFE_OFFSET_X;
+        uint32_t safe_w = DISP_SAFE_WIDTH, safe_h = DISP_SAFE_HEIGHT;
+        bsp_disp_get_safe_size(&safe_w, &safe_h);
+        uint32_t dst_w = (src_w == DISP_PANEL_WIDTH && safe_w == DISP_SAFE_WIDTH) ? DISP_PANEL_WIDTH : safe_w;
+        uint32_t dst_x = (dst_w == DISP_PANEL_WIDTH) ? 0U : bsp_disp_get_safe_offset_x();
 
         bsp_disp_video_set_fb(src_w, src_h,
-                              dst_x, 0U, dst_w, DISP_SAFE_HEIGHT,
+                              dst_x, 0U, dst_w, safe_h,
                               stride,
                               (const void *)(uintptr_t)item->mount.arg0,
                               (const void *)(uintptr_t)item->mount.arg1);
@@ -68,7 +97,7 @@ static void apply_layer_fb(drm_warpper_t *w, int layer_id, drm_warpper_queue_ite
                               pitch,
                               (const void *)(uintptr_t)item->mount.arg0,
                               hs->alpha, hs->alpha < 255U);
-        if (!(layer_id == DRM_WARPPER_LAYER_OVERLAY && ui_plane_is_acquired())) {
+        if (!overlay_layer_suppressed(layer_id)) {
             bsp_disp_layer_enable(layer_id, true);
         }
         bsp_disp_commit();
@@ -255,6 +284,9 @@ int drm_warpper_allocate_buffer(drm_warpper_t *w, int layer_id, buffer_object_t 
     buf->width = (uint32_t)l->width;
     buf->height = (uint32_t)l->height;
     if (l->mode == DRM_WARPPER_LAYER_MODE_MB32_NV12) {
+        if (video_layer_suppressed()) {
+            return 0;
+        }
         uint32_t aw = (buf->width + 31U) & ~31U;
         uint32_t ah = (buf->height + 31U) & ~31U;
         buf->pitch = aw;
@@ -293,12 +325,17 @@ int drm_warpper_mount_layer(drm_warpper_t *w, int layer_id, int x, int y, buffer
     s_hw_state[layer_id].y = y;
 
     if (l->mode == DRM_WARPPER_LAYER_MODE_MB32_NV12) {
+        if (video_layer_suppressed()) {
+            return 0;
+        }
         uint32_t aw = (buf->width + 31U) & ~31U;
         uint32_t ah = (buf->height + 31U) & ~31U;
-        uint32_t dst_w = (buf->width == DISP_PANEL_WIDTH) ? DISP_PANEL_WIDTH : DISP_SAFE_WIDTH;
-        uint32_t dst_x = (dst_w == DISP_PANEL_WIDTH) ? 0U : DISP_SAFE_OFFSET_X;
+        uint32_t safe_w = DISP_SAFE_WIDTH, safe_h = DISP_SAFE_HEIGHT;
+        bsp_disp_get_safe_size(&safe_w, &safe_h);
+        uint32_t dst_w = (buf->width == DISP_PANEL_WIDTH && safe_w == DISP_SAFE_WIDTH) ? DISP_PANEL_WIDTH : safe_w;
+        uint32_t dst_x = (dst_w == DISP_PANEL_WIDTH) ? 0U : bsp_disp_get_safe_offset_x();
         bsp_disp_video_set_fb(buf->width, buf->height, dst_x, (uint32_t)y,
-                              dst_w, DISP_SAFE_HEIGHT, aw,
+                              dst_w, safe_h, aw,
                               buf->vaddr, buf->vaddr + (aw * ah));
     } else {
         disp_pixfmt_t fmt = (l->mode == DRM_WARPPER_LAYER_MODE_ARGB8888)
@@ -310,7 +347,7 @@ int drm_warpper_mount_layer(drm_warpper_t *w, int layer_id, int x, int y, buffer
                               buf->width, buf->height, buf->pitch,
                               buf->vaddr, s_hw_state[layer_id].alpha,
                               s_hw_state[layer_id].alpha < 255U);
-        if (!(layer_id == DRM_WARPPER_LAYER_OVERLAY && ui_plane_is_acquired())) {
+        if (!overlay_layer_suppressed(layer_id)) {
             bsp_disp_layer_enable(layer_id, true);
         }
         bsp_disp_commit();
@@ -323,12 +360,18 @@ int drm_warpper_park_video_buffer(drm_warpper_t *w, const buffer_object_t *buf)
     if (!w || !buf || !buf->vaddr) return -1;
     uint32_t aw = (buf->width + 31U) & ~31U;
     uint32_t ah = (buf->height + 31U) & ~31U;
-    uint32_t dst_w = (buf->width == DISP_PANEL_WIDTH) ? DISP_PANEL_WIDTH : DISP_SAFE_WIDTH;
+    uint32_t safe_w = DISP_SAFE_WIDTH, safe_h = DISP_SAFE_HEIGHT;
+    bsp_disp_get_safe_size(&safe_w, &safe_h);
+    uint32_t dst_w = (buf->width == DISP_PANEL_WIDTH && safe_w == DISP_SAFE_WIDTH) ? DISP_PANEL_WIDTH : safe_w;
     uint32_t dst_x = (dst_w == DISP_PANEL_WIDTH) ? 0U : DISP_SAFE_OFFSET_X;
 
-    bsp_disp_video_set_fb(buf->width, buf->height, dst_x, 0U,
-                          dst_w, DISP_SAFE_HEIGHT, aw,
-                          buf->vaddr, buf->vaddr + (aw * ah));
+    if (video_layer_suppressed()) {
+        bsp_disp_video_enable(false);
+    } else {
+        bsp_disp_video_set_fb(buf->width, buf->height, dst_x, 0U,
+                              dst_w, safe_h, aw,
+                              buf->vaddr, buf->vaddr + (aw * ah));
+    }
     (void)bsp_disp_wait_vsync(30U);
 
     layer_t *l = &w->layer[DRM_WARPPER_LAYER_VIDEO];

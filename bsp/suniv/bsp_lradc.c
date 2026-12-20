@@ -142,6 +142,9 @@ epass_key_t bsp_lradc_poll_key(uint32_t board_rev)
         };
         return match_table(mv, v02, k02, 6);
     }
+    if (board_rev == EPASS_BOARD_REV_B0_1) {
+        return EPASS_KEY_NONE; /* ArkEPass B0.1 has no physical LRADC key ladder */
+    }
     if (board_rev == EPASS_BOARD_REV_0_6) {
         static const uint32_t v06[] = { 0, 444, 825, 1111, 1397 };
         static const epass_key_t k06[] = {
@@ -157,26 +160,39 @@ epass_key_t bsp_lradc_poll_key(uint32_t board_rev)
     return match_table(mv, v05, k05, 4);
 }
 
-void bsp_gpadc_init(void)
+void bsp_gpadc_init_for_board(uint32_t board_rev)
 {
     uint32_t val;
+    uint32_t chan = (board_rev == EPASS_BOARD_REV_B0_1) ? 1U : 0U;
 
-    /* PA0 -> function 2 (rtp / aux ADC input) */
+    /* PA0 (v0.2~v0.6) or PA1 (B0.1) -> function 2 (rtp / aux ADC input).
+     * Never touch PA2 (SSD2828 RESET on B0.1)! */
     REG32(SUNIV_CCU_BASE + 0x068) |= BIT(19);
     val = REG32(PIO_PA_CFG0);
-    val &= ~0x7UL;
-    val |= 0x2UL;
+    if (chan == 1U) {
+        val &= ~(0x7UL << 4);
+        val |= (0x2UL << 4);
+    } else {
+        val &= ~0x7UL;
+        val |= 0x2UL;
+    }
     REG32(PIO_PA_CFG0) = val;
 
-    /* Matches 0007-suniv-battery-adc.patch: CLK=4MHz, fs=122Hz, T_ACQ=1023 (4.1ms) */
+    /* Matches 0007-suniv-battery-adc + 0020-sun4i-gpadc-f1c-stability:
+     * TP_CTRL1[3:0] are per-channel enable bits -> BIT(chan) */
     REG32(GPADC_CTRL0) = (2UL << 20) | (5UL << 16) | 1023UL;
-    /* sun6i-style CTRL1 on F1C: TP_MODE_EN (bit5) | TP_ADC_SELECT (bit4) | chan0 (bit0) */
-    REG32(GPADC_CTRL1) = BIT(5) | BIT(4) | BIT(0);
+    REG32(GPADC_CTRL1) = BIT(5) | BIT(4) | BIT(chan);
     REG32(GPADC_CTRL3) = BIT(2) | 3UL; /* FILTER_EN | FILTER_TYPE(3) */
-    REG32(GPADC_INT_FIFOC) = (1UL << 8) | BIT(4); /* Flush FIFO, trig level 1 */
+    bsp_udelay(5000);
+    REG32(GPADC_INT_FIFOC) = (1UL << 8) | BIT(4); /* Flush FIFO after channel settles */
     REG32(GPADC_INT_FIFOS) = 0xFFFFFFFFUL;
     s_bat_hist_count = 0;
     s_bat_hist_idx = 0;
+}
+
+void bsp_gpadc_init(void)
+{
+    bsp_gpadc_init_for_board(EPASS_BOARD_REV_0_6);
 }
 
 int bsp_gpadc_read_battery_raw(void)

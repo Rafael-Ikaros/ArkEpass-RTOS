@@ -387,6 +387,11 @@ int vfs_storage_format_sd_safe(void)
 int vfs_storage_mount_sd(void)
 {
 #ifndef EPASS_HOST_TEST
+    /* ArkEPass B0.1 wires PF0-PF5 (mmc0) to the onboard XR819 SDIO Wi-Fi chip, not a TF slot. */
+    if (s_syscfg.board_rev == EPASS_BOARD_REV_B0_1) {
+        s_sd_mounted = false;
+        return -1;
+    }
     if (bsp_mmc_init() != 0) {
         s_sd_mounted = false;
         return -1;

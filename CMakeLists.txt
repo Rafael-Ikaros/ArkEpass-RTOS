@@ -130,9 +130,10 @@ if(EPASS_BUILD_HOST_TESTS)
     add_executable(test_hal_apps
         tests/test_hal_apps.c
         port/epass_apps/app_launcher_rtos.c
+        ${EPASS_ARCH_SRC}/utils/cJSON.c
     )
     target_compile_definitions(test_hal_apps PRIVATE EPASS_HOST_TEST)
-    target_include_directories(test_hal_apps PRIVATE port/epass_apps)
+    target_include_directories(test_hal_apps PRIVATE port/epass_apps ${EPASS_ARCH_SRC})
     target_compile_options(test_hal_apps PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
     add_test(NAME test_hal_apps COMMAND test_hal_apps)
 
@@ -163,6 +164,22 @@ if(EPASS_BUILD_HOST_TESTS)
 
     add_test(NAME test_ota_container
         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ota_container.py)
+
+    add_executable(test_v110_apps
+        tests/test_v110_apps.c
+        port/epass_apps/epapp_loader.c
+        port/epass_apps/bambu_proto.c
+        port/syscfg.c
+        ${EPASS_ARCH_SRC}/utils/cJSON.c
+    )
+    target_compile_definitions(test_v110_apps PRIVATE EPASS_HOST_TEST)
+    target_include_directories(test_v110_apps PRIVATE
+        port
+        port/epass_apps
+        ${EPASS_ARCH_SRC}
+    )
+    target_compile_options(test_v110_apps PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
+    add_test(NAME test_v110_apps COMMAND test_v110_apps)
 
     set(NEXT_UI_HOST_SRC "${CMAKE_CURRENT_SOURCE_DIR}/third_party/drm_app_neo/src")
     add_executable(test_next_operators
@@ -313,6 +330,24 @@ target_include_directories(cherryusb_rtos PUBLIC
 target_link_libraries(cherryusb_rtos PUBLIC lwip_rtos)
 target_compile_options(cherryusb_rtos PRIVATE -Os -ffunction-sections -fdata-sections -Wno-unused-parameter -Wno-sign-compare -Wno-unused-function -Wno-discarded-qualifiers)
 
+# ---- Slim mbedTLS 2.28 LTS (TLS 1.2 client for on-device Bilibili) ----
+file(GLOB MBEDTLS_ARM_SRCS CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/library/*.c
+)
+add_library(mbedtls_rtos STATIC ${MBEDTLS_ARM_SRCS})
+target_include_directories(mbedtls_rtos PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/library
+    ${CMAKE_CURRENT_SOURCE_DIR}/port
+)
+target_compile_definitions(mbedtls_rtos PUBLIC
+    "MBEDTLS_CONFIG_FILE=\"mbedtls_config_epass.h\""
+)
+target_compile_options(mbedtls_rtos PRIVATE
+    -Os -ffunction-sections -fdata-sections -mlong-calls -fno-common
+    -Wno-unused-parameter -Wno-sign-compare -Wno-unused-function -Wno-implicit-fallthrough
+)
+
 # ---- MicroPython v1.24.1 embed + epass module ----
 file(GLOB_RECURSE MPY_ARM_SRCS CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/port/mpy_embed/generated/py/*.c
@@ -369,26 +404,9 @@ target_include_directories(epass_apps_platform PRIVATE ${EPASS_APPS_COMMON_INC})
 target_compile_options(epass_apps_platform PRIVATE ${EPASS_APPS_COMMON_OPTS} -include ${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h)
 target_link_libraries(epass_apps_platform PRIVATE lvgl)
 
-add_library(epass_app_image_viewer STATIC
-    ${EPASS_APPS_DIR}/applications/image_viewer/src/main.c
-    ${EPASS_APPS_DIR}/applications/image_viewer/src/ui/ui.c
-    ${EPASS_APPS_DIR}/applications/image_viewer/src/viewer/gallery.c
-)
-target_include_directories(epass_app_image_viewer PRIVATE ${EPASS_APPS_DIR}/applications/image_viewer/src ${EPASS_APPS_COMMON_INC})
-target_compile_definitions(epass_app_image_viewer PRIVATE ${EPASS_APPS_COMMON_DEFS} main=app_image_viewer_main)
-target_compile_options(epass_app_image_viewer PRIVATE ${EPASS_APPS_COMMON_OPTS})
-target_link_libraries(epass_app_image_viewer PRIVATE lvgl epass_apps_platform)
+set(EPASS_DYN_APP_OPTS ${EPASS_APPS_COMMON_OPTS} -mlong-calls -fno-common)
 
-add_library(epass_app_ebook_reader STATIC
-    ${EPASS_APPS_DIR}/applications/ebook_reader/src/main.c
-    ${EPASS_APPS_DIR}/applications/ebook_reader/src/reader/reader.c
-    ${EPASS_APPS_DIR}/applications/ebook_reader/src/ui/ui.c
-)
-target_include_directories(epass_app_ebook_reader PRIVATE ${EPASS_APPS_DIR}/applications/ebook_reader/src ${EPASS_APPS_COMMON_INC})
-target_compile_definitions(epass_app_ebook_reader PRIVATE ${EPASS_APPS_COMMON_DEFS} main=app_ebook_reader_main)
-target_compile_options(epass_app_ebook_reader PRIVATE ${EPASS_APPS_COMMON_OPTS})
-target_link_libraries(epass_app_ebook_reader PRIVATE lvgl epass_apps_platform)
-
+# ---- Built-in Essential Core Apps ONLY (quick_start + system_maintenance) ----
 add_library(epass_app_system_maintenance STATIC
     port/epass_apps/sysmaint_next.c
     port/epass_apps/firstboot_hw_wizard.c
@@ -428,15 +446,37 @@ target_compile_definitions(epass_app_quick_start PRIVATE
 target_compile_options(epass_app_quick_start PRIVATE ${EPASS_APPS_COMMON_OPTS} -include ${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h)
 target_link_libraries(epass_app_quick_start PRIVATE lvgl epass_apps_platform)
 
-add_library(epass_app_video_player STATIC
+# ---- 6 Decoupled Dynamic ".epapp" Optional Native App Modules ----
+set(EPAPP_OUT_ROOT "${CMAKE_CURRENT_BINARY_DIR}/images/apps")
+set(EPAPP_REL_ELFS "")
+set(EPAPP_PKG_OUTPUTS "")
+
+add_library(epass_app_image_viewer_obj OBJECT
+    ${EPASS_APPS_DIR}/applications/image_viewer/src/main.c
+    ${EPASS_APPS_DIR}/applications/image_viewer/src/ui/ui.c
+    ${EPASS_APPS_DIR}/applications/image_viewer/src/viewer/gallery.c
+)
+target_include_directories(epass_app_image_viewer_obj PRIVATE ${EPASS_APPS_DIR}/applications/image_viewer/src ${EPASS_APPS_COMMON_INC})
+target_compile_definitions(epass_app_image_viewer_obj PRIVATE ${EPASS_APPS_COMMON_DEFS} main=app_image_viewer_main)
+target_compile_options(epass_app_image_viewer_obj PRIVATE ${EPASS_DYN_APP_OPTS})
+target_link_libraries(epass_app_image_viewer_obj PRIVATE lvgl)
+
+add_library(epass_app_ebook_reader_obj OBJECT
+    ${EPASS_APPS_DIR}/applications/ebook_reader/src/main.c
+    ${EPASS_APPS_DIR}/applications/ebook_reader/src/reader/reader.c
+    ${EPASS_APPS_DIR}/applications/ebook_reader/src/ui/ui.c
+)
+target_include_directories(epass_app_ebook_reader_obj PRIVATE ${EPASS_APPS_DIR}/applications/ebook_reader/src ${EPASS_APPS_COMMON_INC})
+target_compile_definitions(epass_app_ebook_reader_obj PRIVATE ${EPASS_APPS_COMMON_DEFS} main=app_ebook_reader_main)
+target_compile_options(epass_app_ebook_reader_obj PRIVATE ${EPASS_DYN_APP_OPTS})
+target_link_libraries(epass_app_ebook_reader_obj PRIVATE lvgl)
+
+add_library(epass_app_video_player_obj OBJECT
     ${EPASS_APPS_DIR}/applications/video_player/src/main.c
     ${EPASS_APPS_DIR}/applications/video_player/src/ui/ui.c
 )
-target_include_directories(epass_app_video_player PRIVATE
-    ${EPASS_APPS_DIR}/applications/video_player/src
-    ${EPASS_APPS_COMMON_INC}
-)
-target_compile_definitions(epass_app_video_player PRIVATE
+target_include_directories(epass_app_video_player_obj PRIVATE ${EPASS_APPS_DIR}/applications/video_player/src ${EPASS_APPS_COMMON_INC})
+target_compile_definitions(epass_app_video_player_obj PRIVATE
     ${EPASS_APPS_COMMON_DEFS}
     main=app_video_player_main
     mediaplayer_init=vp_mp_init
@@ -452,21 +492,144 @@ target_compile_definitions(epass_app_video_player PRIVATE
     mediaplayer_get_position_ms=vp_mp_get_position_ms
     mediaplayer_get_duration_ms=vp_mp_get_duration_ms
 )
-target_compile_options(epass_app_video_player PRIVATE ${EPASS_APPS_COMMON_OPTS} -include ${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h)
-target_link_libraries(epass_app_video_player PRIVATE lvgl epass_apps_platform)
+target_compile_options(epass_app_video_player_obj PRIVATE ${EPASS_DYN_APP_OPTS} -include ${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h)
+target_link_libraries(epass_app_video_player_obj PRIVATE lvgl)
+
+add_library(epass_app_pc_monitor_obj OBJECT
+    port/epass_apps/pc_monitor_rtos.c
+)
+target_include_directories(epass_app_pc_monitor_obj PRIVATE ${EPASS_APPS_COMMON_INC})
+target_compile_definitions(epass_app_pc_monitor_obj PRIVATE ${EPASS_APPS_COMMON_DEFS} USE_360_640_SCREEN=1 EPASS_PLATFORM_F1C=1)
+target_compile_options(epass_app_pc_monitor_obj PRIVATE ${EPASS_DYN_APP_OPTS} -include ${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h)
+target_link_libraries(epass_app_pc_monitor_obj PRIVATE lvgl)
+
+add_library(epass_app_usb_cast_obj OBJECT
+    port/epass_apps/usb_cast_rtos.c
+)
+target_include_directories(epass_app_usb_cast_obj PRIVATE ${EPASS_APPS_COMMON_INC})
+target_compile_definitions(epass_app_usb_cast_obj PRIVATE ${EPASS_APPS_COMMON_DEFS} USE_360_640_SCREEN=1 EPASS_PLATFORM_F1C=1)
+target_compile_options(epass_app_usb_cast_obj PRIVATE ${EPASS_DYN_APP_OPTS} -include ${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h)
+target_link_libraries(epass_app_usb_cast_obj PRIVATE lvgl)
+
+add_library(epass_app_bilibili_obj OBJECT
+    port/epass_apps/bilibili_rtos.c
+)
+target_include_directories(epass_app_bilibili_obj PRIVATE
+    ${EPASS_APPS_COMMON_INC}
+    ${EPASS_APPS_DIR}/applications/video_player/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/include
+)
+target_compile_definitions(epass_app_bilibili_obj PRIVATE
+    ${EPASS_APPS_COMMON_DEFS}
+    USE_360_640_SCREEN=1
+    EPASS_PLATFORM_F1C=1
+    "MBEDTLS_CONFIG_FILE=\"mbedtls_config_epass.h\""
+)
+target_compile_options(epass_app_bilibili_obj PRIVATE ${EPASS_DYN_APP_OPTS} -include ${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h)
+target_link_libraries(epass_app_bilibili_obj PRIVATE lvgl)
+
+add_library(epass_app_bambu_panel_obj OBJECT
+    port/epass_apps/bambu_proto.c
+    port/epass_apps/bambu_panel_rtos.c
+)
+target_include_directories(epass_app_bambu_panel_obj PRIVATE
+    ${EPASS_APPS_COMMON_INC}
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/include
+)
+target_compile_definitions(epass_app_bambu_panel_obj PRIVATE
+    ${EPASS_APPS_COMMON_DEFS}
+    USE_360_640_SCREEN=1
+    EPASS_PLATFORM_F1C=1
+    "MBEDTLS_CONFIG_FILE=\"mbedtls_config_epass.h\""
+)
+target_compile_options(epass_app_bambu_panel_obj PRIVATE ${EPASS_DYN_APP_OPTS} -include ${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h)
+target_link_libraries(epass_app_bambu_panel_obj PRIVATE lvgl)
+
+function(epass_pack_epapp SLUG OBJ_TARGET ENTRY NAME DESC ICON EXTS DEF_FILE ARGV_FLAG EXTRA_LIBS)
+    set(REL_ELF "${CMAKE_CURRENT_BINARY_DIR}/generated/${SLUG}.rel.elf")
+    set(OUT_DIR "${EPAPP_OUT_ROOT}/${SLUG}")
+    set(OUT_BIN "${OUT_DIR}/app.epapp")
+    set(MK_EXTRA_ARGS "")
+    if(ARGV_FLAG)
+        list(APPEND MK_EXTRA_ARGS "--argv")
+    endif()
+    if(NOT "${EXTS}" STREQUAL "")
+        list(APPEND MK_EXTRA_ARGS "--exts" "${EXTS}")
+    endif()
+    if(NOT "${DEF_FILE}" STREQUAL "")
+        list(APPEND MK_EXTRA_ARGS "--default-file" "${DEF_FILE}")
+    endif()
+    add_custom_command(
+        OUTPUT ${REL_ELF} ${OUT_BIN}
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
+        COMMAND arm-none-eabi-ld -r -o ${REL_ELF} $<TARGET_OBJECTS:${OBJ_TARGET}> ${EXTRA_LIBS}
+        COMMAND arm-none-eabi-strip --strip-debug ${REL_ELF}
+        COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tools/mk_epapp.py
+                --elf ${REL_ELF}
+                --slug "${SLUG}"
+                --name "${NAME}"
+                --desc "${DESC}"
+                --version "1.1.0"
+                --entry "${ENTRY}"
+                --icon "${ICON}"
+                ${MK_EXTRA_ARGS}
+                --out-dir "${OUT_DIR}"
+        DEPENDS ${OBJ_TARGET} ${EXTRA_LIBS} ${ICON} ${CMAKE_CURRENT_SOURCE_DIR}/tools/mk_epapp.py
+        COMMAND_EXPAND_LISTS
+        COMMENT "Packaging dynamic ARM926 app: ${SLUG}.epapp"
+    )
+    list(APPEND EPAPP_REL_ELFS ${REL_ELF})
+    list(APPEND EPAPP_PKG_OUTPUTS ${OUT_BIN})
+    set(EPAPP_REL_ELFS "${EPAPP_REL_ELFS}" PARENT_SCOPE)
+    set(EPAPP_PKG_OUTPUTS "${EPAPP_PKG_OUTPUTS}" PARENT_SCOPE)
+endfunction()
+
+epass_pack_epapp("video_player" epass_app_video_player_obj "app_video_player_main"
+    "视频播放器" "MP4/H.264 硬解播放器，支持暂停、拖动与 SDROT 旋转"
+    "${EPASS_APPS_DIR}/applications/video_player/icon.png" ".mp4" "/root/res/fallback/loop_1.mp4" TRUE "")
+epass_pack_epapp("image_viewer" epass_app_image_viewer_obj "app_image_viewer_main"
+    "图片查看器" "支持 JPG/PNG/BMP/GIF，同目录四键翻页查看"
+    "${EPASS_APPS_DIR}/applications/image_viewer/icon.png" ".jpg,.jpeg,.png,.bmp,.gif" "/root/res/fallback/pr_glitch.jpg" TRUE "")
+epass_pack_epapp("ebook_reader" epass_app_ebook_reader_obj "app_ebook_reader_main"
+    "电子书阅读器" "支持 UTF-8 与 GBK 编码 TXT/LOG/JSON/MD 阅读"
+    "${EPASS_APPS_DIR}/applications/ebook_reader/icon.png" ".txt,.log,.json,.md" "/mnt/epass-data/boot-animation/README.txt" TRUE "")
+epass_pack_epapp("usb_cast" epass_app_usb_cast_obj "app_usb_cast_main"
+    "USB 副屏投屏" "60FPS H.264 硬解与免驱 RLE565 桌面副屏，自动切换 RNDIS"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/usb_cast.png" "" "" FALSE "")
+epass_pack_epapp("pc_monitor" epass_app_pc_monitor_obj "app_pc_monitor_main"
+    "电脑性能监控" "实时显示电脑 CPU/GPU/温度/内存/网速，支持横竖屏切换"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/pc_monitor.png" "" "" FALSE "")
+epass_pack_epapp("bilibili" epass_app_bilibili_obj "app_bilibili_main"
+    "bilibili" "手机风双列封面瀑布流、扫码登录、硬解播放与滚动弹幕"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/bilibili.png" "" "" FALSE "$<TARGET_FILE:mbedtls_rtos>")
+epass_pack_epapp("bambu_panel" epass_app_bambu_panel_obj "app_bambu_panel_main"
+    "拓竹副屏" "Bambu Lab 打印机实时状态/相机监控，支持竖屏面板与横屏悬浮窗"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/bambu_panel.png" "" "" FALSE "$<TARGET_FILE:mbedtls_rtos>")
+
+set(EPAPP_SYMTAB_C "${CMAKE_CURRENT_BINARY_DIR}/generated/epapp_symtab.c")
+add_custom_command(
+    OUTPUT ${EPAPP_SYMTAB_C}
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_epapp_symtab.py
+            --nm arm-none-eabi-nm
+            --out ${EPAPP_SYMTAB_C}
+            ${EPAPP_REL_ELFS}
+    DEPENDS ${EPAPP_REL_ELFS} ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_epapp_symtab.py
+    COMMENT "Generating sorted firmware symbol export table for .epapp loader"
+)
+add_custom_target(epass_dynamic_apps DEPENDS ${EPAPP_PKG_OUTPUTS} ${EPAPP_SYMTAB_C})
 
 add_library(epass_apps_hal STATIC
     port/epass_apps/app_launcher_rtos.c
+    port/epass_apps/epapp_loader.c
+    ${EPAPP_SYMTAB_C}
 )
+add_dependencies(epass_apps_hal epass_dynamic_apps)
 target_include_directories(epass_apps_hal PRIVATE ${EPASS_APPS_COMMON_INC})
 target_compile_options(epass_apps_hal PRIVATE ${EPASS_APPS_COMMON_OPTS} -include ${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h)
 target_link_libraries(epass_apps_hal PUBLIC
     lvgl
-    epass_app_image_viewer
-    epass_app_ebook_reader
     epass_app_system_maintenance
     epass_app_quick_start
-    epass_app_video_player
     epass_apps_platform
 )
 
@@ -593,6 +756,30 @@ add_executable(epass-rtos.elf
     ${NEXT_UI_SRC}/ui_screens/screens/screen_usbselect.c
     ${NEXT_UI_SRC}/ui_screens/screens/screen_maintain.c
     ${NEXT_UI_SRC}/ui_screens/screens/screen_clock.c
+)
+set_source_files_properties(
+    port/next_ui/screen_manager_next.c
+    port/next_ui/screen_shell_next.c
+    port/next_ui/ui_status_bar_next.c
+    ${NEXT_UI_SRC}/ui_screens/handoff.c
+    ${NEXT_UI_SRC}/ui_screens/styles.c
+    ${NEXT_UI_SRC}/ui_screens/screens/screen_common.c
+    ${NEXT_UI_SRC}/ui_screens/screens/screen_mainmenu.c
+    ${NEXT_UI_SRC}/ui_screens/screens/screen_oplist.c
+    ${NEXT_UI_SRC}/ui_screens/screens/screen_applist.c
+    ${NEXT_UI_SRC}/ui_screens/screens/screen_filemanager.c
+    ${NEXT_UI_SRC}/ui_screens/screens/screen_settings.c
+    ${NEXT_UI_SRC}/ui_screens/screens/screen_sysinfo.c
+    ${NEXT_UI_SRC}/ui_screens/screens/screen_displayimg.c
+    ${NEXT_UI_SRC}/ui_screens/screens/screen_spinner.c
+    ${NEXT_UI_SRC}/ui_screens/screens/screen_warning.c
+    ${NEXT_UI_SRC}/ui_screens/screens/screen_confirm.c
+    ${NEXT_UI_SRC}/ui_screens/screens/screen_usbselect.c
+    ${NEXT_UI_SRC}/ui_screens/screens/screen_maintain.c
+    ${NEXT_UI_SRC}/ui_screens/screens/screen_clock.c
+    PROPERTIES COMPILE_DEFINITIONS EPASS_RUNTIME_UI_SCALE=1
+)
+target_sources(epass-rtos.elf PRIVATE
 
     third_party/dhara/dhara/error.c
     third_party/dhara/dhara/journal.c

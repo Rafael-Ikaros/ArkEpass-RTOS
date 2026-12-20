@@ -39,6 +39,7 @@
 #include "applications/video_player/src/port/platform.h"
 #include "applications/video_player/src/config.h"
 
+#include "ui_host.h"
 extern uint32_t *ui_host_get_scanout_fb(void);
 
 /* ---------- Shared HAL input queue (hardware LRADC + CardKB + CLI inject) ---------- */
@@ -341,15 +342,14 @@ static bool fullscreen_platform_bind(hal_display_t *drm, hal_input_t *in,
     hal_input_init(in);
     lv_display_t *disp = lv_display_get_default();
     if (!disp) return false;
+    uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
+    bsp_disp_get_safe_size(&sw, &sh);
     *out_disp = disp;
-    *out_w = (int)DISP_SAFE_WIDTH;
-    *out_h = (int)DISP_SAFE_HEIGHT;
-    lv_display_set_resolution(disp, DISP_SAFE_WIDTH, DISP_SAFE_HEIGHT);
-    uint32_t *fb = ui_host_get_scanout_fb();
-    if (fb) {
-        bsp_disp_layer_config(2, 2, DISP_FMT_ARGB8888, DISP_SAFE_OFFSET_X, 0U,
-                              DISP_SAFE_WIDTH, DISP_SAFE_HEIGHT, DISP_SAFE_WIDTH * 4U,
-                              fb, 255, false);
+    *out_w = (int)sw;
+    *out_h = (int)sh;
+    lv_display_set_resolution(disp, (int32_t)sw, (int32_t)sh);
+    if (ui_host_get_scanout_fb()) {
+        ui_host_bind_ui_layer();
         bsp_disp_layer_enable(2, true);
         bsp_disp_commit();
     }
@@ -518,10 +518,11 @@ void vp_platform_show_bar(vp_platform_t *p, bool show)
     p->bar_visible = show;
     uint32_t *fb = ui_host_get_scanout_fb();
     if (show && fb) {
-        bsp_disp_layer_config(2, 2, DISP_FMT_ARGB8888,
+        bool rgb565 = ui_host_is_rgb565();
+        bsp_disp_layer_config(2, 2, rgb565 ? DISP_FMT_RGB565 : DISP_FMT_ARGB8888,
                               DISP_SAFE_OFFSET_X, (uint32_t)p->bar_y,
                               (uint32_t)p->bar_width, (uint32_t)p->bar_height,
-                              (uint32_t)p->bar_width * 4U, fb, 255, false);
+                              (uint32_t)p->bar_width * (rgb565 ? 2U : 4U), fb, 255, false);
         bsp_disp_layer_enable(2, true);
         bsp_disp_commit();
     } else {
@@ -551,7 +552,9 @@ void vp_platform_destroy(vp_platform_t *p)
     bsp_disp_layer_enable(2, false);
     bsp_disp_commit();
     if (p->display) {
-        lv_display_set_resolution(p->display, DISP_SAFE_WIDTH, DISP_SAFE_HEIGHT);
+        uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
+        bsp_disp_get_safe_size(&sw, &sh);
+        lv_display_set_resolution(p->display, (int32_t)sw, (int32_t)sh);
     }
     hal_input_destroy(&p->input);
     memset(p, 0, sizeof(*p));

@@ -1,4 +1,8 @@
 #include "usb_epm_responder.h"
+#ifndef EPASS_HOST_TEST
+#include "syscfg.h"
+#include "vfs_storage.h"
+#endif
 
 #include <ctype.h>
 #include <stdio.h>
@@ -442,11 +446,19 @@ static void handle_devinfo(epm_responder_t *r, uint32_t req_id)
     snprintf(sd_tot_buf,     sizeof(sd_tot_buf),     "%llu", (unsigned long long)si.sd_total_bytes);
     snprintf(sd_free_buf,    sizeof(sd_free_buf),    "%llu", (unsigned long long)si.sd_free_bytes);
 
+    const char *model_str = "ArkEPass F1C200s v0.6";
+#ifndef EPASS_HOST_TEST
+    const syscfg_data_t *scfg = vfs_get_syscfg();
+    if (scfg && scfg->board_rev == EPASS_BOARD_REV_B0_1) {
+        model_str = "ArkEPass B0.1 (10\" 800x1280)";
+    }
+#endif
+
     epm_kv_out_t kvs[11] = {
-        { "model",            "ArkEPass F1C200s v0.6" },
+        { "model",            model_str },
         { "kernel",           "FreeRTOS 11.3.3" },
-        { "rootfs",           "NAME=\"ArkEPass FreeRTOS\"\nVERSION=\"Next-1.0\"\nID=epass-rtos\n" },
-        { "app",              "FreeRTOS-Next-1.0" },
+        { "rootfs",           "NAME=\"ArkEPass FreeRTOS\"\nVERSION=\"Next-1.1\"\nID=epass-rtos\n" },
+        { "app",              "FreeRTOS-Next-1.1" },
         { "sd_mounted",       sd_mounted_buf },
         { "nand_total_bytes", nand_tot_buf },
         { "nand_free_bytes",  nand_free_buf },

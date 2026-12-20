@@ -6,43 +6,63 @@
 
 int main(void)
 {
-    /* Verify exact 5 selected apps (no games, no epniccc) */
-    assert(epass_apps_native_count() == 5);
+    epass_apps_clear_dynamic();
+
+    /* Base firmware keeps ONLY the 2 essential built-in apps */
+    assert(epass_apps_native_count() == 2);
 
     epass_app_meta_t m;
-    for (int i = 0; i < epass_apps_native_count(); i++) {
+    for (int i = 0; i < 2; i++) {
         assert(epass_apps_get_meta(i, &m));
         assert(m.name && m.name[0]);
         assert(m.slug && m.slug[0]);
-        assert(m.icon_lvgl_path && strncmp(m.icon_lvgl_path, "A:/root/apps/", 13) == 0);
+        assert(!m.is_dynamic);
+        assert(strncmp(m.icon_lvgl_path, "A:/root/apps/", 13) == 0);
         assert(epass_apps_find_by_slug(m.slug) == m.id);
     }
     assert(!epass_apps_get_meta(-1, &m));
-    assert(!epass_apps_get_meta(5, &m));
-    assert(epass_apps_find_by_slug("epniccc") == EPASS_APP_NONE);
-    assert(epass_apps_find_by_slug("snake") == EPASS_APP_NONE);
+    assert(!epass_apps_get_meta(2, &m));
+    assert(epass_apps_find_by_slug("quick_start") == EPASS_APP_QUICK_START);
+    assert(epass_apps_find_by_slug("system_maintenance") == EPASS_APP_SYSTEM_MAINTENANCE);
+    assert(epass_apps_find_by_slug("bilibili") == EPASS_APP_NONE);
+    assert(epass_apps_match_extension("/sd/demo.mp4") == EPASS_APP_NONE);
 
-    /* Extension associations (case-insensitive) */
-    assert(epass_apps_match_extension("/sd/demo.mp4") == EPASS_APP_VIDEO_PLAYER);
-    assert(epass_apps_match_extension("MOVIE.MP4") == EPASS_APP_VIDEO_PLAYER);
+    /* Dynamically register optional .epapp manifests (simulating EPM hot-install) */
+    assert(epass_apps_register_dynamic_json(
+        "video_player",
+        "{\"slug\":\"video_player\",\"name\":\"视频播放器\",\"desc\":\"H.264\",\"version\":\"1.1.0\",\"needs_file\":true,\"exts\":[\".mp4\"]}",
+        "1:/apps/video_player/app.epapp", "A:/mnt/epass-data/apps/video_player/icon.png", false));
+    assert(epass_apps_register_dynamic_json(
+        "image_viewer",
+        "{\"slug\":\"image_viewer\",\"name\":\"图片查看器\",\"version\":\"1.1.0\",\"needs_file\":true,\"exts\":[\".jpg\",\".jpeg\",\".png\",\".bmp\",\".gif\"]}",
+        "1:/apps/image_viewer/app.epapp", "A:/mnt/epass-data/apps/image_viewer/icon.png", false));
+    assert(epass_apps_register_dynamic_json(
+        "bilibili",
+        "{\"slug\":\"bilibili\",\"name\":\"bilibili\",\"version\":\"1.1.0\",\"needs_file\":false}",
+        "0:/apps/bilibili/app.epapp", "A:/sd/apps/bilibili/icon.png", true));
 
-    assert(epass_apps_match_extension("/sd/pic.jpg") == EPASS_APP_IMAGE_VIEWER);
-    assert(epass_apps_match_extension("/sd/pic.JPEG") == EPASS_APP_IMAGE_VIEWER);
-    assert(epass_apps_match_extension("icon.PNG") == EPASS_APP_IMAGE_VIEWER);
-    assert(epass_apps_match_extension("splash.bmp") == EPASS_APP_IMAGE_VIEWER);
-    assert(epass_apps_match_extension("anim.GiF") == EPASS_APP_IMAGE_VIEWER);
+    /* Deduplication: re-registering same slug or builtin slug must be rejected */
+    assert(!epass_apps_register_dynamic_json("bilibili", "{\"slug\":\"bilibili\"}", "1:/apps/bilibili/app.epapp", "", false));
+    assert(!epass_apps_register_dynamic_json("quick_start", "{\"slug\":\"quick_start\"}", "1:/apps/qs/app.epapp", "", false));
 
-    assert(epass_apps_match_extension("novel.txt") == EPASS_APP_EBOOK_READER);
-    assert(epass_apps_match_extension("boot.LOG") == EPASS_APP_EBOOK_READER);
-    assert(epass_apps_match_extension("epconfig.json") == EPASS_APP_EBOOK_READER);
-    assert(epass_apps_match_extension("README.md") == EPASS_APP_EBOOK_READER);
+    assert(epass_apps_native_count() == 5);
+    int vp_id = epass_apps_find_by_slug("video_player");
+    int iv_id = epass_apps_find_by_slug("image_viewer");
+    int bl_id = epass_apps_find_by_slug("bilibili");
+    assert(vp_id == 2 && iv_id == 3 && bl_id == 4);
+    assert(epass_apps_get_meta(bl_id, &m) && m.is_dynamic && m.from_sd);
 
-    /* Unmatched extensions */
+    /* Extension associations route to dynamically installed .epapp apps */
+    assert(epass_apps_match_extension("/sd/demo.mp4") == vp_id);
+    assert(epass_apps_match_extension("MOVIE.MP4") == vp_id);
+    assert(epass_apps_match_extension("/sd/pic.JPEG") == iv_id);
+    assert(epass_apps_match_extension("anim.GiF") == iv_id);
     assert(epass_apps_match_extension("script.py") == EPASS_APP_NONE);
-    assert(epass_apps_match_extension("README") == EPASS_APP_NONE);
-    assert(epass_apps_match_extension("") == EPASS_APP_NONE);
     assert(epass_apps_match_extension(NULL) == EPASS_APP_NONE);
 
-    printf("ALL PHASE B APP REGISTRY & EXTENSION TESTS PASSED\n");
+    epass_apps_clear_dynamic();
+    assert(epass_apps_native_count() == 2);
+
+    printf("ALL DECOUPLED DYNAMIC APP REGISTRY & EXTENSION TESTS PASSED\n");
     return 0;
 }

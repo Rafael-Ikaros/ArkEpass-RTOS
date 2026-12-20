@@ -183,7 +183,10 @@ void bsp_hwc_battery_render_bitmap(uint32_t pat[DISP_HWC_WORDS],
 #define CCU_LCD_CH0_CLK         (SUNIV_CCU_BASE + 0x118)
 #define CCU_BUS_SOFT_RST1       (SUNIV_CCU_BASE + 0x2C4)
 
-/* PIO Port D (idx 3 -> +0x6C) & Port E (idx 4 -> +0x90) */
+/* PIO Port A (idx 0 -> +0x00), Port D (idx 3 -> +0x6C) & Port E (idx 4 -> +0x90) */
+#define PIO_PA_CFG0             (SUNIV_PIO_BASE + 0x00 + 0x00)
+#define PIO_PA_DAT              (SUNIV_PIO_BASE + 0x00 + 0x10)
+
 #define PIO_PD_CFG0             (SUNIV_PIO_BASE + 0x6C + 0x00)
 #define PIO_PD_CFG1             (SUNIV_PIO_BASE + 0x6C + 0x04)
 #define PIO_PD_CFG2             (SUNIV_PIO_BASE + 0x6C + 0x08)
@@ -881,7 +884,187 @@ static void tcon0_vsync_isr(uint32_t irq, void *arg)
     portYIELD_FROM_ISR(woken);
 }
 
-static void disp_configure_lcd_pins(void)
+/* ---------- ArkEPass B0.1 SSD2828 24-bit SPI MIPI Bridge (800x1280 LCD10) ----------
+ * Exact pinout & verified sequence from buildroot-epass-b01 0015-ssd2828-b01-24bit.patch:
+ *   CSX=PE7, SDI=PE8, SCK=PE9, SDO=PE10 (in), RESET=PA2 (active high, low->high pulse) */
+
+static inline void ssd2828_set_cs(int v)  { if (v) REG32(PIO_PE_DAT) |= BIT(7); else REG32(PIO_PE_DAT) &= ~BIT(7); bsp_udelay(2); }
+static inline void ssd2828_set_sda(int v) { if (v) REG32(PIO_PE_DAT) |= BIT(8); else REG32(PIO_PE_DAT) &= ~BIT(8); }
+static inline void ssd2828_set_sck(int v) { if (v) REG32(PIO_PE_DAT) |= BIT(9); else REG32(PIO_PE_DAT) &= ~BIT(9); }
+static inline int  ssd2828_get_sdo(void)  { return (REG32(PIO_PE_DAT) & BIT(10)) ? 1 : 0; }
+static inline void ssd2828_set_rst(int v) { if (v) REG32(PIO_PA_DAT) |= BIT(2); else REG32(PIO_PA_DAT) &= ~BIT(2); }
+
+static void ssd2828_cfg_gpios(bool keep_rst_high)
+{
+    uint32_t v;
+    REG32(CCU_BUS_CLK_GATING2) |= BIT(19);
+    /* Pre-load idle HIGH levels before switching pins to output so a live SSD2828 never glitches */
+    if (keep_rst_high) {
+        REG32(PIO_PA_DAT) |= BIT(2);
+    }
+    REG32(PIO_PE_DAT) |= BIT(7) | BIT(8) | BIT(9);
+    /* PA2 = output (RESET) */
+    v = REG32(PIO_PA_CFG0);
+    v &= ~(0x7UL << 8);
+    v |= (0x1UL << 8);
+    REG32(PIO_PA_CFG0) = v;
+    /* PE7 = output (CSX) */
+    v = REG32(PIO_PE_CFG0);
+    v &= ~(0x7UL << 28);
+    v |= (0x1UL << 28);
+    REG32(PIO_PE_CFG0) = v;
+    /* PE8 = output (SDI), PE9 = output (SCK), PE10 = input (SDO) */
+    v = REG32(PIO_PE_CFG1);
+    v &= ~0x00000FFFUL;
+    v |= (0x1UL << 0) | (0x1UL << 4) | (0x0UL << 8);
+    REG32(PIO_PE_CFG1) = v;
+}
+
+static void ssd2828_send_bits24(uint32_t val, int count)
+{
+    for (int bit = count - 1; bit >= 0; bit--) {
+        ssd2828_set_sck(0);
+        ssd2828_set_sda((val & (1UL << bit)) ? 1 : 0);
+        bsp_udelay(1);
+        ssd2828_set_sck(1);
+        bsp_udelay(1);
+    }
+}
+
+static void ssd2828_write_reg24(uint8_t reg, uint16_t val)
+{
+    ssd2828_set_cs(0);
+    ssd2828_send_bits24(0x700000UL | reg, 24);
+    ssd2828_set_cs(1);
+    ssd2828_set_cs(0);
+    ssd2828_send_bits24(0x720000UL | val, 24);
+    ssd2828_set_cs(1);
+}
+
+static void ssd2828_write_data24(uint16_t val)
+{
+    ssd2828_set_cs(0);
+    ssd2828_send_bits24(0x720000UL | val, 24);
+    ssd2828_set_cs(1);
+}
+
+static uint16_t ssd2828_read_reg24(uint8_t reg)
+{
+    uint16_t val = 0;
+    ssd2828_set_cs(0);
+    ssd2828_send_bits24(0x700000UL | reg, 24);
+    ssd2828_set_cs(1);
+    ssd2828_set_cs(0);
+    ssd2828_send_bits24(0x73UL, 8);
+    for (int bit = 0; bit < 16; bit++) {
+        ssd2828_set_sck(0);
+        bsp_udelay(1);
+        ssd2828_set_sck(1);
+        bsp_udelay(1);
+        val = (uint16_t)((val << 1) | (uint16_t)ssd2828_get_sdo());
+    }
+    ssd2828_set_cs(1);
+    return val;
+}
+
+uint16_t bsp_disp_ssd2828_read_reg(uint8_t reg)
+{
+    ssd2828_cfg_gpios(true);
+    return ssd2828_read_reg24(reg);
+}
+
+bool bsp_disp_probe_ssd2828(void)
+{
+    uint32_t save_pa_cfg = REG32(PIO_PA_CFG0);
+    uint32_t save_pa_dat = REG32(PIO_PA_DAT);
+    uint32_t save_pe_cfg0 = REG32(PIO_PE_CFG0);
+    uint32_t save_pe_cfg1 = REG32(PIO_PE_CFG1);
+    uint32_t save_pe_dat = REG32(PIO_PE_DAT);
+
+    ssd2828_cfg_gpios(true);
+    ssd2828_set_cs(1);
+    ssd2828_set_sck(1);
+    ssd2828_set_sda(1);
+
+    /* Non-destructive read first: if already awake from Bootloader, avoid pulsing PA2 */
+    uint16_t id = ssd2828_read_reg24(0xB0);
+    if (id == 0x2828U) {
+        return true;
+    }
+
+    ssd2828_set_rst(0);
+    bsp_mdelay(10);
+    ssd2828_set_rst(1);
+    bsp_mdelay(10);
+
+    id = ssd2828_read_reg24(0xB0);
+    if (id == 0x2828U) {
+        return true;
+    }
+
+    /* Not an SSD2828 board: restore original GPIO state cleanly */
+    REG32(PIO_PA_DAT)  = save_pa_dat;
+    REG32(PIO_PA_CFG0) = save_pa_cfg;
+    REG32(PIO_PE_DAT)  = save_pe_dat;
+    REG32(PIO_PE_CFG0) = save_pe_cfg0;
+    REG32(PIO_PE_CFG1) = save_pe_cfg1;
+    return false;
+}
+
+static void ssd2828_init_b01(void)
+{
+    ssd2828_cfg_gpios(false);
+    ssd2828_set_cs(1);
+    ssd2828_set_sck(1);
+    ssd2828_set_sda(1);
+    ssd2828_set_rst(0);
+    bsp_mdelay(10);
+    ssd2828_set_rst(1);
+    bsp_mdelay(10);
+
+    (void)ssd2828_read_reg24(0xB0);
+
+    ssd2828_write_reg24(0xB1, 0x0614);
+    ssd2828_write_reg24(0xB2, 0x1646);
+    ssd2828_write_reg24(0xB3, 0x1046);
+    ssd2828_write_reg24(0xB4, 800);
+    ssd2828_write_reg24(0xB5, 1280);
+    ssd2828_write_reg24(0xB6, 0xA009);
+    ssd2828_write_reg24(0xDB, 0x0098);
+    ssd2828_write_reg24(0xDE, 0x0003);
+    ssd2828_write_reg24(0xB7, 0x0302);
+    ssd2828_write_reg24(0xBA, 0xC45E);
+    ssd2828_write_reg24(0xB8, 0x0000);
+    ssd2828_write_reg24(0xBB, 0x0007);
+    ssd2828_write_reg24(0xB9, 0x0001);
+    bsp_mdelay(150);
+
+    /* Sleep Out (0x11) + Display On (0x29) */
+    ssd2828_write_reg24(0xB7, 0x0302);
+    ssd2828_write_reg24(0xBC, 0x0001);
+    ssd2828_write_reg24(0xBF, 0x0011);
+    bsp_mdelay(150);
+    ssd2828_write_reg24(0xBC, 0x0001);
+    ssd2828_write_reg24(0xBF, 0x0029);
+    bsp_mdelay(200);
+
+    /* ILI9881 unlock & video path config */
+    ssd2828_write_reg24(0xB7, 0x0702);
+    ssd2828_write_reg24(0xC0, 0x0000);
+    ssd2828_write_reg24(0xBC, 0x0004);
+    ssd2828_write_reg24(0xBF, 0x98FF);
+    ssd2828_write_data24(0x0181);
+    ssd2828_write_reg24(0xB7, 0x0302);
+    ssd2828_write_reg24(0xC0, 0x0000);
+    ssd2828_write_reg24(0xBC, 0x0002);
+    ssd2828_write_reg24(0xBF, 0x0A22);
+    bsp_mdelay(10);
+
+    /* Enable RGB-to-DSI video stream */
+    ssd2828_write_reg24(0xB7, 0x024B);
+}
+
+static void disp_configure_lcd_pins(bool has_de)
 {
     uint32_t val;
 
@@ -897,19 +1080,34 @@ static void disp_configure_lcd_pins(void)
     val |= 0x22202222UL;
     REG32(PIO_PD_CFG1) = val;
 
-    /* PD16..PD18, PD20..PD21 -> func 2 (preserve PD19 = ST7701 SCL!) */
+    /* PD16..PD18, PD20..PD21 -> func 2; PD19 -> func 2 (DE) only when has_de (B0.1 LCD10) */
     val = REG32(PIO_PD_CFG2);
-    val &= ~0x00FF0FFFUL;
-    val |= 0x00220222UL;
+    if (has_de) {
+        val &= ~0x00FFFFFFUL;
+        val |= 0x00222222UL;
+    } else {
+        val &= ~0x00FF0FFFUL;
+        val |= 0x00220222UL;
+    }
     REG32(PIO_PD_CFG2) = val;
 }
 
 static void disp_clocks_init(uint32_t screen_type)
 {
-    /* PLL_VIDEO: 336 MHz (N=14) for HG4274 (336/16 = 21.000 MHz exact);
-     * 240 MHz (N=10) for ST7701/BOE/HSD panels. */
-    uint32_t pll_n = (screen_type == EPASS_SCREEN_HG4274) ? 13UL : 9UL;
-    REG32(CCU_PLL_VIDEO_CTRL) = BIT(31) | BIT(24) | (pll_n << 8);
+    /* PLL_VIDEO integer mode: f = 24 MHz * (pll_n + 1) / (pll_m + 1).
+     *  - LCD10 SSD2828 (800x1280): exact ref_b01 U-Boot 0023 clock:
+     *      N=89 (reg 88), M=7 (reg 6) -> 305.142 MHz / 4 = 76.2857 MHz (60.01 Hz)
+     *  - HG4274 G6 (360x640):      336 MHz (N=14, M=1) / 16 = 21.000 MHz (60.00 Hz)
+     *  - ST7701/BOE/HSD:           240 MHz (N=10, M=1) / div */
+    uint32_t pll_n = 9UL;
+    uint32_t pll_m = 0UL;
+    if (screen_type == EPASS_SCREEN_LCD10_SSD2828) {
+        pll_n = 88UL;
+        pll_m = 6UL;
+    } else if (screen_type == EPASS_SCREEN_HG4274) {
+        pll_n = 13UL;
+    }
+    REG32(CCU_PLL_VIDEO_CTRL) = BIT(31) | BIT(24) | (pll_n << 8) | pll_m;
     for (uint32_t i = 0; i < 100000U; i++) {
         if (REG32(CCU_PLL_VIDEO_CTRL) & BIT(28)) {
             break;
@@ -938,17 +1136,89 @@ int bsp_disp_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
         s_vsync_sem = xSemaphoreCreateBinaryStatic(&s_vsync_sem_buf);
     }
 
-    /* 1. Reset & clock DEBE + TCON0 */
-    disp_clocks_init(screen_type);
-    disp_configure_lcd_pins();
+    bool is_lcd10 = (screen_type == EPASS_SCREEN_LCD10_SSD2828);
 
-    /* Select panel timings (384x640 ST7701 default; 360x640 HG4274 G6; 720x1280 BOE/HSD) */
+    /* Match buildroot-epass-b01 srgn,live-scanout handover:
+     * If Bootloader already brought up B0.1 SSD2828 + 800x1280 @ 76.2857 MHz TCON0 cleanly,
+     * preserve the live TCON0 + SSD2828 DSI link instead of pulsing PA2 reset while 76 MHz
+     * RGB clocks are active and then cutting PCLK via CCU_BUS_SOFT_RST1. */
+    bool live_lcd10 = false;
+    if (is_lcd10 &&
+        (REG32(CCU_BUS_CLK_GATING1) & (BIT(4) | BIT(12))) == (BIT(4) | BIT(12)) &&
+        (REG32(TCON_GCTL) & BIT(31)) != 0U &&
+        (REG32(TCON0_CTL) & BIT(31)) != 0U &&
+        REG32(TCON0_BASIC0) == ((799U << 16) | 1279U) &&
+        REG32(TCON0_DCLK) == ((0xFUL << 28) | 4U) &&
+        (REG32(CCU_PLL_VIDEO_CTRL) & 0x00007F0FUL) == ((88UL << 8) | 6UL)) {
+        ssd2828_cfg_gpios(true);
+        if (ssd2828_read_reg24(0xB0) == 0x2828U &&
+            ssd2828_read_reg24(0xB7) == 0x024BU) {
+            live_lcd10 = true;
+        }
+    }
+
+    if (live_lcd10) {
+        s_panel_w = 800U;
+        s_panel_h = 1280U;
+        s_yflip = false;
+        memset(s_layers, 0, sizeof(s_layers));
+
+        /* Quiet existing DEBE layers atomically at VBlank without resetting TCON0/SSD2828 */
+        REG32(DEBE_REGBUFFCTL) = BIT(1);
+        REG32(DEBE_MODCTL) = BIT(0) | BIT(1);
+        REG32(DEBE_BACKCOLOR) = 0x00000000UL;
+        REG32(DEBE_DISSIZE) = ((1280U - 1U) << 16) | (800U - 1U);
+        REG32(DEBE_REGBUFFCTL) = BIT(1) | BIT(0);
+        bsp_mdelay(20);
+
+        for (uint32_t i = 0; i < 256U; i++) {
+            uint32_t c = 0xFF000000UL | (i << 16) | (i << 8) | i;
+            s_palette[i] = c;
+            REG32(DEBE_LAY_PALETTE(i)) = c;
+        }
+        /* Native RGB565 panel: disable TCON 5-6-5 FRM dithering to avoid 4x4 grain on flat dark areas */
+        REG32(TCON_FRM_CTL) = 0U;
+        bsp_disp_set_swap_br(swap_br);
+
+        s_vsync_count = 0;
+        bsp_intc_register(SUNIV_IRQ_TCON0, tcon0_vsync_isr, NULL);
+        bsp_intc_enable(SUNIV_IRQ_TCON0);
+        REG32(TCON_GINT0) = BIT(31);
+        return 0;
+    }
+
+    /* 1. For B0.1 SSD2828 cold/full init, ensure TCON0 is OFF & RGB lines tristated BEFORE
+     *    resetting SSD2828 so DSI PLL locks cleanly with zero spurious PCLK transitions
+     *    (exact U-Boot 0015 -> 0007/0023 sequence). */
+    if (is_lcd10) {
+        if (REG32(CCU_BUS_CLK_GATING1) & BIT(4)) {
+            REG32(TCON_GINT0) = 0U;
+            REG32(TCON0_CTL) = 0U;
+            REG32(TCON_GCTL) = 0U;
+            REG32(TCON0_IO_TRI) = 0xFFFFFFFFUL;
+        }
+        ssd2828_init_b01();
+    }
+
+    /* 2. Reset & clock DEBE + TCON0 */
+    disp_clocks_init(screen_type);
+    disp_configure_lcd_pins(is_lcd10);
+
+    /* Select panel timings */
     uint32_t hact = DISP_PANEL_WIDTH, vact = DISP_PANEL_HEIGHT;
     uint32_t htotal = 528U, hbp = 84U, hsync = 6U;
     uint32_t vtotal = 669U, vbp = 13U, vsync = 4U;
     uint32_t dclk_div = 10U; /* 240 MHz / 10 = 24 MHz */
+    uint32_t clk_delay = 28U;
     s_yflip = false;
-    if (screen_type == EPASS_SCREEN_HG4274) {
+    if (is_lcd10) {
+        /* ArkEPass B0.1 10" LCD10 via SSD2828: 800x1280, 960x1324 @ 76.2857 MHz (60.01 Hz) */
+        hact = 800U; vact = 1280U;
+        htotal = 800U + 70U + 20U + 70U; hbp = 70U + 20U; hsync = 20U;
+        vtotal = 1280U + 16U + 6U + 22U; vbp = 22U + 6U;  vsync = 6U;
+        dclk_div = 4U; /* 305.142 MHz / 4 = 76.2857 MHz */
+        clk_delay = 30U; /* min(vtotal - vact - 2, 30) */
+    } else if (screen_type == EPASS_SCREEN_HG4274) {
         /* HG4274 G6 (srgn,hg4274-rot): 21 MHz, 360x640, 528x663 (~59.99 Hz), scanout-yflip */
         hact = 360U; vact = 640U;
         htotal = 360U + 78U + 6U + 84U; hbp = 84U + 6U; hsync = 6U;
@@ -970,7 +1240,8 @@ int bsp_disp_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
     s_panel_h = vact;
     memset(s_layers, 0, sizeof(s_layers));
 
-    /* 2. Init DEBE (0x01E60000) */
+    /* 2. Init DEBE (0x01E60000) — match ref_b01 0023 & sun4i_backend: disable autoload
+     *    (BIT(1)) so all layer geometry/buffer updates latch atomically on VBlank. */
     for (uint32_t off = 0x800; off < 0x1000; off += 4U) {
         REG32(SUNIV_DEBE_BASE + off) = 0;
     }
@@ -980,16 +1251,19 @@ int bsp_disp_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
         s_palette[i] = c;
         REG32(DEBE_LAY_PALETTE(i)) = c;
     }
+    REG32(DEBE_MODCTL) = BIT(0);
+    REG32(DEBE_REGBUFFCTL) = BIT(1); /* AUTOLOAD_DIS */
     REG32(DEBE_BACKCOLOR) = 0x00000000UL;
     REG32(DEBE_DISSIZE) = ((vact - 1U) << 16) | (hact - 1U);
-    /* Keep autoload enabled (suniv quirk), enable DEBE + START_CTL, OUT_SEL=LCD0 */
-    REG32(DEBE_MODCTL) = BIT(0) | BIT(1);
+    REG32(DEBE_REGBUFFCTL) = BIT(1) | BIT(0); /* Latch initial DISSIZE + BACKCOLOR */
+    REG32(DEBE_MODCTL) = BIT(0) | BIT(1);     /* DEBE_EN | START_CTL */
 
     /* 3. Init TCON0 (0x01C0C000) */
     REG32(TCON_GCTL) = 0;
     REG32(TCON_GINT0) = 0;
 
-    /* RGB565 dithering (matches sun4i_tcon0_mode_set_dithering) */
+    /* RGB565 dithering: keep for 24/32-bit ARGB8888 panels; disable on B0.1 native RGB565
+     * so DEBE bit-replication doesn't trigger bogus 4x4 temporal dithering on flat dark colors. */
     REG32(TCON0_FRM_SEED_PR) = 0x11111111UL;
     REG32(TCON0_FRM_SEED_PG) = 0x11111111UL;
     REG32(TCON0_FRM_SEED_PB) = 0x11111111UL;
@@ -1000,9 +1274,9 @@ int bsp_disp_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
     REG32(TCON0_FRM_TBL1) = 0x15151111UL;
     REG32(TCON0_FRM_TBL2) = 0x57575555UL;
     REG32(TCON0_FRM_TBL3) = 0x7F7F7777UL;
-    REG32(TCON_FRM_CTL) = BIT(31) | BIT(6) | BIT(4);
+    REG32(TCON_FRM_CTL) = is_lcd10 ? 0UL : (BIT(31) | BIT(6) | BIT(4));
 
-    REG32(TCON0_DCLK) = BIT(31) | dclk_div;
+    REG32(TCON0_DCLK) = (0xFUL << 28) | dclk_div;
 
     /* Timings from panel-simple.c */
     REG32(TCON0_BASIC0) = ((hact - 1U) << 16) | (vact - 1U);
@@ -1013,7 +1287,7 @@ int bsp_disp_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
     REG32(TCON0_IO_POL) = 0;
     REG32(TCON0_IO_TRI) = 0;
 
-    uint32_t tcon0_ctl = BIT(31) | (28UL << 4) | (swap_br ? BIT(23) : 0UL);
+    uint32_t tcon0_ctl = BIT(31) | ((clk_delay & 0x1FU) << 4) | (swap_br ? BIT(23) : 0UL);
     REG32(TCON0_CTL) = tcon0_ctl;
     REG32(TCON_GCTL) = BIT(31); /* Global TCON enable, IOMAP=TCON0 */
 
@@ -1023,8 +1297,10 @@ int bsp_disp_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
     bsp_intc_enable(SUNIV_IRQ_TCON0);
     REG32(TCON_GINT0) = BIT(31); /* VBLANK_ENABLE(0) */
 
-    /* 4. Run 9-bit SPI init sequence on ST7701 */
-    st7701_run_init_seq(board_rev, screen_type);
+    /* 4. Run ST7701 SPI init sequence (SSD2828 already initialized before TCON0 above) */
+    if (!is_lcd10) {
+        st7701_run_init_seq(board_rev, screen_type);
+    }
     return 0;
 }
 
@@ -1043,6 +1319,19 @@ void bsp_disp_get_panel_size(uint32_t *out_w, uint32_t *out_h)
 {
     if (out_w) *out_w = s_panel_w;
     if (out_h) *out_h = s_panel_h;
+}
+
+void bsp_disp_get_safe_size(uint32_t *out_w, uint32_t *out_h)
+{
+    uint32_t w = (s_panel_w == DISP_PANEL_WIDTH) ? DISP_SAFE_WIDTH : (s_panel_w ? s_panel_w : DISP_SAFE_WIDTH);
+    uint32_t h = s_panel_h ? s_panel_h : DISP_SAFE_HEIGHT;
+    if (out_w) *out_w = w;
+    if (out_h) *out_h = h;
+}
+
+uint32_t bsp_disp_get_safe_offset_x(void)
+{
+    return (s_panel_w == DISP_PANEL_WIDTH) ? DISP_SAFE_OFFSET_X : 0U;
 }
 
 static void layer_program_addr_and_geom(int layer)
@@ -1297,7 +1586,7 @@ void bsp_disp_hwc_battery_get(bool *enabled, int *percent, bool *charging,
 
 void bsp_disp_commit(void)
 {
-    REG32(DEBE_REGBUFFCTL) = BIT(0);
+    REG32(DEBE_REGBUFFCTL) = BIT(1) | BIT(0);
 }
 
 bool bsp_disp_wait_vsync(uint32_t timeout_ms)
@@ -1411,12 +1700,17 @@ static void defe_init_once(void)
         return;
     }
 
-    /* Reset & clock DEFE at 300 MHz (pll-periph 600 MHz / 2) */
+    /* Reset & clock DEFE: match 0024-sun4i-frontend-suniv-defe-mod-clock.patch
+     * (use PLL_VIDEO/1 on wide >=640 panels when PLL_VIDEO >= 300 MHz, else PLL_PER/2 = 300 MHz) */
     REG32(CCU_BUS_SOFT_RST1) &= ~BIT(14);
     bsp_udelay(10);
     REG32(CCU_DRAM_CLK_GATE) |= BIT(24);
     REG32(CCU_BUS_CLK_GATING1) |= BIT(14);
-    REG32(CCU_DE_FE_CLK) = BIT(31) | (2UL << 24) | 1UL;
+    if (s_panel_w >= 640U) {
+        REG32(CCU_DE_FE_CLK) = BIT(31) | (0UL << 24) | 0UL; /* pll-video / 1 (305 MHz on B0.1) */
+    } else {
+        REG32(CCU_DE_FE_CLK) = BIT(31) | (2UL << 24) | 1UL; /* pll-periph / 2 = 300 MHz */
+    }
     REG32(CCU_BUS_SOFT_RST1) |= BIT(14);
     bsp_udelay(10);
 
@@ -1613,7 +1907,7 @@ int bsp_disp_video_set_fb(uint32_t src_w, uint32_t src_h,
     taskENTER_CRITICAL();
     REG32(DEBE_MODCTL) |= BIT(8);
     taskEXIT_CRITICAL();
-    REG32(DEBE_REGBUFFCTL) = BIT(0);
+    REG32(DEBE_REGBUFFCTL) = BIT(1) | BIT(0);
     return 0;
 }
 

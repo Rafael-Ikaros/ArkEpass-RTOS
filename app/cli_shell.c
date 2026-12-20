@@ -382,11 +382,21 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                 else if (strcmp(argv[3], "boe_035") == 0) c->screen_type = EPASS_SCREEN_BOE_035;
                 else if (strcmp(argv[3], "hsd_nv3052") == 0) c->screen_type = EPASS_SCREEN_HSD_NV3052;
                 else if (strcmp(argv[3], "hg4274") == 0 || strcmp(argv[3], "hg4274_fix") == 0) c->screen_type = EPASS_SCREEN_HG4274;
+                else if (strcmp(argv[3], "lcd10") == 0 || strcmp(argv[3], "ssd2828") == 0) c->screen_type = EPASS_SCREEN_LCD10_SSD2828;
                 else c->screen_type = (uint32_t)strtoul(argv[3], NULL, 10);
             } else if (strcmp(argv[2], "rev") == 0) {
-                c->board_rev = (uint32_t)strtoul(argv[3], NULL, 10);
+                if (strcmp(argv[3], "b0.1") == 0 || strcmp(argv[3], "B0.1") == 0) c->board_rev = EPASS_BOARD_REV_B0_1;
+                else c->board_rev = (uint32_t)strtoul(argv[3], NULL, 10);
             } else if (strcmp(argv[2], "swap_br") == 0) {
                 c->swap_br = (uint32_t)strtoul(argv[3], NULL, 10) ? 1U : 0U;
+            } else if (strcmp(argv[2], "usb") == 0 || strcmp(argv[2], "usb_mode") == 0) {
+                if (strcmp(argv[3], "mtp") == 0) c->usb_mode = 0U;
+                else if (strcmp(argv[3], "cdc") == 0 || strcmp(argv[3], "serial") == 0) c->usb_mode = 1U;
+                else if (strcmp(argv[3], "rndis") == 0) c->usb_mode = 2U;
+                else if (strcmp(argv[3], "none") == 0) c->usb_mode = 3U;
+                else if (strcmp(argv[3], "msc") == 0) c->usb_mode = 4U;
+                else if (strcmp(argv[3], "epm") == 0 || strcmp(argv[3], "epass") == 0) c->usb_mode = 5U;
+                else c->usb_mode = (uint32_t)strtoul(argv[3], NULL, 10);
             }
         } else if (argc >= 2 && strcmp(argv[1], "save") == 0) {
             int rc = vfs_save_syscfg();
@@ -425,6 +435,9 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                 swap = true;
             } else if (argc >= 3 && (strcmp(argv[2], "hg4274") == 0 || strcmp(argv[2], "hg4274_fix") == 0)) {
                 scr = EPASS_SCREEN_HG4274;
+            } else if (argc >= 3 && (strcmp(argv[2], "lcd10") == 0 || strcmp(argv[2], "ssd2828") == 0)) {
+                scr = EPASS_SCREEN_LCD10_SSD2828;
+                swap = true;
             }
             bsp_disp_init(rev, scr, swap);
             bsp_disp_layer_config(2, 2, DISP_FMT_RGB565,
@@ -444,6 +457,89 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             bool sw = (atoi(argv[2]) != 0);
             bsp_disp_set_swap_br(sw);
             cli_printf(out, ctx, "TCON0 swap_br=%d\n", sw ? 1 : 0);
+        } else if (strcmp(argv[1], "frm") == 0 && argc >= 3) {
+            uint32_t v = 0UL;
+            if (strcmp(argv[2], "565") == 0) v = BIT(31) | BIT(6) | BIT(4);
+            else if (strcmp(argv[2], "666") == 0) v = BIT(31);
+            REG32(SUNIV_TCON_BASE + 0x10) = v;
+            cli_printf(out, ctx, "TCON_FRM_CTL=0x%08lx\n", (unsigned long)v);
+        } else if (strcmp(argv[1], "dump") == 0) {
+            cli_printf(out, ctx,
+                "CCU: PLL_CPU=%08lx PLL_VID=%08lx PLL_DDR=%08lx PLL_PER=%08lx AHB=%08lx DEBE=%08lx LCD=%08lx\n",
+                (unsigned long)REG32(SUNIV_CCU_BASE + 0x000),
+                (unsigned long)REG32(SUNIV_CCU_BASE + 0x010),
+                (unsigned long)REG32(SUNIV_CCU_BASE + 0x020),
+                (unsigned long)REG32(SUNIV_CCU_BASE + 0x028),
+                (unsigned long)REG32(SUNIV_CCU_BASE + 0x054),
+                (unsigned long)REG32(SUNIV_CCU_BASE + 0x104),
+                (unsigned long)REG32(SUNIV_CCU_BASE + 0x118));
+            cli_printf(out, ctx,
+                "TCON: GCTL=%08lx CTL=%08lx DCLK=%08lx B0=%08lx B1=%08lx B2=%08lx B3=%08lx POL=%08lx FRM=%08lx\n",
+                (unsigned long)REG32(SUNIV_TCON_BASE + 0x00),
+                (unsigned long)REG32(SUNIV_TCON_BASE + 0x40),
+                (unsigned long)REG32(SUNIV_TCON_BASE + 0x44),
+                (unsigned long)REG32(SUNIV_TCON_BASE + 0x48),
+                (unsigned long)REG32(SUNIV_TCON_BASE + 0x4C),
+                (unsigned long)REG32(SUNIV_TCON_BASE + 0x50),
+                (unsigned long)REG32(SUNIV_TCON_BASE + 0x54),
+                (unsigned long)REG32(SUNIV_TCON_BASE + 0x88),
+                (unsigned long)REG32(SUNIV_TCON_BASE + 0x10));
+            cli_printf(out, ctx,
+                "DEBE: MOD=%08lx BUF=%08lx DIS=%08lx L0SZ=%08lx L2SZ=%08lx L0LW=%08lx L2LW=%08lx A0_0=%08lx A0_2=%08lx A1_2=%08lx\n",
+                (unsigned long)REG32(SUNIV_DEBE_BASE + 0x800),
+                (unsigned long)REG32(SUNIV_DEBE_BASE + 0x870),
+                (unsigned long)REG32(SUNIV_DEBE_BASE + 0x808),
+                (unsigned long)REG32(SUNIV_DEBE_BASE + 0x810),
+                (unsigned long)REG32(SUNIV_DEBE_BASE + 0x818),
+                (unsigned long)REG32(SUNIV_DEBE_BASE + 0x840),
+                (unsigned long)REG32(SUNIV_DEBE_BASE + 0x848),
+                (unsigned long)REG32(SUNIV_DEBE_BASE + 0x890),
+                (unsigned long)REG32(SUNIV_DEBE_BASE + 0x898),
+                (unsigned long)REG32(SUNIV_DEBE_BASE + 0x8A8));
+            cli_printf(out, ctx,
+                "PIO_PD: DRV0=%08lx DRV1=%08lx | DEFE_CLK=%08lx\n",
+                (unsigned long)REG32(SUNIV_PIO_BASE + 0x6C + 0x14),
+                (unsigned long)REG32(SUNIV_PIO_BASE + 0x6C + 0x18),
+                (unsigned long)REG32(SUNIV_CCU_BASE + 0x10C));
+            if (c->screen_type == EPASS_SCREEN_LCD10_SSD2828) {
+                cli_printf(out, ctx,
+                    "SSD2828: B0=%04x B1=%04x B2=%04x B3=%04x B4=%04x B5=%04x B6=%04x B7=%04x BA=%04x DE=%04x\n",
+                    (unsigned)bsp_disp_ssd2828_read_reg(0xB0),
+                    (unsigned)bsp_disp_ssd2828_read_reg(0xB1),
+                    (unsigned)bsp_disp_ssd2828_read_reg(0xB2),
+                    (unsigned)bsp_disp_ssd2828_read_reg(0xB3),
+                    (unsigned)bsp_disp_ssd2828_read_reg(0xB4),
+                    (unsigned)bsp_disp_ssd2828_read_reg(0xB5),
+                    (unsigned)bsp_disp_ssd2828_read_reg(0xB6),
+                    (unsigned)bsp_disp_ssd2828_read_reg(0xB7),
+                    (unsigned)bsp_disp_ssd2828_read_reg(0xBA),
+                    (unsigned)bsp_disp_ssd2828_read_reg(0xDE));
+            }
+            cli_printf(out, ctx,
+                "DRAMC QoS: DEBE=%08lx DEFE=%08lx VE=%08lx | DEFE EN=%08lx FRM=%08lx\n",
+                (unsigned long)REG32(SUNIV_DRAMC_BASE + 0x118),
+                (unsigned long)REG32(SUNIV_DRAMC_BASE + 0x11C),
+                (unsigned long)REG32(SUNIV_DRAMC_BASE + 0x120),
+                (unsigned long)REG32(SUNIV_DEFE_BASE + 0x000),
+                (unsigned long)REG32(SUNIV_DEFE_BASE + 0x004));
+        } else if (strcmp(argv[1], "testfull") == 0) {
+            int lay = (argc >= 3) ? atoi(argv[2]) : 0;
+            uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
+            bsp_disp_get_safe_size(&sw, &sh);
+            extern uint32_t *ui_host_get_scanout_fb(void);
+            uint16_t *fb = (uint16_t *)ui_host_get_scanout_fb();
+            if (fb) {
+                bsp_disp_draw_test_pattern(fb, sw, sh);
+                bsp_disp_layer_enable(0, false);
+                bsp_disp_layer_enable(1, false);
+                bsp_disp_layer_enable(2, false);
+                bsp_disp_layer_config(lay, (lay == 0) ? 0 : 2, DISP_FMT_RGB565,
+                                      0U, 0U, sw, sh, sw * 2U, fb, 255U, false);
+                bsp_disp_layer_enable(lay, true);
+                bsp_disp_commit();
+                cli_printf(out, ctx, "testfull %lux%lu RGB565 on layer=%d OK\n",
+                           (unsigned long)sw, (unsigned long)sh, lay);
+            }
         } else if (strcmp(argv[1], "stat") == 0) {
             uint32_t v0 = bsp_disp_get_vsync_count();
             vTaskDelay(pdMS_TO_TICKS(500));
@@ -890,11 +986,17 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                 cli_printf(out, ctx, "Launch '%s' arg='%s': %s\n",
                            argv[2], arg ? arg : "", ok ? "QUEUED" : "BUSY");
             }
+        } else if (strcmp(argv[1], "reload") == 0) {
+            extern void ui_backend_reload_applist(void);
+            int dyn = epass_apps_rescan();
+            ui_backend_reload_applist();
+            cli_printf(out, ctx, "Reloaded apps: %d total (%d installed .epapp)\n",
+                       epass_apps_native_count(), dyn);
         } else if (strcmp(argv[1], "stop") == 0) {
             epass_apps_request_stop();
             cli_printf(out, ctx, "Stop requested for running native app\n");
         } else {
-            cli_printf(out, ctx, "Usage: app [list|run <slug> [path]|stop]\n");
+            cli_printf(out, ctx, "Usage: app [list|reload|run <slug> [path]|stop]\n");
         }
     } else if (strcmp(argv[0], "splash") == 0) {
         syscfg_data_t *cfg = vfs_get_syscfg();
@@ -929,9 +1031,7 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                 vTaskDelay(pdMS_TO_TICKS(500));
                 boot_splash_alpha_fade_out(2, 18U);
                 bsp_disp_layer_enable(2, false);
-                bsp_disp_layer_config(2, 2, DISP_FMT_ARGB8888, DISP_SAFE_OFFSET_X, 0,
-                                      DISP_SAFE_WIDTH, DISP_SAFE_HEIGHT, DISP_SAFE_WIDTH * 4U,
-                                      fb, 255, false);
+                ui_host_bind_ui_layer();
                 bsp_disp_commit();
                 cli_printf(out, ctx, "Boot splash style %u preview + 18-frame fade done\n", (unsigned)st);
             }

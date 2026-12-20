@@ -283,6 +283,73 @@ static bool spl_write_bootctrl(const spinand_info_t *info, epass_bootctrl_t *bc)
 #define SPL_LRADC_INTS  (SUNIV_LRADC_BASE + 0x08UL)
 #define SPL_LRADC_DATA0 (SUNIV_LRADC_BASE + 0x0CUL)
 
+static bool spl_is_ssd2828_b01(void)
+{
+    /* Non-destructive SSD2828 ID (reg 0xB0 == 0x2828) probe:
+     * CSX=PE7, SDI=PE8, SCK=PE9, SDO=PE10(in), RST=PA2. Restores GPIOs if absent. */
+    uint32_t save_pa_cfg = REG32(SUNIV_PIO_BASE + 0x00UL);
+    uint32_t save_pa_dat = REG32(SUNIV_PIO_BASE + 0x10UL);
+    uint32_t save_pe_cfg0 = REG32(SUNIV_PIO_BASE + 0x90UL);
+    uint32_t save_pe_cfg1 = REG32(SUNIV_PIO_BASE + 0x94UL);
+    uint32_t save_pe_dat = REG32(SUNIV_PIO_BASE + 0xA0UL);
+
+    REG32(SUNIV_PIO_BASE + 0x00UL) = (save_pa_cfg & ~(0x7UL << 8)) | (0x1UL << 8);
+    REG32(SUNIV_PIO_BASE + 0x90UL) = (save_pe_cfg0 & ~(0x7UL << 28)) | (0x1UL << 28);
+    REG32(SUNIV_PIO_BASE + 0x94UL) = (save_pe_cfg1 & ~0x00000FFFUL) | (0x1UL << 0) | (0x1UL << 4);
+
+    REG32(SUNIV_PIO_BASE + 0xA0UL) |= BIT(7) | BIT(8) | BIT(9);
+    REG32(SUNIV_PIO_BASE + 0x10UL) &= ~BIT(2);
+    bsp_udelay(10000);
+    REG32(SUNIV_PIO_BASE + 0x10UL) |= BIT(2);
+    bsp_udelay(10000);
+
+    /* Send 0x7000B0 (24-bit reg select) */
+    REG32(SUNIV_PIO_BASE + 0xA0UL) &= ~BIT(7);
+    bsp_udelay(2);
+    uint32_t cmd = 0x7000B0UL;
+    for (int b = 23; b >= 0; b--) {
+        REG32(SUNIV_PIO_BASE + 0xA0UL) &= ~BIT(9);
+        if (cmd & (1UL << b)) REG32(SUNIV_PIO_BASE + 0xA0UL) |= BIT(8);
+        else                  REG32(SUNIV_PIO_BASE + 0xA0UL) &= ~BIT(8);
+        bsp_udelay(1);
+        REG32(SUNIV_PIO_BASE + 0xA0UL) |= BIT(9);
+        bsp_udelay(1);
+    }
+    REG32(SUNIV_PIO_BASE + 0xA0UL) |= BIT(7);
+    bsp_udelay(2);
+
+    /* Send 0x73 (8-bit read cmd) + read 16-bit ID */
+    REG32(SUNIV_PIO_BASE + 0xA0UL) &= ~BIT(7);
+    bsp_udelay(2);
+    for (int b = 7; b >= 0; b--) {
+        REG32(SUNIV_PIO_BASE + 0xA0UL) &= ~BIT(9);
+        if (0x73U & (1U << b)) REG32(SUNIV_PIO_BASE + 0xA0UL) |= BIT(8);
+        else                   REG32(SUNIV_PIO_BASE + 0xA0UL) &= ~BIT(8);
+        bsp_udelay(1);
+        REG32(SUNIV_PIO_BASE + 0xA0UL) |= BIT(9);
+        bsp_udelay(1);
+    }
+    uint16_t id = 0;
+    for (int b = 0; b < 16; b++) {
+        REG32(SUNIV_PIO_BASE + 0xA0UL) &= ~BIT(9);
+        bsp_udelay(1);
+        REG32(SUNIV_PIO_BASE + 0xA0UL) |= BIT(9);
+        bsp_udelay(1);
+        id = (uint16_t)((id << 1) | ((REG32(SUNIV_PIO_BASE + 0xA0UL) & BIT(10)) ? 1U : 0U));
+    }
+    REG32(SUNIV_PIO_BASE + 0xA0UL) |= BIT(7);
+
+    if (id == 0x2828U) {
+        return true;
+    }
+    REG32(SUNIV_PIO_BASE + 0x10UL) = save_pa_dat;
+    REG32(SUNIV_PIO_BASE + 0x00UL) = save_pa_cfg;
+    REG32(SUNIV_PIO_BASE + 0xA0UL) = save_pe_dat;
+    REG32(SUNIV_PIO_BASE + 0x90UL) = save_pe_cfg0;
+    REG32(SUNIV_PIO_BASE + 0x94UL) = save_pe_cfg1;
+    return false;
+}
+
 static bool spl_bootloader_trigger_held(void)
 {
     /* UART0 hotkey ('b' / 'B' / space) */
@@ -291,6 +358,12 @@ static bool spl_bootloader_trigger_held(void)
         if (c == 'b' || c == 'B' || c == ' ') {
             return true;
         }
+    }
+    /* ArkEPass B0.1 (SSD2828 10" price tag) has NO physical LRADC buttons;
+     * floating LRADC0 sits mid-scale and would falsely trap boot in Bootloader. */
+    if (spl_is_ssd2828_b01()) {
+        spl_puts("[SPL] B0.1 (SSD2828 0x2828) detected -> skip LRADC hotkey\n");
+        return false;
     }
     /* LRADC ch0: enable 250 Hz sampling, 20ms settle + 2 consecutive depressed reads */
     REG32(SPL_LRADC_INTC) = 0U;

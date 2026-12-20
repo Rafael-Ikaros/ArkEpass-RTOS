@@ -7,16 +7,47 @@
 #include <string.h>
 
 static uint16_t *s_fb = NULL;
-static const int s_w = (int)DISP_SAFE_WIDTH;   /* 360 */
-static const int s_h = (int)DISP_SAFE_HEIGHT;  /* 640 */
+static const int s_w = (int)DISP_SAFE_WIDTH;   /* 360 logical */
+static const int s_h = (int)DISP_SAFE_HEIGHT;  /* 640 logical */
+static int       s_fb_scale = 1;               /* 2 on >=720x1280 panels (B0.1 10") */
+static int       s_fb_w = (int)DISP_SAFE_WIDTH;
+static int       s_fb_h = (int)DISP_SAFE_HEIGHT;
+static int       s_x_pad = 0;                  /* Horizontal centering pad inside full-panel FB */
+static int       s_y_pad = 0;
 
 static void bind_layer(void)
 {
+    uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
+    bsp_disp_get_safe_size(&sw, &sh);
+    int want_scale = (sw >= DISP_SAFE_WIDTH * 2U && sh >= DISP_SAFE_HEIGHT * 2U) ? 2 : 1;
+    uint32_t want_w = (want_scale == 2) ? sw : DISP_SAFE_WIDTH;
+    uint32_t want_h = (want_scale == 2) ? sh : DISP_SAFE_HEIGHT;
+    if (!s_fb) {
+        /* Allocate up to 800x1280x2 (2.0 MiB, fits in 3 MiB BL DMA pool) once so runtime
+         * panel switching between 360x640 and 800x1280 fills the entire panel edge-to-edge. */
+        s_fb = (uint16_t *)bsp_dma_pool_alloc(800U * 1280U * 2U, 4096U);
+        if (!s_fb) {
+            want_scale = 1;
+            want_w = DISP_SAFE_WIDTH;
+            want_h = DISP_SAFE_HEIGHT;
+            s_fb = (uint16_t *)bsp_dma_pool_alloc((size_t)s_w * (size_t)s_h * 2U, 4096U);
+        }
+    }
     if (!s_fb) return;
+    if (want_w > 800U) want_w = 800U;
+    if (want_h > 1280U) want_h = 1280U;
+    s_fb_scale = want_scale;
+    s_fb_w = (int)want_w;
+    s_fb_h = (int)want_h;
+    s_x_pad = (s_fb_w > s_w * s_fb_scale) ? ((s_fb_w - s_w * s_fb_scale) / 2) : 0;
+    s_y_pad = (s_fb_h > s_h * s_fb_scale) ? ((s_fb_h - s_h * s_fb_scale) / 2) : 0;
+    uint32_t safe_ox = bsp_disp_get_safe_offset_x();
+    uint32_t ox = (sw > (uint32_t)s_fb_w) ? (safe_ox + (sw - (uint32_t)s_fb_w) / 2U) : safe_ox;
+    uint32_t oy = (sh > (uint32_t)s_fb_h) ? ((sh - (uint32_t)s_fb_h) / 2U) : 0U;
     bsp_disp_layer_config(0, 0, DISP_FMT_RGB565,
-                          DISP_SAFE_OFFSET_X, 0U,
-                          DISP_SAFE_WIDTH, DISP_SAFE_HEIGHT,
-                          DISP_SAFE_WIDTH * 2U, s_fb, 255U, false);
+                          ox, oy,
+                          (uint32_t)s_fb_w, (uint32_t)s_fb_h,
+                          (uint32_t)s_fb_w * 2U, s_fb, 255U, false);
     bsp_disp_layer_enable(0, true);
     bsp_disp_layer_enable(1, false);
     bsp_disp_layer_enable(2, false);
@@ -25,14 +56,11 @@ static void bind_layer(void)
 
 void bl_ui_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
 {
-    if (!s_fb) {
-        s_fb = (uint16_t *)bsp_dma_pool_alloc((size_t)s_w * (size_t)s_h * 2U, 4096U);
-    }
+    (void)bsp_disp_init(board_rev, screen_type, swap_br);
+    bind_layer();
     if (s_fb) {
         bl_ui_clear(BL_COL_BG);
     }
-    (void)bsp_disp_init(board_rev, screen_type, swap_br);
-    bind_layer();
     bsp_pwm0_init();
     bsp_pwm0_set_backlight(220);
 }
@@ -52,7 +80,7 @@ void bl_ui_set_swap_br(bool swap_br)
 void bl_ui_clear(uint16_t color)
 {
     if (!s_fb) return;
-    size_t total = (size_t)s_w * (size_t)s_h;
+    size_t total = (size_t)s_fb_w * (size_t)s_fb_h;
     for (size_t i = 0; i < total; i++) {
         s_fb[i] = color;
     }
@@ -61,13 +89,22 @@ void bl_ui_clear(uint16_t color)
 void bl_ui_fill_rect(int x, int y, int w, int h, uint16_t color)
 {
     if (!s_fb || w <= 0 || h <= 0) return;
+    bool full_w = (x <= 0 && w >= s_w);
     int x0 = x < 0 ? 0 : x;
     int y0 = y < 0 ? 0 : y;
     int x1 = (x + w) > s_w ? s_w : (x + w);
     int y1 = (y + h) > s_h ? s_h : (y + h);
-    for (int yy = y0; yy < y1; yy++) {
-        uint16_t *row = s_fb + yy * s_w;
-        for (int xx = x0; xx < x1; xx++) {
+    int px0 = full_w ? 0 : (s_x_pad + x0 * s_fb_scale);
+    int px1 = full_w ? s_fb_w : (s_x_pad + x1 * s_fb_scale);
+    int py0 = s_y_pad + y0 * s_fb_scale;
+    int py1 = s_y_pad + y1 * s_fb_scale;
+    if (px0 < 0) px0 = 0;
+    if (px1 > s_fb_w) px1 = s_fb_w;
+    if (py0 < 0) py0 = 0;
+    if (py1 > s_fb_h) py1 = s_fb_h;
+    for (int yy = py0; yy < py1; yy++) {
+        uint16_t *row = s_fb + yy * s_fb_w;
+        for (int xx = px0; xx < px1; xx++) {
             row[xx] = color;
         }
     }
@@ -174,14 +211,34 @@ static void draw_glyph(const bl_font_t *f, const bl_glyph_t *g, int x, int y,
             idx += (int)g->w;
             continue;
         }
-        uint16_t *row = s_fb + py * s_w;
-        for (int rx = 0; rx < (int)g->w; rx++, idx++) {
-            int px = gx0 + rx;
-            if (px < 0 || px >= s_w) continue;
-            uint8_t byte = bits[idx >> 1];
-            uint8_t a4 = (idx & 1) ? (byte & 0x0FU) : (byte >> 4);
-            if (a4 == 0U) continue;
-            row[px] = blend_rgb565(fg, opaque ? bg : row[px], a4);
+        if (s_fb_scale == 2) {
+            int fy = s_y_pad + py * 2;
+            uint16_t *row0 = s_fb + fy * s_fb_w;
+            uint16_t *row1 = row0 + s_fb_w;
+            for (int rx = 0; rx < (int)g->w; rx++, idx++) {
+                int px = gx0 + rx;
+                if (px < 0 || px >= s_w) continue;
+                uint8_t byte = bits[idx >> 1];
+                uint8_t a4 = (idx & 1) ? (byte & 0x0FU) : (byte >> 4);
+                if (a4 == 0U) continue;
+                int p2 = s_x_pad + px * 2;
+                uint16_t col = blend_rgb565(fg, opaque ? bg : row0[p2], a4);
+                row0[p2] = col;
+                row0[p2 + 1] = col;
+                row1[p2] = col;
+                row1[p2 + 1] = col;
+            }
+        } else {
+            uint16_t *row = s_fb + (s_y_pad + py) * s_fb_w;
+            for (int rx = 0; rx < (int)g->w; rx++, idx++) {
+                int px = gx0 + rx;
+                if (px < 0 || px >= s_w) continue;
+                uint8_t byte = bits[idx >> 1];
+                uint8_t a4 = (idx & 1) ? (byte & 0x0FU) : (byte >> 4);
+                if (a4 == 0U) continue;
+                int p1 = s_x_pad + px;
+                row[p1] = blend_rgb565(fg, opaque ? bg : row[p1], a4);
+            }
         }
     }
 }

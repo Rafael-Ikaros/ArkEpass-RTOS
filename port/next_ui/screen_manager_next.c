@@ -35,6 +35,7 @@
 #include "bsp_disp.h"
 #include "ui/ui_theme.h"
 
+#include "ui_host.h"
 extern uint32_t *ui_host_get_scanout_fb(void);
 
 typedef struct {
@@ -162,13 +163,17 @@ static void draw_page(screen_id_t id, int entrance)
 {
     uint32_t *fb = ui_host_get_scanout_fb();
     if (fb) {
-        memset(fb, 0, DISP_SAFE_WIDTH * DISP_SAFE_HEIGHT * 4U);
+        memset(fb, 0, ui_host_get_fb_bytes());
     }
     load(id);
     if (pages[id].tick) {
         pages[id].tick();
     }
     lv_obj_t *root = lv_screen_active();
+    if (ui_host_is_rgb565() && root) {
+        lv_obj_set_style_bg_color(root, lv_color_hex(0x0E141C), 0);
+        lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
+    }
     lv_obj_invalidate(root);
     lv_obj_invalidate(lv_layer_top());
     lv_display_t *display = lv_obj_get_display(root);
@@ -177,7 +182,11 @@ static void draw_page(screen_id_t id, int entrance)
         pages[id].tick();
         lv_refr_now(display);
     }
-    reveal(entrance);
+    if (ui_host_is_rgb565()) {
+        position(0, 255);
+    } else {
+        reveal(entrance);
+    }
 }
 
 static bool apply_theme(int requested)
@@ -286,7 +295,7 @@ void screens_force_hide_for_app(void)
     opacity = 255;
     uint32_t *fb = ui_host_get_scanout_fb();
     if (fb) {
-        memset(fb, 0, DISP_SAFE_WIDTH * DISP_SAFE_HEIGHT * 4U);
+        memset(fb, 0, ui_host_get_fb_bytes());
     }
     ui_plane_acquire();
 }
@@ -298,7 +307,7 @@ void screens_restore_after_app(screen_id_t target)
     }
     uint32_t *fb = ui_host_get_scanout_fb();
     if (fb) {
-        memset(fb, 0, DISP_SAFE_WIDTH * DISP_SAFE_HEIGHT * 4U);
+        memset(fb, 0, ui_host_get_fb_bytes());
     }
     if (target == SCREEN_SPINNER || (unsigned)target >= SCREEN_COUNT || !pages[target].create) {
         current = SCREEN_SPINNER;
@@ -336,7 +345,11 @@ void screens_power_short(void)
         screen_confirm_shutdown_cancel();
         return;
     }
-    screen_show(current == SCREEN_SPINNER ? SCREEN_MAINMENU : SCREEN_SPINNER);
+    /* Do NOT open Main Menu on power short-press from playback screen;
+     * only collapse open UI overlays/menus back to the pass playback screen. */
+    if (current != SCREEN_SPINNER) {
+        screen_show(SCREEN_SPINNER);
+    }
 }
 
 void screens_power_double(void)

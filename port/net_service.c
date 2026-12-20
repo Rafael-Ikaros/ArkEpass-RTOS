@@ -11,9 +11,12 @@
 
 #include "bsp_ccu.h"
 #include "bsp_lradc.h"
+#include "bsp_disp.h"
 #include "bsp_timer.h"
 #include "cli_shell.h"
+#include "lwip/dns.h"
 #include "lwip/init.h"
+#include "lwip/ip4_addr.h"
 #include "lwip/netif.h"
 #include "lwip/pbuf.h"
 #include "lwip/tcp.h"
@@ -373,6 +376,8 @@ static void url_decode(const char *src, char *dst, size_t dst_sz)
 
 typedef struct {
     screenshot_scene_t sc;
+    uint32_t           w;
+    uint32_t           h;
     int32_t            next_y;
     bool               hdr_sent;
 } http_bmp_stream_t;
@@ -396,13 +401,19 @@ static void http_bmp_err_cb(void *arg, err_t err)
 
 static void http_bmp_pump(struct tcp_pcb *tpcb, http_bmp_stream_t *bs)
 {
-    uint8_t row_bgr[SCREENSHOT_W * 3U];
+    uint32_t row_bytes = (bs->w * 3U + 3U) & ~3U;
+    uint8_t row_bgr[800U * 3U + 4U];
+    if (row_bytes > sizeof(row_bgr)) {
+        http_bmp_close(tpcb, bs);
+        return;
+    }
     while (bs->next_y >= 0) {
-        if (tcp_sndbuf(tpcb) < (u16_t)sizeof(row_bgr)) {
+        if (tcp_sndbuf(tpcb) < (u16_t)row_bytes) {
             break;
         }
-        screenshot_composite_row_bgr(&bs->sc, (uint32_t)bs->next_y, row_bgr, SCREENSHOT_W);
-        err_t er = tcp_write(tpcb, row_bgr, (u16_t)sizeof(row_bgr), TCP_WRITE_FLAG_COPY);
+        memset(row_bgr, 0, row_bytes);
+        screenshot_composite_row_bgr(&bs->sc, (uint32_t)bs->next_y, row_bgr, bs->w);
+        err_t er = tcp_write(tpcb, row_bgr, (u16_t)row_bytes, TCP_WRITE_FLAG_COPY);
         if (er != ERR_OK) {
             break;
         }
@@ -432,18 +443,26 @@ static bool http_start_screenshot_stream(struct tcp_pcb *tpcb)
     /* Snapshot live DEBE layers via screenshot_rtos helper */
     extern void screenshot_snapshot_live_scene_public(screenshot_scene_t *sc);
     screenshot_snapshot_live_scene_public(&bs->sc);
-    bs->next_y = (int32_t)SCREENSHOT_H - 1;
+    uint32_t sw = SCREENSHOT_W, sh = SCREENSHOT_H;
+    bsp_disp_get_safe_size(&sw, &sh);
+    if (sw > 800U) sw = 800U;
+    bs->w = sw;
+    bs->h = sh;
+    bs->next_y = (int32_t)sh - 1;
+
+    uint32_t row_bytes = (sw * 3U + 3U) & ~3U;
+    uint32_t total_sz = 54U + row_bytes * sh;
 
     char http_hdr[192];
     uint8_t bmp_hdr[54];
-    screenshot_build_bmp_header(bmp_hdr, SCREENSHOT_W, SCREENSHOT_H);
+    screenshot_build_bmp_header(bmp_hdr, sw, sh);
     int hlen = snprintf(http_hdr, sizeof(http_hdr),
                         "HTTP/1.1 200 OK\r\n"
                         "Content-Type: image/bmp\r\n"
                         "Content-Length: %u\r\n"
                         "Cache-Control: no-store\r\n"
                         "Connection: close\r\n\r\n",
-                        (unsigned)SCREENSHOT_BMP_TOTAL_SIZE);
+                        (unsigned)total_sz);
 
     tcp_arg(tpcb, bs);
     tcp_sent(tpcb, http_bmp_sent_cb);
@@ -464,6 +483,14 @@ static const char s_webui_html[] =
     "table{width:100%;border-collapse:collapse}td{padding:6px;border-bottom:1px solid #26303c}"
     "</style></head><body><h2>ArkEPass FreeRTOS Web Manager</h2>"
     "<div class=card id=st>Loading...</div>"
+    "<div class=card><b>Virtual Remote (B0.1)</b><br>"
+    "<button onclick=\"rc('ui key 1')\">KEY1 Up</button>"
+    "<button onclick=\"rc('ui key 2')\">KEY2 Down</button>"
+    "<button onclick=\"rc('ui key 3')\">KEY3 OK</button>"
+    "<button onclick=\"rc('ui key 4')\">KEY4 Back</button>"
+    "<button onclick=\"rc('ui scr main')\">Menu</button>"
+    "<button onclick=\"rc('app run bambu_panel')\">Bambu Panel</button>"
+    "<button class=del onclick=\"rc('app stop')\">Stop App</button></div>"
     "<div class=card><b>Controls</b><br>"
     "<button onclick='syncTime()'>Sync PC Time</button>"
     "<button onclick='setBoot(0)'>Boot: Clean Logo</button>"
@@ -472,6 +499,7 @@ static const char s_webui_html[] =
     "<img id=shot src='/api/screenshot'></div>"
     "<div class=card><b>Operators</b><table id=ops></table></div>"
     "<script>"
+    "async function rc(c){await fetch('/api/cmd?c='+encodeURIComponent(c));setTimeout(reloadShot,450);}"
     "async function load(){let s=await(await fetch('/api/status')).json();"
     "st.textContent=`CPU ${s.cpu_mhz}MHz | Bat ${s.bat_mv}mV (${s.bat_pct}%) | Time ${s.time} | BootStyle ${s.boot_style} | Op #${s.op_idx}`;"
     "let o=await(await fetch('/api/operators')).json();ops.innerHTML='';"
@@ -626,6 +654,892 @@ static err_t http_accept_cb(void *arg, struct tcp_pcb *newpcb, err_t err)
     return ERR_OK;
 }
 
+/* ---------- UDP :9001 PC Performance Monitor receiver ---------- */
+
+static struct udp_pcb  *s_pcmon_pcb = NULL;
+static net_udp_rx_cb_t  s_pcmon_cb  = NULL;
+static void            *s_pcmon_ctx = NULL;
+
+static void pcmon_udp_recv_cb(void *arg, struct udp_pcb *upcb, struct pbuf *p,
+                              const ip_addr_t *addr, u16_t port)
+{
+    (void)arg;
+    (void)upcb;
+    if (!p) return;
+    net_udp_rx_cb_t cb = s_pcmon_cb;
+    void *ctx = s_pcmon_ctx;
+    if (cb) {
+        uint8_t buf[512];
+        uint16_t n = (p->tot_len <= sizeof(buf)) ? p->tot_len : (uint16_t)sizeof(buf);
+        pbuf_copy_partial(p, buf, n, 0);
+        uint32_t ip_be = addr ? ip4_addr_get_u32(ip_2_ip4(addr)) : 0U;
+        cb(buf, n, ip_be, port, ctx);
+    }
+    pbuf_free(p);
+}
+
+void net_service_set_pcmon_cb(net_udp_rx_cb_t cb, void *ctx)
+{
+    taskENTER_CRITICAL();
+    s_pcmon_cb = cb;
+    s_pcmon_ctx = ctx;
+    taskEXIT_CRITICAL();
+}
+
+/* ---------- TCP :9000 USB Screen Cast streaming server ---------- */
+
+#define CAST_RING_SIZE  (256U * 1024U)
+#define CAST_CTRL_CAP   128U
+
+typedef struct {
+    bool              active;
+    bool              close_req;
+    struct tcp_pcb   *listen_pcb;
+    struct tcp_pcb   *client_pcb;
+    uint8_t          *ring;
+    uint32_t          head;
+    uint32_t          tail;
+    uint32_t          pending_recved;
+    bool              eof;
+    SemaphoreHandle_t rx_sem;
+
+    uint8_t           ctrl_buf[CAST_CTRL_CAP];
+    uint16_t          ctrl_len;
+} cast_srv_t;
+
+static cast_srv_t s_cast;
+
+static uint32_t cast_ring_used_locked(void)
+{
+    return (s_cast.head - s_cast.tail);
+}
+
+static uint32_t cast_ring_free_locked(void)
+{
+    return CAST_RING_SIZE - (s_cast.head - s_cast.tail);
+}
+
+static void cast_close_client_in_net_task(void)
+{
+    if (s_cast.client_pcb) {
+        tcp_arg(s_cast.client_pcb, NULL);
+        tcp_recv(s_cast.client_pcb, NULL);
+        tcp_err(s_cast.client_pcb, NULL);
+        (void)tcp_close(s_cast.client_pcb);
+        s_cast.client_pcb = NULL;
+    }
+    taskENTER_CRITICAL();
+    s_cast.eof = true;
+    s_cast.pending_recved = 0U;
+    s_cast.ctrl_len = 0U;
+    taskEXIT_CRITICAL();
+    if (s_cast.rx_sem) xSemaphoreGive(s_cast.rx_sem);
+}
+
+static void cast_err_cb(void *arg, err_t err)
+{
+    (void)arg;
+    (void)err;
+    s_cast.client_pcb = NULL;
+    taskENTER_CRITICAL();
+    s_cast.eof = true;
+    s_cast.pending_recved = 0U;
+    taskEXIT_CRITICAL();
+    if (s_cast.rx_sem) xSemaphoreGive(s_cast.rx_sem);
+}
+
+static err_t cast_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t err)
+{
+    (void)arg;
+    if (err != ERR_OK || tpcb != s_cast.client_pcb) {
+        if (p) pbuf_free(p);
+        return ERR_OK;
+    }
+    if (!p) {
+        cast_close_client_in_net_task();
+        return ERR_OK;
+    }
+    if (!s_cast.active || !s_cast.ring) {
+        tcp_recved(tpcb, p->tot_len);
+        pbuf_free(p);
+        cast_close_client_in_net_task();
+        return ERR_OK;
+    }
+
+    uint32_t len = p->tot_len;
+    uint32_t free_sz;
+    taskENTER_CRITICAL();
+    free_sz = cast_ring_free_locked();
+    taskEXIT_CRITICAL();
+
+    if (len > free_sz) {
+        /* Backpressure: keep pbuf in LwIP until consumer drains ring */
+        return ERR_MEM;
+    }
+
+    uint32_t h = s_cast.head & (CAST_RING_SIZE - 1U);
+    uint32_t first = CAST_RING_SIZE - h;
+    if (first >= len) {
+        pbuf_copy_partial(p, s_cast.ring + h, (u16_t)len, 0);
+    } else {
+        pbuf_copy_partial(p, s_cast.ring + h, (u16_t)first, 0);
+        pbuf_copy_partial(p, s_cast.ring, (u16_t)(len - first), (u16_t)first);
+    }
+
+    taskENTER_CRITICAL();
+    s_cast.head += len;
+    taskEXIT_CRITICAL();
+
+    /* Credit TCP window immediately only when ring still has >= 64 KiB headroom */
+    if (free_sz - len >= (64U * 1024U)) {
+        tcp_recved(tpcb, (u16_t)len);
+    } else {
+        taskENTER_CRITICAL();
+        s_cast.pending_recved += len;
+        taskEXIT_CRITICAL();
+    }
+    pbuf_free(p);
+    if (s_cast.rx_sem) xSemaphoreGive(s_cast.rx_sem);
+    return ERR_OK;
+}
+
+static err_t cast_accept_cb(void *arg, struct tcp_pcb *newpcb, err_t err)
+{
+    (void)arg;
+    if (err != ERR_OK || !newpcb) return ERR_VAL;
+    if (!s_cast.active || !s_cast.ring) {
+        tcp_abort(newpcb);
+        return ERR_ABRT;
+    }
+    if (s_cast.client_pcb) {
+        cast_close_client_in_net_task();
+    }
+    taskENTER_CRITICAL();
+    s_cast.head = 0U;
+    s_cast.tail = 0U;
+    s_cast.eof = false;
+    s_cast.pending_recved = 0U;
+    s_cast.ctrl_len = 0U;
+    taskEXIT_CRITICAL();
+
+    s_cast.client_pcb = newpcb;
+    tcp_nagle_disable(newpcb);
+    tcp_arg(newpcb, &s_cast);
+    tcp_recv(newpcb, cast_recv_cb);
+    tcp_err(newpcb, cast_err_cb);
+    if (s_cast.rx_sem) xSemaphoreGive(s_cast.rx_sem);
+    printf("[cast] TCP client connected on :%u\n", (unsigned)NET_CAST_TCP_PORT);
+    return ERR_OK;
+}
+
+int net_cast_start(void)
+{
+    if (!s_cast.rx_sem) {
+        s_cast.rx_sem = xSemaphoreCreateBinary();
+    }
+    if (!s_cast.ring) {
+        s_cast.ring = (uint8_t *)malloc(CAST_RING_SIZE);
+        if (!s_cast.ring) {
+            return -1;
+        }
+    }
+    taskENTER_CRITICAL();
+    s_cast.head = 0U;
+    s_cast.tail = 0U;
+    s_cast.pending_recved = 0U;
+    s_cast.ctrl_len = 0U;
+    s_cast.eof = false;
+    s_cast.close_req = false;
+    s_cast.active = true;
+    taskEXIT_CRITICAL();
+    if (s_rx_sem) xSemaphoreGive(s_rx_sem);
+    return 0;
+}
+
+void net_cast_stop(void)
+{
+    taskENTER_CRITICAL();
+    s_cast.active = false;
+    s_cast.close_req = true;
+    taskEXIT_CRITICAL();
+    if (s_rx_sem) xSemaphoreGive(s_rx_sem);
+    /* Wait briefly for lwip_net to close PCB before freeing ring */
+    for (int i = 0; i < 40 && s_cast.client_pcb != NULL; i++) {
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    if (s_cast.ring) {
+        free(s_cast.ring);
+        s_cast.ring = NULL;
+    }
+}
+
+bool net_cast_is_connected(void)
+{
+    return s_cast.active && (s_cast.client_pcb != NULL) && !s_cast.eof;
+}
+
+int net_cast_recv(uint8_t *dst, size_t max_len, uint32_t timeout_ms)
+{
+    if (!dst || max_len == 0U || !s_cast.active || !s_cast.ring) {
+        return -1;
+    }
+    uint64_t deadline = bsp_timer_get_us64() + (uint64_t)timeout_ms * 1000ULL;
+    for (;;) {
+        uint32_t avail;
+        bool eof;
+        taskENTER_CRITICAL();
+        avail = cast_ring_used_locked();
+        eof = s_cast.eof;
+        taskEXIT_CRITICAL();
+
+        if (avail > 0U) {
+            uint32_t take = (avail < (uint32_t)max_len) ? avail : (uint32_t)max_len;
+            uint32_t t = s_cast.tail & (CAST_RING_SIZE - 1U);
+            uint32_t first = CAST_RING_SIZE - t;
+            if (first >= take) {
+                memcpy(dst, s_cast.ring + t, take);
+            } else {
+                memcpy(dst, s_cast.ring + t, first);
+                memcpy(dst + first, s_cast.ring, take - first);
+            }
+            bool need_wake = false;
+            taskENTER_CRITICAL();
+            s_cast.tail += take;
+            if (s_cast.pending_recved > 0U) {
+                need_wake = true;
+            }
+            taskEXIT_CRITICAL();
+            if (need_wake && s_rx_sem) {
+                xSemaphoreGive(s_rx_sem);
+            }
+            return (int)take;
+        }
+
+        if (eof || !s_cast.active) {
+            return -1;
+        }
+        uint64_t now = bsp_timer_get_us64();
+        if (now >= deadline) {
+            return 0;
+        }
+        uint32_t rem_ms = (uint32_t)((deadline - now) / 1000ULL);
+        if (rem_ms == 0U) rem_ms = 1U;
+        if (rem_ms > 20U) rem_ms = 20U;
+        (void)xSemaphoreTake(s_cast.rx_sem, pdMS_TO_TICKS(rem_ms));
+    }
+}
+
+int net_cast_send_ctrl(const uint8_t *data, size_t len)
+{
+    if (!data || len == 0U || len > CAST_CTRL_CAP || !net_cast_is_connected()) {
+        return -1;
+    }
+    taskENTER_CRITICAL();
+    if (s_cast.ctrl_len + len <= CAST_CTRL_CAP) {
+        memcpy(s_cast.ctrl_buf + s_cast.ctrl_len, data, len);
+        s_cast.ctrl_len = (uint16_t)(s_cast.ctrl_len + len);
+        taskEXIT_CRITICAL();
+        if (s_rx_sem) xSemaphoreGive(s_rx_sem);
+        return (int)len;
+    }
+    taskEXIT_CRITICAL();
+    return -1;
+}
+
+/* ---------- Outbound blocking TCP client (for mbedTLS / HTTP(S)) ---------- */
+
+#define NETC_RX_RING_SIZE  (32U * 1024U)
+#define NETC_TX_BUF_SIZE   (4096U)
+
+typedef enum {
+    NETC_CMD_NONE = 0,
+    NETC_CMD_CONNECT,
+    NETC_CMD_ACQUIRE_TUNNEL,
+    NETC_CMD_SEND,
+    NETC_CMD_CLOSE,
+} netc_cmd_t;
+
+typedef struct {
+    SemaphoreHandle_t lock;
+    SemaphoreHandle_t done_sem;
+    SemaphoreHandle_t rx_sem;
+
+    volatile netc_cmd_t cmd;
+    char      host[128];
+    uint16_t  port;
+    int       cmd_res;
+
+    uint8_t   tx_buf[NETC_TX_BUF_SIZE];
+    uint16_t  tx_len;
+    uint16_t  tx_sent;
+
+    struct tcp_pcb *pcb;
+    bool      connected;
+    bool      eof;
+    bool      err_flag;
+
+    uint8_t  *rx_ring;
+    uint32_t  rx_head;
+    uint32_t  rx_tail;
+    uint32_t  rx_pending_recved;
+} netc_t;
+
+static netc_t s_netc[NET_TCP_MAX_CH];
+
+/* ---------- Reverse TCP Tunnel Pool (:9002, PC dials OUTBOUND -> Device) ---------- */
+#define TUN_POOL_CAP 6
+
+static struct tcp_pcb *s_tun_listen = NULL;
+static struct tcp_pcb *s_tun_pool[TUN_POOL_CAP];
+static int             s_tun_count = 0;
+static int             s_tun_waiter_ch = -1;
+
+static void tun_pool_remove(struct tcp_pcb *pcb)
+{
+    for (int i = 0; i < s_tun_count; i++) {
+        if (s_tun_pool[i] == pcb) {
+            for (int j = i; j + 1 < s_tun_count; j++) {
+                s_tun_pool[j] = s_tun_pool[j + 1];
+            }
+            s_tun_pool[--s_tun_count] = NULL;
+            break;
+        }
+    }
+}
+
+static void tun_pool_close_all(void)
+{
+    for (int i = 0; i < s_tun_count; i++) {
+        if (s_tun_pool[i]) {
+            tcp_arg(s_tun_pool[i], NULL);
+            tcp_recv(s_tun_pool[i], NULL);
+            tcp_err(s_tun_pool[i], NULL);
+            (void)tcp_close(s_tun_pool[i]);
+            s_tun_pool[i] = NULL;
+        }
+    }
+    s_tun_count = 0;
+}
+
+static void tun_idle_err_cb(void *arg, err_t err)
+{
+    (void)err;
+    tun_pool_remove((struct tcp_pcb *)arg);
+}
+
+static err_t tun_idle_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t err)
+{
+    (void)arg;
+    if (err != ERR_OK || !p) {
+        if (p) pbuf_free(p);
+        tun_pool_remove(tpcb);
+        tcp_arg(tpcb, NULL);
+        tcp_recv(tpcb, NULL);
+        tcp_err(tpcb, NULL);
+        (void)tcp_close(tpcb);
+        return ERR_OK;
+    }
+    tcp_recved(tpcb, p->tot_len);
+    pbuf_free(p);
+    return ERR_OK;
+}
+
+static void netc_attach_tunnel_pcb(netc_t *c, struct tcp_pcb *pcb);
+
+static err_t tun_accept_cb(void *arg, struct tcp_pcb *newpcb, err_t err)
+{
+    (void)arg;
+    if (err != ERR_OK || !newpcb) return ERR_VAL;
+    tcp_nagle_disable(newpcb);
+
+    if (s_tun_waiter_ch >= 0 && s_tun_waiter_ch < NET_TCP_MAX_CH) {
+        int ch = s_tun_waiter_ch;
+        s_tun_waiter_ch = -1;
+        netc_attach_tunnel_pcb(&s_netc[ch], newpcb);
+        return ERR_OK;
+    }
+
+    if (s_tun_count >= TUN_POOL_CAP) {
+        struct tcp_pcb *old = s_tun_pool[0];
+        tun_pool_remove(old);
+        tcp_arg(old, NULL);
+        tcp_recv(old, NULL);
+        tcp_err(old, NULL);
+        (void)tcp_close(old);
+    }
+    s_tun_pool[s_tun_count++] = newpcb;
+    tcp_arg(newpcb, newpcb);
+    tcp_recv(newpcb, tun_idle_recv_cb);
+    tcp_err(newpcb, tun_idle_err_cb);
+    return ERR_OK;
+}
+
+bool net_tunnel_has_peer(void)
+{
+    return s_tun_count > 0;
+}
+
+static void netc_init_once(netc_t *c)
+{
+    if (!c->lock) {
+        c->lock     = xSemaphoreCreateMutex();
+        c->done_sem = xSemaphoreCreateBinary();
+        c->rx_sem   = xSemaphoreCreateBinary();
+    }
+}
+
+static void netc_abort_in_net_task(netc_t *c, bool signal_done)
+{
+    if (c->pcb) {
+        tcp_arg(c->pcb, NULL);
+        tcp_recv(c->pcb, NULL);
+        tcp_sent(c->pcb, NULL);
+        tcp_err(c->pcb, NULL);
+        (void)tcp_close(c->pcb);
+        c->pcb = NULL;
+    }
+    taskENTER_CRITICAL();
+    c->connected = false;
+    c->eof = true;
+    c->rx_pending_recved = 0U;
+    taskEXIT_CRITICAL();
+    if (c->rx_sem) xSemaphoreGive(c->rx_sem);
+    if (signal_done && c->done_sem) xSemaphoreGive(c->done_sem);
+}
+
+static void netc_err_cb(void *arg, err_t err)
+{
+    netc_t *c = (netc_t *)arg;
+    (void)err;
+    if (!c) return;
+    c->pcb = NULL;
+    taskENTER_CRITICAL();
+    c->connected = false;
+    c->eof = true;
+    c->err_flag = true;
+    taskEXIT_CRITICAL();
+    c->cmd_res = -1;
+    if (c->rx_sem) xSemaphoreGive(c->rx_sem);
+    if (c->done_sem) xSemaphoreGive(c->done_sem);
+}
+
+static err_t netc_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t err)
+{
+    netc_t *c = (netc_t *)arg;
+    if (!c || err != ERR_OK || tpcb != c->pcb) {
+        if (p) pbuf_free(p);
+        return ERR_OK;
+    }
+    if (!p) {
+        netc_abort_in_net_task(c, false);
+        return ERR_OK;
+    }
+    if (!c->rx_ring) {
+        tcp_recved(tpcb, p->tot_len);
+        pbuf_free(p);
+        return ERR_OK;
+    }
+    uint32_t len = p->tot_len;
+    uint32_t free_sz;
+    taskENTER_CRITICAL();
+    free_sz = NETC_RX_RING_SIZE - (c->rx_head - c->rx_tail);
+    taskEXIT_CRITICAL();
+    if (len > free_sz) {
+        return ERR_MEM;
+    }
+    uint32_t h = c->rx_head & (NETC_RX_RING_SIZE - 1U);
+    uint32_t first = NETC_RX_RING_SIZE - h;
+    if (first >= len) {
+        pbuf_copy_partial(p, c->rx_ring + h, (u16_t)len, 0);
+    } else {
+        pbuf_copy_partial(p, c->rx_ring + h, (u16_t)first, 0);
+        pbuf_copy_partial(p, c->rx_ring, (u16_t)(len - first), (u16_t)first);
+    }
+    taskENTER_CRITICAL();
+    c->rx_head += len;
+    if (free_sz - len >= 8192U) {
+        taskEXIT_CRITICAL();
+        tcp_recved(tpcb, (u16_t)len);
+    } else {
+        c->rx_pending_recved += len;
+        taskEXIT_CRITICAL();
+    }
+    pbuf_free(p);
+    if (c->rx_sem) xSemaphoreGive(c->rx_sem);
+    return ERR_OK;
+}
+
+static err_t netc_connected_cb(void *arg, struct tcp_pcb *tpcb, err_t err)
+{
+    netc_t *c = (netc_t *)arg;
+    if (!c || err != ERR_OK || tpcb != c->pcb) {
+        if (c) {
+            c->cmd_res = -1;
+            netc_abort_in_net_task(c, true);
+        }
+        return ERR_OK;
+    }
+    c->connected = true;
+    c->cmd_res = 0;
+    xSemaphoreGive(c->done_sem);
+    return ERR_OK;
+}
+
+static void netc_attach_tunnel_pcb(netc_t *c, struct tcp_pcb *pcb)
+{
+    c->pcb = pcb;
+    taskENTER_CRITICAL();
+    c->rx_head = 0U;
+    c->rx_tail = 0U;
+    c->eof = false;
+    c->err_flag = false;
+    c->rx_pending_recved = 0U;
+    c->connected = true;
+    taskEXIT_CRITICAL();
+    tcp_arg(pcb, c);
+    tcp_recv(pcb, netc_recv_cb);
+    tcp_err(pcb, netc_err_cb);
+    c->cmd_res = 0;
+    if (c->done_sem) xSemaphoreGive(c->done_sem);
+}
+
+static void netc_start_tcp_connect_ip(netc_t *c, const ip_addr_t *ip)
+{
+    struct tcp_pcb *pcb = tcp_new();
+    if (!pcb) {
+        c->cmd_res = -1;
+        xSemaphoreGive(c->done_sem);
+        return;
+    }
+    c->pcb = pcb;
+    tcp_arg(pcb, c);
+    tcp_recv(pcb, netc_recv_cb);
+    tcp_err(pcb, netc_err_cb);
+    err_t e = tcp_connect(pcb, ip, c->port, netc_connected_cb);
+    if (e != ERR_OK) {
+        c->cmd_res = -1;
+        netc_abort_in_net_task(c, true);
+    }
+}
+
+static void netc_dns_found_cb(const char *name, const ip_addr_t *ipaddr, void *cb_arg)
+{
+    netc_t *c = (netc_t *)cb_arg;
+    (void)name;
+    if (!c) return;
+    if (!ipaddr) {
+        c->cmd_res = -2;
+        xSemaphoreGive(c->done_sem);
+        return;
+    }
+    netc_start_tcp_connect_ip(c, ipaddr);
+}
+
+static void netc_pump_in_net_task(void)
+{
+    /* Flush pending TCP receive window credits for cast & client */
+    if (s_cast.close_req) {
+        s_cast.close_req = false;
+        cast_close_client_in_net_task();
+    }
+    if (s_cast.client_pcb) {
+        uint32_t pr = 0;
+        taskENTER_CRITICAL();
+        if (s_cast.pending_recved > 0U &&
+            cast_ring_free_locked() >= (64U * 1024U)) {
+            pr = s_cast.pending_recved;
+            s_cast.pending_recved = 0U;
+        }
+        taskEXIT_CRITICAL();
+        if (pr > 0U) {
+            while (pr > 0U) {
+                u16_t chunk = (pr > 32768U) ? 32768U : (u16_t)pr;
+                tcp_recved(s_cast.client_pcb, chunk);
+                pr -= chunk;
+            }
+        }
+        uint8_t ctmp[CAST_CTRL_CAP];
+        uint16_t clen = 0;
+        taskENTER_CRITICAL();
+        if (s_cast.ctrl_len > 0U) {
+            clen = s_cast.ctrl_len;
+            memcpy(ctmp, s_cast.ctrl_buf, clen);
+            s_cast.ctrl_len = 0U;
+        }
+        taskEXIT_CRITICAL();
+        if (clen > 0U) {
+            if (tcp_write(s_cast.client_pcb, ctmp, clen, TCP_WRITE_FLAG_COPY) == ERR_OK) {
+                (void)tcp_output(s_cast.client_pcb);
+            }
+        }
+    }
+
+    for (int ch = 0; ch < NET_TCP_MAX_CH; ch++) {
+        netc_t *c = &s_netc[ch];
+        if (c->pcb && c->rx_pending_recved > 0U) {
+            uint32_t free_sz, pr = 0U;
+            taskENTER_CRITICAL();
+            free_sz = NETC_RX_RING_SIZE - (c->rx_head - c->rx_tail);
+            if (free_sz >= 8192U) {
+                pr = c->rx_pending_recved;
+                c->rx_pending_recved = 0U;
+            }
+            taskEXIT_CRITICAL();
+            if (pr > 0U) {
+                tcp_recved(c->pcb, (u16_t)pr);
+            }
+        }
+
+        netc_cmd_t cmd = c->cmd;
+        if (cmd == NETC_CMD_NONE) continue;
+        c->cmd = NETC_CMD_NONE;
+
+        if (cmd == NETC_CMD_CLOSE) {
+            if (s_tun_waiter_ch == ch) s_tun_waiter_ch = -1;
+            netc_abort_in_net_task(c, true);
+        } else if (cmd == NETC_CMD_ACQUIRE_TUNNEL) {
+            netc_abort_in_net_task(c, false);
+            if (s_tun_count > 0) {
+                struct tcp_pcb *pcb = s_tun_pool[--s_tun_count];
+                s_tun_pool[s_tun_count] = NULL;
+                netc_attach_tunnel_pcb(c, pcb);
+            } else {
+                s_tun_waiter_ch = ch;
+            }
+        } else if (cmd == NETC_CMD_CONNECT) {
+            netc_abort_in_net_task(c, false);
+            taskENTER_CRITICAL();
+            c->rx_head = 0U;
+            c->rx_tail = 0U;
+            c->eof = false;
+            c->err_flag = false;
+            c->rx_pending_recved = 0U;
+            taskEXIT_CRITICAL();
+
+            ip_addr_t ip;
+            if (ip4addr_aton(c->host, ip_2_ip4(&ip))) {
+                netc_start_tcp_connect_ip(c, &ip);
+            } else {
+                err_t de = dns_gethostbyname(c->host, &ip, netc_dns_found_cb, c);
+                if (de == ERR_OK) {
+                    netc_start_tcp_connect_ip(c, &ip);
+                } else if (de != ERR_INPROGRESS) {
+                    c->cmd_res = -2;
+                    xSemaphoreGive(c->done_sem);
+                }
+            }
+        } else if (cmd == NETC_CMD_SEND) {
+            if (!c->pcb || !c->connected) {
+                c->cmd_res = -1;
+                xSemaphoreGive(c->done_sem);
+                continue;
+            }
+            u16_t sndbuf = tcp_sndbuf(c->pcb);
+            u16_t chunk = (c->tx_len <= sndbuf) ? c->tx_len : sndbuf;
+            if (chunk == 0U) {
+                c->cmd_res = 0;
+            } else {
+                err_t we = tcp_write(c->pcb, c->tx_buf, chunk, TCP_WRITE_FLAG_COPY);
+                if (we == ERR_OK) {
+                    (void)tcp_output(c->pcb);
+                    c->cmd_res = (int)chunk;
+                } else {
+                    c->cmd_res = (we == ERR_MEM) ? 0 : -1;
+                }
+            }
+            xSemaphoreGive(c->done_sem);
+        }
+    }
+}
+
+int net_tcp_connect_ch(int ch, const char *host_or_ip, uint16_t port, uint32_t timeout_ms)
+{
+    if (ch < 0 || ch >= NET_TCP_MAX_CH || !host_or_ip || !host_or_ip[0] || !s_lwip_inited || !s_net_active) {
+        return -1;
+    }
+    netc_t *c = &s_netc[ch];
+    netc_init_once(c);
+    xSemaphoreTake(c->lock, portMAX_DELAY);
+    if (!c->rx_ring) {
+        c->rx_ring = (uint8_t *)malloc(NETC_RX_RING_SIZE);
+        if (!c->rx_ring) {
+            xSemaphoreGive(c->lock);
+            return -1;
+        }
+    }
+    (void)xSemaphoreTake(c->done_sem, 0);
+    snprintf(c->host, sizeof(c->host), "%s", host_or_ip);
+    c->port = port;
+    c->cmd_res = -1;
+    c->cmd = NETC_CMD_CONNECT;
+    if (s_rx_sem) xSemaphoreGive(s_rx_sem);
+
+    int rc = -1;
+    if (xSemaphoreTake(c->done_sem, pdMS_TO_TICKS(timeout_ms)) == pdTRUE) {
+        rc = c->cmd_res;
+    } else {
+        c->cmd = NETC_CMD_CLOSE;
+        if (s_rx_sem) xSemaphoreGive(s_rx_sem);
+        (void)xSemaphoreTake(c->done_sem, pdMS_TO_TICKS(200));
+        rc = -3;
+    }
+    xSemaphoreGive(c->lock);
+    return rc;
+}
+
+int net_tunnel_acquire_ch(int ch, uint32_t timeout_ms)
+{
+    if (ch < 0 || ch >= NET_TCP_MAX_CH || !s_lwip_inited || !s_net_active) {
+        return -1;
+    }
+    netc_t *c = &s_netc[ch];
+    netc_init_once(c);
+    xSemaphoreTake(c->lock, portMAX_DELAY);
+    if (!c->rx_ring) {
+        c->rx_ring = (uint8_t *)malloc(NETC_RX_RING_SIZE);
+        if (!c->rx_ring) {
+            xSemaphoreGive(c->lock);
+            return -1;
+        }
+    }
+    (void)xSemaphoreTake(c->done_sem, 0);
+    c->cmd_res = -1;
+    c->cmd = NETC_CMD_ACQUIRE_TUNNEL;
+    if (s_rx_sem) xSemaphoreGive(s_rx_sem);
+
+    int rc = -1;
+    if (xSemaphoreTake(c->done_sem, pdMS_TO_TICKS(timeout_ms)) == pdTRUE) {
+        rc = c->cmd_res;
+    } else {
+        c->cmd = NETC_CMD_CLOSE;
+        if (s_rx_sem) xSemaphoreGive(s_rx_sem);
+        (void)xSemaphoreTake(c->done_sem, pdMS_TO_TICKS(200));
+        rc = -3;
+    }
+    xSemaphoreGive(c->lock);
+    return rc;
+}
+
+int net_tcp_send_ch(int ch, const uint8_t *data, size_t len, uint32_t timeout_ms)
+{
+    if (ch < 0 || ch >= NET_TCP_MAX_CH || !data || len == 0U) return -1;
+    netc_t *c = &s_netc[ch];
+    if (!c->connected) return -1;
+    netc_init_once(c);
+    xSemaphoreTake(c->lock, portMAX_DELAY);
+    uint64_t deadline = bsp_timer_get_us64() + (uint64_t)timeout_ms * 1000ULL;
+    size_t total = 0;
+    while (total < len) {
+        if (!c->connected || c->err_flag) {
+            xSemaphoreGive(c->lock);
+            return (total > 0) ? (int)total : -1;
+        }
+        size_t chunk = len - total;
+        if (chunk > NETC_TX_BUF_SIZE) chunk = NETC_TX_BUF_SIZE;
+        memcpy(c->tx_buf, data + total, chunk);
+        c->tx_len = (uint16_t)chunk;
+        (void)xSemaphoreTake(c->done_sem, 0);
+        c->cmd = NETC_CMD_SEND;
+        if (s_rx_sem) xSemaphoreGive(s_rx_sem);
+        if (xSemaphoreTake(c->done_sem, pdMS_TO_TICKS(500)) != pdTRUE || c->cmd_res < 0) {
+            xSemaphoreGive(c->lock);
+            return (total > 0) ? (int)total : -1;
+        }
+        if (c->cmd_res == 0) {
+            if (bsp_timer_get_us64() >= deadline) break;
+            vTaskDelay(pdMS_TO_TICKS(5));
+            continue;
+        }
+        total += (size_t)c->cmd_res;
+    }
+    xSemaphoreGive(c->lock);
+    return (int)total;
+}
+
+int net_tcp_recv_ch(int ch, uint8_t *buf, size_t max_len, uint32_t timeout_ms)
+{
+    if (ch < 0 || ch >= NET_TCP_MAX_CH || !buf || max_len == 0U) return -1;
+    netc_t *c = &s_netc[ch];
+    if (!c->rx_ring) return -1;
+    uint64_t deadline = bsp_timer_get_us64() + (uint64_t)timeout_ms * 1000ULL;
+    for (;;) {
+        uint32_t avail;
+        bool eof;
+        taskENTER_CRITICAL();
+        avail = c->rx_head - c->rx_tail;
+        eof = c->eof;
+        taskEXIT_CRITICAL();
+
+        if (avail > 0U) {
+            uint32_t take = (avail < (uint32_t)max_len) ? avail : (uint32_t)max_len;
+            uint32_t t = c->rx_tail & (NETC_RX_RING_SIZE - 1U);
+            uint32_t first = NETC_RX_RING_SIZE - t;
+            if (first >= take) {
+                memcpy(buf, c->rx_ring + t, take);
+            } else {
+                memcpy(buf, c->rx_ring + t, first);
+                memcpy(buf + first, c->rx_ring, take - first);
+            }
+            bool wake = false;
+            taskENTER_CRITICAL();
+            c->rx_tail += take;
+            if (c->rx_pending_recved > 0U) wake = true;
+            taskEXIT_CRITICAL();
+            if (wake && s_rx_sem) xSemaphoreGive(s_rx_sem);
+            return (int)take;
+        }
+        if (eof) return 0;
+        uint64_t now = bsp_timer_get_us64();
+        if (now >= deadline) return -2;
+        uint32_t rem = (uint32_t)((deadline - now) / 1000ULL);
+        if (rem == 0U) rem = 1U;
+        if (rem > 20U) rem = 20U;
+        (void)xSemaphoreTake(c->rx_sem, pdMS_TO_TICKS(rem));
+    }
+}
+
+void net_tcp_close_ch(int ch)
+{
+    if (ch < 0 || ch >= NET_TCP_MAX_CH) return;
+    netc_t *c = &s_netc[ch];
+    if (!c->lock) return;
+    xSemaphoreTake(c->lock, portMAX_DELAY);
+    (void)xSemaphoreTake(c->done_sem, 0);
+    c->cmd = NETC_CMD_CLOSE;
+    if (s_rx_sem) xSemaphoreGive(s_rx_sem);
+    (void)xSemaphoreTake(c->done_sem, pdMS_TO_TICKS(300));
+    if (c->rx_ring) {
+        free(c->rx_ring);
+        c->rx_ring = NULL;
+    }
+    xSemaphoreGive(c->lock);
+}
+
+int net_tcp_connect(const char *host_or_ip, uint16_t port, uint32_t timeout_ms)
+{
+    return net_tcp_connect_ch(0, host_or_ip, port, timeout_ms);
+}
+
+int net_tunnel_acquire(uint32_t timeout_ms)
+{
+    return net_tunnel_acquire_ch(0, timeout_ms);
+}
+
+int net_tcp_send(const uint8_t *data, size_t len, uint32_t timeout_ms)
+{
+    return net_tcp_send_ch(0, data, len, timeout_ms);
+}
+
+int net_tcp_recv(uint8_t *buf, size_t max_len, uint32_t timeout_ms)
+{
+    return net_tcp_recv_ch(0, buf, max_len, timeout_ms);
+}
+
+void net_tcp_close(void)
+{
+    net_tcp_close_ch(0);
+}
+
 /* ---------- LwIP poll task ---------- */
 
 static void net_task_entry(void *arg)
@@ -633,7 +1547,7 @@ static void net_task_entry(void *arg)
     (void)arg;
     bool applied_active = false;
     for (;;) {
-        (void)xSemaphoreTake(s_rx_sem, pdMS_TO_TICKS(10));
+        (void)xSemaphoreTake(s_rx_sem, pdMS_TO_TICKS(5));
         bool want = s_net_active;
         if (want != applied_active) {
             applied_active = want;
@@ -641,6 +1555,16 @@ static void net_task_entry(void *arg)
                 netif_set_link_up(&s_netif);
             } else {
                 netif_set_link_down(&s_netif);
+                if (s_cast.client_pcb) {
+                    cast_close_client_in_net_task();
+                }
+                for (int i = 0; i < NET_TCP_MAX_CH; i++) {
+                    if (s_netc[i].pcb) {
+                        netc_abort_in_net_task(&s_netc[i], true);
+                    }
+                }
+                tun_pool_close_all();
+                s_tun_waiter_ch = -1;
             }
         }
         if (applied_active) {
@@ -651,6 +1575,7 @@ static void net_task_entry(void *arg)
                     pbuf_free(p);
                 }
             }
+            netc_pump_in_net_task();
             sys_check_timeouts();
         }
     }
@@ -673,12 +1598,19 @@ void net_service_init(const uint8_t host_mac[6])
     ip4_addr_t ipaddr, netmask, gw;
     IP4_ADDR(&ipaddr, 192, 168, 7, 1);
     IP4_ADDR(&netmask, 255, 255, 255, 0);
-    IP4_ADDR(&gw, 0, 0, 0, 0);
+    IP4_ADDR(&gw, 192, 168, 7, 2);
 
     netif_add(&s_netif, &ipaddr, &netmask, &gw, NULL, rndis_netif_init_cb, ethernet_input);
     netif_set_default(&s_netif);
     netif_set_up(&s_netif);
     netif_set_link_down(&s_netif);
+
+    /* Public DNS for outbound ICS internet (e.g. on-device mbedTLS Bilibili) */
+    ip_addr_t dns0, dns1;
+    IP_ADDR4(&dns0, 223, 5, 5, 5);
+    IP_ADDR4(&dns1, 114, 114, 114, 114);
+    dns_setserver(0, &dns0);
+    dns_setserver(1, &dns1);
 
     dhcp_server_start();
 
@@ -694,9 +1626,26 @@ void net_service_init(const uint8_t host_mac[6])
         tcp_accept(http_pcb, http_accept_cb);
     }
 
+    s_pcmon_pcb = udp_new();
+    if (s_pcmon_pcb && udp_bind(s_pcmon_pcb, IP_ADDR_ANY, NET_PCMON_UDP_PORT) == ERR_OK) {
+        udp_recv(s_pcmon_pcb, pcmon_udp_recv_cb, NULL);
+    }
+
+    struct tcp_pcb *cast_pcb = tcp_new();
+    if (cast_pcb && tcp_bind(cast_pcb, IP_ADDR_ANY, NET_CAST_TCP_PORT) == ERR_OK) {
+        s_cast.listen_pcb = tcp_listen(cast_pcb);
+        tcp_accept(s_cast.listen_pcb, cast_accept_cb);
+    }
+
+    struct tcp_pcb *tun_pcb = tcp_new();
+    if (tun_pcb && tcp_bind(tun_pcb, IP_ADDR_ANY, NET_TUNNEL_TCP_PORT) == ERR_OK) {
+        s_tun_listen = tcp_listen(tun_pcb);
+        tcp_accept(s_tun_listen, tun_accept_cb);
+    }
+
     (void)xTaskCreate(net_task_entry, "lwip_net", 6144, NULL, 4, &s_net_task);
     s_lwip_inited = true;
-    printf("[net] LwIP + DHCP(192.168.7.1) + Telnet(:23) + HTTP(:80) ready\n");
+    printf("[net] LwIP + DHCP(192.168.7.1) + HTTP(:80) + Cast(:9000) + PCMon(:9001) + RevTun(:9002) ready\n");
 }
 
 void net_service_set_active(bool active)

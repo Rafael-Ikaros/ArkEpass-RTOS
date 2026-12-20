@@ -151,3 +151,15 @@ void arm926_dcache_clean_invalidate_all(void)
         : "r0", "cc", "memory"
     );
 }
+
+void arm926_icache_invalidate_all(void)
+{
+    __asm volatile (
+        "mov r0, #0                     \n\t"
+        "mcr p15, 0, r0, c7, c5, 0      \n\t" /* Invalidate entire I-cache */
+        "mcr p15, 0, r0, c7, c10, 4     \n\t" /* Drain write buffer */
+        :
+        :
+        : "r0", "memory"
+    );
+}

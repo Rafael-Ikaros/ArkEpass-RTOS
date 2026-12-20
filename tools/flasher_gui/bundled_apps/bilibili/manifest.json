@@ -1,0 +1,12 @@
+{
+  "slug": "bilibili",
+  "name": "bilibili",
+  "desc": "手机风双列封面瀑布流、扫码登录、硬解播放与滚动弹幕",
+  "version": "1.1.0",
+  "entry": "app_bilibili_main",
+  "needs_file": false,
+  "exts": [],
+  "default_file": "",
+  "size": 381480,
+  "crc32": "0x68820767"
+}

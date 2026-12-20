@@ -64,7 +64,11 @@ bool nalu_next_annexb(const uint8_t *buf, unsigned int size,
 	if (start >= size)
 		return false;
 
-	nal_start = start + sc_len;
+	/* find_start_code returns the index of the 00 00 01 triplet even when
+	 * preceded by an extra 00 (sc_len == 4), so the NAL header is always at
+	 * start + 3 (never start + sc_len). */
+	(void)sc_len;
+	nal_start = start + 3;
 	if (nal_start >= size)
 		return false;
 
@@ -73,7 +77,7 @@ bool nalu_next_annexb(const uint8_t *buf, unsigned int size,
 	 * previous NAL; trim it off. */
 	{
 		unsigned int nal_end = next;
-		if (next < size && next_sc_len == 4)
+		if (next < size && next_sc_len == 4 && next > nal_start)
 			nal_end = next - 1;
 
 		out->data = buf + nal_start;
