@@ -73,12 +73,12 @@ void arm926_mmu_init(void)
 #else
     if (dram_mib <= 32U) {
         /* Allwinner F1C100s (32 MiB DDR1: 0x80000000 .. 0x81FFFFFF):
-         * 0x80000000 .. 0x815FFFFF (22 MiB): Cacheable WB (static ~5.5 MiB + ~16.5 MiB Heap)
-         * 0x81600000 .. 0x81FFFFFF (10 MiB): Non-Cacheable DMA / Display / Cedrus pool */
-        g_arm926_heap_end  = 0x81600000UL;
-        g_arm926_dma_start = 0x81600000UL;
+         * 0x80000000 .. 0x811FFFFF (18 MiB): Cacheable WB (static ~5.5 MiB + ~12.5 MiB Heap)
+         * 0x81200000 .. 0x81FFFFFF (14 MiB): Non-Cacheable DMA / Display / Cedrus 720p pool */
+        g_arm926_heap_end  = 0x81200000UL;
+        g_arm926_dma_start = 0x81200000UL;
         g_arm926_dma_end   = 0x82000000UL;
-        wb_end_mb          = 0x816U;
+        wb_end_mb          = 0x812U;
     } else {
         /* Allwinner F1C200s (64 MiB DDR1: 0x80000000 .. 0x83FFFFFF):
          * 0x80000000 .. 0x82FFFFFF (48 MiB): Cacheable WB

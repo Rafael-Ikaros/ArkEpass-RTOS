@@ -126,17 +126,16 @@ if errorlevel 1 (
 )
 
 "%XFEL%" spinand || (pause & exit /b 1)
-echo [1/5] 正在写入 SPL A (0x000000) 与 SPL B (0x020000)...
+if "%CHOICE%"=="1" (
+    echo [1/5] 正在整片擦除整个 SPI-NAND 闪存（首次全新烧录）...
+    "%XFEL%" spinand erase 0x0 0x8000000 || (pause & exit /b 1)
+) else (
+    echo [1/5] 保留数据升级模式，跳过整片擦除。
+)
+
+echo [2/5] 正在写入 SPL A (0x000000) 与 SPL B (0x020000)...
 "%XFEL%" spinand write 0x0 "%~dp0epass-spl-nand.bin" || (pause & exit /b 1)
 "%XFEL%" spinand write 0x20000 "%~dp0epass-spl-nand.bin" || (pause & exit /b 1)
-
-if "%CHOICE%"=="1" (
-    echo [2/5] 正在清空旧配置区与 NAND 数据区（首次全新烧录）...
-    "%XFEL%" spinand erase 0x40000 0x40000 || (pause & exit /b 1)
-    "%XFEL%" spinand erase 0x1100000 0x6f00000 || (pause & exit /b 1)
-) else (
-    echo [2/5] 保留数据升级模式，跳过数据区擦除。
-)
 
 if exist "%~dp0epass-bootloader.epfw" (
     echo [3/5] 正在写入独立中文 Bootloader (0x080000)...

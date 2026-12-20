@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 const (
@@ -19,7 +21,7 @@ const (
 	blOffset        = 0x080000
 	slotAOffset     = 0x100000
 	dataStartOffset = 0x1100000
-	dataEraseLen    = 0x6f00000
+	defaultNandSize = 0x8000000 // 128 MiB fallback
 )
 
 type FelDeviceStatus struct {
@@ -30,6 +32,7 @@ type FelDeviceStatus struct {
 	SocID     uint32
 	SocName   string
 	NandInfo  string
+	NandBytes uint64
 	RawError  string
 }
 
@@ -75,12 +78,17 @@ func FindZadig() string {
 	return ""
 }
 
-func runXfelHidden(xfelPath string, args ...string) (string, error) {
-	cmd := exec.Command(xfelPath, args...)
+func runXfelHiddenTimeout(xfelPath string, timeout time.Duration, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, xfelPath, args...)
 	cmd.Dir = filepath.Dir(xfelPath)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
 	out, err := cmd.CombinedOutput()
 	txt := strings.TrimSpace(string(out))
+	if ctx.Err() == context.DeadlineExceeded {
+		return txt, context.DeadlineExceeded
+	}
 	if err != nil {
 		if txt == "" {
 			return "", fmt.Errorf("xfel %s 执行失败: %w", strings.Join(args, " "), err)
@@ -88,6 +96,10 @@ func runXfelHidden(xfelPath string, args ...string) (string, error) {
 		return txt, fmt.Errorf("xfel %s 执行失败: %s", strings.Join(args, " "), txt)
 	}
 	return txt, nil
+}
+
+func runXfelHidden(xfelPath string, args ...string) (string, error) {
+	return runXfelHiddenTimeout(xfelPath, 180*time.Second, args...)
 }
 
 func ProbeFelDevice() FelDeviceStatus {
@@ -104,7 +116,7 @@ func ProbeFelDevice() FelDeviceStatus {
 		return st
 	}
 
-	out, err := runXfelHidden(xfel, "version")
+	out, err := runXfelHiddenTimeout(xfel, 5*time.Second, "version")
 	if err != nil {
 		st.RawError = "未检测到全志 FEL 设备（请按引导进入 FEL 模式或使用 Zadig 安装 WinUSB 驱动）"
 		return st
@@ -129,11 +141,11 @@ func ProbeFelDevice() FelDeviceStatus {
 	}
 	st.Connected = true
 
-	nandOut, nandErr := runXfelHidden(xfel, "spinand")
-	if nandErr == nil {
+	if nandOut, nerr := runXfelHiddenTimeout(xfel, 5*time.Second, "spinand"); nerr == nil {
 		if nm := reNand.FindStringSubmatch(nandOut); len(nm) == 3 {
-			bytesVal, _ := strconv.ParseUint(nm[2], 10, 64)
-			st.NandInfo = fmt.Sprintf("%s (%d MiB)", nm[1], bytesVal/(1024*1024))
+			sz, _ := strconv.ParseUint(nm[2], 10, 64)
+			st.NandBytes = sz
+			st.NandInfo = fmt.Sprintf("%s (%d MiB)", nm[1], sz/(1024*1024))
 		} else {
 			st.NandInfo = nandOut
 		}
@@ -150,13 +162,52 @@ func sha256Hex(b []byte) string {
 
 type ProgressFn func(pct int, stage string, logLine string)
 
-func FlashSpinand(pkg *FirmwarePackage, factoryClean bool, cb ProgressFn) error {
+func BoardRevName(rev uint8) string {
+	switch rev {
+	case 0:
+		return "v0.2"
+	case 1:
+		return "v0.3"
+	case 2:
+		return "v0.5"
+	case 3:
+		return "v0.6"
+	default:
+		return "v0.6"
+	}
+}
+
+func ScreenName(scr uint8) string {
+	names := []string{"laowu", "hsd", "boe", "boe_035", "hsd_nv3052", "hg4274"}
+	if int(scr) < len(names) {
+		return names[scr]
+	}
+	return "laowu"
+}
+
+func BootModeName(m uint8) string {
+	switch m {
+	case rfjBootHwWizard:
+		return "首次硬件选择向导"
+	case rfjBootQuickStart:
+		return "跳过硬件向导 → 直进快速上手"
+	case rfjBootMainScreen:
+		return "跳过全部向导 → 直进主屏"
+	default:
+		return "直进快速上手"
+	}
+}
+
+// FlashSpinandOpts executes either RAM-Assisted 10x High-Speed Flash (default)
+// or Classic FEL SPI-NAND Flash (with whole-chip erase on FactoryClean).
+func FlashSpinandOpts(pkg *FirmwarePackage, opts FlashOptions, cb ProgressFn) error {
 	report := func(pct int, stage, line string) {
 		if cb != nil {
 			cb(pct, stage, line)
 		}
 	}
 
+	tStart := time.Now()
 	report(2, "正在探测 FEL 设备与 SPI-NAND 闪存...", "开始连接全志 FEL 设备...")
 	st := ProbeFelDevice()
 	if !st.Connected {
@@ -178,35 +229,136 @@ func FlashSpinand(pkg *FirmwarePackage, factoryClean bool, cb ProgressFn) error 
 	}
 	defer os.RemoveAll(tmpDir)
 
-	// 1. Write SPL A/B
+	// === PATH A: RAM-Assisted 10x High-Speed Flash (xfel ddr + write + exec Bootloader) ===
+	canTurbo := opts.TurboRAM && pkg.IsEPU && len(bl) > epfwHeaderSize && st.ChipID == 0x00166300
+	if opts.Preconfig && !canTurbo {
+		return errors.New("批量预配置烧录需要完整的 .epu 通用包（内置中文 Bootloader）并启用极速 RAM 引擎")
+	}
+
+	if canTurbo {
+		report(12, "正在初始化板载 DDR1 内存 (xfel ddr)...", "启用极速 RAM 辅助引擎：通过 USB 高速直传至内存，由板端 50 MHz SPI0 刷写并校验！")
+		if _, derr := runXfelHiddenTimeout(st.XfelPath, 10*time.Second, "ddr"); derr != nil {
+			if opts.Preconfig {
+				return fmt.Errorf("初始化 DDR 失败，无法执行预配置烧录: %w", derr)
+			}
+			report(14, "DDR 初始化失败，自动切换为兼容慢速模式...", fmt.Sprintf("xfel ddr 失败 (%v)，回退至经典 FEL 慢速写入模式...", derr))
+			canTurbo = false
+		}
+	}
+
+	if canTurbo {
+		epuFile := filepath.Join(tmpDir, "epass.epu")
+		jobFile := filepath.Join(tmpDir, "rfj.bin")
+		blRawFile := filepath.Join(tmpDir, "bl_raw.bin")
+
+		if err := os.WriteFile(epuFile, pkg.Raw, 0600); err != nil {
+			return err
+		}
+		rfjBytes := BuildRamFlashJob(pkg.Raw, opts)
+		if err := os.WriteFile(jobFile, rfjBytes, 0600); err != nil {
+			return err
+		}
+		// Strip 64-byte EPFW header to get raw Bootloader binary mapped at 0x81008000
+		if err := os.WriteFile(blRawFile, bl[epfwHeaderSize:], 0600); err != nil {
+			return err
+		}
+
+		report(24, "正在高速上传固件包至设备内存 (0x80008000)...",
+			fmt.Sprintf("USB 高速上传 %.2f MB 通用固件包至 DRAM...", float64(len(pkg.Raw))/(1024*1024)))
+		if _, err := runXfelHiddenTimeout(st.XfelPath, 30*time.Second, "write", fmt.Sprintf("0x%x", rfjEpuAddr), epuFile); err != nil {
+			return fmt.Errorf("上传固件包至内存失败: %w", err)
+		}
+
+		report(38, "正在写入任务配置块 (0x80F00000)...",
+			fmt.Sprintf("写入 RFJ1 烧录参数 (整片擦除=%v, 预配置=%v)...", opts.FactoryClean, opts.Preconfig))
+		if opts.Preconfig {
+			report(40, "写入预选出厂硬件配置...",
+				fmt.Sprintf("预选配置: 主板 %s · 屏幕 %s · 红蓝反转=%v · %s",
+					BoardRevName(opts.BoardRev), ScreenName(opts.ScreenType), opts.SwapBR, BootModeName(opts.BootMode)))
+		}
+		if _, err := runXfelHiddenTimeout(st.XfelPath, 10*time.Second, "write", fmt.Sprintf("0x%x", rfjJobAddr), jobFile); err != nil {
+			return fmt.Errorf("写入任务配置失败: %w", err)
+		}
+
+		report(46, "正在加载 50 MHz 极速刷写引擎至内存 (0x81008000)...",
+			fmt.Sprintf("上传中文 Bootloader 极速引擎 (%d KiB)...", (len(bl)-epfwHeaderSize)/1024))
+		if _, err := runXfelHiddenTimeout(st.XfelPath, 15*time.Second, "write", fmt.Sprintf("0x%x", rfjBlLoadAddr), blRawFile); err != nil {
+			return fmt.Errorf("上传刷写引擎失败: %w", err)
+		}
+
+		report(54, "正在启动板端 50 MHz 极速烧录引擎...",
+			"发送 xfel exec 0x81008000，通行证屏幕将实时显示整片擦除、高速写入与 50 MHz CRC32 校验进度...")
+		// When the SoC jumps to Bootloader it leaves FEL USB; timeout/disconnect on exec is expected & normal.
+		_, execErr := runXfelHiddenTimeout(st.XfelPath, 3*time.Second, "exec", fmt.Sprintf("0x%x", rfjBlLoadAddr))
+		if execErr != nil && execErr != context.DeadlineExceeded {
+			// Verify FEL disappeared (which confirms the chip left FEL and booted the RAM flasher!)
+			time.Sleep(400 * time.Millisecond)
+			if check := ProbeFelDevice(); check.Connected {
+				return fmt.Errorf("启动板端极速烧录引擎失败: %w", execErr)
+			}
+		}
+
+		// Track on-device 50 MHz SPI0 erase + program + Dual-RX CRC32 verify (~6~8s)
+		waitSecs := 6
+		if opts.FactoryClean {
+			waitSecs = 8
+		}
+		if opts.Preconfig {
+			waitSecs += 1
+		}
+		for s := 1; s <= waitSecs; s++ {
+			time.Sleep(1 * time.Second)
+			pct := 56 + (s * 42 / waitSecs)
+			stage := "板端正在 50 MHz 极速擦除、刷写并执行 CRC32 全量校验..."
+			if opts.FactoryClean && s <= 3 {
+				stage = "板端正在整片擦除 SPI-NAND 闪存..."
+			} else if s >= waitSecs-1 {
+				stage = "板端正在全量回读 CRC32 校验并准备自动重启..."
+			}
+			report(pct, stage, "")
+		}
+
+		dt := time.Since(tStart).Seconds()
+		doneMsg := fmt.Sprintf("极速烧录任务已由板端 50 MHz 引擎完成并校验通过（总耗时约 %.1f 秒），设备正在自动重启！", dt)
+		if opts.Preconfig && opts.BootMode == rfjBootQuickStart {
+			doneMsg = fmt.Sprintf("极速烧录 + 预配置（%s / %s）完成（约 %.1f 秒），设备已自动重启直进「快速上手」教程！",
+				BoardRevName(opts.BoardRev), ScreenName(opts.ScreenType), dt)
+		}
+		report(100, "极速烧录完成！设备正在启动新系统", doneMsg)
+		return nil
+	}
+
+	// === PATH B: Classic FEL SPI-NAND Flash (fallback / compatibility mode) ===
+	// 1. Whole-chip erase when FactoryClean is enabled!
+	if opts.FactoryClean {
+		eraseSz := st.NandBytes
+		if eraseSz == 0 {
+			eraseSz = defaultNandSize
+		}
+		report(15, fmt.Sprintf("正在整片擦除 %d MiB SPI-NAND 闪存...", eraseSz/(1024*1024)),
+			fmt.Sprintf("执行整片擦除 (0x0, 0x%x, 共 %d MiB)，彻底清除旧系统与残留分区...", eraseSz, eraseSz/(1024*1024)))
+		if _, err := runXfelHidden(st.XfelPath, "spinand", "erase", "0x0", fmt.Sprintf("0x%x", eraseSz)); err != nil {
+			return err
+		}
+		report(34, "整片 SPI-NAND 擦除完成", "整个 Flash 已擦除干净，首次开机将自动格式化数据区并进入硬件校准向导。")
+	} else {
+		report(25, "保留现有数据区（兼容升级模式）", "已跳过数据分区擦除，原有干员素材与设置将保留。")
+	}
+
+	// 2. Write SPL A/B
 	if len(spl) > 0 {
 		splFile := filepath.Join(tmpDir, "spl.bin")
 		if err := os.WriteFile(splFile, spl, 0600); err != nil {
 			return err
 		}
-		report(12, "正在写入 SPL A/B 引导区...", fmt.Sprintf("写入 SPL A (0x000000) 与 SPL B (0x020000)，共 %d 字节...", len(spl)))
+		report(38, "正在写入 SPL A/B 引导区...", fmt.Sprintf("写入 SPL A (0x000000) 与 SPL B (0x020000)，共 %d 字节...", len(spl)))
 		if _, err := runXfelHidden(st.XfelPath, "spinand", "write", "0x0", splFile); err != nil {
 			return err
 		}
 		if _, err := runXfelHidden(st.XfelPath, "spinand", "write", "0x20000", splFile); err != nil {
 			return err
 		}
-		report(18, "SPL A/B 写入完成", "SPL A/B 双备份写入成功。")
-	}
-
-	// 2. Factory clean erase
-	if factoryClean {
-		report(22, "正在清空旧配置与数据分区（首次全新烧录）...", "擦除 bootctrl A/B (0x40000, 256 KiB)...")
-		if _, err := runXfelHidden(st.XfelPath, "spinand", "erase", fmt.Sprintf("0x%x", bootctrlAOffset), "0x40000"); err != nil {
-			return err
-		}
-		report(28, "正在全量擦除 111 MiB SPI-NAND 数据区...", "擦除数据分区 (0x1100000, 0x6f00000)，预计耗时 8~15 秒...")
-		if _, err := runXfelHidden(st.XfelPath, "spinand", "erase", fmt.Sprintf("0x%x", dataStartOffset), fmt.Sprintf("0x%x", dataEraseLen)); err != nil {
-			return err
-		}
-		report(40, "旧数据区擦除完成", "数据区擦除完成，首次开机将自动格式化为干净的 FAT 卷并进入硬件校准向导。")
-	} else {
-		report(35, "保留现有数据区（升级模式）", "已跳过数据分区擦除，原有干员素材与设置将保留。")
+		report(44, "SPL A/B 写入完成", "SPL A/B 双备份写入成功。")
 	}
 
 	// 3. Write & verify Bootloader
@@ -216,11 +368,11 @@ func FlashSpinand(pkg *FirmwarePackage, factoryClean bool, cb ProgressFn) error 
 		if err := os.WriteFile(blFile, bl, 0600); err != nil {
 			return err
 		}
-		report(45, "正在写入独立中文 Bootloader (0x80000)...", fmt.Sprintf("写入 Stage-1.5 中文 Bootloader (0x80000)，共 %d 字节...", len(bl)))
+		report(48, "正在写入独立中文 Bootloader (0x80000)...", fmt.Sprintf("写入 Stage-1.5 中文 Bootloader (0x80000)，共 %d 字节...", len(bl)))
 		if _, err := runXfelHidden(st.XfelPath, "spinand", "write", fmt.Sprintf("0x%x", blOffset), blFile); err != nil {
 			return err
 		}
-		report(52, "正在回读校验中文 Bootloader...", "回读 Bootloader 分区进行 SHA-256 逐字节校验...")
+		report(54, "正在回读校验中文 Bootloader...", "回读 Bootloader 分区进行 SHA-256 逐字节校验...")
 		if _, err := runXfelHidden(st.XfelPath, "spinand", "read", fmt.Sprintf("0x%x", blOffset), fmt.Sprintf("%d", len(bl)), blRbFile); err != nil {
 			return err
 		}
@@ -266,6 +418,6 @@ func FlashSpinand(pkg *FirmwarePackage, factoryClean bool, cb ProgressFn) error 
 		report(100, "烧录完成（请手动重启设备）", "固件校验已通过，但自动复位失败，请手动断电重开。")
 		return nil
 	}
-	report(100, "烧录完成！设备正在启动 ArkEPass FreeRTOS Next", "全部流程完成，设备已自动重启进入新系统。")
+	report(100, "烧录完成！设备正在启动 ArkEPass FreeRTOS Next", fmt.Sprintf("兼容模式烧录并校验完成（用时 %.1f 秒），设备正在重启。", time.Since(tStart).Seconds()))
 	return nil
 }

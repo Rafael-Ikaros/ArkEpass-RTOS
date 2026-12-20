@@ -29,6 +29,7 @@
 #include "bsp_timer.h"
 #include "hal_input.h"
 #include "hal_run.h"
+#include "plat_soc.h"
 #include "prts/prts.h"
 #include "syscfg.h"
 #include "ui/font_registry.h"
@@ -312,8 +313,12 @@ static void render_page(qs_ctx_t *ctx)
 
         lv_obj_t *hw = make_card(ctx->body, cw, 14, 12, QS_BG_CARD, QS_BORDER);
         add_lbl(hw, "本机硬件识别", qs_font_title(15), QS_ACCENT, cw - 28);
-        char rev_s[32], scr_s[40], sto_s[48];
-        snprintf(rev_s, sizeof(rev_s), "F1C200s Rev %s",
+        const plat_soc_info_t *soc = plat_soc_get_info();
+        const char *soc_short = (soc && soc->soc_id == EPASS_SOC_SUNIV_F1C100S) ? "F1C100s" : "F1C200s";
+        unsigned dram_mb = (soc && soc->dram_mib >= 32U) ? (unsigned)soc->dram_mib : 64U;
+        char rev_s[40], scr_s[40], sto_s[48];
+        snprintf(rev_s, sizeof(rev_s), "%s (%uM) Rev %s",
+                 soc_short, dram_mb,
                  syscfg_board_rev_name(cfg ? cfg->board_rev : EPASS_BOARD_REV_0_6));
         snprintf(scr_s, sizeof(scr_s), "%s (360x640)",
                  syscfg_screen_name(cfg ? cfg->screen_type : EPASS_SCREEN_LAOWU));

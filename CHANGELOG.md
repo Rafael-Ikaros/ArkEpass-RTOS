@@ -2,6 +2,21 @@
 
 本项目遵循语义化版本号规则，从 **`1.0.0`** 起依次递增发布。GitHub Actions 会自动识别本文件顶部最新版本号与对应日志内容并发布正式版 GitHub Release。
 
+## [1.0.2] - 2026-12-20
+
+### 新增特性
+- **RAM 辅助 10 倍极速烧录引擎（单台 ~95 秒 → ~8 秒）与整片 Flash 擦除**：
+  - `ArkEPass-Flasher.exe` 与 Stage-1.5 中文 Bootloader 新增 `RFJ1` 内存辅助极速烧录协议：通过 `xfel ddr` + USB 高速直传 `.epu` 通用包与 Bootloader 至板载 DRAM（`0x80008000` / `0x81008000`，同时兼容 32 MiB F1C100s 与 64 MiB F1C200s），再由板端 600 MHz CPU + 50 MHz SPI0 直接完成 **全片 SPI-NAND 擦除（自动跳过出厂坏块）→ 写入 SPL A/B + Bootloader + Slot A → 50 MHz Dual-RX 全量 CRC32 回读校验 → 自动重启**，屏幕同步实时显示中文烧录进度条。
+  - 经典慢速 FEL 模式及命令行脚本（`flash-windows.bat` / `flash_universal.py`）的「首次全新烧录」同步修正为整片擦除整个 SPI-NAND（`0x0 .. 全片实际容量`），彻底清除旧系统残留分区。
+- **烧录工具新增「批量预配置烧录」产测流水线**：
+  - `ArkEPass-Flasher.exe` 新增「批量预配置烧录」标签页，支持在 PC 端预先选定主板版本（`v0.2 ~ v0.6`）、6 款屏幕驱动、红蓝反转与首次开机行为（默认 **「跳过硬件向导 → 直进快速上手」**）；烧录时由板端自动格式化干净的 80 MiB 数据区并预写入 `syscfg`，重启后直接点亮目标屏幕进入「快速上手」教程。
+  - 支持「自动连刷模式」（插入进入 FEL 模式的通行证即自动 8 秒极速烧录 + 校验 + 重启，拔下换下一台自动续刷）并实时统计成功/失败台数。
+
+### 修复与优化
+- **修复 F1C100s（32 MiB DDR1）无法播放 720p 素材问题 (`arch/arm926/mmu.c`, `port/mediaplayer_rtos.c`)**：将 32 MiB 芯片运行时内存划分优化为 `18 MiB Cacheable RAM + 14 MiB Non-Cacheable DMA (0x81200000..0x81FFFFFF)`，并在低内存高清解码时自适应裁剪 Cedrus 捕获帧缓冲数量（`4 ~ 6` 帧且 OOM 自动降帧重试），彻底消除 720×1280 播放 `DMA pool OOM`。
+- **修复「快速上手」App 芯片识别错误 (`port/epass_apps/quick_start_next.c`)**：改为动态读取 `plat_soc_get_info()`，如实显示 `F1C100s (32M)` 或 `F1C200s (64M)`，不再写死为 `F1C200s`。
+- **修复首次「快速上手」点击“开始使用通行证”后误弹扩列图问题 (`port/key_rtos.c`)**：在原生 App 退出解除按键静音时加入物理松键等待锁存（`s_wait_release`），必须检测到手指松开 `KEY3` 后才响应下一次按键，彻底根治所有 App 退出时的按键穿透。
+
 ## [1.0.1] - 2026-12-20
 
 ### 新增特性

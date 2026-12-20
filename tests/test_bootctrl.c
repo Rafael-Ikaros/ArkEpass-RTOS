@@ -150,6 +150,23 @@ static void test_epfw_and_epu_soc_isolation(void)
     assert(bootctrl_is_valid(&bc));
     assert(bootctrl_consume_bootloader_request(&bc));
     assert(!bootctrl_consume_bootloader_request(&bc));
+
+    /* RAM-assisted high-speed FEL flash job descriptor ("RFJ1") validation */
+    epass_ramflash_job_t rfj;
+    memset(&rfj, 0, sizeof(rfj));
+    rfj.flags = EPASS_RAMFLASH_FLAG_ERASE_ALL | EPASS_RAMFLASH_FLAG_PRECONFIG | EPASS_RAMFLASH_FLAG_AUTO_REBOOT;
+    rfj.epu_addr = EPASS_RAMFLASH_EPU_ADDR;
+    rfj.epu_size = 5500000U;
+    rfj.epu_crc32 = 0x12345678UL;
+    rfj.board_rev = EPASS_BOARD_REV_0_6;
+    rfj.screen_type = EPASS_SCREEN_LAOWU;
+    rfj.swap_br = 1U;
+    rfj.boot_mode = EPASS_RAMFLASH_BOOT_QUICK_START;
+    rfj.brightness = 6U;
+    ramflash_job_seal(&rfj);
+    assert(ramflash_job_is_valid(&rfj));
+    rfj.boot_mode = 2U;
+    assert(!ramflash_job_is_valid(&rfj));
 }
 
 int main(void)

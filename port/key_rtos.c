@@ -19,6 +19,7 @@ typedef struct {
 
 static lv_indev_t *s_indev = NULL;
 static volatile bool s_muted = false;
+static volatile bool s_wait_release = false;
 static epass_key_t s_prev_hw = EPASS_KEY_NONE;
 static uint32_t s_last_lv_key = 0;
 static lv_indev_state_t s_last_lv_state = LV_INDEV_STATE_RELEASED;
@@ -65,7 +66,15 @@ static uint32_t map_hw_key(epass_key_t k)
 
 void key_rtos_mute(bool muted)
 {
+    taskENTER_CRITICAL();
     s_muted = muted;
+    s_q_head = s_q_tail = 0;
+    if (!muted) {
+        /* Wait until the user physically releases any key held while exiting a native app
+         * (e.g. KEY3 on Quick Start "开始使用通行证") so it never leaks into SCREEN_SPINNER. */
+        s_wait_release = true;
+    }
+    taskEXIT_CRITICAL();
 }
 
 void key_rtos_inject(uint32_t lv_key)
@@ -101,6 +110,18 @@ static void key_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
     static bool s_pwr_down = false;
     static bool s_pwr_long_fired = false;
     static TickType_t s_pwr_down_tick = 0;
+
+    if (s_wait_release) {
+        if (hw == EPASS_KEY_NONE && raw_hw == EPASS_KEY_NONE) {
+            s_wait_release = false;
+            s_prev_hw = EPASS_KEY_NONE;
+        }
+        s_last_lv_key = 0;
+        s_last_lv_state = LV_INDEV_STATE_RELEASED;
+        data->key = 0;
+        data->state = LV_INDEV_STATE_RELEASED;
+        return;
+    }
 
     if (hw != s_prev_hw) {
         if (s_prev_hw == EPASS_KEY_0) {

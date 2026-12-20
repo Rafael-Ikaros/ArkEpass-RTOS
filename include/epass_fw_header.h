@@ -146,3 +146,39 @@ typedef struct {
 } epass_epu_hdr_t;
 
 _Static_assert(sizeof(epass_epu_hdr_t) == 192U, "epass_epu_hdr_t must be 192 bytes");
+
+/* ============================================================================
+ * RAM-Assisted High-Speed FEL Flasher Job Descriptor ("RFJ1", 64 bytes)
+ * Placed at EPASS_RAMFLASH_JOB_ADDR (0x80F00000) by ArkEPass-Flasher.exe via
+ * `xfel ddr` + `xfel write` + `xfel exec 0x81008000` (fits inside 32 MiB F1C100s).
+ * ============================================================================ */
+#define EPASS_RAMFLASH_MAGIC            0x314A4652UL /* "RFJ1" LE */
+#define EPASS_RAMFLASH_VERSION          1U
+#define EPASS_RAMFLASH_EPU_ADDR         0x80008000UL
+#define EPASS_RAMFLASH_JOB_ADDR         0x80F00000UL
+
+#define EPASS_RAMFLASH_FLAG_ERASE_ALL   (1U << 0) /* Whole-chip SPI-NAND erase (skip bad blocks) */
+#define EPASS_RAMFLASH_FLAG_PRECONFIG   (1U << 1) /* Format clean FAT + write preselected syscfg */
+#define EPASS_RAMFLASH_FLAG_AUTO_REBOOT (1U << 2) /* Watchdog reboot automatically on success */
+
+#define EPASS_RAMFLASH_BOOT_HW_WIZARD   0U /* hw_configured=0, onboarding_done=0 */
+#define EPASS_RAMFLASH_BOOT_QUICK_START 1U /* hw_configured=1, onboarding_done=0 */
+#define EPASS_RAMFLASH_BOOT_MAIN_SCREEN 2U /* hw_configured=1, onboarding_done=1 */
+
+typedef struct {
+    uint32_t magic;          /* EPASS_RAMFLASH_MAGIC ("RFJ1") */
+    uint32_t version;        /* EPASS_RAMFLASH_VERSION (1) */
+    uint32_t flags;          /* EPASS_RAMFLASH_FLAG_* */
+    uint32_t epu_addr;       /* DRAM address of uploaded .epu blob (0x80008000) */
+    uint32_t epu_size;       /* Byte length of uploaded .epu blob */
+    uint32_t epu_crc32;      /* IEEE CRC32 of uploaded .epu blob */
+    uint8_t  board_rev;      /* EPASS_BOARD_REV_0_2..0_6 */
+    uint8_t  screen_type;    /* EPASS_SCREEN_LAOWU..HG4274 */
+    uint8_t  swap_br;        /* 0 or 1 */
+    uint8_t  boot_mode;      /* EPASS_RAMFLASH_BOOT_* */
+    uint8_t  brightness;     /* 1..9 (0 => default 6) */
+    uint8_t  reserved[31];
+    uint32_t crc32;          /* IEEE CRC32 of bytes [0 .. offsetof(crc32)) */
+} epass_ramflash_job_t;
+
+_Static_assert(sizeof(epass_ramflash_job_t) == 64U, "epass_ramflash_job_t must be 64 bytes");

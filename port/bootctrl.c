@@ -259,3 +259,23 @@ bool boot_handoff_is_valid(const epass_boot_handoff_t *h)
     }
     return bootctrl_crc32(h, offsetof(epass_boot_handoff_t, crc32)) == h->crc32;
 }
+
+void ramflash_job_seal(epass_ramflash_job_t *j)
+{
+    j->magic = EPASS_RAMFLASH_MAGIC;
+    j->version = EPASS_RAMFLASH_VERSION;
+    j->crc32 = bootctrl_crc32(j, offsetof(epass_ramflash_job_t, crc32));
+}
+
+bool ramflash_job_is_valid(const epass_ramflash_job_t *j)
+{
+    if (!j) return false;
+    if (j->magic != EPASS_RAMFLASH_MAGIC || j->version != EPASS_RAMFLASH_VERSION) {
+        return false;
+    }
+    if (j->epu_addr < 0x80008000UL || j->epu_size < sizeof(epass_epu_hdr_t) ||
+        j->epu_size > (12U * 1024U * 1024U)) {
+        return false;
+    }
+    return bootctrl_crc32(j, offsetof(epass_ramflash_job_t, crc32)) == j->crc32;
+}

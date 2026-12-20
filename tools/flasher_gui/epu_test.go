@@ -160,3 +160,32 @@ func TestInspectSDImageAndZip(t *testing.T) {
 		t.Fatalf("unexpected zipped SDImageInfo: %+v", zinfo)
 	}
 }
+
+func TestBuildRamFlashJob(t *testing.T) {
+	epu := []byte("synthetic-epu-payload-bytes")
+	job := BuildRamFlashJob(epu, FlashOptions{
+		TurboRAM:     true,
+		FactoryClean: true,
+		Preconfig:    true,
+		BoardRev:     3, // v0.6
+		ScreenType:   0, // laowu
+		SwapBR:       true,
+		BootMode:     rfjBootQuickStart,
+		Brightness:   6,
+	})
+	if len(job) != 64 {
+		t.Fatalf("expected 64-byte RFJ1 job, got %d", len(job))
+	}
+	if binary.LittleEndian.Uint32(job[0:4]) != rfjMagic {
+		t.Fatalf("bad magic")
+	}
+	if binary.LittleEndian.Uint32(job[8:12]) != (rfjFlagEraseAll | rfjFlagPreconfig | rfjFlagAutoReboot) {
+		t.Fatalf("bad flags: 0x%x", binary.LittleEndian.Uint32(job[8:12]))
+	}
+	if job[24] != 3 || job[25] != 0 || job[26] != 1 || job[27] != rfjBootQuickStart || job[28] != 6 {
+		t.Fatalf("bad preconfig fields: %v", job[24:29])
+	}
+	if crc32.ChecksumIEEE(job[0:60]) != binary.LittleEndian.Uint32(job[60:64]) {
+		t.Fatalf("RFJ1 CRC32 mismatch")
+	}
+}

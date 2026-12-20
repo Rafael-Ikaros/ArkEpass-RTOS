@@ -226,6 +226,8 @@ typedef struct {
 } bl_state_t;
 
 static bl_state_t s_st;
+static epass_ramflash_job_t s_rfj;
+static bool                 s_rfj_pending = false;
 
 static bool read_bootctrl_bank(uint32_t blk, epass_bootctrl_t *out)
 {
@@ -590,6 +592,287 @@ static int flash_nand_from_file(const char *path, uint32_t start_blk, uint32_t n
     bl_ui_draw_progress("刷写完成", label, 100, "CRC32 回读校验 100% 通过！");
     printf("[bl] Flashed %s -> blk %lu (%lu B, crc=0x%08lx) OK!\n",
            label, (unsigned long)start_blk, (unsigned long)total_len, (unsigned long)rb_crc);
+    return 0;
+}
+
+/* ---------- RAM-Assisted 50 MHz High-Speed SPI-NAND Flasher ("RFJ1") ---------- */
+static int flash_nand_from_ram(const uint8_t *src, uint32_t total_len,
+                               uint32_t start_blk, uint32_t num_blks,
+                               bool already_erased,
+                               int pct_start, int pct_end,
+                               const char *title, const char *label)
+{
+    const spinand_info_t *ni = bsp_spinand_get_info();
+    if (!ni || ni->page_size != 2048U || !src || total_len == 0U) return -1;
+
+    uint8_t *page = (uint8_t *)malloc(2048U);
+    if (!page) return -2;
+
+    uint32_t src_crc = crc32_update(0xFFFFFFFFUL, src, total_len) ^ 0xFFFFFFFFUL;
+    uint32_t end_blk = start_blk + num_blks;
+    uint32_t blk = start_blk;
+    uint32_t p_in_blk = 0U;
+    uint32_t written = 0U;
+    int last_pct = -1;
+
+    bsp_spinand_set_read_only(false);
+    while (written < total_len) {
+        if (p_in_blk == 0U) {
+            while (blk < end_blk && bsp_spinand_is_bad_block(blk)) blk++;
+            if (blk >= end_blk) { free(page); return -3; }
+            if (!already_erased) {
+                if (bsp_spinand_erase_block(blk) != 0) {
+                    blk++;
+                    continue;
+                }
+            }
+        }
+        uint32_t take = total_len - written;
+        if (take > 2048U) take = 2048U;
+        if (take == 2048U) {
+            if (bsp_spinand_program_page(blk * ni->pages_per_block + p_in_blk, 0U,
+                                         src + written, 2048U) != 0) {
+                free(page);
+                return -4;
+            }
+        } else {
+            memset(page, 0xFF, 2048U);
+            memcpy(page, src + written, take);
+            if (bsp_spinand_program_page(blk * ni->pages_per_block + p_in_blk, 0U,
+                                         page, 2048U) != 0) {
+                free(page);
+                return -4;
+            }
+        }
+        written += take;
+        p_in_blk++;
+        if (p_in_blk >= ni->pages_per_block) {
+            p_in_blk = 0U;
+            blk++;
+        }
+        int span = (pct_end > pct_start) ? (pct_end - pct_start) : 1;
+        int pct = pct_start + (int)((uint64_t)written * (uint64_t)(span * 3 / 4) / total_len);
+        if (pct >= last_pct + 4) {
+            last_pct = pct;
+            bl_ui_draw_progress(title, label, pct, "50 MHz SPI0 高速写入中...");
+        }
+    }
+
+    /* Full 50 MHz Dual-RX readback CRC32 verification */
+    uint32_t rb_crc = 0xFFFFFFFFUL;
+    uint32_t verified = 0U;
+    blk = start_blk;
+    p_in_blk = 0U;
+    while (verified < total_len) {
+        if (p_in_blk == 0U) {
+            while (blk < end_blk && bsp_spinand_is_bad_block(blk)) blk++;
+            if (blk >= end_blk) { free(page); return -5; }
+        }
+        uint32_t take = total_len - verified;
+        if (take > 2048U) take = 2048U;
+        if (bsp_spinand_read_page(blk * ni->pages_per_block + p_in_blk, 0U, page, 2048U, NULL) != 0) {
+            free(page);
+            return -6;
+        }
+        rb_crc = crc32_update(rb_crc, page, take);
+        verified += take;
+        p_in_blk++;
+        if (p_in_blk >= ni->pages_per_block) {
+            p_in_blk = 0U;
+            blk++;
+        }
+    }
+    free(page);
+    rb_crc ^= 0xFFFFFFFFUL;
+    if (rb_crc != src_crc) {
+        printf("[RFJ] %s CRC mismatch (rb=0x%08lx src=0x%08lx)\n",
+               label, (unsigned long)rb_crc, (unsigned long)src_crc);
+        return -7;
+    }
+    bl_ui_draw_progress(title, label, pct_end, "50 MHz 回读 CRC32 校验通过！");
+    printf("[RFJ] %s -> blk %lu (%lu B, crc=0x%08lx) OK\n",
+           label, (unsigned long)start_blk, (unsigned long)total_len, (unsigned long)rb_crc);
+    return 0;
+}
+
+static int bl_execute_ramflash_job(const epass_ramflash_job_t *job)
+{
+    uint64_t t0 = bsp_timer_get_us64();
+    const spinand_info_t *ni = bsp_spinand_get_info();
+    const plat_soc_info_t *soc = plat_soc_get_info();
+    if (!ni || ni->page_size != 2048U) {
+        bl_ui_draw_message("极速烧录失败", "未检测到板载 SPI-NAND 闪存", "请检查供电或确认闪存焊接", BL_COL_RED);
+        return -1;
+    }
+
+    const uint8_t *epu = (const uint8_t *)(uintptr_t)job->epu_addr;
+    bl_ui_draw_progress("极速烧录模式", "正在校验内存固件包...", 4, "USB 高速直传完成，启动 50 MHz 板端刷写");
+
+    uint32_t got_crc = crc32_update(0xFFFFFFFFUL, epu, job->epu_size) ^ 0xFFFFFFFFUL;
+    if (got_crc != job->epu_crc32) {
+        printf("[RFJ] EPU RAM CRC mismatch (got=0x%08lx exp=0x%08lx)\n",
+               (unsigned long)got_crc, (unsigned long)job->epu_crc32);
+        bl_ui_draw_message("极速烧录失败", "内存固件包 CRC32 校验失败", "请重新执行烧录", BL_COL_RED);
+        return -2;
+    }
+
+    epass_epu_hdr_t ehdr;
+    memcpy(&ehdr, epu, sizeof(ehdr));
+    const epass_epu_entry_t *ent = epu_find_soc_entry(&ehdr, soc->soc_id);
+    if (!ent) {
+        bl_ui_draw_message("极速烧录失败", "固件包不含当前芯片架构镜像", "请检查 .epu 固件包", BL_COL_RED);
+        return -3;
+    }
+    if ((uint64_t)ent->epfw_offset + ent->epfw_size > job->epu_size ||
+        (ent->spl_size > 0U && (uint64_t)ent->spl_offset + ent->spl_size > job->epu_size) ||
+        (ehdr.bl_size > 0U && (uint64_t)ehdr.bl_offset + ehdr.bl_size > job->epu_size)) {
+        bl_ui_draw_message("极速烧录失败", "固件包内部偏移越界", "文件可能损坏", BL_COL_RED);
+        return -4;
+    }
+
+    bool erase_all = (job->flags & EPASS_RAMFLASH_FLAG_ERASE_ALL) != 0U;
+    bool preconfig = (job->flags & EPASS_RAMFLASH_FLAG_PRECONFIG) != 0U;
+
+    bsp_spinand_set_read_only(false);
+
+    /* 1. Optional Whole-Chip SPI-NAND Erase (0 .. num_blocks-1, skipping factory bad blocks) */
+    if (erase_all) {
+        uint32_t bad_cnt = 0U;
+        uint32_t total_blks = ni->num_blocks;
+        printf("[RFJ] Whole-chip erasing %lu blocks (%lu MiB)...\n",
+               (unsigned long)total_blks,
+               (unsigned long)((total_blks * ni->pages_per_block * ni->page_size) / (1024U * 1024U)));
+        for (uint32_t blk = 0U; blk < total_blks; blk++) {
+            if (bsp_spinand_is_bad_block(blk)) {
+                bad_cnt++;
+                continue;
+            }
+            (void)bsp_spinand_erase_block(blk);
+            if ((blk & 63U) == 0U || blk + 1U == total_blks) {
+                int pct = 6 + (int)((uint64_t)(blk + 1U) * 28ULL / total_blks);
+                char sub[64];
+                snprintf(sub, sizeof(sub), "整片擦除 %lu / %lu 块 (坏块=%lu)...",
+                         (unsigned long)(blk + 1U), (unsigned long)total_blks, (unsigned long)bad_cnt);
+                bl_ui_draw_progress("极速烧录模式", "正在整片擦除 SPI-NAND", pct, sub);
+            }
+        }
+        printf("[RFJ] Whole-chip erase done (bad_blocks=%lu)\n", (unsigned long)bad_cnt);
+    }
+
+    /* 2. Write & verify SPL A (blk 0) and SPL B (blk 1) */
+    if (ent->spl_size > 0U) {
+        int rc = flash_nand_from_ram(epu + ent->spl_offset, ent->spl_size,
+                                     0U, 1U, erase_all, 35, 40,
+                                     "极速烧录模式", "写入引导 SPL A (0x000000)");
+        if (rc != 0) return rc - 10;
+        rc = flash_nand_from_ram(epu + ent->spl_offset, ent->spl_size,
+                                 1U, 1U, erase_all, 40, 45,
+                                 "极速烧录模式", "写入引导 SPL B (0x020000)");
+        if (rc != 0) return rc - 20;
+    }
+
+    /* 3. Write & verify Standalone Bootloader (blk 4..7) */
+    if (ehdr.bl_size > 0U) {
+        int rc = flash_nand_from_ram(epu + ehdr.bl_offset, ehdr.bl_size,
+                                     EPASS_NAND_BL_START, EPASS_NAND_BL_NUM_BLOCKS,
+                                     erase_all, 45, 54,
+                                     "极速烧录模式", "写入中文 Bootloader (0x080000)");
+        if (rc != 0) return rc - 30;
+    }
+
+    /* 4. Write & verify Main FreeRTOS Slot A (blk 8..71) */
+    {
+        int rc = flash_nand_from_ram(epu + ent->epfw_offset, ent->epfw_size,
+                                     EPASS_NAND_SLOT_A_START, EPASS_NAND_SLOT_NUM_BLOCKS,
+                                     erase_all, 54, 84,
+                                     "极速烧录模式", "写入主系统 Slot A (0x100000)");
+        if (rc != 0) return rc - 40;
+    }
+
+    /* 5. Write clean bootctrl (Slot A active & confirmed) */
+    epass_bootctrl_t bc;
+    bootctrl_init_default(&bc);
+    bc.active_slot = 0U;
+    bc.confirmed_slot = 0U;
+    bc.slot_a_crc = ent->epfw_crc32;
+    (void)save_bootctrl(&bc);
+
+    /* 6. Optional Pre-Configuration (format clean FAT on 1: + write syscfg) */
+    if (preconfig) {
+        bl_ui_draw_progress("极速烧录模式", "正在写入预选硬件配置...", 88, "初始化 80 MiB 数据区并保存主板与屏驱配置");
+        if (s_nand_fs_ok) {
+            (void)f_mount(NULL, "1:", 0);
+            nand_dhara_deinit(&s_nand_dhara);
+            s_nand_fs_ok = false;
+        }
+        nand_raw_ops_t ops = {
+            .page_size       = ni->page_size,
+            .pages_per_block = ni->pages_per_block,
+            .start_block     = EPASS_NAND_DATA_START_BLOCK,
+            .num_blocks      = ni->num_blocks - EPASS_NAND_DATA_START_BLOCK,
+            .read_only       = false,
+            .is_bad          = nand_is_bad_cb,
+            .mark_bad        = nand_mark_bad_cb,
+            .erase           = nand_erase_cb,
+            .prog            = nand_prog_cb,
+            .read            = nand_read_cb,
+            .ctx             = NULL,
+        };
+        if (nand_dhara_init(&s_nand_dhara, &ops, 4U) == 0) {
+            bl_diskio_bind_nand(&s_nand_dhara);
+            bool mounted = (!erase_all && f_mount(&s_nand_fs, "1:", 1) == FR_OK);
+            if (!mounted) {
+                static uint8_t s_rfj_work[4096];
+                MKFS_PARM opt = { FM_ANY | FM_SFD, 0, 0, 0, 0 };
+                if (f_mkfs("1:", &opt, s_rfj_work, sizeof(s_rfj_work)) == FR_OK &&
+                    f_mount(&s_nand_fs, "1:", 1) == FR_OK) {
+                    (void)f_setlabel("1:EPASS-NAND");
+                    (void)f_mkdir("1:/assets");
+                    (void)f_mkdir("1:/apps");
+                    (void)f_mkdir("1:/dispimg");
+                    (void)f_mkdir("1:/import-log");
+                    (void)f_mkdir("1:/boot-animation");
+                    (void)f_mkdir("1:/themes");
+                    (void)f_mkdir("1:/update");
+                    mounted = true;
+                }
+            }
+            if (mounted) {
+                s_nand_fs_ok = true;
+                syscfg_data_t cfg;
+                syscfg_defaults(&cfg);
+                cfg.board_rev       = (job->board_rev <= EPASS_BOARD_REV_0_6) ? job->board_rev : EPASS_BOARD_REV_0_6;
+                cfg.screen_type     = (job->screen_type <= EPASS_SCREEN_HG4274) ? job->screen_type : EPASS_SCREEN_LAOWU;
+                cfg.swap_br         = job->swap_br ? 1U : 0U;
+                cfg.brightness      = (job->brightness >= 1U && job->brightness <= 9U) ? (int32_t)job->brightness : 6;
+                cfg.hw_configured   = (job->boot_mode >= EPASS_RAMFLASH_BOOT_QUICK_START) ? 1U : 0U;
+                cfg.onboarding_done = (job->boot_mode >= EPASS_RAMFLASH_BOOT_MAIN_SCREEN) ? 1U : 0U;
+                syscfg_backend_t be = {
+                    .read_slot  = bl_syscfg_read,
+                    .write_slot = bl_syscfg_write,
+                    .ctx        = (void *)"1:",
+                };
+                if (syscfg_save(&be, &cfg) != 0) {
+                    printf("[RFJ] WARNING: syscfg_save failed!\n");
+                } else {
+                    printf("[RFJ] Preconfig saved: rev=v%s screen=%s swap=%lu boot_mode=%u\n",
+                           syscfg_board_rev_name(cfg.board_rev),
+                           syscfg_screen_name(cfg.screen_type),
+                           (unsigned long)cfg.swap_br,
+                           (unsigned)job->boot_mode);
+                }
+            }
+        }
+    }
+
+    uint32_t dt_ms = (uint32_t)((bsp_timer_get_us64() - t0) / 1000ULL);
+    char done_sub[80];
+    snprintf(done_sub, sizeof(done_sub), "全部写入并 100%% 校验通过，用时 %lu.%01lu 秒！",
+             (unsigned long)(dt_ms / 1000U), (unsigned long)((dt_ms % 1000U) / 100U));
+    bl_ui_draw_progress("极速烧录完成",
+                        preconfig ? "预配置已生效，即将重启..." : "即将重启进入新系统...",
+                        100, done_sub);
+    printf("[RFJ] DONE OK in %lu ms\n", (unsigned long)dt_ms);
     return 0;
 }
 
@@ -1179,6 +1462,23 @@ static void bl_task(void *arg)
     printf("\n============================================\n");
     printf("  ArkEPass Standalone Bootloader (Stage 1.5)\n");
     printf("============================================\n");
+
+    if (s_rfj_pending) {
+        s_rfj_pending = false;
+        printf("[RFJ] RAM-Assisted High-Speed FEL Flash Job detected (flags=0x%lx size=%lu B)\n",
+               (unsigned long)s_rfj.flags, (unsigned long)s_rfj.epu_size);
+        int rrc = bl_execute_ramflash_job(&s_rfj);
+        if (rrc == 0 && (s_rfj.flags & EPASS_RAMFLASH_FLAG_AUTO_REBOOT)) {
+            vTaskDelay(pdMS_TO_TICKS(500));
+            bsp_wdt_reboot_now();
+        }
+        refresh_state();
+        if (rrc != 0) {
+            snprintf(s_status_line, sizeof(s_status_line), "极速烧录出错 (错误码=%d)", rrc);
+            vTaskDelay(pdMS_TO_TICKS(2500));
+        }
+    }
+
     printf("bl> ");
 
     render_main();
@@ -1251,7 +1551,26 @@ int main(void)
     plat_soc_init();
 
     (void)bsp_spinand_init(false);
-    mount_storage_and_cfg();
+
+    /* Detect RAM-Assisted High-Speed FEL Flash Job ("RFJ1" @ 0x80F00000) */
+    epass_ramflash_job_t *raw_rfj =
+        (epass_ramflash_job_t *)(uintptr_t)EPASS_RAMFLASH_JOB_ADDR;
+    if (ramflash_job_is_valid(raw_rfj)) {
+        s_rfj = *raw_rfj;
+        raw_rfj->magic = 0U; /* Consume one-shot RAM job */
+        s_rfj_pending = true;
+        syscfg_defaults(&s_cfg);
+        if (!(s_rfj.flags & EPASS_RAMFLASH_FLAG_ERASE_ALL)) {
+            mount_storage_and_cfg();
+        }
+        if (s_rfj.flags & EPASS_RAMFLASH_FLAG_PRECONFIG) {
+            if (s_rfj.board_rev <= EPASS_BOARD_REV_0_6) s_cfg.board_rev = s_rfj.board_rev;
+            if (s_rfj.screen_type <= EPASS_SCREEN_HG4274) s_cfg.screen_type = s_rfj.screen_type;
+            s_cfg.swap_br = s_rfj.swap_br ? 1U : 0U;
+        }
+    } else {
+        mount_storage_and_cfg();
+    }
     refresh_state();
     bsp_lradc_init();
     bl_ui_init(s_cfg.board_rev, s_cfg.screen_type, s_cfg.swap_br != 0U);

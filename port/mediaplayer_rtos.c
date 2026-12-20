@@ -292,10 +292,16 @@ static int mp_open_and_spawn_locked(mediaplayer_t *mp)
     int max_ref = (sps && sps->max_num_ref_frames) ? sps->max_num_ref_frames : 2;
     int reorder = (sps && sps->vui_reorder_valid) ? sps->vui_max_num_reorder_frames : max_ref;
     bool is_hd = ((uint32_t)p->demux.width * (uint32_t)p->demux.height) > (512U * 512U);
-    int cap_count = max_ref + reorder + (is_hd ? 2 : 3);
+    bool tight_dma = (bsp_dma_pool_total() <= (14U * 1024U * 1024U));
+    int cap_count = max_ref + reorder + ((is_hd && tight_dma) ? 1 : (is_hd ? 2 : 3));
     if (is_hd) {
-        if (cap_count < 6) cap_count = 6;
-        if (cap_count > 8) cap_count = 8;
+        if (tight_dma) {
+            if (cap_count < 4) cap_count = 4;
+            if (cap_count > 6) cap_count = 6;
+        } else {
+            if (cap_count < 6) cap_count = 6;
+            if (cap_count > 8) cap_count = 8;
+        }
     } else {
         if (cap_count < 8) cap_count = 8;
         if (cap_count > 14) cap_count = 14;
@@ -312,8 +318,15 @@ static int mp_open_and_spawn_locked(mediaplayer_t *mp)
         }
         uint32_t alloc_nal = p->demux.max_sample_size;
         if (alloc_nal < 128U * 1024U) alloc_nal = 128U * 1024U;
-        if (bsp_cedrus_session_open(&p->cedrus, p->demux.width, p->demux.height,
-                                    (uint32_t)cap_count, alloc_nal) != 0) {
+        int open_rc = bsp_cedrus_session_open(&p->cedrus, p->demux.width, p->demux.height,
+                                              (uint32_t)cap_count, alloc_nal);
+        /* On tight-memory F1C100s (32 MiB), gracefully step down HD capture slots on OOM */
+        while (open_rc != 0 && is_hd && cap_count > 4) {
+            cap_count--;
+            open_rc = bsp_cedrus_session_open(&p->cedrus, p->demux.width, p->demux.height,
+                                              (uint32_t)cap_count, alloc_nal);
+        }
+        if (open_rc != 0) {
             log_error("mediaplayer: Cedrus session open failed (%ux%u cap=%d)",
                       p->demux.width, p->demux.height, cap_count);
             mp4_close(&p->demux);

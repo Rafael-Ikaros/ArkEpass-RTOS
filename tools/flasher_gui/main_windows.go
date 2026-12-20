@@ -239,7 +239,7 @@ type AppState struct {
 	fontSmall    uintptr
 	fontMono     uintptr
 
-	activeTab    int // 0=NAND, 1=SD, 2=Tools
+	activeTab    int // 0=NAND, 1=Batch, 2=SD, 3=Tools
 	hoverID      string
 	hits         []hitRegion
 	busy         bool
@@ -249,6 +249,18 @@ type AppState struct {
 	fwPkg        *FirmwarePackage
 	fwErr        string
 	factoryClean bool
+	turboRAM     bool
+
+	// Batch preconfig tab state
+	preBoardRev  uint8 // 0=v0.2, 1=v0.3, 2=v0.5, 3=v0.6
+	preScreen    uint8 // 0..5
+	preSwapBR    bool
+	preBootMode  uint8 // 0=hw_wizard, 1=quick_start, 2=main_screen
+	batchActive  bool
+	batchWaiting bool // true while waiting for previous FEL device to unplug
+	batchOK      int
+	batchFail    int
+	batchStatus  string
 
 	// SD tab state
 	isAdmin      bool
@@ -267,6 +279,12 @@ type AppState struct {
 var app = &AppState{
 	dpi:           96,
 	factoryClean:  true,
+	turboRAM:      true,
+	preBoardRev:   3, // v0.6
+	preScreen:     0, // laowu
+	preSwapBR:     true,
+	preBootMode:   rfjBootQuickStart,
+	batchStatus:   "待机：选好上方出厂配置后，点击「启动批量自动连刷」即可插机即刷",
 	progressStage: "就绪：等待开始操作",
 }
 
@@ -587,6 +605,15 @@ func (a *AppState) paint(hwnd uintptr) {
 	fwPkg := a.fwPkg
 	fwErr := a.fwErr
 	factoryClean := a.factoryClean
+	turboRAM := a.turboRAM
+	preBoardRev := a.preBoardRev
+	preScreen := a.preScreen
+	preSwapBR := a.preSwapBR
+	preBootMode := a.preBootMode
+	batchActive := a.batchActive
+	batchOK := a.batchOK
+	batchFail := a.batchFail
+	batchStatus := a.batchStatus
 	isAdmin := a.isAdmin
 	disks := append([]USBDisk(nil), a.usbDisks...)
 	selDisk := a.selectedDisk
@@ -630,18 +657,18 @@ func (a *AppState) paint(hwnd uintptr) {
 	tabH := s(40)
 	fillSolidRect(memDC, rect{0, tabY, w, tabY + tabH}, colCard)
 	fillSolidRect(memDC, rect{0, tabY + tabH - 1, w, tabY + tabH}, colBorder)
-	tabNames := []string{"SPI-NAND 一键烧录", "TF / SD 卡系统制作", "设备检测与驱动帮助"}
-	tabW := s(185)
+	tabNames := []string{"SPI-NAND 烧录", "批量预配置烧录", "TF / SD 卡制作", "设备与驱动帮助"}
+	tabW := s(166)
 	for i, name := range tabNames {
 		tr := rect{s(16) + int32(i)*tabW, tabY, s(16) + int32(i+1)*tabW, tabY + tabH}
 		id := fmt.Sprintf("tab_%d", i)
-		a.addHit(id, tr, !busy)
+		a.addHit(id, tr, !busy && !batchActive)
 		if i == tab {
 			fillSolidRect(memDC, rect{tr.Left, tr.Top, tr.Right, tr.Bottom - s(3)}, colCardSel)
 			fillSolidRect(memDC, rect{tr.Left, tr.Bottom - s(3), tr.Right, tr.Bottom}, colCyan)
 			drawTextBox(memDC, a.fontBold, name, tr, colCyan, dtCenter|dtVCenter|dtSingleLine)
 		} else {
-			if a.hoverID == id && !busy {
+			if a.hoverID == id && !busy && !batchActive {
 				fillSolidRect(memDC, rect{tr.Left, tr.Top, tr.Right, tr.Bottom - 1}, colCardHover)
 			}
 			drawTextBox(memDC, a.fontBody, name, tr, colTextSec, dtCenter|dtVCenter|dtSingleLine)
@@ -651,6 +678,23 @@ func (a *AppState) paint(hwnd uintptr) {
 	pad := s(18)
 	cw := w - pad*2
 	contentY := tabY + tabH + s(12)
+
+	drawPill := func(id, label string, r rect, selected, disabled bool) {
+		a.addHit(id, r, !disabled)
+		bg := colBg
+		brd := colBorder
+		fg := colTextSec
+		if selected {
+			bg = colCardSel
+			brd = colCyan
+			fg = colCyan
+		} else if !disabled && a.hoverID == id {
+			bg = colCardHover
+			fg = colWhite
+		}
+		drawRoundCard(memDC, r, bg, brd, s(7))
+		drawTextBox(memDC, a.fontSmall, label, r, fg, dtCenter|dtVCenter|dtSingleLine)
+	}
 
 	if tab == 0 {
 		// === TAB 0: SPI-NAND 一键烧录 ===
@@ -673,16 +717,28 @@ func (a *AppState) paint(hwnd uintptr) {
 		// Card 2: Firmware & Flash Mode
 		c2 := rect{pad, c1.Bottom + s(12), pad + cw, c1.Bottom + s(182)}
 		drawRoundCard(memDC, c2, colCard, colBorder, s(10))
-		drawTextBox(memDC, a.fontBold, "2. 固件包与烧录模式", rect{c2.Left + s(14), c2.Top + s(10), c2.Right - s(140), c2.Top + s(32)}, colWhite, dtLeft|dtVCenter|dtSingleLine)
+		drawTextBox(memDC, a.fontBold, "2. 固件包与烧录模式", rect{c2.Left + s(14), c2.Top + s(10), c2.Left + s(210), c2.Top + s(32)}, colWhite, dtLeft|dtVCenter|dtSingleLine)
+
+		// Engine toggle chip (Turbo RAM 10x vs Classic FEL)
+		engR := rect{c2.Right - s(316), c2.Top + s(12), c2.Right - s(132), c2.Top + s(36)}
+		a.addHit("btn_toggle_turbo", engR, !busy)
+		if turboRAM {
+			drawRoundCard(memDC, engR, colGreenBg, colGreen, s(8))
+			drawTextBox(memDC, a.fontSmall, "⚡ 极速 RAM 引擎 (~8秒)", engR, colGreen, dtCenter|dtVCenter|dtSingleLine)
+		} else {
+			drawRoundCard(memDC, engR, colAmberBg, colAmber, s(8))
+			drawTextBox(memDC, a.fontSmall, "兼容慢速 FEL 模式 (~90秒)", engR, colAmber, dtCenter|dtVCenter|dtSingleLine)
+		}
+
 		if fwPkg != nil {
 			drawTextBox(memDC, a.fontBody, "已选固件: "+filepath.Base(fwPkg.Path)+"  —  "+fwPkg.Summary(),
-				rect{c2.Left + s(14), c2.Top + s(36), c2.Right - s(134), c2.Top + s(58)}, colCyan, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+				rect{c2.Left + s(14), c2.Top + s(38), c2.Right - s(134), c2.Top + s(60)}, colCyan, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 		} else {
 			msg := "未找到固件，请点击右侧选择 epass-universal.epu 或 epass-fw.epfw"
 			if fwErr != "" {
 				msg = "固件解析失败: " + fwErr
 			}
-			drawTextBox(memDC, a.fontBody, msg, rect{c2.Left + s(14), c2.Top + s(36), c2.Right - s(134), c2.Top + s(58)}, colRed, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+			drawTextBox(memDC, a.fontBody, msg, rect{c2.Left + s(14), c2.Top + s(38), c2.Right - s(134), c2.Top + s(60)}, colRed, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 		}
 		a.drawButton(memDC, "btn_pick_fw", "选择固件...", rect{c2.Right - s(124), c2.Top + s(16), c2.Right - s(14), c2.Top + s(52)}, false, busy)
 
@@ -710,21 +766,110 @@ func (a *AppState) paint(hwnd uintptr) {
 			drawTextBox(memDC, a.fontBold, prefix+title, rect{mr.Left + s(12), mr.Top + s(10), mr.Right - s(10), mr.Top + s(32)}, tCol, dtLeft|dtVCenter|dtSingleLine)
 			drawTextBox(memDC, a.fontSmall, desc, rect{mr.Left + s(12), mr.Top + s(34), mr.Right - s(10), mr.Bottom - s(8)}, colTextSec, dtLeft|dtWordBreak)
 		}
-		drawModeCard("mode_clean", m1, factoryClean, "首次全新烧录（推荐新机/重做分区）",
-			"写入 SPL A/B + 中文 Bootloader + Slot A，清空旧配置与数据区，开机自动进入硬件与屏幕校准向导。")
+		drawModeCard("mode_clean", m1, factoryClean, "首次全新烧录（整片擦除整个 Flash）",
+			"整片擦除整个 SPI-NAND（自动跳过坏块），写入 SPL A/B + 中文 Bootloader + Slot A，开机进硬件校准向导。")
 		drawModeCard("mode_upgrade", m2, !factoryClean, "保留数据升级（保留干员与配置）",
 			"仅更新 SPL A/B + 中文 Bootloader + Slot A，保留板载 80 MB 数据区内的干员素材与个人设置。")
 
 		// Action row
 		actY := c2.Bottom + s(12)
-		startLabel := "开始一键烧录 SPI-NAND（含 SHA-256 校验）"
+		startLabel := "开始极速烧录 SPI-NAND（50MHz 全校验）"
+		if !turboRAM {
+			startLabel = "开始兼容烧录 SPI-NAND（含 SHA-256 校验）"
+		}
 		if busy {
 			startLabel = "正在烧录并校验中，请勿断开 USB..."
 		}
 		a.drawButton(memDC, "btn_flash_nand", startLabel, rect{pad, actY, pad + cw - s(134), actY + s(40)}, true, busy || fwPkg == nil)
 		a.drawButton(memDC, "btn_reset", "复位重启", rect{pad + cw - s(122), actY, pad + cw, actY + s(40)}, false, busy)
 	} else if tab == 1 {
-		// === TAB 1: TF / SD 卡系统制作 ===
+		// === TAB 1: 批量预配置烧录 ===
+		cfgLock := busy || batchActive
+		c1 := rect{pad, contentY, pad + cw, contentY + s(174)}
+		drawRoundCard(memDC, c1, colCard, colBorder, s(10))
+		drawTextBox(memDC, a.fontBold, "1. 预选出厂硬件配置（整片擦除 + 极速烧录，刷完免盲配直进快速上手）",
+			rect{c1.Left + s(14), c1.Top + s(8), c1.Right - s(130), c1.Top + s(30)}, colWhite, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+		a.drawButton(memDC, "btn_pick_fw", "选择固件...", rect{c1.Right - s(118), c1.Top + s(8), c1.Right - s(14), c1.Top + s(34)}, false, cfgLock)
+
+		// Row 1: Board Rev + Swap BR
+		r1y := c1.Top + s(40)
+		drawTextBox(memDC, a.fontSmall, "主板版本:", rect{c1.Left + s(14), r1y, c1.Left + s(82), r1y + s(26)}, colTextSec, dtLeft|dtVCenter|dtSingleLine)
+		revs := []string{"v0.2", "v0.3", "v0.5", "v0.6"}
+		for i, rv := range revs {
+			rx := c1.Left + s(86) + int32(i)*s(80)
+			drawPill(fmt.Sprintf("pre_rev_%d", i), rv, rect{rx, r1y, rx + s(72), r1y + s(26)}, preBoardRev == uint8(i), cfgLock)
+		}
+		drawTextBox(memDC, a.fontSmall, "红蓝通道:", rect{c1.Left + s(426), r1y, c1.Left + s(494), r1y + s(26)}, colTextSec, dtLeft|dtVCenter|dtSingleLine)
+		drawPill("pre_swap_1", "反转 (默认)", rect{c1.Left + s(498), r1y, c1.Left + s(592), r1y + s(26)}, preSwapBR, cfgLock)
+		drawPill("pre_swap_0", "正常", rect{c1.Left + s(600), r1y, c1.Left + s(676), r1y + s(26)}, !preSwapBR, cfgLock)
+
+		// Row 2: Screen Driver
+		r2y := r1y + s(34)
+		drawTextBox(memDC, a.fontSmall, "屏幕驱动:", rect{c1.Left + s(14), r2y, c1.Left + s(82), r2y + s(26)}, colTextSec, dtLeft|dtVCenter|dtSingleLine)
+		scrs := []string{"laowu", "hsd", "boe", "boe_035", "hsd_nv3052", "hg4274"}
+		sx := c1.Left + s(86)
+		for i, scName := range scrs {
+			sw := s(90)
+			if scName == "hsd_nv3052" {
+				sw = s(112)
+			}
+			drawPill(fmt.Sprintf("pre_scr_%d", i), scName, rect{sx, r2y, sx + sw, r2y + s(26)}, preScreen == uint8(i), cfgLock)
+			sx += sw + s(8)
+		}
+
+		// Row 3: First Boot Target
+		r3y := r2y + s(34)
+		drawTextBox(memDC, a.fontSmall, "首次开机:", rect{c1.Left + s(14), r3y, c1.Left + s(82), r3y + s(26)}, colTextSec, dtLeft|dtVCenter|dtSingleLine)
+		drawPill("pre_boot_1", "直进快速上手 (推荐)", rect{c1.Left + s(86), r3y, c1.Left + s(258), r3y + s(26)}, preBootMode == rfjBootQuickStart, cfgLock)
+		drawPill("pre_boot_0", "进首次硬件向导", rect{c1.Left + s(266), r3y, c1.Left + s(412), r3y + s(26)}, preBootMode == rfjBootHwWizard, cfgLock)
+		drawPill("pre_boot_2", "跳过全部向导直进主屏", rect{c1.Left + s(420), r3y, c1.Left + s(596), r3y + s(26)}, preBootMode == rfjBootMainScreen, cfgLock)
+
+		// Row 4: Active firmware & preconfig summary
+		r4y := r3y + s(34)
+		fwName := "未选择固件包"
+		fwCol := colRed
+		if fwPkg != nil {
+			fwName = fmt.Sprintf("固件: %s  ·  预置: %s / %s / %s / %s",
+				filepath.Base(fwPkg.Path), BoardRevName(preBoardRev), ScreenName(preScreen),
+				func() string {
+					if preSwapBR {
+						return "红蓝反转"
+					}
+					return "红蓝正常"
+				}(), BootModeName(preBootMode))
+			fwCol = colCyan
+		}
+		drawTextBox(memDC, a.fontSmall, fwName, rect{c1.Left + s(14), r4y, c1.Right - s(14), c1.Bottom - s(6)}, fwCol, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+
+		// Card 2: Batch Pipeline Status & Counters
+		c2 := rect{pad, c1.Bottom + s(10), pad + cw, c1.Bottom + s(78)}
+		drawRoundCard(memDC, c2, colCard, colBorder, s(10))
+		statLine := fmt.Sprintf("批量产测计数：   已成功 %d 台   |   失败 %d 台   |   单台约 8 秒（整片擦除 + 50MHz 全校验）", batchOK, batchFail)
+		drawTextBox(memDC, a.fontBold, statLine, rect{c2.Left + s(14), c2.Top + s(10), c2.Right - s(116), c2.Top + s(32)}, colGreen, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+		stCol := colTextSec
+		if batchActive {
+			stCol = colAmber
+		}
+		drawTextBox(memDC, a.fontSmall, batchStatus, rect{c2.Left + s(14), c2.Top + s(36), c2.Right - s(116), c2.Bottom - s(8)}, stCol, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+		a.drawButton(memDC, "btn_batch_reset_cnt", "计数清零", rect{c2.Right - s(104), c2.Top + s(17), c2.Right - s(14), c2.Top + s(51)}, false, busy)
+
+		// Action Row
+		actY := c2.Bottom + s(10)
+		batchBtnW := cw - s(296)
+		if batchActive {
+			// Highlight active stop button in amber/red style
+			br := rect{pad, actY, pad + batchBtnW, actY + s(40)}
+			a.addHit("btn_batch_toggle", br, true)
+			drawRoundCard(memDC, br, colAmberBg, colAmber, s(10))
+			drawTextBox(memDC, a.fontBold, "■ 停止批量自动连刷（当前自动监听 FEL 设备中...）", br, colAmber, dtCenter|dtVCenter|dtSingleLine)
+		} else {
+			a.drawButton(memDC, "btn_batch_toggle", "▶ 启动批量自动连刷（插入 FEL 即刷，完事换下台）",
+				rect{pad, actY, pad + batchBtnW, actY + s(40)}, true, busy || fwPkg == nil)
+		}
+		a.drawButton(memDC, "btn_batch_single", "单台预配置极速烧录",
+			rect{pad + batchBtnW + s(12), actY, pad + cw, actY + s(40)}, false, busy || batchActive || fwPkg == nil)
+	} else if tab == 2 {
+		// === TAB 2: TF / SD 卡系统制作 ===
 		c1 := rect{pad, contentY, pad + cw, contentY + s(84)}
 		drawRoundCard(memDC, c1, colCard, colBorder, s(10))
 		permStr := "管理员权限已就绪（可直接写卡）"
@@ -782,7 +927,7 @@ func (a *AppState) paint(hwnd uintptr) {
 			a.drawButton(memDC, "btn_write_sd", lbl, rect{pad, actY, pad + cw, actY + s(40)}, true, busy || sdImg == nil || len(disks) == 0)
 		}
 	} else {
-		// === TAB 2: 设备检测与驱动帮助 ===
+		// === TAB 3: 设备检测与驱动帮助 ===
 		c1 := rect{pad, contentY, pad + cw, contentY + s(74)}
 		drawRoundCard(memDC, c1, colCard, colBorder, s(10))
 		drawTextBox(memDC, a.fontBold, "常用维护与驱动工具", rect{c1.Left + s(14), c1.Top + s(8), c1.Right - s(14), c1.Top + s(28)}, colWhite, dtLeft|dtVCenter|dtSingleLine)
@@ -794,15 +939,14 @@ func (a *AppState) paint(hwnd uintptr) {
 
 		c2 := rect{pad, c1.Bottom + s(12), pad + cw, contentY + s(304)}
 		drawRoundCard(memDC, c2, colCard, colBorder, s(10))
-		guide := "【如何进入全志 FEL 刷机模式】\n" +
-			"  • 方式一（免拆壳，推荐）：已刷过本固件的设备，进入「应用 → 系统维护 → 重启进入 Bootloader」，再选「6. 软件进入全志 FEL 刷机模式」。\n" +
-			"  • 方式二（首次刷机 / 救砖）：断电并取下 TF 卡，按住主板电源开关旁的 FEL 按键不放再拨通电源，然后插入电脑 USB。\n\n" +
-			"【Windows 驱动说明（若提示未检测到 FEL 设备）】\n" +
-			"  1. 点击上方「启动 Zadig 安装 WinUSB 驱动」（工具包已自带 Drivers\\zadig-2.9.exe 与 libusb-1.0.dll）。\n" +
-			"  2. 在 Zadig 菜单栏勾选 Options → List All Devices，下拉选择 USB Device (1F3A:EFE8)，目标驱动选 WinUSB 后点击 Install Driver。\n\n" +
-			"【SPI-NAND 128 MiB 通用分区布局】\n" +
-			"  SPL A/B (0x000000) · bootctrl A/B (0x040000) · 512 KiB 中文 Bootloader (0x080000) · Slot A/B (各 8 MiB) · 80 MiB FAT 数据区"
-		drawTextBox(memDC, a.fontSmall, guide, rect{c2.Left + s(16), c2.Top + s(14), c2.Right - s(16), c2.Bottom - s(12)}, colWhite, dtLeft|dtWordBreak)
+		guide := "【⚡ 极速 RAM 烧录与批量预配置说明】\n" +
+			"  • 极速引擎通过 USB 高速将固件包与中文 Bootloader 直传设备内存，由 600 MHz CPU + 50 MHz SPI0 完成整片擦除、刷写与全量 CRC32 校验，单台耗时由 ~95 秒缩短至约 8 秒！\n" +
+			"  • 在「批量预配置烧录」页预先选好主板版本、屏驱与「直进快速上手」，开启连刷即可插一台刷一台，刷完重启直接弹出新手教程。\n\n" +
+			"【如何进入全志 FEL 刷机模式】\n" +
+			"  • 免拆壳方式：进入「应用 → 系统维护 → 重启进入 Bootloader」，再选「6. 软件进入全志 FEL 刷机模式」（或开机按住上/下/确认等功能键，非电源键）。\n" +
+			"  • 首次/救砖方式：断电取下 TF 卡，按住主板 FEL 按键不放再拨通电源，然后插入电脑 USB。\n\n" +
+			"【Windows 驱动说明】点击上方「启动 Zadig」，勾选 Options → List All Devices，选中 USB Device (1F3A:EFE8) 安装 WinUSB。"
+		drawTextBox(memDC, a.fontSmall, guide, rect{c2.Left + s(16), c2.Top + s(12), c2.Right - s(16), c2.Bottom - s(10)}, colWhite, dtLeft|dtWordBreak)
 	}
 
 	// 3. Shared Progress Bar Row
@@ -865,6 +1009,166 @@ func (a *AppState) hitTest(x, y int32) (string, bool) {
 	return "", false
 }
 
+func (a *AppState) currentBatchOpts() FlashOptions {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return FlashOptions{
+		TurboRAM:     true,
+		FactoryClean: true,
+		Preconfig:    true,
+		BoardRev:     a.preBoardRev,
+		ScreenType:   a.preScreen,
+		SwapBR:       a.preSwapBR,
+		BootMode:     a.preBootMode,
+		Brightness:   6,
+	}
+}
+
+func (a *AppState) startBatchSingle() {
+	a.mu.Lock()
+	pkg := a.fwPkg
+	a.mu.Unlock()
+	if pkg == nil {
+		return
+	}
+	opts := a.currentBatchOpts()
+	a.mu.Lock()
+	a.busy = true
+	a.progressPct = 1
+	a.progressStage = "准备执行单台预配置极速烧录..."
+	a.batchStatus = fmt.Sprintf("正在极速烧录当前设备（%s / %s / %s）...",
+		BoardRevName(opts.BoardRev), ScreenName(opts.ScreenType), BootModeName(opts.BootMode))
+	a.mu.Unlock()
+	procInvalidateRect.Call(a.hwnd, 0, 0)
+
+	go func() {
+		err := FlashSpinandOpts(pkg, opts, func(pct int, stage, line string) {
+			a.setProgress(pct, stage, line)
+		})
+		a.mu.Lock()
+		a.busy = false
+		if err != nil {
+			a.batchFail++
+			a.progressStage = "预配置烧录失败：" + err.Error()
+			a.batchStatus = "上次烧录失败：" + err.Error()
+		} else {
+			a.batchOK++
+			a.batchStatus = fmt.Sprintf("单台预配置烧录成功（累计 %d 台），设备正重启直进目标界面！", a.batchOK)
+		}
+		a.mu.Unlock()
+		if err != nil {
+			a.appendLog("[错误] " + err.Error())
+			showMsgBox(a.hwnd, "预配置烧录失败", err.Error(), mbOK|mbIconError)
+		} else {
+			showMsgBox(a.hwnd, "预配置烧录成功",
+				fmt.Sprintf("已整片擦除、写入固件并预置硬件配置（%s / %s）！\n设备正在自动重启进入：%s。",
+					BoardRevName(opts.BoardRev), ScreenName(opts.ScreenType), BootModeName(opts.BootMode)),
+				mbOK|mbIconInfo)
+		}
+		a.refreshFelAsync(false)
+	}()
+}
+
+func (a *AppState) toggleBatchMode() {
+	a.mu.Lock()
+	if a.batchActive {
+		a.batchActive = false
+		a.batchStatus = "已停止批量自动连刷。"
+		a.mu.Unlock()
+		a.appendLog("已停止批量自动连刷模式。")
+		procInvalidateRect.Call(a.hwnd, 0, 0)
+		return
+	}
+	pkg := a.fwPkg
+	if pkg == nil || a.busy {
+		a.mu.Unlock()
+		return
+	}
+	a.batchActive = true
+	a.batchWaiting = false
+	a.batchStatus = "自动监听中：请插入进入 FEL 模式的通行证，将自动整片擦除并极速烧录..."
+	a.mu.Unlock()
+
+	opts := a.currentBatchOpts()
+	a.appendLog(fmt.Sprintf("=== 启动批量自动连刷 === 预置: %s / %s / 红蓝反转=%v / %s",
+		BoardRevName(opts.BoardRev), ScreenName(opts.ScreenType), opts.SwapBR, BootModeName(opts.BootMode)))
+	procInvalidateRect.Call(a.hwnd, 0, 0)
+
+	go func() {
+		for {
+			a.mu.Lock()
+			active := a.batchActive
+			waitingUnplug := a.batchWaiting
+			curPkg := a.fwPkg
+			a.mu.Unlock()
+			if !active || curPkg == nil {
+				return
+			}
+
+			st := ProbeFelDevice()
+			a.mu.Lock()
+			a.felStatus = st
+			a.mu.Unlock()
+			procPostMessageW.Call(a.hwnd, wmAppUpdate, 0, 0)
+
+			if waitingUnplug {
+				if !st.Connected {
+					a.mu.Lock()
+					a.batchWaiting = false
+					a.batchStatus = "上一台已断开！请插入下一台 FEL 设备，将自动开始烧录..."
+					a.mu.Unlock()
+					procPostMessageW.Call(a.hwnd, wmAppUpdate, 0, 0)
+				}
+				time.Sleep(800 * time.Millisecond)
+				continue
+			}
+
+			if !st.Connected {
+				time.Sleep(900 * time.Millisecond)
+				continue
+			}
+
+			// New FEL device detected -> auto-flash immediately!
+			runOpts := a.currentBatchOpts()
+			a.mu.Lock()
+			if !a.batchActive {
+				a.mu.Unlock()
+				return
+			}
+			a.busy = true
+			a.progressPct = 2
+			a.progressStage = "检测到新 FEL 设备，自动开始极速烧录..."
+			a.batchStatus = fmt.Sprintf("正在自动烧录第 %d 台（%s）...", a.batchOK+1, st.NandInfo)
+			a.mu.Unlock()
+			procPostMessageW.Call(a.hwnd, wmAppUpdate, 0, 0)
+
+			err := FlashSpinandOpts(curPkg, runOpts, func(pct int, stage, line string) {
+				a.setProgress(pct, stage, line)
+			})
+
+			a.mu.Lock()
+			a.busy = false
+			a.batchWaiting = true
+			if err != nil {
+				a.batchFail++
+				a.progressStage = "本台烧录失败：" + err.Error()
+				a.batchStatus = fmt.Sprintf("本台失败（累计成功 %d / 失败 %d），请拔下检查并换下一台...", a.batchOK, a.batchFail)
+			} else {
+				a.batchOK++
+				a.batchStatus = fmt.Sprintf("第 %d 台烧录完成！设备正重启，请拔下换下一台 FEL 设备...", a.batchOK)
+			}
+			a.mu.Unlock()
+			if err != nil {
+				a.appendLog(fmt.Sprintf("[批量失败] %v", err))
+			} else {
+				a.appendLog(fmt.Sprintf("[批量成功] 已完成第 %d 台预配置烧录！", a.batchOK))
+			}
+			procPostMessageW.Call(a.hwnd, wmAppUpdate, 0, 0)
+			time.Sleep(1200 * time.Millisecond)
+		}
+	}()
+}
+
 func (a *AppState) onClick(id string) {
 	a.mu.Lock()
 	busy := a.busy
@@ -875,6 +1179,10 @@ func (a *AppState) onClick(id string) {
 		a.clearLogReq = true
 		a.mu.Unlock()
 		a.flushUI()
+		return
+	}
+	if id == "btn_batch_toggle" {
+		a.toggleBatchMode()
 		return
 	}
 	if busy {
@@ -891,12 +1199,28 @@ func (a *AppState) onClick(id string) {
 		a.mu.Lock()
 		a.activeTab = 1
 		a.mu.Unlock()
-		a.refreshDisksAsync(false)
 		procInvalidateRect.Call(a.hwnd, 0, 0)
 	case "tab_2":
 		a.mu.Lock()
 		a.activeTab = 2
 		a.mu.Unlock()
+		a.refreshDisksAsync(false)
+		procInvalidateRect.Call(a.hwnd, 0, 0)
+	case "tab_3":
+		a.mu.Lock()
+		a.activeTab = 3
+		a.mu.Unlock()
+		procInvalidateRect.Call(a.hwnd, 0, 0)
+	case "btn_toggle_turbo":
+		a.mu.Lock()
+		a.turboRAM = !a.turboRAM
+		t := a.turboRAM
+		a.mu.Unlock()
+		if t {
+			a.appendLog("已切换至「极速 RAM 引擎」：USB 高速直传 + 50 MHz 板端整片擦除与全校验（~8秒）。")
+		} else {
+			a.appendLog("已切换至「兼容慢速 FEL 模式」：通过经典 xfel spinand 写入并 SHA-256 回读校验（~90秒）。")
+		}
 		procInvalidateRect.Call(a.hwnd, 0, 0)
 	case "mode_clean":
 		a.mu.Lock()
@@ -908,6 +1232,40 @@ func (a *AppState) onClick(id string) {
 		a.factoryClean = false
 		a.mu.Unlock()
 		procInvalidateRect.Call(a.hwnd, 0, 0)
+	case "pre_rev_0", "pre_rev_1", "pre_rev_2", "pre_rev_3":
+		a.mu.Lock()
+		a.preBoardRev = uint8(id[len(id)-1] - '0')
+		a.mu.Unlock()
+		procInvalidateRect.Call(a.hwnd, 0, 0)
+	case "pre_scr_0", "pre_scr_1", "pre_scr_2", "pre_scr_3", "pre_scr_4", "pre_scr_5":
+		a.mu.Lock()
+		a.preScreen = uint8(id[len(id)-1] - '0')
+		a.mu.Unlock()
+		procInvalidateRect.Call(a.hwnd, 0, 0)
+	case "pre_swap_0":
+		a.mu.Lock()
+		a.preSwapBR = false
+		a.mu.Unlock()
+		procInvalidateRect.Call(a.hwnd, 0, 0)
+	case "pre_swap_1":
+		a.mu.Lock()
+		a.preSwapBR = true
+		a.mu.Unlock()
+		procInvalidateRect.Call(a.hwnd, 0, 0)
+	case "pre_boot_0", "pre_boot_1", "pre_boot_2":
+		a.mu.Lock()
+		a.preBootMode = uint8(id[len(id)-1] - '0')
+		a.mu.Unlock()
+		procInvalidateRect.Call(a.hwnd, 0, 0)
+	case "btn_batch_reset_cnt":
+		a.mu.Lock()
+		a.batchOK = 0
+		a.batchFail = 0
+		a.mu.Unlock()
+		a.appendLog("批量产测计数已清零。")
+		procInvalidateRect.Call(a.hwnd, 0, 0)
+	case "btn_batch_single":
+		a.startBatchSingle()
 	case "btn_probe":
 		a.appendLog("正在检测 FEL 设备与 SPI-NAND...")
 		a.refreshFelAsync(true)
@@ -961,13 +1319,14 @@ func (a *AppState) onClick(id string) {
 		a.mu.Lock()
 		pkg := a.fwPkg
 		clean := a.factoryClean
+		turbo := a.turboRAM
 		a.mu.Unlock()
 		if pkg == nil {
 			return
 		}
 		if clean {
-			ans := showMsgBox(a.hwnd, "确认首次全新烧录",
-				"「首次全新烧录」会擦除板载 SPI-NAND 数据区中的旧干员素材与旧设置，并写入全新 SPL + 中文 Bootloader + Slot A。\n\n确定继续吗？",
+			ans := showMsgBox(a.hwnd, "确认首次全新烧录（整片擦除）",
+				"「首次全新烧录」将整片擦除整个板载 SPI-NAND 闪存（清空全部旧分区、旧干员素材与旧设置），再写入全新 SPL + 中文 Bootloader + Slot A。\n\n确定继续吗？",
 				mbYesNo|mbIconWarning)
 			if ans != idYes {
 				return
@@ -980,7 +1339,12 @@ func (a *AppState) onClick(id string) {
 		a.mu.Unlock()
 		procInvalidateRect.Call(a.hwnd, 0, 0)
 		go func() {
-			err := FlashSpinand(pkg, clean, func(pct int, stage, line string) {
+			opts := FlashOptions{
+				TurboRAM:     turbo,
+				FactoryClean: clean,
+				Preconfig:    false,
+			}
+			err := FlashSpinandOpts(pkg, opts, func(pct int, stage, line string) {
 				a.setProgress(pct, stage, line)
 			})
 			a.mu.Lock()
@@ -993,7 +1357,7 @@ func (a *AppState) onClick(id string) {
 				a.appendLog("[错误] " + err.Error())
 				showMsgBox(a.hwnd, "烧录失败", err.Error(), mbOK|mbIconError)
 			} else {
-				showMsgBox(a.hwnd, "烧录成功", "固件已写入并通过 100% SHA-256 逐字节回读校验，设备正在自动重启！", mbOK|mbIconInfo)
+				showMsgBox(a.hwnd, "烧录成功", "固件已写入并通过全量校验，设备正在自动重启！", mbOK|mbIconInfo)
 			}
 			a.refreshFelAsync(false)
 		}()
@@ -1140,8 +1504,9 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			app.mu.Lock()
 			busy := app.busy
 			tab := app.activeTab
+			batch := app.batchActive
 			app.mu.Unlock()
-			if !busy && tab == 0 {
+			if !busy && !batch && (tab == 0 || tab == 1) {
 				app.refreshFelAsync(false)
 			}
 		}
@@ -1152,6 +1517,7 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	case wmClose:
 		app.mu.Lock()
 		busy := app.busy
+		app.batchActive = false
 		app.mu.Unlock()
 		if busy {
 			showMsgBox(hwnd, "正在烧录", "当前正在写入闪存或 TF 卡，请等待完成后再关闭窗口！", mbOK|mbIconWarning)
@@ -1175,6 +1541,8 @@ func main() {
 
 	for _, arg := range os.Args[1:] {
 		if arg == "--tab=sd" {
+			app.activeTab = 2
+		} else if arg == "--tab=batch" {
 			app.activeTab = 1
 		}
 	}

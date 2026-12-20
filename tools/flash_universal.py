@@ -77,17 +77,16 @@ def main():
 
     with tempfile.TemporaryDirectory() as td:
         td_p = Path(td)
+        if args.factory_clean:
+            print("[flash] Whole-chip erasing entire SPI-NAND (0x0, 128 MiB)...")
+            run_xfel(args.xfel, "spinand", "erase", "0x0", "0x8000000")
+
         if spl:
             spl_f = td_p / "spl.bin"
             spl_f.write_bytes(spl)
             print(f"[flash] Writing SPL A (0x000000) & SPL B (0x020000), {len(spl)} B...")
             run_xfel(args.xfel, "spinand", "write", "0x0", str(spl_f))
             run_xfel(args.xfel, "spinand", "write", "0x20000", str(spl_f))
-
-        if args.factory_clean:
-            print(f"[flash] Erasing bootctrl A/B (0x40000) & full DHARA data area ({hex(DATA_START_OFFSET)}, 0x6f00000)...")
-            run_xfel(args.xfel, "spinand", "erase", hex(BOOTCTRL_A_OFFSET), "0x40000")
-            run_xfel(args.xfel, "spinand", "erase", hex(DATA_START_OFFSET), "0x6f00000")
 
         if bl:
             bl_f = td_p / "bootloader.epfw"
