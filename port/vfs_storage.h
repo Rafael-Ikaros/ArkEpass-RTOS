@@ -27,6 +27,8 @@ bool vfs_storage_is_nand_mounted(void);
 bool vfs_storage_is_nand_read_only(void);
 void vfs_storage_invalidate_free_cache(void);
 void vfs_storage_get_status(vfs_status_t *st);
+void vfs_format_kib(uint32_t kib, char *out, size_t out_sz);
+void vfs_format_kib_pair(uint32_t a_kib, uint32_t b_kib, char *out, size_t out_sz);
 bool vfs_resolve_path(const char *logical_path, char *out_fatfs_path, size_t out_sz);
 syscfg_data_t *vfs_get_syscfg(void);
 int  vfs_save_syscfg(void);

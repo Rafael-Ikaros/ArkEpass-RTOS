@@ -598,6 +598,33 @@ void vfs_storage_get_status(vfs_status_t *st)
 #endif
 }
 
+void vfs_format_kib(uint32_t kib, char *out, size_t out_sz)
+{
+    if (!out || out_sz == 0U) return;
+    if (kib >= 1048576U) {
+        uint32_t tenths = (uint32_t)(((uint64_t)kib * 10ULL + 524288ULL) / 1048576ULL);
+        snprintf(out, out_sz, "%lu.%lu GB",
+                 (unsigned long)(tenths / 10U), (unsigned long)(tenths % 10U));
+    } else {
+        snprintf(out, out_sz, "%lu MB", (unsigned long)(kib / 1024U));
+    }
+}
+
+void vfs_format_kib_pair(uint32_t a_kib, uint32_t b_kib, char *out, size_t out_sz)
+{
+    if (!out || out_sz == 0U) return;
+    if (b_kib >= 1048576U) {
+        uint32_t at = (uint32_t)(((uint64_t)a_kib * 10ULL + 524288ULL) / 1048576ULL);
+        uint32_t bt = (uint32_t)(((uint64_t)b_kib * 10ULL + 524288ULL) / 1048576ULL);
+        snprintf(out, out_sz, "%lu.%lu/%lu.%lu GB",
+                 (unsigned long)(at / 10U), (unsigned long)(at % 10U),
+                 (unsigned long)(bt / 10U), (unsigned long)(bt % 10U));
+    } else {
+        snprintf(out, out_sz, "%lu/%lu MB",
+                 (unsigned long)(a_kib / 1024U), (unsigned long)(b_kib / 1024U));
+    }
+}
+
 static bool has_prefix(const char *s, const char *pfx, const char **rest)
 {
     size_t len = strlen(pfx);

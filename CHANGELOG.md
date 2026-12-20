@@ -11,6 +11,7 @@
 - **TF 卡首次启动全容量自适应扩容与引导区无损格式化**：
   - 首次挂载 `epass-sdcard.img` 出厂 `40 MiB` FAT32 数据区时，自动保留 `0..12 MiB` 引导区（MBR / SPL / RTOS / Bootloader 零触碰），约 1.7 秒内将分区 1 扩展至整张 TF 卡实际物理容量并按容量自适应 FAT32 簇大小（支持 32 GB ~ 2 TB SDXC；实机 32 GB TF 卡自动从 `39 MiB` 扩容至 **`29,793 MiB`**），后续重启自动跳过零损数据。
   - 「系统维护 → 格式化 TF 卡」同步升级为保留引导区的全容量安全重建。
+  - **数据盘容量自动换算 GB / MB**：统一设置设备页、系统维护总览、快速上手、启动日志与串口 `df` 的容量显示逻辑，达到 `≥ 1 GB` 时自动换算为 `GB`（如 `29.1/29.1 GB`），小于 `1 GB` 仍保留 `MB`（如 `80/80 MB`）。
 - **TF 卡镜像内置 Stage-1.5 Bootloader 与 `Boot=TF/SD` 标识**：`epass-sdcard.img` 在 `LBA 20480`（`10 MiB` 偏移）嵌入独立中文 Bootloader；即使插入 TF 卡，`reboot bootloader` 与按键触发均优先进入 TF 卡内置 Bootloader，空 SPI-NAND 设备也可纯靠 TF 卡进入救砖与引导界面。
 
 ### 修复与稳定性

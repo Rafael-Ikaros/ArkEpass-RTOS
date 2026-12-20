@@ -389,9 +389,12 @@ static void render_view(sm_ctx_t *ctx)
         snprintf(v_ota, sizeof(v_ota), "Slot %c%s",
                  ost.booted_slot == 0U ? 'A' : 'B',
                  ost.trial_pending ? "(试启)" : "(确认)");
-        if (vst.nand_mounted) {
-            snprintf(v_sto, sizeof(v_sto), "%u/%uM",
-                     (unsigned)(vst.nand_free_kib / 1024U), (unsigned)(vst.nand_total_kib / 1024U));
+        if (vst.sd_mounted && vst.sd_total_kib > 0U) {
+            char sz[24];
+            vfs_format_kib_pair(vst.sd_free_kib, vst.sd_total_kib, sz, sizeof(sz));
+            snprintf(v_sto, sizeof(v_sto), "TF %s", sz);
+        } else if (vst.nand_mounted) {
+            vfs_format_kib_pair(vst.nand_free_kib, vst.nand_total_kib, v_sto, sizeof(v_sto));
         } else {
             snprintf(v_sto, sizeof(v_sto), "只读");
         }
@@ -631,14 +634,16 @@ static void render_view(sm_ctx_t *ctx)
         add_lbl(c2, "存储、内存与供电", sm_ftitle(15), SM_GREEN, cw - 28);
         char nand_s[40], tf_s[40], mem_s[48], bat_s[48], op_s[32];
         if (vst.nand_mounted) {
-            snprintf(nand_s, sizeof(nand_s), "可用 %u / %u MiB",
-                     (unsigned)(vst.nand_free_kib / 1024U), (unsigned)(vst.nand_total_kib / 1024U));
+            char sz[28];
+            vfs_format_kib_pair(vst.nand_free_kib, vst.nand_total_kib, sz, sizeof(sz));
+            snprintf(nand_s, sizeof(nand_s), "可用 %s", sz);
         } else {
             snprintf(nand_s, sizeof(nand_s), "未挂载 / 只读");
         }
         if (vst.sd_mounted) {
-            snprintf(tf_s, sizeof(tf_s), "可用 %u / %u MiB",
-                     (unsigned)(vst.sd_free_kib / 1024U), (unsigned)(vst.sd_total_kib / 1024U));
+            char sz[28];
+            vfs_format_kib_pair(vst.sd_free_kib, vst.sd_total_kib, sz, sizeof(sz));
+            snprintf(tf_s, sizeof(tf_s), "可用 %s", sz);
         } else {
             snprintf(tf_s, sizeof(tf_s), "未插入");
         }

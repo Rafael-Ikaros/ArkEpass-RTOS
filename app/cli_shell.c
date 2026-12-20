@@ -356,14 +356,13 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
     } else if (strcmp(argv[0], "df") == 0) {
         vfs_status_t st;
         vfs_storage_get_status(&st);
+        char sd_sz[28], nand_sz[28];
+        vfs_format_kib_pair(st.sd_free_kib, st.sd_total_kib, sd_sz, sizeof(sd_sz));
+        vfs_format_kib_pair(st.nand_free_kib, st.nand_total_kib, nand_sz, sizeof(nand_sz));
         cli_printf(out, ctx,
-                   "Storage: SD=%s (%lu/%lu MiB free)  NAND=%s (%lu/%lu MiB free, ro=%d)\n",
-                   st.sd_mounted ? "mounted" : "no",
-                   (unsigned long)(st.sd_free_kib / 1024U),
-                   (unsigned long)(st.sd_total_kib / 1024U),
-                   st.nand_mounted ? "mounted" : "no",
-                   (unsigned long)(st.nand_free_kib / 1024U),
-                   (unsigned long)(st.nand_total_kib / 1024U),
+                   "Storage: SD=%s (%s free)  NAND=%s (%s free, ro=%d)\n",
+                   st.sd_mounted ? "mounted" : "no", sd_sz,
+                   st.nand_mounted ? "mounted" : "no", nand_sz,
                    st.nand_read_only ? 1 : 0);
     } else if (strcmp(argv[0], "syscfg") == 0) {
         syscfg_data_t *c = vfs_get_syscfg();

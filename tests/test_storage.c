@@ -287,6 +287,15 @@ static void test_vfs_path_mapping(void)
 
     assert(vfs_resolve_path("1:/epass_cfg_a.bin", out, sizeof(out)));
     assert(strcmp(out, "1:/epass_cfg_a.bin") == 0);
+
+    /* Human-readable MB / GB auto-unit formatting */
+    char sz[32];
+    vfs_format_kib_pair(80U * 1024U, 80U * 1024U, sz, sizeof(sz));
+    assert(strcmp(sz, "80/80 MB") == 0);
+    vfs_format_kib_pair(29793U * 1024U, 29793U * 1024U, sz, sizeof(sz));
+    assert(strcmp(sz, "29.1/29.1 GB") == 0);
+    vfs_format_kib(120U * 1024U * 1024U, sz, sizeof(sz));
+    assert(strcmp(sz, "120.0 GB") == 0);
 }
 
 static void test_w25n01_942_block_mkfs(void)

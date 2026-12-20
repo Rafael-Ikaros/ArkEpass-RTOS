@@ -319,13 +319,14 @@ static void render_page(qs_ctx_t *ctx)
                  syscfg_screen_name(cfg ? cfg->screen_type : EPASS_SCREEN_LAOWU));
         vfs_status_t vst;
         vfs_storage_get_status(&vst);
-        if (vst.nand_mounted) {
-            snprintf(sto_s, sizeof(sto_s), "SPI-NAND (%u / %u MiB)",
-                     (unsigned)(vst.nand_free_kib / 1024U),
-                     (unsigned)(vst.nand_total_kib / 1024U));
-        } else if (vst.sd_mounted) {
-            snprintf(sto_s, sizeof(sto_s), "TF卡 (%u MiB 可用)",
-                     (unsigned)(vst.sd_free_kib / 1024U));
+        if (vst.sd_mounted && vst.sd_total_kib > 0U) {
+            char sz[28];
+            vfs_format_kib_pair(vst.sd_free_kib, vst.sd_total_kib, sz, sizeof(sz));
+            snprintf(sto_s, sizeof(sto_s), "TF卡 (%s)", sz);
+        } else if (vst.nand_mounted) {
+            char sz[28];
+            vfs_format_kib_pair(vst.nand_free_kib, vst.nand_total_kib, sz, sizeof(sz));
+            snprintf(sto_s, sizeof(sto_s), "SPI-NAND (%s)", sz);
         } else {
             snprintf(sto_s, sizeof(sto_s), "内置只读模式");
         }
@@ -450,10 +451,14 @@ static void render_page(qs_ctx_t *ctx)
         vfs_status_t vst;
         vfs_storage_get_status(&vst);
         char nand_s[48], op_s[32];
-        if (vst.nand_mounted) {
-            snprintf(nand_s, sizeof(nand_s), "可用 %u / %u MiB",
-                     (unsigned)(vst.nand_free_kib / 1024U),
-                     (unsigned)(vst.nand_total_kib / 1024U));
+        if (vst.sd_mounted && vst.sd_total_kib > 0U) {
+            char sz[28];
+            vfs_format_kib_pair(vst.sd_free_kib, vst.sd_total_kib, sz, sizeof(sz));
+            snprintf(nand_s, sizeof(nand_s), "TF 可用 %s", sz);
+        } else if (vst.nand_mounted) {
+            char sz[28];
+            vfs_format_kib_pair(vst.nand_free_kib, vst.nand_total_kib, sz, sizeof(sz));
+            snprintf(nand_s, sizeof(nand_s), "可用 %s", sz);
         } else {
             snprintf(nand_s, sizeof(nand_s), "未挂载");
         }

@@ -118,13 +118,12 @@ int main(void)
     {
         vfs_status_t vst;
         vfs_storage_get_status(&vst);
-        printf("[vfs] SD=%d (%lu/%lu MiB)  NAND=%d (%lu/%lu MiB, ro=%d)\n",
-               vst.sd_mounted ? 1 : 0,
-               (unsigned long)(vst.sd_free_kib / 1024U),
-               (unsigned long)(vst.sd_total_kib / 1024U),
-               vst.nand_mounted ? 1 : 0,
-               (unsigned long)(vst.nand_free_kib / 1024U),
-               (unsigned long)(vst.nand_total_kib / 1024U),
+        char sd_sz[28], nand_sz[28];
+        vfs_format_kib_pair(vst.sd_free_kib, vst.sd_total_kib, sd_sz, sizeof(sd_sz));
+        vfs_format_kib_pair(vst.nand_free_kib, vst.nand_total_kib, nand_sz, sizeof(nand_sz));
+        printf("[vfs] SD=%d (%s)  NAND=%d (%s, ro=%d)\n",
+               vst.sd_mounted ? 1 : 0, sd_sz,
+               vst.nand_mounted ? 1 : 0, nand_sz,
                vst.nand_read_only ? 1 : 0);
     }
     bsp_pwm0_init();

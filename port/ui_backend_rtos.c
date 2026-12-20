@@ -146,16 +146,14 @@ const char *get_var_sd_label(void)
     vfs_storage_get_status(&st);
     if (st.sd_mounted && st.sd_total_kib > 0U) {
         uint32_t used_kib = st.sd_total_kib - st.sd_free_kib;
-        snprintf(buf, sizeof(buf), "%luMB/%luMB",
-                 (unsigned long)(used_kib / 1024U),
-                 (unsigned long)(st.sd_total_kib / 1024U));
+        vfs_format_kib_pair(used_kib, st.sd_total_kib, buf, sizeof(buf));
         return buf;
     }
     if (st.nand_mounted && st.nand_total_kib > 0U) {
         uint32_t used_kib = st.nand_total_kib - st.nand_free_kib;
-        snprintf(buf, sizeof(buf), "NAND %lu/%luMB",
-                 (unsigned long)(used_kib / 1024U),
-                 (unsigned long)(st.nand_total_kib / 1024U));
+        char sz[28];
+        vfs_format_kib_pair(used_kib, st.nand_total_kib, sz, sizeof(sz));
+        snprintf(buf, sizeof(buf), "NAND %s", sz);
         return buf;
     }
     return "TF卡未插入";

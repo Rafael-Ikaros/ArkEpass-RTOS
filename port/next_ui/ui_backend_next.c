@@ -214,18 +214,16 @@ void ui_backend_device_read(ui_device_info_t *info)
     vfs_status_t vst;
     vfs_storage_get_status(&vst);
     if (vst.nand_mounted && vst.nand_total_kib > 0U) {
-        uint32_t used = (vst.nand_total_kib - vst.nand_free_kib) / 1024U;
-        uint32_t tot  = vst.nand_total_kib / 1024U;
-        snprintf(info->storage[0], sizeof(info->storage[0]), "NAND %lu/%luMB",
-                 (unsigned long)used, (unsigned long)tot);
+        char sz[28];
+        vfs_format_kib_pair(vst.nand_total_kib - vst.nand_free_kib, vst.nand_total_kib, sz, sizeof(sz));
+        snprintf(info->storage[0], sizeof(info->storage[0]), "NAND %s", sz);
     } else {
-        snprintf(info->storage[0], sizeof(info->storage[0]), "ROMFS 7.4MB");
+        snprintf(info->storage[0], sizeof(info->storage[0]), "ROMFS 7.4 MB");
     }
     if (vst.sd_mounted && vst.sd_total_kib > 0U) {
-        uint32_t used = (vst.sd_total_kib - vst.sd_free_kib) / 1024U;
-        uint32_t tot  = vst.sd_total_kib / 1024U;
-        snprintf(info->storage[1], sizeof(info->storage[1]), "TF %lu/%luMB",
-                 (unsigned long)used, (unsigned long)tot);
+        char sz[28];
+        vfs_format_kib_pair(vst.sd_total_kib - vst.sd_free_kib, vst.sd_total_kib, sz, sizeof(sz));
+        snprintf(info->storage[1], sizeof(info->storage[1]), "TF %s", sz);
     } else {
         snprintf(info->storage[1], sizeof(info->storage[1]), "TF 未插入");
     }
