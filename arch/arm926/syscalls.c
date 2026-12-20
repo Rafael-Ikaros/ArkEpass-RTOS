@@ -7,6 +7,7 @@
 
 #include "FreeRTOS.h"
 #include "task.h"
+#include "arm926_mem.h"
 #include "bsp_timer.h"
 #include "bsp_uart.h"
 
@@ -17,14 +18,20 @@ extern uint8_t __dma_pool_end__[];
 
 static uint8_t *s_heap_brk = NULL;
 
+static inline uint8_t *runtime_heap_end(void)
+{
+    return g_arm926_heap_end ? (uint8_t *)g_arm926_heap_end : __heap_end__;
+}
+
 void *_sbrk(ptrdiff_t incr)
 {
     uint8_t *prev;
+    uint8_t *hend = runtime_heap_end();
 
     if (s_heap_brk == NULL) {
         s_heap_brk = __heap_start__;
     }
-    if ((incr > 0 && (uintptr_t)(__heap_end__ - s_heap_brk) < (uintptr_t)incr) ||
+    if ((incr > 0 && (uintptr_t)(hend - s_heap_brk) < (uintptr_t)incr) ||
         (incr < 0 && (uintptr_t)(s_heap_brk - __heap_start__) < (uintptr_t)(-incr))) {
         errno = ENOMEM;
         return (void *)-1;
@@ -36,7 +43,8 @@ void *_sbrk(ptrdiff_t incr)
 
 size_t bsp_heap_total_bytes(void)
 {
-    return (size_t)(__heap_end__ - __heap_start__);
+    uint8_t *hend = runtime_heap_end();
+    return (hend > __heap_start__) ? (size_t)(hend - __heap_start__) : 0U;
 }
 
 size_t bsp_heap_used_bytes(void)

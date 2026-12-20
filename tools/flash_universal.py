@@ -59,7 +59,7 @@ def main():
     soc_id, soc_desc = detect_fel_soc(args.xfel)
     print(f"[flash] Detected FEL target: {soc_desc}")
 
-    ent = next((e for e in meta["entries"] if e["soc_id"] == soc_id), None)
+    ent = next((e for e in meta["entries"] if (e["soc_id"] & 0xFFFFFF00) == (soc_id & 0xFFFFFF00)), None)
     if not ent:
         raise SystemExit(f"[flash] ERROR: {args.epu.name} does not contain firmware for {soc_desc}")
 

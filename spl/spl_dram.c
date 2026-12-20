@@ -221,11 +221,11 @@ static void dram_detect_size(spl_dram_para_t *p)
     dram_para_setup(p);
 }
 
-uint32_t spl_dram_init(void)
+static uint32_t dram_init_at_clk(uint32_t clk_mhz)
 {
     spl_dram_para_t para = {
         .size        = 32U,
-        .clk         = DRAM_CLK_MHZ,
+        .clk         = clk_mhz,
         .access_mode = 1U,
         .cs_num      = 1U,
         .ddr8_remap  = 0U,
@@ -280,15 +280,34 @@ uint32_t spl_dram_init(void)
     dram_scan_readpipe(&para);
     dram_detect_size(&para);
 
-    /* Quick sanity test */
-    volatile uint32_t *dram = (volatile uint32_t *)SDRAM_BASE;
-    for (uint32_t i = 0; i < 64U; i++) {
-        dram[i] = 0xA55A0000UL | i;
+    if (para.size < 32U) {
+        return 0U;
     }
-    for (uint32_t i = 0; i < 64U; i++) {
-        if (dram[i] != (0xA55A0000UL | i)) {
-            return 0U;
+
+    /* Multi-region DRAM stability test across the detected physical span */
+    static const uint32_t offs[3] = { 0x00000000UL, 0x00800000UL, 0x01800000UL };
+    for (uint32_t r = 0; r < 3U; r++) {
+        volatile uint32_t *dram = (volatile uint32_t *)(SDRAM_BASE + offs[r]);
+        uint32_t seed = 0xA55A0000UL ^ (r << 12);
+        for (uint32_t i = 0; i < 64U; i++) {
+            dram[i] = seed | i;
+        }
+        for (uint32_t i = 0; i < 64U; i++) {
+            if (dram[i] != (seed | i)) {
+                return 0U;
+            }
         }
     }
     return para.size;
+}
+
+uint32_t spl_dram_init(void)
+{
+    /* Try 204 MHz first (F1C200s & fast F1C100s); fall back to conservative 156 MHz
+     * (standard Allwinner F1C100s SIP spec) if a 32 MiB die fails stability check. */
+    uint32_t sz = dram_init_at_clk(DRAM_CLK_MHZ);
+    if (sz >= 32U) {
+        return sz;
+    }
+    return dram_init_at_clk(156U);
 }

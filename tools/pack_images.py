@@ -14,6 +14,8 @@ from pathlib import Path
 
 from pack_universal import build_epu, SOC_SUNIV_F1C200S, ARCH_ARM926
 
+SOC_SUNIV_ANY = 0x00166300
+
 EGON_MAGIC = b"eGON.BT0"
 EGON_CHECKSUM_SEED = 0x5F0A6C39
 EGON_ALIGN = 4096
@@ -76,7 +78,7 @@ def pack_spl_for_spinand(spl: bytes) -> bytes:
     return bytes(out)
 
 
-def wrap_epfw(rtos_bin: bytes, tag: str = "ArkEPass-Next-AB", soc_id: int = SOC_SUNIV_F1C200S,
+def wrap_epfw(rtos_bin: bytes, tag: str = "ArkEPass-Next-AB", soc_id: int = SOC_SUNIV_ANY,
               load_addr: int = EPFW_LOAD_ADDR) -> bytes:
     payload_crc = zlib.crc32(rtos_bin) & 0xFFFFFFFF
     tag_bytes = tag.encode("ascii", errors="ignore")[:31].ljust(32, b"\x00")
@@ -253,7 +255,7 @@ def main():
     if bl_epfw:
         print(f"BL  (Stage1.5): {bl_path} ({len(bl_epfw)} B, load=0x{EPBL_LOAD_ADDR:08x})")
     print(f"FW  (EPFW v2):  {epfw_path} ({len(epfw)} B, crc=0x{zlib.crc32(args.rtos_bin.read_bytes())&0xFFFFFFFF:08x})")
-    print(f"EPU (Universal):{epu_path} ({len(epu)} B, soc=F1C200s)")
+    print(f"EPU (Universal):{epu_path} ({len(epu)} B, soc=F1C100s/F1C200s)")
     print(f"SD  (hybrid):   {sd_path} ({sd_path.stat().st_size // (1024*1024)} MiB)")
 
 

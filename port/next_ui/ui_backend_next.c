@@ -32,6 +32,7 @@
 #include "mpy_app_host.h"
 #include "net_service.h"
 #include "operator_catalog.h"
+#include "plat_soc.h"
 #include "prts/prts.h"
 #include "render/mediaplayer.h"
 #include "soft_clock.h"
@@ -203,8 +204,10 @@ void boot_info_load(boot_info_t *info)
 {
     if (!info) return;
     syscfg_data_t *c = cfg_ptr();
-    snprintf(info->model, sizeof(info->model), "ArkEPass F1C200s v%s (%s)",
-             syscfg_board_rev_name(c->board_rev), syscfg_screen_name(c->screen_type));
+    const plat_soc_info_t *soc = plat_soc_get_info();
+    const char *soc_short = (soc && soc->soc_id == EPASS_SOC_SUNIV_F1C100S) ? "F1C100s" : "F1C200s";
+    snprintf(info->model, sizeof(info->model), "ArkEPass %s v%s (%s)",
+             soc_short, syscfg_board_rev_name(c->board_rev), syscfg_screen_name(c->screen_type));
     snprintf(info->cmdline, sizeof(info->cmdline),
              "ArkEPass FreeRTOS 11.3.3 (ARM926EJ-S @ %lu MHz)\n"
              "Boot: %s  Board: v%s  Panel: %s (swap_br=%lu)\n"
@@ -253,7 +256,8 @@ void ui_backend_device_read(ui_device_info_t *info)
     size_t static_img = (size_t)((uintptr_t)&__heap_start__ - 0x80008000UL);
     size_t heap_used  = (mi.uordblks > 0) ? (size_t)mi.uordblks : 0U;
     size_t dma_used   = bsp_dma_pool_used();
-    size_t total_mb   = 64U;
+    const plat_soc_info_t *soc = plat_soc_get_info();
+    size_t total_mb   = (soc && soc->dram_mib >= 32U) ? (size_t)soc->dram_mib : 64U;
     size_t used_mb    = (static_img + heap_used + dma_used) / (1024U * 1024U);
     if (used_mb > total_mb) used_mb = total_mb;
 

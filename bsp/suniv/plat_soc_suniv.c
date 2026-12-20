@@ -3,6 +3,7 @@
 #include <string.h>
 
 #ifndef EPASS_HOST_TEST
+#include "arm926_mem.h"
 #include "suniv_regs.h"
 #endif
 
@@ -44,7 +45,8 @@ void plat_soc_init(void)
     uint32_t chip_ver = *ver_reg;
 
     uint32_t dram_mib = (s_handoff_valid && s_handoff_copy.dram_mib >= 32U)
-                        ? s_handoff_copy.dram_mib : 64U;
+                        ? s_handoff_copy.dram_mib
+                        : ((g_arm926_dram_mib >= 32U) ? g_arm926_dram_mib : 64U);
     uint32_t soc_id = (dram_mib >= 64U) ? EPASS_SOC_SUNIV_F1C200S : EPASS_SOC_SUNIV_F1C100S;
 
     s_soc_info.soc_id       = soc_id;

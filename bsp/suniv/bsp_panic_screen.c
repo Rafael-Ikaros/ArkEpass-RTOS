@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "arm926_mem.h"
 #include "bsp_disp.h"
 #include "bsp_timer.h"
 #include "bsp_uart.h"
@@ -185,7 +186,8 @@ static unsigned int fmt_bpp(uint32_t attr1)
 
 static bool is_dram_addr(uintptr_t addr)
 {
-    return (addr >= DRAM_PHYS_BASE && addr < DRAM_PHYS_END);
+    uintptr_t dram_mib = (g_arm926_dram_mib >= 32U) ? (uintptr_t)g_arm926_dram_mib : 64U;
+    return (addr >= DRAM_PHYS_BASE && addr < (DRAM_PHYS_BASE + (dram_mib << 20)));
 }
 
 static bool panic_probe_canvas(panic_canvas_t *cv)

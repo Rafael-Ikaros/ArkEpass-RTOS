@@ -1,6 +1,17 @@
 #include <stdint.h>
+#include "arm926_mem.h"
+#include "epass_fw_header.h"
 
 extern uint32_t __mmu_table_addr__[];
+extern uint8_t  __heap_end__[];
+extern uint8_t  __dma_pool_start__[];
+extern uint8_t  __dma_pool_end__[];
+
+/* Populated by arm926_mmu_init() (runs AFTER .bss clear in start.S) */
+uint32_t  g_arm926_dram_mib  = 0U;
+uintptr_t g_arm926_heap_end  = 0U;
+uintptr_t g_arm926_dma_start = 0U;
+uintptr_t g_arm926_dma_end   = 0U;
 
 /*
  * ARMv5TEJ L1 Section Descriptor (1 MiB per entry, 4096 entries = 16 KiB):
@@ -15,29 +26,77 @@ extern uint32_t __mmu_table_addr__[];
 #define MMU_SECT_DEVICE_NC      0x00000C12UL  /* C=0, B=0: Strongly-ordered / Non-Cacheable */
 #define MMU_SECT_NORMAL_WB      0x00000C1EUL  /* C=1, B=1: Cacheable, Write-Back */
 
+/* Non-destructive DRAM size detection before MMU/cache enable:
+ *   1. Prefer SPL boot handoff struct at 0x80003F00 if magic/version look valid.
+ *   2. Fallback (e.g. direct xfel RAM boot): probe +32 MiB alias at 0x80003E00 vs 0x82003E00. */
+static uint32_t detect_dram_mib_early(void)
+{
+    const volatile epass_boot_handoff_t *bh =
+        (const volatile epass_boot_handoff_t *)(uintptr_t)EPASS_BOOT_HANDOFF_ADDR;
+    if (bh->magic == EPASS_BOOT_HANDOFF_MAGIC && bh->version == 1U &&
+        (bh->dram_mib == 32U || bh->dram_mib == 64U)) {
+        return bh->dram_mib;
+    }
+
+    volatile uint32_t *p0 = (volatile uint32_t *)0x80003E00UL;
+    volatile uint32_t *p1 = (volatile uint32_t *)0x82003E00UL;
+    uint32_t saved0 = *p0;
+    uint32_t saved1 = *p1;
+
+    *p0 = 0x55AA1234UL;
+    *p1 = 0xAA559876UL;
+    uint32_t check0 = *p0;
+
+    *p1 = saved1;
+    *p0 = saved0;
+
+    return (check0 == 0xAA559876UL) ? 32U : 64U;
+}
+
 void arm926_mmu_init(void)
 {
     volatile uint32_t *ttb = (volatile uint32_t *)__mmu_table_addr__;
+    uint32_t dram_mib = detect_dram_mib_early();
+    uint32_t wb_end_mb;
     uint32_t mb;
+
+    g_arm926_dram_mib = dram_mib;
+
+#ifdef EPASS_BOOTLOADER_BUILD
+    /* Bootloader (32 MiB & 64 MiB safe):
+     * 0x80000000 .. 0x81DFFFFF (30 MiB): Cacheable WB (RTOS load + BL + RAM MSC)
+     * 0x81E00000 .. 0x81FFFFFF ( 2 MiB): Non-Cacheable DMA / Display framebuffer */
+    g_arm926_heap_end  = (uintptr_t)__heap_end__;
+    g_arm926_dma_start = (uintptr_t)__dma_pool_start__;
+    g_arm926_dma_end   = (uintptr_t)__dma_pool_end__;
+    wb_end_mb          = 0x81EU;
+#else
+    if (dram_mib <= 32U) {
+        /* Allwinner F1C100s (32 MiB DDR1: 0x80000000 .. 0x81FFFFFF):
+         * 0x80000000 .. 0x815FFFFF (22 MiB): Cacheable WB (static ~5.5 MiB + ~16.5 MiB Heap)
+         * 0x81600000 .. 0x81FFFFFF (10 MiB): Non-Cacheable DMA / Display / Cedrus pool */
+        g_arm926_heap_end  = 0x81600000UL;
+        g_arm926_dma_start = 0x81600000UL;
+        g_arm926_dma_end   = 0x82000000UL;
+        wb_end_mb          = 0x816U;
+    } else {
+        /* Allwinner F1C200s (64 MiB DDR1: 0x80000000 .. 0x83FFFFFF):
+         * 0x80000000 .. 0x82FFFFFF (48 MiB): Cacheable WB
+         * 0x83000000 .. 0x83FFFFFF (16 MiB): Non-Cacheable DMA / Display / Cedrus pool */
+        g_arm926_heap_end  = 0x83000000UL;
+        g_arm926_dma_start = 0x83000000UL;
+        g_arm926_dma_end   = 0x84000000UL;
+        wb_end_mb          = 0x830U;
+    }
+#endif
 
     for (mb = 0; mb < 4096; mb++) {
         uint32_t addr = mb << 20;
         uint32_t attr = MMU_SECT_DEVICE_NC;
 
-#ifdef EPASS_BOOTLOADER_BUILD
-        /* Bootloader (32 MiB & 64 MiB safe):
-         * 0x80000000 .. 0x81DFFFFF (30 MiB): Cacheable WB (RTOS load + BL + RAM MSC)
-         * 0x81E00000 .. 0x81FFFFFF ( 2 MiB): Non-Cacheable DMA / Display framebuffer */
-        if (mb >= 0x800 && mb < 0x81E) {
+        if (mb >= 0x800U && mb < wb_end_mb) {
             attr = MMU_SECT_NORMAL_WB;
         }
-#else
-        /* 0x80000000 .. 0x82FFFFFF (48 MiB): Main DDR1 Cacheable Write-Back */
-        /* 0x83000000 .. 0x83FFFFFF (16 MiB): DMA / Display / Cedrus Non-Cacheable */
-        if (mb >= 0x800 && mb < 0x830) {
-            attr = MMU_SECT_NORMAL_WB;
-        }
-#endif
         ttb[mb] = addr | attr;
     }
 

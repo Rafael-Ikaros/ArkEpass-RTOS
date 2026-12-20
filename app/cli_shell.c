@@ -20,6 +20,7 @@
 #include "bsp_lradc.h"
 #include "bsp_disp.h"
 #include "bsp_cedrus.h"
+#include "plat_soc.h"
 #include "config.h"
 #include "suniv_regs.h"
 #include "vfs_storage.h"
@@ -213,11 +214,14 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
 #else
     if (strcmp(argv[0], "info") == 0) {
         uint64_t up_ms = bsp_timer_get_us64() / 1000ULL;
+        const plat_soc_info_t *soc = plat_soc_get_info();
         cli_printf(out, ctx,
-                   "ArkEPass FreeRTOS Milestone 6 (F1C200s / ARM926EJ-S)\n"
+                   "ArkEPass FreeRTOS Next (%s %u MiB / ARM926EJ-S)\n"
                    "  CPU=%lu MHz  PLL_PERIPH=%lu MHz  AHB=%lu MHz  APB=%lu MHz\n"
                    "  Uptime=%llu ms  Tick=%lu Hz (%lu ticks)\n"
                    "  Heap=%u / %u KiB used   DMA Pool=%u MiB @ 0x%08lx\n",
+                   soc ? soc->soc_name : "F1C",
+                   soc ? (unsigned)soc->dram_mib : 64U,
                    (unsigned long)(bsp_ccu_get_cpu_hz() / 1000000UL),
                    (unsigned long)(bsp_ccu_get_periph_hz() / 1000000UL),
                    (unsigned long)(bsp_ccu_get_ahb_hz() / 1000000UL),
@@ -227,8 +231,8 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                    (unsigned long)xTaskGetTickCount(),
                    (unsigned int)(bsp_heap_used_bytes() / 1024U),
                    (unsigned int)(bsp_heap_total_bytes() / 1024U),
-                   (unsigned int)((__dma_pool_end__ - __dma_pool_start__) / (1024U * 1024U)),
-                   (unsigned long)(uintptr_t)__dma_pool_start__);
+                   (unsigned int)(bsp_dma_pool_total() / (1024U * 1024U)),
+                   (unsigned long)bsp_dma_pool_base());
     } else if (strcmp(argv[0], "ps") == 0) {
         cmd_ps(out, ctx);
     } else if (strcmp(argv[0], "oc") == 0) {

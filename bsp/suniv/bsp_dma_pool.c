@@ -1,9 +1,20 @@
 #include "bsp_dma_pool.h"
+#include "arm926_mem.h"
 #include "FreeRTOS.h"
 #include "task.h"
 
 extern uint8_t __dma_pool_start__[];
 extern uint8_t __dma_pool_end__[];
+
+static inline uintptr_t dma_pool_start_addr(void)
+{
+    return g_arm926_dma_start ? g_arm926_dma_start : (uintptr_t)__dma_pool_start__;
+}
+
+static inline uintptr_t dma_pool_end_addr(void)
+{
+    return g_arm926_dma_end ? g_arm926_dma_end : (uintptr_t)__dma_pool_end__;
+}
 
 /*
  * First-fit coalescing block allocator inside the 16 MiB non-cacheable DMA pool.
@@ -44,8 +55,8 @@ static void dma_pool_init_locked(void)
     if (s_head != NULL) {
         return;
     }
-    uintptr_t base = ((uintptr_t)__dma_pool_start__ + 63U) & ~(uintptr_t)63U;
-    uintptr_t end  = (uintptr_t)__dma_pool_end__ & ~(uintptr_t)63U;
+    uintptr_t base = (dma_pool_start_addr() + 63U) & ~(uintptr_t)63U;
+    uintptr_t end  = dma_pool_end_addr() & ~(uintptr_t)63U;
     if (end <= base + sizeof(dma_block_t)) {
         return;
     }
@@ -130,8 +141,8 @@ void bsp_dma_pool_free(void *ptr)
         return;
     }
     uintptr_t uptr = (uintptr_t)ptr;
-    uintptr_t pool_start = (uintptr_t)__dma_pool_start__;
-    uintptr_t pool_end   = (uintptr_t)__dma_pool_end__;
+    uintptr_t pool_start = dma_pool_start_addr();
+    uintptr_t pool_end   = dma_pool_end_addr();
     if (uptr < pool_start + sizeof(dma_block_t) || uptr >= pool_end) {
         return;
     }
@@ -167,5 +178,12 @@ size_t bsp_dma_pool_used(void)
 
 size_t bsp_dma_pool_total(void)
 {
-    return (size_t)(__dma_pool_end__ - __dma_pool_start__);
+    uintptr_t s = dma_pool_start_addr();
+    uintptr_t e = dma_pool_end_addr();
+    return (e > s) ? (size_t)(e - s) : 0U;
+}
+
+uintptr_t bsp_dma_pool_base(void)
+{
+    return dma_pool_start_addr();
 }

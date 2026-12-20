@@ -76,17 +76,28 @@ static void test_epfw_and_epu_soc_isolation(void)
     h_f1c.header_crc = bootctrl_crc32(&h_f1c, sizeof(h_f1c));
 
     assert(epfw_header_is_valid(&h_f1c, EPASS_SOC_SUNIV_F1C200S));
+    assert(epfw_header_is_valid(&h_f1c, EPASS_SOC_SUNIV_F1C100S));
     assert(epfw_header_is_valid(&h_f1c, EPASS_SOC_ANY_F1C));
     /* Must strictly reject D1s! */
     assert(!epfw_header_is_valid(&h_f1c, EPASS_SOC_SUN20I_D1S));
 
-    /* D1s EPFW v2 header must be rejected on F1C200s! */
+    /* Universal F1C (0x00166300) EPFW v2 header must match both F1C100s and F1C200s */
+    epass_fw_hdr_t h_f1c_any = h_f1c;
+    h_f1c_any.soc_id = EPASS_SOC_ANY_F1C;
+    h_f1c_any.header_crc = 0U;
+    h_f1c_any.header_crc = bootctrl_crc32(&h_f1c_any, sizeof(h_f1c_any));
+    assert(epfw_header_is_valid(&h_f1c_any, EPASS_SOC_SUNIV_F1C100S));
+    assert(epfw_header_is_valid(&h_f1c_any, EPASS_SOC_SUNIV_F1C200S));
+    assert(!epfw_header_is_valid(&h_f1c_any, EPASS_SOC_SUN20I_D1S));
+
+    /* D1s EPFW v2 header must be rejected on both F1C100s and F1C200s! */
     epass_fw_hdr_t h_d1s = h_f1c;
     h_d1s.soc_id = EPASS_SOC_SUN20I_D1S;
     h_d1s.header_crc = 0U;
     h_d1s.header_crc = bootctrl_crc32(&h_d1s, sizeof(h_d1s));
     assert(epfw_header_is_valid(&h_d1s, EPASS_SOC_SUN20I_D1S));
     assert(!epfw_header_is_valid(&h_d1s, EPASS_SOC_SUNIV_F1C200S));
+    assert(!epfw_header_is_valid(&h_d1s, EPASS_SOC_SUNIV_F1C100S));
 
     /* Multi-SoC Universal EPU header containing both F1C200s and D1s */
     epass_epu_hdr_t epu;

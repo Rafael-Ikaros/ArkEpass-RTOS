@@ -171,12 +171,18 @@ static bool soc_id_matches(uint32_t hdr_soc, uint32_t expected_soc)
         return (expected_soc & EPASS_SOC_FAMILY_MASK) == EPASS_SOC_ANY_F1C;
     }
     if (hdr_soc == expected_soc) return true;
-    /* Family-universal F1C image (0x00166300) matches both F1C100s and F1C200s */
+    /* Suniv F1C100s (32 MiB) & F1C200s (64 MiB) share one runtime-adaptive ARM926 binary;
+     * any 0x001663xx image is compatible with both F1C100s and F1C200s, while strictly
+     * rejecting cross-architecture chips like D1s (0x001859xx). */
+    if ((hdr_soc & EPASS_SOC_FAMILY_MASK) == EPASS_SOC_ANY_F1C &&
+        (expected_soc & EPASS_SOC_FAMILY_MASK) == EPASS_SOC_ANY_F1C) {
+        return true;
+    }
+    /* Family-universal image matches any chip in the same family */
     if ((hdr_soc & ~EPASS_SOC_FAMILY_MASK) == 0U &&
         (expected_soc & EPASS_SOC_FAMILY_MASK) == hdr_soc) {
         return true;
     }
-    /* F1C200s image matches any suniv F1C query when expected is family-only */
     if ((expected_soc & ~EPASS_SOC_FAMILY_MASK) == 0U &&
         (hdr_soc & EPASS_SOC_FAMILY_MASK) == expected_soc) {
         return true;
