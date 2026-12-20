@@ -19,6 +19,8 @@ typedef struct {
 
 int  vfs_storage_init(bool nand_read_only);
 int  vfs_storage_mount_sd(void);
+int  vfs_storage_auto_expand_sd(void);
+int  vfs_storage_format_sd_safe(void);
 int  vfs_storage_mount_nand(bool mkfs_if_empty);
 bool vfs_storage_is_sd_mounted(void);
 bool vfs_storage_is_nand_mounted(void);

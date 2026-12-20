@@ -737,7 +737,16 @@ static int       s_maint_focus = 0;
 static char      s_status_line[128] = "就绪：开机按住按键或执行 reboot bl 进入";
 
 #define MAIN_ITEMS  7
-#define MAINT_ITEMS 6
+#define MAINT_ITEMS 7
+
+static void bl_persist_syscfg(void)
+{
+    const char *drv = s_nand_fs_ok ? "1:" : (s_sd_ok ? "0:" : NULL);
+    if (drv) {
+        syscfg_backend_t be = { bl_syscfg_read, bl_syscfg_write, (void *)drv };
+        (void)syscfg_save(&be, &s_cfg);
+    }
+}
 
 static void render_main(void)
 {
@@ -780,7 +789,7 @@ static void render_main(void)
         "免驱动拖入 .epu / .epfw 自动校验刷写",
         "扫描 0:/update 与 1:/update 离线升级",
         "直跳全志 BROM FEL（免拆壳按按键）",
-        "屏驱 / 红蓝反转 / 重置向导 / 关机",
+        "主板版本 / 屏驱 / 红蓝反转 / 关机",
     };
 
     int y = 160;
@@ -834,29 +843,31 @@ static void render_maint(void)
     bl_ui_clear(BL_COL_BG);
     bl_ui_draw_header("维护与显示工具", "工具");
 
-    char r0[80], r1[80];
-    snprintf(r0, sizeof(r0), "1. 屏幕驱动: %s（实时生效）", syscfg_screen_name(s_cfg.screen_type));
-    snprintf(r1, sizeof(r1), "2. 红蓝通道反转: %s（实时生效）", s_cfg.swap_br ? "开启" : "关闭");
+    char r0[80], r1[80], r2[80];
+    snprintf(r0, sizeof(r0), "1. 主板版本: %s（实时生效并保存）", syscfg_board_rev_name(s_cfg.board_rev));
+    snprintf(r1, sizeof(r1), "2. 屏幕驱动: %s（实时生效并保存）", syscfg_screen_name(s_cfg.screen_type));
+    snprintf(r2, sizeof(r2), "3. 红蓝通道反转: %s（实时生效并保存）", s_cfg.swap_br ? "开启" : "关闭");
     const char *items[MAINT_ITEMS] = {
         r0,
         r1,
-        "3. 重置首次开机硬件与新手向导",
-        "4. 清空数据分区（擦除 Block 136 起）",
-        "5. 重启设备",
-        "6. 立即关机 (PE2)",
+        r2,
+        "4. 重置首次开机硬件与新手向导",
+        "5. 清空数据分区（擦除 Block 136 起）",
+        "6. 重启设备",
+        "7. 立即关机 (PE2)",
     };
 
-    int y = 68;
+    int y = 62;
     for (int i = 0; i < MAINT_ITEMS; i++) {
         bool sel = (i == s_maint_focus);
-        bl_ui_draw_card(12, y, 336, 56, sel ? BL_COL_CARD_SEL : BL_COL_CARD,
+        bl_ui_draw_card(12, y, 336, 52, sel ? BL_COL_CARD_SEL : BL_COL_CARD,
                         sel ? BL_COL_CYAN : BL_COL_BORDER);
-        if (sel) bl_ui_fill_rect(12, y, 5, 56, BL_COL_CYAN);
-        bl_ui_draw_text_trans(24, y + 19, items[i], BL_COL_WHITE, 1);
-        y += 64;
+        if (sel) bl_ui_fill_rect(12, y, 5, 52, BL_COL_CYAN);
+        bl_ui_draw_text_trans(24, y + 17, items[i], BL_COL_WHITE, 1);
+        y += 58;
     }
 
-    bl_ui_draw_text_trans(14, 472, s_status_line, BL_COL_AMBER, 1);
+    bl_ui_draw_text_trans(14, 480, s_status_line, BL_COL_AMBER, 1);
     bl_ui_draw_footer("KEY1/2: 移动   KEY3: 执行   KEY4: 返回");
     bl_ui_present();
 }
@@ -965,26 +976,30 @@ static void handle_key(bl_key_t k)
             render_main();
         } else if (k == BL_KEY_OK) {
             if (s_maint_focus == 0) {
-                s_cfg.screen_type = (s_cfg.screen_type + 1U) % 6U;
+                s_cfg.board_rev = (s_cfg.board_rev + 1U) % 4U;
+                bl_persist_syscfg();
                 bl_ui_reinit_display(s_cfg.board_rev, s_cfg.screen_type, s_cfg.swap_br != 0U);
-                snprintf(s_status_line, sizeof(s_status_line), "已切换屏驱 -> %s", syscfg_screen_name(s_cfg.screen_type));
+                snprintf(s_status_line, sizeof(s_status_line), "已切换主板版本 -> %s（已保存）", syscfg_board_rev_name(s_cfg.board_rev));
                 render_maint();
             } else if (s_maint_focus == 1) {
-                s_cfg.swap_br = s_cfg.swap_br ? 0U : 1U;
-                bl_ui_set_swap_br(s_cfg.swap_br != 0U);
-                snprintf(s_status_line, sizeof(s_status_line), "红蓝通道反转 -> %s", s_cfg.swap_br ? "开启" : "关闭");
+                s_cfg.screen_type = (s_cfg.screen_type + 1U) % 6U;
+                bl_persist_syscfg();
+                bl_ui_reinit_display(s_cfg.board_rev, s_cfg.screen_type, s_cfg.swap_br != 0U);
+                snprintf(s_status_line, sizeof(s_status_line), "已切换屏驱 -> %s（已保存）", syscfg_screen_name(s_cfg.screen_type));
                 render_maint();
             } else if (s_maint_focus == 2) {
-                s_cfg.hw_configured = 0U;
-                s_cfg.onboarding_done = 0U;
-                const char *drv = s_nand_fs_ok ? "1:" : (s_sd_ok ? "0:" : NULL);
-                if (drv) {
-                    syscfg_backend_t be = { bl_syscfg_read, bl_syscfg_write, (void *)drv };
-                    (void)syscfg_save(&be, &s_cfg);
-                }
-                snprintf(s_status_line, sizeof(s_status_line), "已重置，下次进入系统将启动硬件向导");
+                s_cfg.swap_br = s_cfg.swap_br ? 0U : 1U;
+                bl_persist_syscfg();
+                bl_ui_set_swap_br(s_cfg.swap_br != 0U);
+                snprintf(s_status_line, sizeof(s_status_line), "红蓝通道反转 -> %s（已保存）", s_cfg.swap_br ? "开启" : "关闭");
                 render_maint();
             } else if (s_maint_focus == 3) {
+                s_cfg.hw_configured = 0U;
+                s_cfg.onboarding_done = 0U;
+                bl_persist_syscfg();
+                snprintf(s_status_line, sizeof(s_status_line), "已重置，下次进入系统将启动硬件向导");
+                render_maint();
+            } else if (s_maint_focus == 4) {
                 const spinand_info_t *ni = bsp_spinand_get_info();
                 uint32_t total = (ni && ni->num_blocks > EPASS_NAND_DATA_START_BLOCK)
                                      ? (ni->num_blocks - EPASS_NAND_DATA_START_BLOCK)
@@ -1003,9 +1018,9 @@ static void handle_key(bl_key_t k)
                 snprintf(s_status_line, sizeof(s_status_line), "已清空 %d 个数据块，正在重启...", ok);
                 vTaskDelay(pdMS_TO_TICKS(500));
                 bsp_wdt_reboot_now();
-            } else if (s_maint_focus == 4) {
-                bsp_wdt_reboot_now();
             } else if (s_maint_focus == 5) {
+                bsp_wdt_reboot_now();
+            } else if (s_maint_focus == 6) {
                 bl_poweroff_now();
             }
         }
@@ -1075,7 +1090,8 @@ static void process_cli_line(char *line)
     if (strcmp(argv[0], "help") == 0) {
         printf("Bootloader commands:\n"
                "  status | boot <a|b|sd> | usb | flash <path> [a|b|bl]\n"
-               "  fel | key <up|down|ok|back> | screen <name> | swap <0|1>\n"
+               "  fel | key <up|down|ok|back> | board <v0.2|v0.3|v0.5|v0.6>\n"
+               "  screen <laowu|hsd|boe|boe_035|hsd_nv3052|hg4274> | swap <0|1>\n"
                "  reset-hw | wipe-data | reboot | poweroff\n");
     } else if (strcmp(argv[0], "status") == 0) {
         const plat_soc_info_t *soc = plat_soc_get_info();
@@ -1117,10 +1133,32 @@ static void process_cli_line(char *line)
         else if (strcmp(argv[1], "down") == 0) handle_key(BL_KEY_DOWN);
         else if (strcmp(argv[1], "ok") == 0)   handle_key(BL_KEY_OK);
         else if (strcmp(argv[1], "back") == 0) handle_key(BL_KEY_BACK);
+    } else if (strcmp(argv[0], "board") == 0 && argc >= 2) {
+        if (strcmp(argv[1], "v0.2") == 0 || strcmp(argv[1], "0.2") == 0)      s_cfg.board_rev = EPASS_BOARD_REV_0_2;
+        else if (strcmp(argv[1], "v0.3") == 0 || strcmp(argv[1], "0.3") == 0) s_cfg.board_rev = EPASS_BOARD_REV_0_3;
+        else if (strcmp(argv[1], "v0.5") == 0 || strcmp(argv[1], "0.5") == 0) s_cfg.board_rev = EPASS_BOARD_REV_0_5;
+        else if (strcmp(argv[1], "v0.6") == 0 || strcmp(argv[1], "0.6") == 0) s_cfg.board_rev = EPASS_BOARD_REV_0_6;
+        else { printf("Unknown board rev: %s (use v0.2|v0.3|v0.5|v0.6)\n", argv[1]); return; }
+        bl_persist_syscfg();
+        bl_ui_reinit_display(s_cfg.board_rev, s_cfg.screen_type, s_cfg.swap_br != 0U);
+        printf("board_rev=%s (saved)\n", syscfg_board_rev_name(s_cfg.board_rev));
+        render_current();
+    } else if (strcmp(argv[0], "screen") == 0 && argc >= 2) {
+        int found_s = -1;
+        for (uint32_t i = 0; i < 6U; i++) {
+            if (strcasecmp(argv[1], syscfg_screen_name(i)) == 0) { found_s = (int)i; break; }
+        }
+        if (found_s < 0) { printf("Unknown screen: %s\n", argv[1]); return; }
+        s_cfg.screen_type = (uint32_t)found_s;
+        bl_persist_syscfg();
+        bl_ui_reinit_display(s_cfg.board_rev, s_cfg.screen_type, s_cfg.swap_br != 0U);
+        printf("screen=%s (saved)\n", syscfg_screen_name(s_cfg.screen_type));
+        render_current();
     } else if (strcmp(argv[0], "swap") == 0 && argc >= 2) {
         s_cfg.swap_br = (atoi(argv[1]) != 0) ? 1U : 0U;
+        bl_persist_syscfg();
         bl_ui_set_swap_br(s_cfg.swap_br != 0U);
-        printf("swap_br=%lu\n", (unsigned long)s_cfg.swap_br);
+        printf("swap_br=%lu (saved)\n", (unsigned long)s_cfg.swap_br);
         render_current();
     } else if (strcmp(argv[0], "reboot") == 0) {
         bsp_wdt_reboot_now();

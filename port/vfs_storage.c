@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "vfs_storage.h"
 #include "diskio_rtos.h"
@@ -132,6 +133,257 @@ static const char *active_cfg_drive(void)
     return NULL;
 }
 
+static uint32_t rd_le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void wr_le16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)(v & 0xFFU);
+    p[1] = (uint8_t)((v >> 8) & 0xFFU);
+}
+
+static void wr_le32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v & 0xFFU);
+    p[1] = (uint8_t)((v >> 8) & 0xFFU);
+    p[2] = (uint8_t)((v >> 16) & 0xFFU);
+    p[3] = (uint8_t)((v >> 24) & 0xFFU);
+}
+
+/* Format ONLY Partition 1 (start_lba .. start_lba + part_sectors - 1) as strict FAT32,
+ * preserving LBA 0..start_lba-1 (MBR, eGON SPL, RTOS EPFW, and Stage-1.5 Bootloader). */
+static int sd_format_fat32_partition(uint32_t start_lba, uint32_t part_sectors, uint32_t serial_num)
+{
+    const uint16_t reserved = 32U;
+    const uint8_t num_fats = 2U;
+    uint8_t spc;
+
+    if (part_sectors < 532480U) {           /* < 260 MiB */
+        spc = 1U;
+    } else if (part_sectors < 16777216U) {  /* < 8 GiB */
+        spc = 8U;
+    } else if (part_sectors < 33554432U) {  /* < 16 GiB */
+        spc = 16U;
+    } else if (part_sectors < 67108864U) {  /* < 32 GiB */
+        spc = 32U;
+    } else {                                /* >= 32 GiB (64/128/256 GB SDXC) */
+        spc = 64U;
+    }
+
+    uint32_t fat_secs = 0U, sysect = 0U, clusters = 0U;
+    for (int it = 0; it < 4; it++) {
+        sysect = (uint32_t)reserved + (uint32_t)num_fats * fat_secs;
+        if (part_sectors <= sysect) {
+            return -1;
+        }
+        clusters = (part_sectors - sysect) / (uint32_t)spc;
+        fat_secs = (uint32_t)((((uint64_t)clusters + 2ULL) * 4ULL + 511ULL) / 512ULL);
+    }
+    sysect = (uint32_t)reserved + (uint32_t)num_fats * fat_secs;
+    clusters = (part_sectors - sysect) / (uint32_t)spc;
+    if (clusters < 65525U) {
+        return -2;
+    }
+
+    /* Fast zero-fill of FAT1 + FAT2 + Root Cluster 2 in 64-sector (32 KiB) chunks */
+    uint32_t zero_chunk_secs = 64U;
+    uint8_t *zbuf = (uint8_t *)calloc(zero_chunk_secs, 512U);
+    if (!zbuf) {
+        zero_chunk_secs = 8U;
+        zbuf = (uint8_t *)calloc(zero_chunk_secs, 512U);
+        if (!zbuf) {
+            return -3;
+        }
+    }
+
+    uint32_t cur = start_lba + (uint32_t)reserved;
+    uint32_t total_zero = (uint32_t)num_fats * fat_secs + (uint32_t)spc;
+    uint32_t rem = total_zero;
+    while (rem > 0U) {
+        uint32_t n = (rem > zero_chunk_secs) ? zero_chunk_secs : rem;
+        if (disk_write(DISK_PDRV_SD, zbuf, (LBA_t)cur, (UINT)n) != RES_OK) {
+            free(zbuf);
+            return -4;
+        }
+        cur += n;
+        rem -= n;
+    }
+    free(zbuf);
+
+    uint8_t sec[512];
+    /* VBR (sector 0 & backup sector 6) */
+    memset(sec, 0, sizeof(sec));
+    sec[0] = 0xEB; sec[1] = 0x58; sec[2] = 0x90;
+    memcpy(sec + 3, "MSDOS5.0", 8);
+    wr_le16(sec + 11, 512U);
+    sec[13] = spc;
+    wr_le16(sec + 14, reserved);
+    sec[16] = num_fats;
+    wr_le16(sec + 17, 0U);
+    wr_le16(sec + 19, 0U);
+    sec[21] = 0xF8;
+    wr_le16(sec + 22, 0U);
+    wr_le16(sec + 24, 63U);
+    wr_le16(sec + 26, 255U);
+    wr_le32(sec + 28, start_lba);
+    wr_le32(sec + 32, part_sectors);
+    wr_le32(sec + 36, fat_secs);
+    wr_le16(sec + 40, 0U);
+    wr_le16(sec + 42, 0U);
+    wr_le32(sec + 44, 2U); /* Root cluster = 2 */
+    wr_le16(sec + 48, 1U); /* FSInfo sector = 1 */
+    wr_le16(sec + 50, 6U); /* Backup VBR sector = 6 */
+    sec[64] = 0x80;
+    sec[66] = 0x29;
+    wr_le32(sec + 67, serial_num);
+    memcpy(sec + 71, "EPASS-SD   ", 11);
+    memcpy(sec + 82, "FAT32   ", 8);
+    sec[510] = 0x55; sec[511] = 0xAA;
+    if (disk_write(DISK_PDRV_SD, sec, (LBA_t)start_lba, 1U) != RES_OK ||
+        disk_write(DISK_PDRV_SD, sec, (LBA_t)(start_lba + 6U), 1U) != RES_OK) {
+        return -5;
+    }
+
+    /* FSInfo (sector 1 & backup sector 7) */
+    memset(sec, 0, sizeof(sec));
+    wr_le32(sec + 0, 0x41615252UL);
+    wr_le32(sec + 484, 0x61417272UL);
+    wr_le32(sec + 488, clusters - 1U);
+    wr_le32(sec + 492, 3U);
+    sec[510] = 0x55; sec[511] = 0xAA;
+    if (disk_write(DISK_PDRV_SD, sec, (LBA_t)(start_lba + 1U), 1U) != RES_OK ||
+        disk_write(DISK_PDRV_SD, sec, (LBA_t)(start_lba + 7U), 1U) != RES_OK) {
+        return -6;
+    }
+
+    /* FAT1 & FAT2 head sector (clusters 0, 1, and cluster 2 EOF) */
+    memset(sec, 0, sizeof(sec));
+    wr_le32(sec + 0, 0x0FFFFFF8UL);
+    wr_le32(sec + 4, 0x0FFFFFFFUL);
+    wr_le32(sec + 8, 0x0FFFFFFFUL);
+    if (disk_write(DISK_PDRV_SD, sec, (LBA_t)(start_lba + reserved), 1U) != RES_OK ||
+        disk_write(DISK_PDRV_SD, sec, (LBA_t)(start_lba + reserved + fat_secs), 1U) != RES_OK) {
+        return -7;
+    }
+
+    /* Root directory cluster 2: volume label entry "EPASS-SD   " */
+    memset(sec, 0, sizeof(sec));
+    memcpy(sec + 0, "EPASS-SD   ", 11);
+    sec[11] = 0x08;
+    if (disk_write(DISK_PDRV_SD, sec, (LBA_t)(start_lba + sysect), 1U) != RES_OK) {
+        return -8;
+    }
+
+    (void)disk_ioctl(DISK_PDRV_SD, CTRL_SYNC, NULL);
+    return 0;
+}
+
+/* Auto-expand freshly flashed epass-sdcard.img Partition 1 (40 MiB, serial=0x20261220)
+ * to fill the full physical TF card capacity without touching LBA 0..24575 boot images. */
+int vfs_storage_auto_expand_sd(void)
+{
+    uint8_t mbr[512];
+    uint8_t vbr[512];
+    LBA_t card_sectors_lba = 0;
+
+    if (disk_ioctl(DISK_PDRV_SD, GET_SECTOR_COUNT, &card_sectors_lba) != RES_OK) {
+        return 0;
+    }
+    uint32_t card_sectors = (uint32_t)card_sectors_lba;
+    if (card_sectors <= EPASS_SD_FAT_START_SECTOR + 73728U) {
+        return 0;
+    }
+    if (disk_read(DISK_PDRV_SD, mbr, 0, 1U) != RES_OK) {
+        return 0;
+    }
+    if (mbr[510] != 0x55 || mbr[511] != 0xAA) {
+        return 0;
+    }
+
+    /* Strict check: Partition 1 starts at 24576 (0x0C FAT32 LBA), Partitions 2..4 unused */
+    uint8_t p1_type = mbr[446 + 4];
+    uint32_t p1_start = rd_le32(mbr + 446 + 8);
+    uint32_t p1_secs  = rd_le32(mbr + 446 + 12);
+    if (p1_type != 0x0C || p1_start != EPASS_SD_FAT_START_SECTOR) {
+        return 0;
+    }
+    if (mbr[446 + 16 + 4] != 0 || mbr[446 + 32 + 4] != 0 || mbr[446 + 48 + 4] != 0) {
+        return 0;
+    }
+
+    uint32_t target_secs = card_sectors - EPASS_SD_FAT_START_SECTOR;
+    if (target_secs <= p1_secs + 32768U) { /* Already expanded (within 16 MiB) */
+        return 0;
+    }
+
+    /* Only auto-expand untouched factory image (label="EPASS-SD   ", serial=0x20261220) */
+    if (disk_read(DISK_PDRV_SD, vbr, (LBA_t)EPASS_SD_FAT_START_SECTOR, 1U) != RES_OK) {
+        return 0;
+    }
+    if (vbr[510] != 0x55 || vbr[511] != 0xAA ||
+        memcmp(vbr + 71, "EPASS-SD   ", 11) != 0 ||
+        rd_le32(vbr + 67) != 0x20261220UL) {
+        return 0;
+    }
+
+    printf("[vfs] Auto-expanding TF card FAT32: %lu MiB -> %lu MiB...\n",
+           (unsigned long)(p1_secs / 2048U), (unsigned long)(target_secs / 2048U));
+
+    wr_le32(mbr + 446 + 12, target_secs);
+    if (disk_write(DISK_PDRV_SD, mbr, 0, 1U) != RES_OK) {
+        printf("[vfs] MBR update failed during SD auto-expand\n");
+        return -1;
+    }
+    int rc = sd_format_fat32_partition(EPASS_SD_FAT_START_SECTOR, target_secs, 0x2026E001UL);
+    if (rc != 0) {
+        printf("[vfs] SD auto-expand FAT32 format failed (rc=%d)\n", rc);
+        return rc;
+    }
+    printf("[vfs] TF card auto-expanded cleanly to %lu MiB!\n", (unsigned long)(target_secs / 2048U));
+    return 1;
+}
+
+/* Safe TF card formatter: preserves hybrid cold-boot MBR + SPL/RTOS/Bootloader (< 12 MiB)
+ * if present, expanding Partition 1 to full TF card capacity; otherwise runs standard f_mkfs. */
+int vfs_storage_format_sd_safe(void)
+{
+    uint8_t mbr[512];
+    LBA_t card_sectors_lba = 0;
+
+    (void)f_mount(NULL, "0:", 0);
+    s_sd_mounted = false;
+
+    if (disk_ioctl(DISK_PDRV_SD, GET_SECTOR_COUNT, &card_sectors_lba) == RES_OK &&
+        disk_read(DISK_PDRV_SD, mbr, 0, 1U) == RES_OK &&
+        mbr[510] == 0x55 && mbr[511] == 0xAA &&
+        mbr[446 + 4] == 0x0C &&
+        rd_le32(mbr + 446 + 8) == EPASS_SD_FAT_START_SECTOR) {
+        uint32_t card_sectors = (uint32_t)card_sectors_lba;
+        if (card_sectors > EPASS_SD_FAT_START_SECTOR + 73728U) {
+            uint32_t target_secs = card_sectors - EPASS_SD_FAT_START_SECTOR;
+            wr_le32(mbr + 446 + 12, target_secs);
+            if (disk_write(DISK_PDRV_SD, mbr, 0, 1U) != RES_OK) {
+                return -1;
+            }
+            int rc = sd_format_fat32_partition(EPASS_SD_FAT_START_SECTOR, target_secs, 0x2026E002UL);
+            if (rc != 0) {
+                return rc;
+            }
+            return vfs_storage_mount_sd();
+        }
+    }
+
+    static uint8_t s_mkfs_work[4096];
+    MKFS_PARM opt = { FM_ANY | FM_SFD, 0, 0, 0, 0 };
+    FRESULT fr = f_mkfs("0:", &opt, s_mkfs_work, sizeof(s_mkfs_work));
+    if (fr != FR_OK) {
+        return -(int)fr;
+    }
+    return vfs_storage_mount_sd();
+}
+
 int vfs_storage_mount_sd(void)
 {
 #ifndef EPASS_HOST_TEST
@@ -147,6 +399,8 @@ int vfs_storage_mount_sd(void)
     };
     diskio_rtos_bind_sd(&ops);
 #endif
+    (void)vfs_storage_auto_expand_sd();
+
     FRESULT fr = f_mount(&s_fs_sd, "0:", 1);
     if (fr == FR_OK) {
         s_sd_mounted = true;

@@ -793,22 +793,16 @@ static void execute_confirmed_action(sm_ctx_t *ctx)
                          SM_BG_CARD, SM_AMBER, SM_VIEW_MENU);
             return;
         }
-        static uint8_t s_mkfs_work[4096];
-        MKFS_PARM opt = { FM_ANY | FM_SFD, 0, 0, 0, 0 };
-        FRESULT fr = f_mkfs("0:", &opt, s_mkfs_work, sizeof(s_mkfs_work));
-        if (fr != FR_OK) {
+        int fmt_rc = vfs_storage_format_sd_safe();
+        if (fmt_rc != 0) {
             char err[96];
-            snprintf(err, sizeof(err), "FatFs f_mkfs 返回错误码 FR=%d，请检查 TF 卡接触。", (int)fr);
+            snprintf(err, sizeof(err), "TF 卡格式化失败 (rc=%d)，请检查 TF 卡接触。", fmt_rc);
             show_message(ctx, "TF 卡格式化失败", err, SM_RED_BG, SM_RED, SM_VIEW_MENU);
             return;
         }
-        (void)vfs_storage_mount_sd();
-        (void)f_mkdir("0:/assets");
-        (void)f_mkdir("0:/apps");
-        (void)f_mkdir("0:/dispimg");
         vfs_storage_invalidate_free_cache();
         show_message(ctx, "TF 卡格式化完成",
-                     "已重建 FAT 文件系统并创建 assets / apps / dispimg 目录。",
+                     "已按全卡容量安全重建 FAT32 数据区（保留系统引导区）并创建标准目录。",
                      SM_GREEN_BG, SM_GREEN, SM_VIEW_MENU);
     }
 }

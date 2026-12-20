@@ -362,10 +362,106 @@ static void test_w25n01_942_block_mkfs(void)
     sim_free(&s_sim);
 }
 
+static uint8_t *s_sd_buf = NULL;
+static uint32_t s_sd_secs = 0U;
+
+static int sim_sd_read(uint32_t lba, uint32_t count, void *dst)
+{
+    if (!s_sd_buf || lba + count > s_sd_secs) return -1;
+    memcpy(dst, s_sd_buf + (size_t)lba * 512U, (size_t)count * 512U);
+    return 0;
+}
+
+static int sim_sd_write(uint32_t lba, uint32_t count, const void *src)
+{
+    if (!s_sd_buf || lba + count > s_sd_secs) return -1;
+    memcpy(s_sd_buf + (size_t)lba * 512U, src, (size_t)count * 512U);
+    return 0;
+}
+
+static bool sim_sd_present(void) { return s_sd_buf != NULL; }
+static uint32_t sim_sd_count(void) { return s_sd_secs; }
+
+static void test_sd_auto_expand(void)
+{
+    /* Simulate a 128 MiB TF card freshly flashed with the 52 MiB factory epass-sdcard.img */
+    s_sd_secs = 128U * 2048U;
+    s_sd_buf = (uint8_t *)calloc(s_sd_secs, 512U);
+    assert(s_sd_buf != NULL);
+
+    /* Place boot sentinels at LBA 16 (SPL), LBA 128 (RTOS), LBA 20480 (Bootloader) */
+    memcpy(s_sd_buf + 16U * 512U, "SPL_SENTINEL", 12);
+    memcpy(s_sd_buf + 128U * 512U, "FW__SENTINEL", 12);
+    memcpy(s_sd_buf + 20480U * 512U, "BL__SENTINEL", 12);
+
+    /* Factory MBR: Partition 1 at LBA 24576, 40 MiB (81920 sectors), FAT32 LBA (0x0C) */
+    uint8_t *mbr = s_sd_buf;
+    mbr[446 + 4] = 0x0C;
+    uint32_t p1_start = 24576U;
+    uint32_t p1_secs  = 40U * 2048U;
+    memcpy(mbr + 446 + 8, &p1_start, 4);
+    memcpy(mbr + 446 + 12, &p1_secs, 4);
+    mbr[510] = 0x55; mbr[511] = 0xAA;
+
+    /* Factory VBR at LBA 24576 with serial 0x20261220 and label "EPASS-SD   " */
+    uint8_t *vbr = s_sd_buf + (size_t)p1_start * 512U;
+    uint32_t serial = 0x20261220UL;
+    memcpy(vbr + 67, &serial, 4);
+    memcpy(vbr + 71, "EPASS-SD   ", 11);
+    vbr[510] = 0x55; vbr[511] = 0xAA;
+
+    diskio_sd_ops_t ops = {
+        .read_blocks = sim_sd_read,
+        .write_blocks = sim_sd_write,
+        .is_present = sim_sd_present,
+        .sector_count = sim_sd_count,
+    };
+    diskio_rtos_bind_sd(&ops);
+
+    /* First mount must auto-expand 40 MiB -> ~116 MiB and mount cleanly */
+    assert(vfs_storage_mount_sd() == 0);
+    assert(memcmp(s_sd_buf + 16U * 512U, "SPL_SENTINEL", 12) == 0);
+    assert(memcmp(s_sd_buf + 128U * 512U, "FW__SENTINEL", 12) == 0);
+    assert(memcmp(s_sd_buf + 20480U * 512U, "BL__SENTINEL", 12) == 0);
+
+    vfs_status_t st;
+    vfs_storage_get_status(&st);
+    printf("test_sd_auto_expand: mounted=%d total=%u MiB free=%u MiB\n",
+           st.sd_mounted ? 1 : 0, st.sd_total_kib / 1024U, st.sd_free_kib / 1024U);
+    assert(st.sd_mounted);
+    assert(st.sd_total_kib >= 110U * 1024U);
+
+    /* Verify write & idempotency (second auto-expand must be a no-op and preserve files) */
+    FIL fil;
+    UINT bw = 0;
+    assert(f_open(&fil, "0:/assets/keep.txt", FA_CREATE_ALWAYS | FA_WRITE) == FR_OK);
+    assert(f_write(&fil, "ok", 2, &bw) == FR_OK && bw == 2);
+    assert(f_close(&fil) == FR_OK);
+
+    assert(vfs_storage_auto_expand_sd() == 0);
+    FILINFO fno;
+    assert(f_stat("0:/assets/keep.txt", &fno) == FR_OK && fno.fsize == 2);
+
+    /* Safe reformat preserves boot sectors < 12 MiB and recreates full-capacity FAT32 */
+    assert(vfs_storage_format_sd_safe() == 0);
+    assert(memcmp(s_sd_buf + 16U * 512U, "SPL_SENTINEL", 12) == 0);
+    assert(memcmp(s_sd_buf + 128U * 512U, "FW__SENTINEL", 12) == 0);
+    assert(memcmp(s_sd_buf + 20480U * 512U, "BL__SENTINEL", 12) == 0);
+    assert(f_stat("0:/assets/keep.txt", &fno) != FR_OK);
+    assert(f_stat("0:/assets", &fno) == FR_OK);
+
+    (void)f_mount(NULL, "0:", 0);
+    diskio_rtos_bind_sd(NULL);
+    free(s_sd_buf);
+    s_sd_buf = NULL;
+    s_sd_secs = 0U;
+}
+
 int main(void)
 {
     test_dhara_fatfs_powerloss();
     test_w25n01_942_block_mkfs();
+    test_sd_auto_expand();
     test_syscfg_ab_recovery();
     test_vfs_path_mapping();
     printf("test_storage: ALL PASSED\n");
