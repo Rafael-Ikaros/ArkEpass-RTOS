@@ -1,4 +1,7 @@
 #include <string.h>
+#ifndef EPASS_SPL_BUILD
+#include <stdio.h>
+#endif
 #include "bsp_mmc.h"
 #include "bsp_ccu.h"
 #include "bsp_timer.h"
@@ -118,15 +121,17 @@ static int mmc_set_mod_clk(uint32_t hz)
         return -1;
     }
 
-    if (hz <= 400000UL) {
+    if (hz <= 400000UL || (n == 0U && div <= 1U)) {
+        /* When div==1 (e.g. OSC24M / 1 = 24 MHz), suniv phase shifter has no
+         * sub-cycle taps: writing sclk_dly=5 corrupts RX sampling (RESP_ERR/RTO). */
         oclk_dly = 0;
         sclk_dly = 0;
     } else if (hz <= 25000000UL) {
         oclk_dly = 0;
-        sclk_dly = 5;
+        sclk_dly = (div > 5U) ? 5U : (div - 1U);
     } else {
-        oclk_dly = 3;
-        sclk_dly = 4;
+        oclk_dly = (div > 3U) ? 3U : (div - 1U);
+        sclk_dly = (div > 4U) ? 4U : (div - 1U);
     }
 
     REG32(CCU_MMC0_CLK_REG) = BIT(31) | (pll_sel << 24) | (sclk_dly << 20) |
@@ -292,6 +297,12 @@ static int mmc_send_cmd(uint32_t cmdidx, uint32_t arg, uint32_t rsp_flags,
 
 out:
     if (err != 0) {
+#ifndef EPASS_SPL_BUILD
+        printf("[mmc] cmd=%lu blk=%lu err=%d rint=0x%08lx st=0x%08lx clk=0x%08lx\n",
+               (unsigned long)cmdidx, (unsigned long)blocks, err,
+               (unsigned long)REG32(MMC_RINT), (unsigned long)REG32(MMC_STATUS),
+               (unsigned long)REG32(CCU_MMC0_CLK_REG));
+#endif
         REG32(MMC_GCTRL) = MMC_GCTRL_RESET;
         bsp_udelay(1000);
         mmc_update_clk();
@@ -344,6 +355,13 @@ int bsp_mmc_init(void)
     REG32(CCU_BUS_SOFT_RST0) |= BIT(8);
     bsp_udelay(10);
 
+    /* Enable MMC0 module clock BEFORE resetting controller or calling mmc_update_clk()!
+     * On suniv/sun6i, MMC_CMD_UPCLK_ONLY stalls forever if CCU_MMC0_CLK_REG BIT(31) is 0. */
+    if (mmc_set_mod_clk(24000000UL) != 0) {
+        return -1;
+    }
+    bsp_udelay(10);
+
     /* Configure PF0..PF5 to function 2 (MMC0) with pull-up & drive level 2 */
     val = REG32(PIO_PF_CFG0);
     val &= ~0x00FFFFFFUL;
@@ -360,9 +378,14 @@ int bsp_mmc_init(void)
     val |= 0x00000555UL;
     REG32(PIO_PF_PUL0) = val;
 
-    /* Reset controller */
+    /* Reset controller and wait for reset bits to self-clear */
     REG32(MMC_GCTRL) = MMC_GCTRL_RESET;
-    bsp_udelay(1000);
+    deadline = bsp_timer_get_us64() + 10000ULL;
+    while (REG32(MMC_GCTRL) & MMC_GCTRL_RESET) {
+        if (bsp_timer_get_us64() > deadline) {
+            break;
+        }
+    }
     REG32(MMC_TIMEOUT) = 0xFFFFFFFFUL;
     REG32(MMC_IMASK) = 0;
     REG32(MMC_RINT) = 0xFFFFFFFFUL;

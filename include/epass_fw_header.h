@@ -41,6 +41,7 @@
 /* TF / SD Card layout (512-byte sectors) */
 #define EPASS_SD_SPL_SECTOR          16U    /* 8 KiB (F1C100s BROM SD boot offset) */
 #define EPASS_SD_FW_SECTOR           128U   /* 64 KiB (EPFW header + epass-rtos.bin) */
+#define EPASS_SD_BL_SECTOR           20480U /* 10 MiB (Optional Stage-1.5 Bootloader EPFW) */
 #define EPASS_SD_FAT_START_SECTOR    24576U /* 12 MiB (MBR Partition 1 FAT32 data) */
 
 /* Fixed DRAM handoff slot between SPL and FreeRTOS (safely below MMU L1 table @ 0x80004000) */

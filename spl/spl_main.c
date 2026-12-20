@@ -136,14 +136,15 @@ static void write_boot_handoff(uint8_t slot, uint8_t source, bool was_trial, boo
     boot_handoff_seal(h);
 }
 
-/* ---------- Boot source 1: TF Card (MMC0, Sector 128) ---------- */
-static bool try_boot_sd(uint32_t dram_mib, uint32_t soc_id, uint32_t *entry_out)
+/* ---------- Boot source 1: TF Card (MMC0: Sector 128 RTOS / Sector 20480 BL) ---------- */
+static bool load_sd_epfw(uint32_t start_sector, const char *name, uint32_t soc_id,
+                         epass_fw_hdr_t *hdr_out, uint32_t *dt_ms_out)
 {
     static uint8_t sec0[512];
-    if (bsp_mmc_init() != 0) {
+    if (!bsp_mmc_is_present() && bsp_mmc_init() != 0) {
         return false;
     }
-    if (bsp_mmc_read_blocks(EPASS_SD_FW_SECTOR, 1U, sec0) != 0) {
+    if (bsp_mmc_read_blocks(start_sector, 1U, sec0) != 0) {
         return false;
     }
     epass_fw_hdr_t hdr;
@@ -152,7 +153,9 @@ static bool try_boot_sd(uint32_t dram_mib, uint32_t soc_id, uint32_t *entry_out)
         return false;
     }
 
-    spl_puts("[SPL] SD EPFW found: ");
+    spl_puts("[SPL] SD ");
+    spl_puts(name);
+    spl_puts(" EPFW: ");
     spl_putdec(hdr.payload_len);
     spl_puts(" B -> ");
     spl_puthex(hdr.load_addr);
@@ -167,12 +170,12 @@ static bool try_boot_sd(uint32_t dram_mib, uint32_t soc_id, uint32_t *entry_out)
     memcpy(dst, sec0 + sizeof(hdr), first_copy);
 
     uint32_t copied = first_copy;
-    uint32_t lba = EPASS_SD_FW_SECTOR + 1U;
+    uint32_t lba = start_sector + 1U;
     while (copied < hdr.payload_len) {
         uint32_t rem = hdr.payload_len - copied;
-        uint32_t blks = (rem + 511U) / 512U;
-        if (blks > 64U) blks = 64U;
-        if (rem >= blks * 512U) {
+        if (rem >= 512U) {
+            uint32_t blks = rem / 512U;
+            if (blks > 64U) blks = 64U;
             if (bsp_mmc_read_blocks(lba, blks, dst + copied) != 0) {
                 spl_puts("[SPL] SD read err\n");
                 return false;
@@ -184,9 +187,8 @@ static bool try_boot_sd(uint32_t dram_mib, uint32_t soc_id, uint32_t *entry_out)
                 spl_puts("[SPL] SD tail read err\n");
                 return false;
             }
-            uint32_t take = (rem < 512U) ? rem : 512U;
-            memcpy(dst + copied, sec0, take);
-            copied += take;
+            memcpy(dst + copied, sec0, rem);
+            copied += rem;
             lba++;
         }
     }
@@ -197,7 +199,41 @@ static bool try_boot_sd(uint32_t dram_mib, uint32_t soc_id, uint32_t *entry_out)
         return false;
     }
 
-    uint32_t dt_ms = (uint32_t)((bsp_timer_get_us64() - t0) / 1000ULL);
+    *dt_ms_out = (uint32_t)((bsp_timer_get_us64() - t0) / 1000ULL);
+    *hdr_out = hdr;
+    return true;
+}
+
+static bool try_boot_sd(uint32_t dram_mib, uint32_t soc_id, uint32_t *entry_out)
+{
+    epass_fw_hdr_t hdr;
+    uint32_t dt_ms = 0U;
+    if (!load_sd_epfw(EPASS_SD_FW_SECTOR, "RTOS", soc_id, &hdr, &dt_ms)) {
+        return false;
+    }
+    spl_puts("[SPL] SD RTOS loaded & CRC OK in ");
+    spl_putdec(dt_ms);
+    spl_puts(" ms -> jumping to ");
+    spl_puthex(hdr.entry_addr);
+    spl_puts("\n");
+    write_boot_handoff(0U, EPASS_BOOT_SRC_SD, false, false,
+                       dram_mib, soc_id, dt_ms, 0U, hdr.build_tag);
+    *entry_out = hdr.entry_addr;
+    return true;
+}
+
+static bool try_boot_sd_bootloader(uint32_t dram_mib, uint32_t soc_id, uint32_t *entry_out)
+{
+    epass_fw_hdr_t hdr;
+    uint32_t dt_ms = 0U;
+    if (!load_sd_epfw(EPASS_SD_BL_SECTOR, "Bootloader", soc_id, &hdr, &dt_ms)) {
+        return false;
+    }
+    spl_puts("[SPL] SD Bootloader loaded in ");
+    spl_putdec(dt_ms);
+    spl_puts(" ms -> jumping to ");
+    spl_puthex(hdr.entry_addr);
+    spl_puts("\n");
     write_boot_handoff(0U, EPASS_BOOT_SRC_SD, false, false,
                        dram_mib, soc_id, dt_ms, 0U, hdr.build_tag);
     *entry_out = hdr.entry_addr;
@@ -527,9 +563,34 @@ void spl_main(void)
     spl_puts(" MiB @ 204 MHz OK\n");
 
     bool key_held = spl_bootloader_trigger_held();
+    bool want_bl = key_held;
+    /* Also honor one-shot 'reboot bootloader' in SPI-NAND bootctrl even when a TF card is inserted */
+    if (!want_bl && bsp_spinand_init(true) == 0) {
+        const spinand_info_t *ninfo = bsp_spinand_get_info();
+        if (ninfo && ninfo->page_size == 2048U) {
+            epass_bootctrl_t ba, bb, bc;
+            bool va = spl_read_bootctrl_bank(ninfo, EPASS_NAND_BOOTCTRL_BLOCK_A, &ba);
+            bool vb = spl_read_bootctrl_bank(ninfo, EPASS_NAND_BOOTCTRL_BLOCK_B, &bb);
+            (void)bootctrl_select(va ? &ba : NULL, vb ? &bb : NULL, &bc, NULL);
+            if (bootctrl_consume_bootloader_request(&bc)) {
+                spl_puts("[SPL] One-shot Bootloader request in bootctrl\n");
+                (void)spl_write_bootctrl(ninfo, &bc);
+                want_bl = true;
+            }
+        }
+    }
+
     uint32_t entry = 0U;
-    if ((!key_held && try_boot_sd(dram_mb, soc_id, &entry)) ||
-        try_boot_spinand_ab(dram_mb, soc_id, key_held, &entry)) {
+    if (want_bl) {
+        if (try_boot_sd_bootloader(dram_mb, soc_id, &entry)) {
+            spl_jump_to(entry);
+        }
+        if (try_boot_spinand_ab(dram_mb, soc_id, true, &entry)) {
+            spl_jump_to(entry);
+        }
+    }
+    if (try_boot_sd(dram_mb, soc_id, &entry) ||
+        try_boot_spinand_ab(dram_mb, soc_id, false, &entry)) {
         spl_jump_to(entry);
     }
 

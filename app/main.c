@@ -103,8 +103,11 @@ int main(void)
            soc->soc_name, soc->arch_name, (unsigned long)soc->dram_mib,
            (unsigned long)(bsp_ccu_get_cpu_hz() / 1000000UL));
     if (ho) {
-        printf("  Boot=Slot %c (src=%u trial=%u rb=%u load=%lu ms tag=%s)\n",
-               ho->booted_slot == 0U ? 'A' : 'B',
+        const char *bname = (ho->boot_source == EPASS_BOOT_SRC_SD)
+                                ? "TF/SD"
+                                : (ho->booted_slot == 0U ? "Slot A" : "Slot B");
+        printf("  Boot=%s (src=%u trial=%u rb=%u load=%lu ms tag=%s)\n",
+               bname,
                (unsigned)ho->boot_source, (unsigned)ho->was_trial,
                (unsigned)ho->rolled_back, (unsigned long)ho->spl_load_ms,
                ho->build_tag);

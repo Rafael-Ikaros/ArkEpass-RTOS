@@ -31,6 +31,7 @@ EPFW_HEADER_SIZE = 64
 
 SD_SPL_OFFSET = 16 * 512      # 8 KiB
 SD_FW_OFFSET = 128 * 512      # 64 KiB
+SD_BL_OFFSET = 20480 * 512    # 10 MiB (Stage-1.5 Bootloader on TF card)
 SD_FAT_START_LBA = 24576      # 12 MiB
 
 
@@ -108,9 +109,13 @@ def wrap_epfw(rtos_bin: bytes, tag: str = "ArkEPass-Next-AB", soc_id: int = SOC_
     return hdr + rtos_bin
 
 
-def build_sd_image(spl: bytes, epfw: bytes, sd_out: Path, data_mib: int = 32) -> None:
-    if SD_FW_OFFSET + len(epfw) > SD_FAT_START_LBA * 512:
-        raise ValueError("EPFW image overlaps FAT32 partition start at 12 MiB")
+def build_sd_image(spl: bytes, epfw: bytes, sd_out: Path, data_mib: int = 40, bl_epfw: bytes = b"") -> None:
+    if SD_FW_OFFSET + len(epfw) > SD_BL_OFFSET:
+        raise ValueError("EPFW image overlaps SD Bootloader region at 10 MiB")
+    if bl_epfw and SD_BL_OFFSET + len(bl_epfw) > SD_FAT_START_LBA * 512:
+        raise ValueError("Bootloader EPFW overlaps FAT32 partition start at 12 MiB")
+    if data_mib < 36:
+        data_mib = 36
 
     total_sectors = SD_FAT_START_LBA + (data_mib * 1024 * 1024) // 512
     part_sectors = total_sectors - SD_FAT_START_LBA
@@ -130,23 +135,31 @@ def build_sd_image(spl: bytes, epfw: bytes, sd_out: Path, data_mib: int = 32) ->
     mbr[510] = 0x55
     mbr[511] = 0xAA
 
-    # Minimal valid FAT32 boot sector + FSInfo + FATs + root dir for Partition 1
-    part_bytes = bytearray(64 * 512)  # We only need to write reserved+FAT+root into sparse file
-    spc = 8  # 4 KiB clusters
+    # Strict Microsoft/FatFs FAT32 geometry: >= 65525 clusters required so FatFs & Windows
+    # never misclassify the volume as FAT16 (which rejects BPB_RootEntCnt=0 with FR_NO_FILESYSTEM).
+    # For < 260 MiB volumes, spc=1 (512 B clusters) satisfies >= 65525 clusters cleanly.
+    spc = 8 if data_mib >= 264 else 1
     reserved = 32
     num_fats = 2
-    clusters = (part_sectors - reserved) // spc
-    fat_secs = (clusters * 4 + 511) // 512
+    fat_secs = 0
+    for _ in range(4):
+        sysect = reserved + num_fats * fat_secs
+        clusters = (part_sectors - sysect) // spc
+        fat_secs = ((clusters + 2) * 4 + 511) // 512
+    sysect = reserved + num_fats * fat_secs
+    clusters = (part_sectors - sysect) // spc
+    if clusters < 65525:
+        raise ValueError(f"FAT32 cluster count {clusters} < 65525 (increase data_mib)")
 
     vbr = bytearray(512)
     vbr[0:3] = b"\xEB\x58\x90"
-    vbr[3:11] = b"EPASSFAT"
+    vbr[3:11] = b"MSDOS5.0"
     struct.pack_into("<HBHBHHBHHHII", vbr, 11,
                      512, spc, reserved, num_fats, 0, 0, 0xF8, 0, 63, 255, SD_FAT_START_LBA, part_sectors)
     struct.pack_into("<IHHIHH", vbr, 36, fat_secs, 0, 0, 2, 1, 6)
     vbr[64] = 0x80
     vbr[66] = 0x29
-    struct.pack_into("<I", vbr, 67, 0x20261219)
+    struct.pack_into("<I", vbr, 67, 0x20261220)
     vbr[71:82] = b"EPASS-SD   "
     vbr[82:90] = b"FAT32   "
     vbr[510:512] = b"\x55\xAA"
@@ -160,6 +173,11 @@ def build_sd_image(spl: bytes, epfw: bytes, sd_out: Path, data_mib: int = 32) ->
     fat0 = bytearray(512)
     struct.pack_into("<III", fat0, 0, 0x0FFFFFF8, 0x0FFFFFFF, 0x0FFFFFFF)
 
+    # Root directory cluster (cluster 2): volume label entry "EPASS-SD   "
+    root_dir = bytearray(512)
+    root_dir[0:11] = b"EPASS-SD   "
+    root_dir[11] = 0x08  # ATTR_VOLUME_ID
+
     with open(sd_out, "wb") as f:
         f.truncate(total_sectors * 512)
         f.seek(0)
@@ -168,6 +186,9 @@ def build_sd_image(spl: bytes, epfw: bytes, sd_out: Path, data_mib: int = 32) ->
         f.write(spl)
         f.seek(SD_FW_OFFSET)
         f.write(epfw)
+        if bl_epfw:
+            f.seek(SD_BL_OFFSET)
+            f.write(bl_epfw)
         base = SD_FAT_START_LBA * 512
         f.seek(base)
         f.write(vbr)
@@ -175,10 +196,14 @@ def build_sd_image(spl: bytes, epfw: bytes, sd_out: Path, data_mib: int = 32) ->
         f.write(fsinfo)
         f.seek(base + 6 * 512)
         f.write(vbr)
+        f.seek(base + 7 * 512)
+        f.write(fsinfo)
         f.seek(base + reserved * 512)
         f.write(fat0)
         f.seek(base + (reserved + fat_secs) * 512)
         f.write(fat0)
+        f.seek(base + sysect * 512)
+        f.write(root_dir)
 
 
 def main():
@@ -188,7 +213,7 @@ def main():
     ap.add_argument("--rtos-bin", type=Path, required=True)
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--tag", default="ArkEPass-Next-AB")
-    ap.add_argument("--sd-data-mib", type=int, default=32)
+    ap.add_argument("--sd-data-mib", type=int, default=40)
     args = ap.parse_args()
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
@@ -221,7 +246,7 @@ def main():
     spl_nand_path.write_bytes(spl_nand)
     epfw_path.write_bytes(epfw)
     epu_path.write_bytes(epu)
-    build_sd_image(spl, epfw, sd_path, args.sd_data_mib)
+    build_sd_image(spl, epfw, sd_path, args.sd_data_mib, bl_epfw=bl_epfw)
 
     print(f"SPL (eGON.BT0): {spl_path} ({len(spl)} B)")
     print(f"SPL (SPI-NAND): {spl_nand_path} ({len(spl_nand)} B, {len(spl_nand)//2048} pages)")

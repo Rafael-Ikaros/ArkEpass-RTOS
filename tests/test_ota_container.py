@@ -58,6 +58,27 @@ def main():
     except ValueError:
         pass
 
+    # Verify hybrid SD card image layout + strict FAT32 (>= 65525 clusters) compliance
+    import struct, tempfile
+    with tempfile.TemporaryDirectory() as td:
+        sd_img = Path(td) / "test-sd.img"
+        pi.build_sd_image(fake_spl, f1c_epfw, sd_img, data_mib=40, bl_epfw=fake_bl)
+        data = sd_img.read_bytes()
+        assert data[510:512] == b"\x55\xAA"
+        ptype, lba_start, part_secs = struct.unpack_from("<BxxxII", data, 446 + 4)
+        assert ptype == 0x0C and lba_start == pi.SD_FAT_START_LBA and part_secs == 40 * 2048
+        assert data[pi.SD_SPL_OFFSET:pi.SD_SPL_OFFSET + len(fake_spl)] == fake_spl
+        assert data[pi.SD_FW_OFFSET:pi.SD_FW_OFFSET + len(f1c_epfw)] == f1c_epfw
+        assert data[pi.SD_BL_OFFSET:pi.SD_BL_OFFSET + len(fake_bl)] == fake_bl
+        base = lba_start * 512
+        bps, spc, rsv, nfats, root_cnt = struct.unpack_from("<HBHBH", data, base + 11)
+        fatsz32, = struct.unpack_from("<I", data, base + 36)
+        assert bps == 512 and nfats == 2 and root_cnt == 0 and fatsz32 > 0
+        sysect = rsv + nfats * fatsz32
+        nclst = (part_secs - sysect) // spc
+        assert nclst >= 65525, f"FAT32 cluster count too low: {nclst}"
+        assert data[base + sysect * 512:base + sysect * 512 + 11] == b"EPASS-SD   "
+
     print("test_ota_container: ALL PASSED")
 
 

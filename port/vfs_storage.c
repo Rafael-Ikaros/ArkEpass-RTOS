@@ -147,11 +147,26 @@ int vfs_storage_mount_sd(void)
     };
     diskio_rtos_bind_sd(&ops);
 #endif
-    if (f_mount(&s_fs_sd, "0:", 1) == FR_OK) {
+    FRESULT fr = f_mount(&s_fs_sd, "0:", 1);
+    if (fr == FR_OK) {
         s_sd_mounted = true;
         s_free_cache_valid = false;
+        (void)f_mkdir("0:/assets");
+        (void)f_mkdir("0:/apps");
+        (void)f_mkdir("0:/dispimg");
+        (void)f_mkdir("0:/import-log");
+        (void)f_mkdir("0:/boot-animation");
+        (void)f_mkdir("0:/themes");
+        (void)f_mkdir("0:/update");
+#ifndef EPASS_HOST_TEST
+        boot_splash_ensure_readme("0:");
+        printf("[vfs] SD card mounted cleanly (0:)\n");
+#endif
         return 0;
     }
+#ifndef EPASS_HOST_TEST
+    printf("[vfs] SD f_mount failed (fr=%d)\n", (int)fr);
+#endif
     s_sd_mounted = false;
     return -2;
 }

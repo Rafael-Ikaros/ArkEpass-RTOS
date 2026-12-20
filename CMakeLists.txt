@@ -704,7 +704,22 @@ add_custom_command(TARGET epass-spl.elf POST_BUILD
     COMMENT "Generating epass-spl.raw"
 )
 
-# ---- Standalone Resident Bootloader (Stage 1.5 @ 0x81008000, ~150 KiB) ----
+# ---- Standalone Resident Bootloader (Stage 1.5 @ 0x81008000, ~180 KiB with CJK font) ----
+set(BL_FONT_DATA_C "${CMAKE_CURRENT_BINARY_DIR}/generated/bl_font_data.c")
+add_custom_command(
+    OUTPUT ${BL_FONT_DATA_C}
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_bl_font.py
+            --font ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/SourceHanSansSC-Regular-opt.otf
+            --sources ${CMAKE_CURRENT_SOURCE_DIR}/bootloader/bl_ui.c
+                      ${CMAKE_CURRENT_SOURCE_DIR}/bootloader/bl_main.c
+            --out-c ${BL_FONT_DATA_C}
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_bl_font.py
+            ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/SourceHanSansSC-Regular-opt.otf
+            ${CMAKE_CURRENT_SOURCE_DIR}/bootloader/bl_ui.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/bootloader/bl_main.c
+    COMMENT "Generating anti-aliased Chinese/ASCII bitmap font for Stage-1.5 Bootloader"
+)
+
 add_executable(epass-bootloader.elf
     arch/arm926/start.S
     arch/arm926/mmu.c
@@ -713,6 +728,7 @@ add_executable(epass-bootloader.elf
 
     bootloader/bl_jump.S
     bootloader/bl_ui.c
+    ${BL_FONT_DATA_C}
     bootloader/bl_diskio.c
     bootloader/bl_usb_msc.c
     bootloader/bl_main.c

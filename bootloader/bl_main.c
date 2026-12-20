@@ -297,13 +297,13 @@ static void refresh_state(void)
         s_st.slot_a_ok = true;
         snprintf(s_st.slot_a_tag, sizeof(s_st.slot_a_tag), "%s", ha.build_tag);
     } else {
-        snprintf(s_st.slot_a_tag, sizeof(s_st.slot_a_tag), "EMPTY / INVALID");
+        snprintf(s_st.slot_a_tag, sizeof(s_st.slot_a_tag), "空 / 无效");
     }
     if (probe_nand_region_hdr(EPASS_NAND_SLOT_B_START, EPASS_NAND_SLOT_NUM_BLOCKS, soc->soc_id, &hb)) {
         s_st.slot_b_ok = true;
         snprintf(s_st.slot_b_tag, sizeof(s_st.slot_b_tag), "%s", hb.build_tag);
     } else {
-        snprintf(s_st.slot_b_tag, sizeof(s_st.slot_b_tag), "EMPTY / INVALID");
+        snprintf(s_st.slot_b_tag, sizeof(s_st.slot_b_tag), "空 / 无效");
     }
 
     if (bsp_mmc_is_present()) {
@@ -318,7 +318,7 @@ static void refresh_state(void)
         }
     }
     if (!s_st.sd_epfw_ok) {
-        snprintf(s_st.sd_tag, sizeof(s_st.sd_tag), bsp_mmc_is_present() ? "NO EPFW ON SD" : "NO TF CARD");
+        snprintf(s_st.sd_tag, sizeof(s_st.sd_tag), bsp_mmc_is_present() ? "TF 卡无系统镜像" : "未检测到 TF 卡");
     }
 }
 
@@ -344,8 +344,8 @@ static bool boot_nand_slot(uint8_t slot)
     }
 
     char sub[48];
-    snprintf(sub, sizeof(sub), "Loading Slot %c...", slot == 0U ? 'A' : 'B');
-    bl_ui_draw_progress("CHAINLOAD", sub, 0, hdr.build_tag);
+    snprintf(sub, sizeof(sub), "正在加载槽位 %c...", slot == 0U ? 'A' : 'B');
+    bl_ui_draw_progress("链式启动", sub, 0, hdr.build_tag);
 
     uint64_t t0 = bsp_timer_get_us64();
     uint8_t *dst = (uint8_t *)(uintptr_t)hdr.load_addr;
@@ -378,11 +378,11 @@ static bool boot_nand_slot(uint8_t slot)
         int pct = (int)((uint64_t)copied * 90ULL / hdr.payload_len);
         if (pct >= last_pct + 10) {
             last_pct = pct;
-            bl_ui_draw_progress("CHAINLOAD", sub, pct, hdr.build_tag);
+            bl_ui_draw_progress("链式启动", sub, pct, hdr.build_tag);
         }
     }
 
-    bl_ui_draw_progress("CHAINLOAD", "Verifying CRC32...", 95, hdr.build_tag);
+    bl_ui_draw_progress("链式启动", "正在校验 CRC32...", 95, hdr.build_tag);
     uint32_t got = crc32_update(0xFFFFFFFFUL, dst, hdr.payload_len) ^ 0xFFFFFFFFUL;
     if (got != hdr.payload_crc) {
         printf("[bl] Slot %c CRC mismatch (got=0x%08lx exp=0x%08lx)\n",
@@ -420,7 +420,7 @@ static bool boot_sd_card(void)
     memcpy(&hdr, sec0, sizeof(hdr));
     if (!epfw_header_is_valid(&hdr, soc->soc_id) || hdr.load_addr >= 0x81000000UL) return false;
 
-    bl_ui_draw_progress("CHAINLOAD", "Loading TF/SD Card...", 10, hdr.build_tag);
+    bl_ui_draw_progress("链式启动", "正在加载 TF 卡系统...", 10, hdr.build_tag);
     uint64_t t0 = bsp_timer_get_us64();
     uint8_t *dst = (uint8_t *)(uintptr_t)hdr.load_addr;
     uint32_t first = 512U - sizeof(hdr);
@@ -429,11 +429,12 @@ static bool boot_sd_card(void)
 
     uint32_t copied = first;
     uint32_t lba = EPASS_SD_FW_SECTOR + 1U;
+    int last_pct = 10;
     while (copied < hdr.payload_len) {
         uint32_t rem = hdr.payload_len - copied;
-        uint32_t blks = (rem + 511U) / 512U;
-        if (blks > 64U) blks = 64U;
-        if (rem >= blks * 512U) {
+        if (rem >= 512U) {
+            uint32_t blks = rem / 512U;
+            if (blks > 64U) blks = 64U;
             if (bsp_mmc_read_blocks(lba, blks, dst + copied) != 0) return false;
             copied += blks * 512U;
             lba += blks;
@@ -443,10 +444,20 @@ static bool boot_sd_card(void)
             copied += rem;
             lba++;
         }
+        int pct = 10 + (int)((uint64_t)copied * 80ULL / hdr.payload_len);
+        if (pct >= last_pct + 10) {
+            last_pct = pct;
+            bl_ui_draw_progress("链式启动", "正在加载 TF 卡系统...", pct, hdr.build_tag);
+        }
     }
 
+    bl_ui_draw_progress("链式启动", "正在校验 CRC32...", 95, hdr.build_tag);
     uint32_t got = crc32_update(0xFFFFFFFFUL, dst, hdr.payload_len) ^ 0xFFFFFFFFUL;
-    if (got != hdr.payload_crc) return false;
+    if (got != hdr.payload_crc) {
+        printf("[bl] SD CRC mismatch (got=0x%08lx exp=0x%08lx)\n",
+               (unsigned long)got, (unsigned long)hdr.payload_crc);
+        return false;
+    }
 
     uint32_t dt_ms = (uint32_t)((bsp_timer_get_us64() - t0) / 1000ULL);
     epass_boot_handoff_t *ho = (epass_boot_handoff_t *)(uintptr_t)EPASS_BOOT_HANDOFF_ADDR;
@@ -481,7 +492,7 @@ static int flash_nand_from_file(const char *path, uint32_t start_blk, uint32_t n
     if (!page) { f_close(&fil); return -3; }
 
     /* Pass 1: Pre-flash full CRC32 verification */
-    bl_ui_draw_progress("VERIFYING PACKAGE", label, 5, "Checking CRC32 before NAND erase...");
+    bl_ui_draw_progress("正在校验更新包", label, 5, "擦除闪存前进行完整 CRC32 校验...");
     if (f_lseek(&fil, file_off) != FR_OK) { free(page); f_close(&fil); return -4; }
     uint32_t crc = 0xFFFFFFFFUL;
     uint32_t rem = total_len;
@@ -539,13 +550,13 @@ static int flash_nand_from_file(const char *path, uint32_t start_blk, uint32_t n
         int pct = 10 + (int)((uint64_t)written * 70ULL / total_len);
         if (pct >= last_pct + 5) {
             last_pct = pct;
-            bl_ui_draw_progress("FLASHING SPI-NAND", label, pct, path);
+            bl_ui_draw_progress("正在刷写闪存", label, pct, path);
         }
     }
     f_close(&fil);
 
     /* Pass 3: Full SPI-NAND readback CRC32 verification */
-    bl_ui_draw_progress("VERIFYING NAND", label, 85, "Reading back written pages...");
+    bl_ui_draw_progress("正在回读校验", label, 85, "全量回读已写入闪存页校验中...");
     uint32_t rb_crc = 0xFFFFFFFFUL;
     uint32_t verified = 0U;
     blk = start_blk;
@@ -576,7 +587,7 @@ static int flash_nand_from_file(const char *path, uint32_t start_blk, uint32_t n
         return -13;
     }
 
-    bl_ui_draw_progress("FLASH COMPLETE", label, 100, "CRC32 readback 100% PASS!");
+    bl_ui_draw_progress("刷写完成", label, 100, "CRC32 回读校验 100% 通过！");
     printf("[bl] Flashed %s -> blk %lu (%lu B, crc=0x%08lx) OK!\n",
            label, (unsigned long)start_blk, (unsigned long)total_len, (unsigned long)rb_crc);
     return 0;
@@ -649,14 +660,14 @@ static int flash_package_to_slot(const char *path, int target_slot /* 0=A, 1=B, 
             return -8;
         }
         return flash_nand_from_file(path, EPASS_NAND_BL_START, EPASS_NAND_BL_NUM_BLOCKS,
-                                    fw_off, fw_len, fw_crc, "Bootloader (Blocks 4..7)");
+                                    fw_off, fw_len, fw_crc, "引导程序 (Blocks 4..7)");
     }
 
     uint8_t slot = (target_slot < 0) ? (uint8_t)((s_st.bc.active_slot ^ 1U) & 1U) : (uint8_t)(target_slot & 1U);
     if (!s_st.slot_a_ok && target_slot < 0) slot = 0U;
     uint32_t start_blk = (slot == 0U) ? EPASS_NAND_SLOT_A_START : EPASS_NAND_SLOT_B_START;
     char lbl[48];
-    snprintf(lbl, sizeof(lbl), "Slot %c (%s)", slot == 0U ? 'A' : 'B', is_epu ? "EPU" : "EPFW");
+    snprintf(lbl, sizeof(lbl), "槽位 %c (%s)", slot == 0U ? 'A' : 'B', is_epu ? "EPU" : "EPFW");
 
     int rc = flash_nand_from_file(path, start_blk, EPASS_NAND_SLOT_NUM_BLOCKS,
                                   fw_off, fw_len, fw_crc, lbl);
@@ -695,7 +706,7 @@ static bl_key_t poll_physical_key(void)
 
 static void bl_poweroff_now(void)
 {
-    bl_ui_draw_message("POWER OFF", "Shutting down hardware...", "Pulling PE2 low (v0.6)", BL_COL_AMBER);
+    bl_ui_draw_message("正在关机", "正在关闭系统硬件...", "拉低 PE2 电源保持引脚 (v0.6)", BL_COL_AMBER);
     bl_usb_msc_stop();
     bsp_pwm0_set_backlight(0);
     bsp_udelay(50000);
@@ -723,7 +734,7 @@ typedef enum {
 static bl_view_t s_view = VIEW_MAIN;
 static int       s_focus = 0;
 static int       s_maint_focus = 0;
-static char      s_status_line[80] = "Ready. Hold key at boot or 'reboot bl'.";
+static char      s_status_line[128] = "就绪：开机按住按键或执行 reboot bl 进入";
 
 #define MAIN_ITEMS  7
 #define MAINT_ITEMS 6
@@ -735,118 +746,118 @@ static void render_main(void)
 
     char badge[24];
     snprintf(badge, sizeof(badge), "F1C %luM", (unsigned long)soc->dram_mib);
-    bl_ui_draw_header("ARKEPASS BOOTLOADER", badge);
+    bl_ui_draw_header("ArkEPass 引导程序", badge);
 
     /* Hardware & A/B status card */
-    bl_ui_draw_card(12, 56, 336, 98, BL_COL_CARD, BL_COL_BORDER);
-    char l1[64], l2[64], l3[64], l4[64];
-    snprintf(l1, sizeof(l1), "SoC: %s @ %lu MHz",
+    bl_ui_draw_card(12, 54, 336, 98, BL_COL_CARD, BL_COL_BORDER);
+    char l1[80], l2[80], l3[80], l4[80];
+    snprintf(l1, sizeof(l1), "主控: %s @ %lu MHz",
              soc->soc_name, (unsigned long)(bsp_ccu_get_cpu_hz() / 1000000UL));
-    snprintf(l2, sizeof(l2), "Active: Slot %c | Confirmed: Slot %c (seq=%lu)",
+    snprintf(l2, sizeof(l2), "当前槽位: %c | 已确认: %c (seq=%lu)",
              s_st.bc.active_slot == 0U ? 'A' : 'B',
              s_st.bc.confirmed_slot == 0U ? 'A' : 'B',
              (unsigned long)s_st.bc.seq);
-    snprintf(l3, sizeof(l3), "Slot A: %.34s", s_st.slot_a_tag);
-    snprintf(l4, sizeof(l4), "Slot B: %.34s", s_st.slot_b_tag);
-    bl_ui_draw_text_trans(22, 66,  l1, BL_COL_CYAN, 1);
-    bl_ui_draw_text_trans(22, 84,  l2, BL_COL_AMBER, 1);
-    bl_ui_draw_text_trans(22, 106, l3, s_st.slot_a_ok ? BL_COL_GREEN : BL_COL_RED, 1);
-    bl_ui_draw_text_trans(22, 124, l4, s_st.slot_b_ok ? BL_COL_GREEN : BL_COL_MUTED, 1);
+    snprintf(l3, sizeof(l3), "槽位 A: %.34s", s_st.slot_a_tag);
+    snprintf(l4, sizeof(l4), "槽位 B: %.34s", s_st.slot_b_tag);
+    bl_ui_draw_text_trans(22, 60,  l1, BL_COL_CYAN, 1);
+    bl_ui_draw_text_trans(22, 82,  l2, BL_COL_AMBER, 1);
+    bl_ui_draw_text_trans(22, 104, l3, s_st.slot_a_ok ? BL_COL_GREEN : BL_COL_RED, 1);
+    bl_ui_draw_text_trans(22, 126, l4, s_st.slot_b_ok ? BL_COL_GREEN : BL_COL_MUTED, 1);
 
     static const char *const titles[MAIN_ITEMS] = {
-        "1. Boot Slot A",
-        "2. Boot Slot B",
-        "3. Boot TF / SD Card",
-        "4. USB Rescue Drive (EPASS-BOOT)",
-        "5. Flash from TF / NAND update/",
-        "6. Enter Allwinner FEL Mode",
-        "7. Maintenance & Display Tools",
+        "1. 启动槽位 A (Slot A)",
+        "2. 启动槽位 B (Slot B)",
+        "3. 从 TF 卡启动系统",
+        "4. USB 救砖虚拟 U 盘 (EPASS-BOOT)",
+        "5. 从 TF / NAND 离线刷写更新包",
+        "6. 软件进入全志 FEL 刷机模式",
+        "7. 维护与显示校准工具",
     };
     const char *subs[MAIN_ITEMS] = {
         s_st.slot_a_tag,
         s_st.slot_b_tag,
         s_st.sd_tag,
-        "Drag-and-drop .epu/.epfw (Zero driver!)",
-        "Scan 0:/update & 1:/update offline",
-        "Software BROM FEL jump (No button needed)",
-        "Screen / SwapBR / Reset Wizard / Power",
+        "免驱动拖入 .epu / .epfw 自动校验刷写",
+        "扫描 0:/update 与 1:/update 离线升级",
+        "直跳全志 BROM FEL（免拆壳按按键）",
+        "屏驱 / 红蓝反转 / 重置向导 / 关机",
     };
 
-    int y = 164;
+    int y = 160;
     for (int i = 0; i < MAIN_ITEMS; i++) {
         bool sel = (i == s_focus);
         uint16_t bg  = sel ? BL_COL_CARD_SEL : BL_COL_CARD;
         uint16_t brd = sel ? BL_COL_CYAN : BL_COL_BORDER;
-        bl_ui_draw_card(12, y, 336, 54, bg, brd);
+        bl_ui_draw_card(12, y, 336, 52, bg, brd);
         if (sel) {
-            bl_ui_fill_rect(12, y, 5, 54, BL_COL_CYAN);
+            bl_ui_fill_rect(12, y, 5, 52, BL_COL_CYAN);
         }
-        bl_ui_draw_text_trans(24, y + 10, titles[i], sel ? BL_COL_WHITE : BL_COL_WHITE, 1);
-        bl_ui_draw_text_trans(24, y + 29, subs[i],   sel ? BL_COL_CYAN : BL_COL_MUTED, 1);
-        y += 60;
+        bl_ui_draw_text_trans(24, y + 7,  titles[i], BL_COL_WHITE, 1);
+        bl_ui_draw_text_trans(24, y + 28, subs[i],   sel ? BL_COL_CYAN : BL_COL_MUTED, 1);
+        y += 58;
     }
 
-    bl_ui_draw_text_trans(14, 588, s_status_line, BL_COL_AMBER, 1);
-    bl_ui_draw_footer("KEY1/2: Move  KEY3: Select  UART0: 'help'");
+    bl_ui_draw_text_trans(14, 574, s_status_line, BL_COL_AMBER, 1);
+    bl_ui_draw_footer("KEY1/2: 移动   KEY3: 确认   串口: help");
     bl_ui_present();
 }
 
 static void render_usb_msc(void)
 {
     bl_ui_clear(BL_COL_BG);
-    bl_ui_draw_header("USB RESCUE DRIVE", "EPASS-BOOT");
+    bl_ui_draw_header("USB 救砖虚拟 U 盘", "EPASS-BOOT");
 
-    bl_ui_draw_card(14, 70, 332, 230, BL_COL_CARD, BL_COL_CYAN);
-    bl_ui_draw_text_trans(26, 86, "EPASS-BOOT (10 MiB RAM)", BL_COL_WHITE, 2);
-    bl_ui_draw_text_trans(26, 120,
+    bl_ui_draw_card(14, 66, 332, 248, BL_COL_CARD, BL_COL_CYAN);
+    bl_ui_draw_text_trans(26, 78, "EPASS-BOOT (10 MiB 内存盘)", BL_COL_WHITE, 2);
+    bl_ui_draw_text_trans(26, 114,
                           bl_usb_msc_is_configured()
-                              ? "USB Status: CONNECTED TO HOST"
-                              : "USB Status: Waiting for PC connection...",
+                              ? "USB 状态: 已连接电脑主机"
+                              : "USB 状态: 等待连接电脑...",
                           bl_usb_msc_is_configured() ? BL_COL_GREEN : BL_COL_AMBER, 1);
 
     char wb[64];
-    snprintf(wb, sizeof(wb), "Host writes: %lu sectors", (unsigned long)bl_usb_msc_write_sectors());
-    bl_ui_draw_text_trans(26, 146, wb, BL_COL_CYAN, 1);
+    snprintf(wb, sizeof(wb), "主机写入: %lu 扇区", (unsigned long)bl_usb_msc_write_sectors());
+    bl_ui_draw_text_trans(26, 138, wb, BL_COL_CYAN, 1);
 
-    bl_ui_draw_text_trans(26, 182, "1. Connect USB cable to your PC.", BL_COL_WHITE, 1);
-    bl_ui_draw_text_trans(26, 202, "2. Open drive 'EPASS-BOOT' (No driver).", BL_COL_WHITE, 1);
-    bl_ui_draw_text_trans(26, 222, "3. Copy .epu or .epfw into the drive.", BL_COL_WHITE, 1);
-    bl_ui_draw_text_trans(26, 242, "4. Auto-verify, flash & reboot!", BL_COL_GREEN, 1);
+    bl_ui_draw_text_trans(26, 174, "1. 使用数据线连接设备与电脑", BL_COL_WHITE, 1);
+    bl_ui_draw_text_trans(26, 198, "2. 打开 EPASS-BOOT 磁盘（免驱动）", BL_COL_WHITE, 1);
+    bl_ui_draw_text_trans(26, 222, "3. 复制 .epu 或 .epfw 到根目录", BL_COL_WHITE, 1);
+    bl_ui_draw_text_trans(26, 246, "4. 自动校验、刷入非活动槽并重启！", BL_COL_GREEN, 1);
 
-    bl_ui_draw_text_trans(18, 330, s_status_line, BL_COL_AMBER, 1);
-    bl_ui_draw_footer("KEY4: Cancel & return to Bootloader menu");
+    bl_ui_draw_text_trans(18, 336, s_status_line, BL_COL_AMBER, 1);
+    bl_ui_draw_footer("KEY4: 取消并返回引导主菜单");
     bl_ui_present();
 }
 
 static void render_maint(void)
 {
     bl_ui_clear(BL_COL_BG);
-    bl_ui_draw_header("MAINTENANCE", "TOOLS");
+    bl_ui_draw_header("维护与显示工具", "工具");
 
-    char r0[64], r1[64];
-    snprintf(r0, sizeof(r0), "1. Screen Driver: %s (Live)", syscfg_screen_name(s_cfg.screen_type));
-    snprintf(r1, sizeof(r1), "2. Swap Red/Blue: %s (Live)", s_cfg.swap_br ? "ON" : "OFF");
+    char r0[80], r1[80];
+    snprintf(r0, sizeof(r0), "1. 屏幕驱动: %s（实时生效）", syscfg_screen_name(s_cfg.screen_type));
+    snprintf(r1, sizeof(r1), "2. 红蓝通道反转: %s（实时生效）", s_cfg.swap_br ? "开启" : "关闭");
     const char *items[MAINT_ITEMS] = {
         r0,
         r1,
-        "3. Reset First-Boot Hardware Wizard",
-        "4. Wipe Data Volume (Erase Block 136)",
-        "5. Reboot System",
-        "6. Power Off (PE2)",
+        "3. 重置首次开机硬件与新手向导",
+        "4. 清空数据分区（擦除 Block 136 起）",
+        "5. 重启设备",
+        "6. 立即关机 (PE2)",
     };
 
-    int y = 76;
+    int y = 68;
     for (int i = 0; i < MAINT_ITEMS; i++) {
         bool sel = (i == s_maint_focus);
         bl_ui_draw_card(12, y, 336, 56, sel ? BL_COL_CARD_SEL : BL_COL_CARD,
                         sel ? BL_COL_CYAN : BL_COL_BORDER);
         if (sel) bl_ui_fill_rect(12, y, 5, 56, BL_COL_CYAN);
-        bl_ui_draw_text_trans(24, y + 22, items[i], BL_COL_WHITE, 1);
+        bl_ui_draw_text_trans(24, y + 19, items[i], BL_COL_WHITE, 1);
         y += 64;
     }
 
-    bl_ui_draw_text_trans(14, 480, s_status_line, BL_COL_AMBER, 1);
-    bl_ui_draw_footer("KEY1/2: Move  KEY3: Execute  KEY4: Back");
+    bl_ui_draw_text_trans(14, 472, s_status_line, BL_COL_AMBER, 1);
+    bl_ui_draw_footer("KEY1/2: 移动   KEY3: 执行   KEY4: 返回");
     bl_ui_present();
 }
 
@@ -874,10 +885,10 @@ static void enter_usb_msc_mode(void)
              s_st.slot_a_tag, s_st.slot_b_tag);
     if (bl_usb_msc_start(info) == 0) {
         s_view = VIEW_USB_MSC;
-        snprintf(s_status_line, sizeof(s_status_line), "USB EPASS-BOOT active. Waiting for .epu/.epfw...");
+        snprintf(s_status_line, sizeof(s_status_line), "EPASS-BOOT 已就绪，请拖入 .epu / .epfw...");
         printf("[bl] USB Rescue Drive (EPASS-BOOT, 10 MiB RAM) started!\n");
     } else {
-        snprintf(s_status_line, sizeof(s_status_line), "Failed to start USB MSC rescue drive!");
+        snprintf(s_status_line, sizeof(s_status_line), "启动 USB 救砖虚拟盘失败！");
     }
     render_current();
 }
@@ -903,7 +914,7 @@ static void flash_from_update_dirs(void)
     }
 
     if (!found[0]) {
-        snprintf(s_status_line, sizeof(s_status_line), "No .epu/.epfw found in 0:/update or 1:/update");
+        snprintf(s_status_line, sizeof(s_status_line), "0:/update 与 1:/update 未发现更新包");
         render_current();
         return;
     }
@@ -914,7 +925,7 @@ static void flash_from_update_dirs(void)
         vTaskDelay(pdMS_TO_TICKS(800));
         bsp_wdt_reboot_now();
     } else {
-        snprintf(s_status_line, sizeof(s_status_line), "Flash failed (rc=%d)", rc);
+        snprintf(s_status_line, sizeof(s_status_line), "刷写失败 (错误码=%d)", rc);
         render_current();
     }
 }
@@ -922,7 +933,7 @@ static void flash_from_update_dirs(void)
 static void do_software_fel(void)
 {
     printf("[bl] Jumping to Allwinner BROM FEL (0xFFFF0020)...\n");
-    bl_ui_draw_message("ENTERING FEL MODE", "Jumping to BROM 0xFFFF0020", "Connect xfel on PC (1F3A:EFE8)", BL_COL_AMBER);
+    bl_ui_draw_message("正在进入 FEL 模式", "正在跳转全志 BROM 0xFFFF0020", "请在电脑使用 xfel 连接 (1F3A:EFE8)", BL_COL_AMBER);
     bl_usb_msc_stop();
     vTaskDelay(pdMS_TO_TICKS(250));
     bl_jump_to_fel();
@@ -936,7 +947,7 @@ static void handle_key(bl_key_t k)
         if (k == BL_KEY_BACK) {
             bl_usb_msc_stop();
             s_view = VIEW_MAIN;
-            snprintf(s_status_line, sizeof(s_status_line), "USB Rescue Drive stopped.");
+            snprintf(s_status_line, sizeof(s_status_line), "已关闭 USB 救砖虚拟盘");
             render_current();
         }
         return;
@@ -956,12 +967,12 @@ static void handle_key(bl_key_t k)
             if (s_maint_focus == 0) {
                 s_cfg.screen_type = (s_cfg.screen_type + 1U) % 6U;
                 bl_ui_reinit_display(s_cfg.board_rev, s_cfg.screen_type, s_cfg.swap_br != 0U);
-                snprintf(s_status_line, sizeof(s_status_line), "Switched screen -> %s", syscfg_screen_name(s_cfg.screen_type));
+                snprintf(s_status_line, sizeof(s_status_line), "已切换屏驱 -> %s", syscfg_screen_name(s_cfg.screen_type));
                 render_maint();
             } else if (s_maint_focus == 1) {
                 s_cfg.swap_br = s_cfg.swap_br ? 0U : 1U;
                 bl_ui_set_swap_br(s_cfg.swap_br != 0U);
-                snprintf(s_status_line, sizeof(s_status_line), "SwapBR -> %s", s_cfg.swap_br ? "ON" : "OFF");
+                snprintf(s_status_line, sizeof(s_status_line), "红蓝通道反转 -> %s", s_cfg.swap_br ? "开启" : "关闭");
                 render_maint();
             } else if (s_maint_focus == 2) {
                 s_cfg.hw_configured = 0U;
@@ -971,7 +982,7 @@ static void handle_key(bl_key_t k)
                     syscfg_backend_t be = { bl_syscfg_read, bl_syscfg_write, (void *)drv };
                     (void)syscfg_save(&be, &s_cfg);
                 }
-                snprintf(s_status_line, sizeof(s_status_line), "First-boot wizard armed for next RTOS boot!");
+                snprintf(s_status_line, sizeof(s_status_line), "已重置，下次进入系统将启动硬件向导");
                 render_maint();
             } else if (s_maint_focus == 3) {
                 const spinand_info_t *ni = bsp_spinand_get_info();
@@ -984,12 +995,12 @@ static void handle_key(bl_key_t k)
                     uint32_t blk = EPASS_NAND_DATA_START_BLOCK + i;
                     if (!bsp_spinand_is_bad_block(blk) && bsp_spinand_erase_block(blk) == 0) ok++;
                     if ((i & 31U) == 0U || i + 1U == total) {
-                        bl_ui_draw_progress("WIPING DATA", "Erasing SPI-NAND Data...",
+                        bl_ui_draw_progress("正在清空数据区", "擦除 SPI-NAND 数据块...",
                                             total ? (int)(((i + 1U) * 100U) / total) : 100,
-                                            "RTOS will auto-format clean FAT on reboot");
+                                            "重启后系统将自动格式化全新 FAT 卷");
                     }
                 }
-                snprintf(s_status_line, sizeof(s_status_line), "Data volume wiped (%d blocks). Rebooting...", ok);
+                snprintf(s_status_line, sizeof(s_status_line), "已清空 %d 个数据块，正在重启...", ok);
                 vTaskDelay(pdMS_TO_TICKS(500));
                 bsp_wdt_reboot_now();
             } else if (s_maint_focus == 4) {
@@ -1012,19 +1023,19 @@ static void handle_key(bl_key_t k)
         switch (s_focus) {
         case 0:
             if (!boot_nand_slot(0U)) {
-                snprintf(s_status_line, sizeof(s_status_line), "Slot A invalid or CRC failed!");
+                snprintf(s_status_line, sizeof(s_status_line), "槽位 A 无效或 CRC 校验失败！");
                 render_main();
             }
             break;
         case 1:
             if (!boot_nand_slot(1U)) {
-                snprintf(s_status_line, sizeof(s_status_line), "Slot B invalid or CRC failed!");
+                snprintf(s_status_line, sizeof(s_status_line), "槽位 B 无效或 CRC 校验失败！");
                 render_main();
             }
             break;
         case 2:
             if (!boot_sd_card()) {
-                snprintf(s_status_line, sizeof(s_status_line), "No valid EPFW found on TF/SD card!");
+                snprintf(s_status_line, sizeof(s_status_line), "TF 卡未检测到有效系统镜像！");
                 render_main();
             }
             break;
@@ -1178,7 +1189,7 @@ static void bl_task(void *arg)
                         vTaskDelay(pdMS_TO_TICKS(800));
                         bsp_wdt_reboot_now();
                     } else {
-                        snprintf(s_status_line, sizeof(s_status_line), "USB image invalid or flash err (rc=%d)", rc);
+                        snprintf(s_status_line, sizeof(s_status_line), "USB 固件包无效或刷写出错 (错误码=%d)", rc);
                         s_view = VIEW_MAIN;
                         render_main();
                     }

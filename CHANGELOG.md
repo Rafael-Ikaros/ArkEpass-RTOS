@@ -2,6 +2,19 @@
 
 本项目遵循语义化版本号规则，从 **`1.0.0`** 起依次递增发布。GitHub Actions 会自动识别本文件顶部最新版本号与对应日志内容并发布正式版 GitHub Release。
 
+## [1.0.1] - 2026-12-20
+
+### 新增特性
+- **Stage-1.5 引导程序全面中文化（4-bit 抗锯齿字库）**：新增构建期字库生成器 `tools/gen_bl_font.py`，基于 `SourceHanSansSC-Regular-opt.otf` 自动抽取全部界面汉字生成 14px 正文与 19px 标题 4-bit 抗锯齿点阵（零缺字构建拦截），将主菜单、维护与显示工具子菜单、`EPASS-BOOT` USB 救砖虚拟盘、刷写进度条与 FEL/关机提示全面本地化为中文（Bootloader 镜像仅 `227 KiB`，56 ms 即可从 TF 卡或 26 ms 从 SPI-NAND 启动）。
+- **TF 卡镜像内置 Stage-1.5 Bootloader 与 `Boot=TF/SD` 标识**：`epass-sdcard.img` 在 `LBA 20480`（`10 MiB` 偏移）嵌入独立中文 Bootloader；即使插入 TF 卡，`reboot bootloader` 与按键触发均优先进入 TF 卡内置 Bootloader，空 SPI-NAND 设备也可纯靠 TF 卡进入救砖与引导界面。
+
+### 修复与稳定性
+- **修复全志 suniv MMC0 控制器时钟与采样相位 Bug (`bsp/suniv/bsp_mmc.c`)**：
+  1. 在控制器复位与首次 `mmc_update_clk()` 之前预先使能 `CCU_MMC0_CLK_REG (BIT 31)`，彻底解决 MMC0 初始化超时 (`init rc=-1`) 问题。
+  2. 在 `OSC24M / 1`（`24 MHz`, `div=1, n=0`）直通分频下将采样相位修正为 `oclk_dly=0, sclk_dly=0`（避免写入 `sclk_dly=5` 导致 `CMD17` `RESP_ERR / RTO`），实机 32 GB SDHC 24 MHz 4-bit 读写校验 100% 通过。
+- **修复 `epass-sdcard.img` FAT32 分区规范问题 (`tools/pack_images.py`)**：将数据区调整为 `40 MiB`（`spc=1`，`80,628` 簇 `≥ 65,525`）并写入 `EPASS-SD` 卷标，解决 Windows 提示格式化与 FatFs `FR_NO_FILESYSTEM` 无法挂载 `0:` 的问题，挂载 `0:` 时自动初始化 `assets/`、`apps/`、`dispimg/`、`update/` 等标准目录。
+- **修复 Bootloader / SPL 读取 TF 卡固件尾块越界 Bug (`bootloader/bl_main.c`, `spl/spl_main.c`)**：修正非 512 字节整数倍尾块长度计算（`rem / 512` 向下取整），实机验证 TF 卡纯 BROM 冷启（`1273 ms`）与 Bootloader `boot sd` 链式启动（`729 ms`）均 100% 通过 CRC32 校验。
+
 ## [1.0.0] - 2026-12-20
 
 ### 新增特性

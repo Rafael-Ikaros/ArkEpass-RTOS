@@ -1,45 +1,10 @@
 #include "bl_ui.h"
+#include "bl_font.h"
 #include "bsp_disp.h"
 #include "bsp_pwm.h"
 #include "bsp_dma_pool.h"
 #include <stdio.h>
 #include <string.h>
-
-/* Compact crisp 5x7 ASCII font (0x20..0x7E) rendered cleanly at 1x (6x10) or 2x (12x18) */
-static const uint8_t s_font5x7[95][5] = {
-    {0x00,0x00,0x00,0x00,0x00}, {0x00,0x00,0x5F,0x00,0x00}, {0x00,0x07,0x00,0x07,0x00},
-    {0x14,0x7F,0x14,0x7F,0x14}, {0x24,0x2A,0x7F,0x2A,0x12}, {0x23,0x13,0x08,0x64,0x62},
-    {0x36,0x49,0x55,0x22,0x50}, {0x00,0x05,0x03,0x00,0x00}, {0x00,0x1C,0x22,0x41,0x00},
-    {0x00,0x41,0x22,0x1C,0x00}, {0x14,0x08,0x3E,0x08,0x14}, {0x08,0x08,0x3E,0x08,0x08},
-    {0x00,0x50,0x30,0x00,0x00}, {0x08,0x08,0x08,0x08,0x08}, {0x00,0x60,0x60,0x00,0x00},
-    {0x20,0x10,0x08,0x04,0x02}, {0x3E,0x51,0x49,0x45,0x3E}, {0x00,0x42,0x7F,0x40,0x00},
-    {0x42,0x61,0x51,0x49,0x46}, {0x21,0x41,0x45,0x4B,0x31}, {0x18,0x14,0x12,0x7F,0x10},
-    {0x27,0x45,0x45,0x45,0x39}, {0x3C,0x4A,0x49,0x49,0x30}, {0x01,0x71,0x09,0x05,0x03},
-    {0x36,0x49,0x49,0x49,0x36}, {0x06,0x49,0x49,0x29,0x1E}, {0x00,0x36,0x36,0x00,0x00},
-    {0x00,0x56,0x36,0x00,0x00}, {0x08,0x14,0x22,0x41,0x00}, {0x14,0x14,0x14,0x14,0x14},
-    {0x00,0x41,0x22,0x14,0x08}, {0x02,0x01,0x51,0x09,0x06}, {0x32,0x49,0x79,0x41,0x3E},
-    {0x7E,0x11,0x11,0x11,0x7E}, {0x7F,0x49,0x49,0x49,0x36}, {0x3E,0x41,0x41,0x41,0x22},
-    {0x7F,0x41,0x41,0x22,0x1C}, {0x7F,0x49,0x49,0x49,0x41}, {0x7F,0x09,0x09,0x09,0x01},
-    {0x3E,0x41,0x49,0x49,0x7A}, {0x7F,0x08,0x08,0x08,0x7F}, {0x00,0x41,0x7F,0x41,0x00},
-    {0x20,0x40,0x41,0x3F,0x01}, {0x7F,0x08,0x14,0x22,0x41}, {0x7F,0x40,0x40,0x40,0x40},
-    {0x7F,0x02,0x0C,0x02,0x7F}, {0x7F,0x04,0x08,0x10,0x7F}, {0x3E,0x41,0x41,0x41,0x3E},
-    {0x7F,0x09,0x09,0x09,0x06}, {0x3E,0x41,0x51,0x21,0x5E}, {0x7F,0x09,0x19,0x29,0x46},
-    {0x46,0x49,0x49,0x49,0x31}, {0x01,0x01,0x7F,0x01,0x01}, {0x3F,0x40,0x40,0x40,0x3F},
-    {0x1F,0x20,0x40,0x20,0x1F}, {0x3F,0x40,0x38,0x40,0x3F}, {0x63,0x14,0x08,0x14,0x63},
-    {0x07,0x08,0x70,0x08,0x07}, {0x61,0x51,0x49,0x45,0x43}, {0x00,0x7F,0x41,0x41,0x00},
-    {0x02,0x04,0x08,0x10,0x20}, {0x00,0x41,0x41,0x7F,0x00}, {0x04,0x02,0x01,0x02,0x04},
-    {0x40,0x40,0x40,0x40,0x40}, {0x00,0x01,0x02,0x04,0x00}, {0x20,0x54,0x54,0x54,0x78},
-    {0x7F,0x48,0x44,0x44,0x38}, {0x38,0x44,0x44,0x44,0x20}, {0x38,0x44,0x44,0x48,0x7F},
-    {0x38,0x54,0x54,0x54,0x18}, {0x08,0x7E,0x09,0x01,0x02}, {0x0C,0x52,0x52,0x52,0x3E},
-    {0x7F,0x08,0x04,0x04,0x78}, {0x00,0x44,0x7D,0x40,0x00}, {0x20,0x40,0x44,0x3D,0x00},
-    {0x7F,0x10,0x28,0x44,0x00}, {0x00,0x41,0x7F,0x40,0x00}, {0x7C,0x04,0x18,0x04,0x78},
-    {0x7C,0x08,0x04,0x04,0x78}, {0x38,0x44,0x44,0x44,0x38}, {0x7C,0x14,0x14,0x14,0x08},
-    {0x08,0x14,0x14,0x18,0x7C}, {0x7C,0x08,0x04,0x04,0x08}, {0x48,0x54,0x54,0x54,0x20},
-    {0x04,0x3F,0x44,0x40,0x20}, {0x3C,0x40,0x40,0x20,0x7C}, {0x1C,0x20,0x40,0x20,0x1C},
-    {0x3C,0x40,0x30,0x40,0x3C}, {0x44,0x28,0x10,0x28,0x44}, {0x0C,0x50,0x50,0x50,0x3C},
-    {0x44,0x64,0x54,0x4C,0x44}, {0x00,0x08,0x36,0x41,0x00}, {0x00,0x00,0x7F,0x00,0x00},
-    {0x00,0x41,0x36,0x08,0x00}, {0x10,0x08,0x08,0x10,0x08},
-};
 
 static uint16_t *s_fb = NULL;
 static const int s_w = (int)DISP_SAFE_WIDTH;   /* 360 */
@@ -122,87 +87,181 @@ void bl_ui_draw_card(int x, int y, int w, int h, uint16_t bg, uint16_t border)
     bl_ui_draw_rect(x, y, w, h, border);
 }
 
-static void draw_char_impl(int x, int y, char c, uint16_t fg, uint16_t bg, bool opaque, int scale)
+/* ---------- UTF-8 + 4-bit Anti-Aliased Font Renderer ---------- */
+static uint32_t utf8_next(const char **ps)
 {
-    if (!s_fb || scale < 1) return;
-    uint8_t idx = ((uint8_t)c >= 0x20U && (uint8_t)c <= 0x7EU) ? (uint8_t)(c - 0x20U) : 0U;
-    const uint8_t *cols = s_font5x7[idx];
+    const uint8_t *p = (const uint8_t *)(*ps);
+    uint8_t c0 = p[0];
+    if (c0 < 0x80U) {
+        *ps += 1;
+        return c0;
+    }
+    if ((c0 & 0xE0U) == 0xC0U && (p[1] & 0xC0U) == 0x80U) {
+        *ps += 2;
+        return ((uint32_t)(c0 & 0x1FU) << 6) | (uint32_t)(p[1] & 0x3FU);
+    }
+    if ((c0 & 0xF0U) == 0xE0U && (p[1] & 0xC0U) == 0x80U && (p[2] & 0xC0U) == 0x80U) {
+        *ps += 3;
+        return ((uint32_t)(c0 & 0x0FU) << 12) |
+               ((uint32_t)(p[1] & 0x3FU) << 6) |
+               (uint32_t)(p[2] & 0x3FU);
+    }
+    if ((c0 & 0xF8U) == 0xF0U && (p[1] & 0xC0U) == 0x80U &&
+        (p[2] & 0xC0U) == 0x80U && (p[3] & 0xC0U) == 0x80U) {
+        *ps += 4;
+        return ((uint32_t)(c0 & 0x07U) << 18) |
+               ((uint32_t)(p[1] & 0x3FU) << 12) |
+               ((uint32_t)(p[2] & 0x3FU) << 6) |
+               (uint32_t)(p[3] & 0x3FU);
+    }
+    *ps += 1;
+    return '?';
+}
 
-    for (int cx = 0; cx < 6; cx++) {
-        uint8_t bits = (cx < 5) ? cols[cx] : 0U;
-        for (int cy = 0; cy < 8; cy++) {
-            bool on = (cy < 7) && ((bits >> cy) & 1U);
-            if (!on && !opaque) continue;
-            uint16_t col = on ? fg : bg;
-            int px = x + cx * scale;
-            int py = y + cy * scale;
-            if (scale == 1) {
-                if (px >= 0 && px < s_w && py >= 0 && py < s_h) {
-                    s_fb[py * s_w + px] = col;
-                }
-            } else {
-                bl_ui_fill_rect(px, py, scale, scale, col);
-            }
+static const bl_glyph_t *find_glyph(const bl_font_t *f, uint32_t cp)
+{
+    int lo = 0;
+    int hi = (int)f->glyph_count - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) >> 1;
+        uint32_t mcp = f->glyphs[mid].cp;
+        if (mcp == cp) return &f->glyphs[mid];
+        if (mcp < cp) lo = mid + 1;
+        else hi = mid - 1;
+    }
+    return NULL;
+}
+
+static inline uint16_t blend_rgb565(uint16_t fg, uint16_t bg, uint8_t a4)
+{
+    if (a4 == 0U) return bg;
+    if (a4 >= 15U) return fg;
+    uint32_t fr = (fg >> 11) & 0x1FU;
+    uint32_t fg_g = (fg >> 5) & 0x3FU;
+    uint32_t fb = fg & 0x1FU;
+    uint32_t br = (bg >> 11) & 0x1FU;
+    uint32_t bg_g = (bg >> 5) & 0x3FU;
+    uint32_t bb = bg & 0x1FU;
+    uint32_t inv = 15U - a4;
+    uint32_t r = (fr * a4 + br * inv + 7U) / 15U;
+    uint32_t g = (fg_g * a4 + bg_g * inv + 7U) / 15U;
+    uint32_t b = (fb * a4 + bb * inv + 7U) / 15U;
+    return (uint16_t)((r << 11) | (g << 5) | b);
+}
+
+static const bl_font_t *pick_font(int scale)
+{
+    return (scale >= 2) ? &g_bl_font_title : &g_bl_font_body;
+}
+
+static void draw_glyph(const bl_font_t *f, const bl_glyph_t *g, int x, int y,
+                       uint16_t fg, uint16_t bg, bool opaque)
+{
+    if (!s_fb || !g) return;
+    if (opaque && g->adv > 0U) {
+        bl_ui_fill_rect(x, y, (int)g->adv, (int)f->line_h, bg);
+    }
+    if (g->w == 0U || g->h == 0U) return;
+
+    const uint8_t *bits = f->bitmap + g->data_off;
+    int gx0 = x + (int)g->xoff;
+    int gy0 = y + (int)g->yoff;
+    int idx = 0;
+
+    for (int ry = 0; ry < (int)g->h; ry++) {
+        int py = gy0 + ry;
+        if (py < 0 || py >= s_h) {
+            idx += (int)g->w;
+            continue;
+        }
+        uint16_t *row = s_fb + py * s_w;
+        for (int rx = 0; rx < (int)g->w; rx++, idx++) {
+            int px = gx0 + rx;
+            if (px < 0 || px >= s_w) continue;
+            uint8_t byte = bits[idx >> 1];
+            uint8_t a4 = (idx & 1) ? (byte & 0x0FU) : (byte >> 4);
+            if (a4 == 0U) continue;
+            row[px] = blend_rgb565(fg, opaque ? bg : row[px], a4);
+        }
+    }
+}
+
+int bl_ui_measure_text(const char *s, int scale)
+{
+    if (!s) return 0;
+    const bl_font_t *f = pick_font(scale);
+    int w = 0;
+    int max_w = 0;
+    while (*s) {
+        uint32_t cp = utf8_next(&s);
+        if (cp == '\n') {
+            if (w > max_w) max_w = w;
+            w = 0;
+            continue;
+        }
+        const bl_glyph_t *g = find_glyph(f, cp);
+        if (!g) g = find_glyph(f, '?');
+        w += g ? (int)g->adv : (int)(f->px_size / 2U);
+    }
+    return (w > max_w) ? w : max_w;
+}
+
+static void draw_text_impl(int x, int y, const char *s, uint16_t fg, uint16_t bg, bool opaque, int scale)
+{
+    if (!s || !s_fb) return;
+    const bl_font_t *f = pick_font(scale);
+    int cx = x;
+    int cy = y;
+    while (*s) {
+        uint32_t cp = utf8_next(&s);
+        if (cp == '\n') {
+            cx = x;
+            cy += (int)f->line_h;
+            continue;
+        }
+        const bl_glyph_t *g = find_glyph(f, cp);
+        if (!g) g = find_glyph(f, '?');
+        if (g) {
+            draw_glyph(f, g, cx, cy, fg, bg, opaque);
+            cx += (int)g->adv;
+        } else {
+            cx += (int)(f->px_size / 2U);
         }
     }
 }
 
 void bl_ui_draw_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int scale)
 {
-    if (!s) return;
-    int cx = x;
-    int adv = 6 * scale;
-    while (*s) {
-        if (*s == '\n') {
-            cx = x;
-            y += 10 * scale;
-            s++;
-            continue;
-        }
-        draw_char_impl(cx, y, *s++, fg, bg, true, scale);
-        cx += adv;
-    }
+    draw_text_impl(x, y, s, fg, bg, true, scale);
 }
 
 void bl_ui_draw_text_trans(int x, int y, const char *s, uint16_t fg, int scale)
 {
-    if (!s) return;
-    int cx = x;
-    int adv = 6 * scale;
-    while (*s) {
-        if (*s == '\n') {
-            cx = x;
-            y += 10 * scale;
-            s++;
-            continue;
-        }
-        draw_char_impl(cx, y, *s++, fg, 0, false, scale);
-        cx += adv;
-    }
+    draw_text_impl(x, y, s, fg, 0U, false, scale);
 }
 
 void bl_ui_draw_header(const char *title, const char *badge)
 {
-    bl_ui_fill_rect(0, 0, s_w, 46, BL_COL_CARD);
-    bl_ui_fill_rect(0, 46, s_w, 2, BL_COL_CYAN);
+    bl_ui_fill_rect(0, 0, s_w, 48, BL_COL_CARD);
+    bl_ui_fill_rect(0, 48, s_w, 2, BL_COL_CYAN);
     /* Tactical left accent bar */
-    bl_ui_fill_rect(10, 10, 4, 26, BL_COL_AMBER);
-    bl_ui_draw_text_trans(20, 10, title ? title : "ARKEPASS BOOTLOADER", BL_COL_WHITE, 2);
-    bl_ui_draw_text_trans(20, 30, "STAGE 1.5 // RESCUE & A/B LOADER", BL_COL_CYAN, 1);
+    bl_ui_fill_rect(10, 8, 4, 32, BL_COL_AMBER);
+    bl_ui_draw_text_trans(20, 4, title ? title : "ArkEPass 引导程序", BL_COL_WHITE, 2);
+    bl_ui_draw_text_trans(20, 27, "STAGE 1.5 // 系统救砖与 A/B 引导", BL_COL_CYAN, 1);
     if (badge && badge[0]) {
-        int len = (int)strlen(badge);
-        int bw = len * 6 + 10;
+        int tw = bl_ui_measure_text(badge, 1);
+        int bw = tw + 12;
         int bx = s_w - bw - 10;
-        bl_ui_draw_card(bx, 25, bw, 15, BL_COL_BG, BL_COL_AMBER);
-        bl_ui_draw_text_trans(bx + 5, 29, badge, BL_COL_AMBER, 1);
+        bl_ui_draw_card(bx, 24, bw, 20, BL_COL_BG, BL_COL_AMBER);
+        bl_ui_draw_text_trans(bx + 6, 26, badge, BL_COL_AMBER, 1);
     }
 }
 
 void bl_ui_draw_footer(const char *hint)
 {
-    bl_ui_fill_rect(0, s_h - 32, s_w, 1, BL_COL_BORDER);
-    bl_ui_fill_rect(0, s_h - 31, s_w, 31, BL_COL_CARD);
-    bl_ui_draw_text_trans(12, s_h - 20, hint ? hint : "KEY1/2: Move  KEY3: OK  KEY4: Back", BL_COL_MUTED, 1);
+    bl_ui_fill_rect(0, s_h - 36, s_w, 1, BL_COL_BORDER);
+    bl_ui_fill_rect(0, s_h - 35, s_w, 35, BL_COL_CARD);
+    bl_ui_draw_text_trans(12, s_h - 26, hint ? hint : "KEY1/2: 移动   KEY3: 确认   KEY4: 返回", BL_COL_MUTED, 1);
 }
 
 void bl_ui_draw_progress(const char *title, const char *subtitle, int pct, const char *detail)
@@ -210,37 +269,37 @@ void bl_ui_draw_progress(const char *title, const char *subtitle, int pct, const
     if (pct < 0) pct = 0;
     if (pct > 100) pct = 100;
     bl_ui_clear(BL_COL_BG);
-    bl_ui_draw_header(title ? title : "FLASHING FIRMWARE", "DO NOT UNPLUG");
+    bl_ui_draw_header(title ? title : "正在刷写固件", "请勿断电");
 
-    bl_ui_draw_card(16, 150, s_w - 32, 170, BL_COL_CARD, BL_COL_CYAN);
-    bl_ui_draw_text_trans(28, 168, subtitle ? subtitle : "Working...", BL_COL_WHITE, 2);
+    bl_ui_draw_card(16, 150, s_w - 32, 180, BL_COL_CARD, BL_COL_CYAN);
+    bl_ui_draw_text_trans(28, 166, subtitle ? subtitle : "处理中...", BL_COL_WHITE, 2);
 
     char pb[16];
     snprintf(pb, sizeof(pb), "%3d%%", pct);
     bl_ui_draw_text_trans(28, 198, pb, BL_COL_CYAN, 2);
 
-    int bar_x = 28, bar_y = 228, bar_w = s_w - 56, bar_h = 20;
+    int bar_x = 28, bar_y = 232, bar_w = s_w - 56, bar_h = 22;
     bl_ui_draw_card(bar_x, bar_y, bar_w, bar_h, BL_COL_BG, BL_COL_BORDER);
     int fill = ((bar_w - 4) * pct) / 100;
     if (fill > 0) {
         bl_ui_fill_rect(bar_x + 2, bar_y + 2, fill, bar_h - 4, BL_COL_CYAN);
     }
     if (detail && detail[0]) {
-        bl_ui_draw_text_trans(28, 266, detail, BL_COL_MUTED, 1);
+        bl_ui_draw_text_trans(28, 270, detail, BL_COL_MUTED, 1);
     }
-    bl_ui_draw_footer("Do not cut power during NAND write/verify");
+    bl_ui_draw_footer("刷写与校验期间请勿断开电源或拔线");
     bl_ui_present();
 }
 
 void bl_ui_draw_message(const char *title, const char *line1, const char *line2, uint16_t accent)
 {
     bl_ui_clear(BL_COL_BG);
-    bl_ui_draw_header("ARKEPASS BOOTLOADER", "NOTICE");
-    bl_ui_draw_card(16, 180, s_w - 32, 130, BL_COL_CARD, accent);
-    bl_ui_draw_text_trans(28, 198, title ? title : "", accent, 2);
-    if (line1) bl_ui_draw_text_trans(28, 232, line1, BL_COL_WHITE, 1);
-    if (line2) bl_ui_draw_text_trans(28, 254, line2, BL_COL_MUTED, 1);
-    bl_ui_draw_footer("Press any key to continue...");
+    bl_ui_draw_header("ArkEPass 引导程序", "提示");
+    bl_ui_draw_card(16, 180, s_w - 32, 136, BL_COL_CARD, accent);
+    bl_ui_draw_text_trans(28, 196, title ? title : "", accent, 2);
+    if (line1) bl_ui_draw_text_trans(28, 234, line1, BL_COL_WHITE, 1);
+    if (line2) bl_ui_draw_text_trans(28, 260, line2, BL_COL_MUTED, 1);
+    bl_ui_draw_footer("按任意键继续...");
     bl_ui_present();
 }
 
