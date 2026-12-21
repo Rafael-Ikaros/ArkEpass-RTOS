@@ -1145,6 +1145,7 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             else if (strcmp(argv[2], "0.3") == 0) r = EPASS_BOARD_REV_0_3;
             else if (strcmp(argv[2], "0.5") == 0) r = EPASS_BOARD_REV_0_5;
             else if (strcmp(argv[2], "0.6") == 0) r = EPASS_BOARD_REV_0_6;
+            else if (strcmp(argv[2], "b0.1") == 0 || strcmp(argv[2], "B0.1") == 0) r = EPASS_BOARD_REV_B0_1;
             if (r >= 0 && firstboot_wizard_is_active()) {
                 firstboot_wizard_remote_set(r, -1, -1, false, false);
                 cli_printf(out, ctx, "firstboot draft rev=v%s\n", argv[2]);
@@ -1159,6 +1160,7 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             else if (strcmp(argv[2], "boe_035") == 0) s = EPASS_SCREEN_BOE_035;
             else if (strcmp(argv[2], "hsd_nv3052") == 0) s = EPASS_SCREEN_HSD_NV3052;
             else if (strcmp(argv[2], "hg4274") == 0) s = EPASS_SCREEN_HG4274;
+            else if (strcmp(argv[2], "lcd10") == 0 || strcmp(argv[2], "ssd2828") == 0) s = EPASS_SCREEN_LCD10_SSD2828;
             if (s >= 0 && firstboot_wizard_is_active()) {
                 firstboot_wizard_remote_set(-1, s, -1, false, false);
                 cli_printf(out, ctx, "firstboot draft screen=%s\n", argv[2]);

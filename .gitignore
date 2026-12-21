@@ -18,3 +18,9 @@ __pycache__/
 Thumbs.db
 .vscode/
 .idea/
+
+# Local Antigravity <-> Gemini Web Bridge queue
+.agent-bridge/
+
+# Local promo video workspace & renders
+promo_video/

@@ -12,3 +12,6 @@ void key_rtos_destroy(void);
 lv_indev_t *key_rtos_get_indev(void);
 void key_rtos_mute(bool muted);
 void key_rtos_inject(uint32_t lv_key);
+void key_rtos_notify_remote_activity(void);
+void key_rtos_clear_pending(void);
+bool key_rtos_has_pending(void);

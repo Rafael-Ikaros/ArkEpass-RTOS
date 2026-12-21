@@ -27,6 +27,7 @@ static lv_indev_state_t s_last_lv_state = LV_INDEV_STATE_RELEASED;
 static key_evt_t s_q[KEY_QUEUE_CAP];
 static volatile uint32_t s_q_head = 0;
 static volatile uint32_t s_q_tail = 0;
+static volatile bool s_remote_activity = false;
 
 static void q_push(uint32_t key, bool pressed)
 {
@@ -79,11 +80,36 @@ void key_rtos_mute(bool muted)
 
 void key_rtos_inject(uint32_t lv_key)
 {
+    if (lv_key != 0) {
+        s_remote_activity = true;
+    }
     if (lv_key == 0 || s_muted) {
         return;
     }
     q_push(lv_key, true);
     q_push(lv_key, false);
+}
+
+void key_rtos_notify_remote_activity(void)
+{
+    s_remote_activity = true;
+}
+
+void key_rtos_clear_pending(void)
+{
+    taskENTER_CRITICAL();
+    s_q_head = s_q_tail = 0;
+    s_remote_activity = false;
+    taskEXIT_CRITICAL();
+}
+
+bool key_rtos_has_pending(void)
+{
+    bool pending;
+    taskENTER_CRITICAL();
+    pending = (s_q_tail != s_q_head) || s_remote_activity;
+    taskEXIT_CRITICAL();
+    return pending;
 }
 
 static void key_read_cb(lv_indev_t *indev, lv_indev_data_t *data)

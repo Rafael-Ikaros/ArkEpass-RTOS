@@ -20,6 +20,7 @@
 #include "bsp_ccu.h"
 #include "bsp_disp.h"
 #include "bsp_dma_pool.h"
+#include "bsp_i2c.h"
 #include "bsp_lradc.h"
 #include "bsp_pwm.h"
 #include "bsp_spinand.h"
@@ -29,6 +30,7 @@
 #include "epass_apps/epass_apps_rtos.h"
 #include "epass_fw_header.h"
 #include "ff.h"
+#include "key_rtos.h"
 #include "mpy_app_host.h"
 #include "net_service.h"
 #include "operator_catalog.h"
@@ -245,6 +247,8 @@ void ui_backend_device_read(ui_device_info_t *info)
         char sz[28];
         vfs_format_kib_pair(vst.sd_total_kib - vst.sd_free_kib, vst.sd_total_kib, sz, sizeof(sz));
         snprintf(info->storage[1], sizeof(info->storage[1]), "TF %s", sz);
+    } else if (cfg_ptr()->board_rev == EPASS_BOARD_REV_B0_1) {
+        snprintf(info->storage[1], sizeof(info->storage[1]), "无卡槽 (XR819)");
     } else {
         snprintf(info->storage[1], sizeof(info->storage[1]), "TF 未插入");
     }
@@ -714,15 +718,22 @@ void app_leave(int held_dim, int exit_code)
         bsp_disp_layer_enable(1, false);
         bsp_disp_layer_enable(2, false);
         bsp_disp_commit();
-        printf("[power] asserting PE2 HIGH for hardware poweroff\n");
-        bsp_poweroff_assert_pe2();
-        /* If running on battery, power cuts immediately above.
-         * If USB VBUS keeps the SoC alive, wait for power-key release and wake via reboot on next KEY0 press. */
-        vTaskDelay(pdMS_TO_TICKS(1500));
         syscfg_data_t *c = vfs_get_syscfg();
         uint32_t rev = c ? c->board_rev : EPASS_BOARD_REV_0_6;
+        if (rev != EPASS_BOARD_REV_B0_1) {
+            printf("[power] asserting PE2 HIGH for hardware poweroff\n");
+            bsp_poweroff_assert_pe2();
+        } else {
+            printf("[power] B0.1 soft-standby (backlight & DEBE off; wake via RNDIS remote/CLI)\n");
+        }
+        /* If running on battery (v0.5/v0.6), power cuts immediately above.
+         * If USB VBUS keeps the SoC alive (or on buttonless B0.1), wake via KEY0, RNDIS remote, or CardKB. */
+        vTaskDelay(pdMS_TO_TICKS(1500));
+        key_rtos_clear_pending();
         for (;;) {
-            if (bsp_lradc_poll_key(rev) == EPASS_KEY_0) {
+            if (bsp_lradc_poll_key(rev) == EPASS_KEY_0 ||
+                key_rtos_has_pending() ||
+                bsp_cardkb_read_key() != 0U) {
                 epass_safe_reboot();
             }
             vTaskDelay(pdMS_TO_TICKS(100));

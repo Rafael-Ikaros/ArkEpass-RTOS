@@ -92,7 +92,7 @@ static void apply_layer_fb(drm_warpper_t *w, int layer_id, drm_warpper_queue_ite
                    (layer_id == DRM_WARPPER_LAYER_UI)      ? 2 : 0;
 
         bsp_disp_layer_config(layer_id, zpos, fmt,
-                              DISP_SAFE_OFFSET_X + (uint32_t)hs->x, (uint32_t)hs->y,
+                              bsp_disp_get_safe_offset_x() + (uint32_t)hs->x, (uint32_t)hs->y,
                               (uint32_t)l->width, (uint32_t)l->height,
                               pitch,
                               (const void *)(uintptr_t)item->mount.arg0,
@@ -107,7 +107,7 @@ static void apply_layer_fb(drm_warpper_t *w, int layer_id, drm_warpper_queue_ite
         int16_t cy = (int16_t)(item->mount.arg0 >> 16);
         hs->x = cx;
         hs->y = cy;
-        bsp_disp_layer_set_pos(layer_id, (int32_t)DISP_SAFE_OFFSET_X + cx, cy);
+        bsp_disp_layer_set_pos(layer_id, (int32_t)bsp_disp_get_safe_offset_x() + cx, cy);
         bsp_disp_commit();
     } else if (item->mount.type == DRM_SRGN_ATOMIC_COMMIT_MOUNT_SET_ALPHA) {
         hs->alpha = (uint8_t)(item->mount.arg0 & 0xFFU);
@@ -343,7 +343,7 @@ int drm_warpper_mount_layer(drm_warpper_t *w, int layer_id, int x, int y, buffer
         int zpos = (layer_id == DRM_WARPPER_LAYER_OVERLAY) ? 1 :
                    (layer_id == DRM_WARPPER_LAYER_UI)      ? 2 : 0;
         bsp_disp_layer_config(layer_id, zpos, fmt,
-                              DISP_SAFE_OFFSET_X + (uint32_t)x, (uint32_t)y,
+                              bsp_disp_get_safe_offset_x() + (uint32_t)x, (uint32_t)y,
                               buf->width, buf->height, buf->pitch,
                               buf->vaddr, s_hw_state[layer_id].alpha,
                               s_hw_state[layer_id].alpha < 255U);
@@ -363,7 +363,7 @@ int drm_warpper_park_video_buffer(drm_warpper_t *w, const buffer_object_t *buf)
     uint32_t safe_w = DISP_SAFE_WIDTH, safe_h = DISP_SAFE_HEIGHT;
     bsp_disp_get_safe_size(&safe_w, &safe_h);
     uint32_t dst_w = (buf->width == DISP_PANEL_WIDTH && safe_w == DISP_SAFE_WIDTH) ? DISP_PANEL_WIDTH : safe_w;
-    uint32_t dst_x = (dst_w == DISP_PANEL_WIDTH) ? 0U : DISP_SAFE_OFFSET_X;
+    uint32_t dst_x = (dst_w == DISP_PANEL_WIDTH) ? 0U : bsp_disp_get_safe_offset_x();
 
     if (video_layer_suppressed()) {
         bsp_disp_video_enable(false);
@@ -405,7 +405,7 @@ int drm_warpper_enqueue_display_item(drm_warpper_t *w, int layer_id, drm_warpper
     if (layer_id == DRM_WARPPER_LAYER_UI && item->mount.type == DRM_SRGN_ATOMIC_COMMIT_MOUNT_SET_COORD) {
         int16_t cx = (int16_t)(item->mount.arg0 & 0xFFFFU);
         int16_t cy = (int16_t)(item->mount.arg0 >> 16);
-        bsp_disp_layer_set_pos(DRM_WARPPER_LAYER_UI, (int32_t)DISP_SAFE_OFFSET_X + cx, cy);
+        bsp_disp_layer_set_pos(DRM_WARPPER_LAYER_UI, (int32_t)bsp_disp_get_safe_offset_x() + cx, cy);
         bsp_disp_commit();
         if (item->on_heap) free(item);
         return 0;
@@ -436,7 +436,7 @@ int drm_warpper_set_layer_coord(drm_warpper_t *w, int layer_id, int x, int y)
     if (!w || layer_id < 0 || layer_id >= 4) return -1;
     s_hw_state[layer_id].x = x;
     s_hw_state[layer_id].y = y;
-    bsp_disp_layer_set_pos(layer_id, (int32_t)DISP_SAFE_OFFSET_X + x, y);
+    bsp_disp_layer_set_pos(layer_id, (int32_t)bsp_disp_get_safe_offset_x() + x, y);
     bsp_disp_commit();
     return 0;
 }
@@ -489,7 +489,7 @@ int drm_warpper_set_layer_pose(drm_warpper_t *w, int layer_id, int x, int y, int
         return 0;
     }
 
-    bsp_disp_layer_set_pos(layer_id, (int32_t)DISP_SAFE_OFFSET_X + x, y);
+    bsp_disp_layer_set_pos(layer_id, (int32_t)bsp_disp_get_safe_offset_x() + x, y);
     if (alpha == 0) {
         bsp_disp_layer_enable(layer_id, false);
     } else {

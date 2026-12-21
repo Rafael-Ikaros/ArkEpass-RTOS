@@ -70,8 +70,8 @@ typedef struct {
 /* Thread-safe remote control mailbox for UART0 blind-setup CLI ('firstboot ...') */
 typedef struct {
     volatile bool     pending;
-    volatile int      set_rev;    /* -1 = unchanged, 0..3 */
-    volatile int      set_screen; /* -1 = unchanged, 0..5 */
+    volatile int      set_rev;    /* -1 = unchanged, 0..EPASS_BOARD_REV_B0_1 */
+    volatile int      set_screen; /* -1 = unchanged, 0..EPASS_SCREEN_LCD10_SSD2828 */
     volatile int      set_swap;   /* -1 = unchanged, 0..1 */
     volatile bool     do_preview;
     volatile bool     do_confirm;
@@ -79,6 +79,7 @@ typedef struct {
 
 static fb_remote_req_t s_remote_req;
 static volatile bool   s_wizard_active = false;
+static int             s_fb_scale = 1;
 
 bool firstboot_wizard_is_active(void)
 {
@@ -99,13 +100,13 @@ void firstboot_wizard_remote_set(int rev, int screen, int swap_br, bool preview,
 
 static const lv_font_t *fb_ftitle(int sz)
 {
-    const lv_font_t *f = font_get(FONT_TITLE, sz);
+    const lv_font_t *f = font_get(FONT_TITLE, sz * s_fb_scale);
     return f ? f : lv_font_get_default();
 }
 
 static const lv_font_t *fb_fbody(int sz)
 {
-    const lv_font_t *f = font_get(FONT_BODY, sz);
+    const lv_font_t *f = font_get(FONT_BODY, sz * s_fb_scale);
     return f ? f : lv_font_get_default();
 }
 
@@ -130,7 +131,7 @@ static const char *fb_rev_note(uint32_t rev)
     case EPASS_BOARD_REV_0_3: return "Rev 0.3: 屏 CS=PE3 · 早期分压按键";
     case EPASS_BOARD_REV_0_5: return "Rev 0.5: 屏 CS=PE11 · 5键 LRADC";
     case EPASS_BOARD_REV_0_6:  return "Rev 0.6: 屏 CS=PE11 · 5键 LRADC · PE2断电";
-    case EPASS_BOARD_REV_B0_1: return "B0.1 保资10寸价签: SSD2828 · PA1电量 · 5键LRADC";
+    case EPASS_BOARD_REV_B0_1: return "B0.1 保资10寸价签: SSD2828 · PA1电量 · 无按键(RNDIS遥控)";
     default:                   return "未知主板版本";
     }
 }
@@ -166,7 +167,7 @@ static lv_obj_t *add_lbl(lv_obj_t *parent, const char *txt, const lv_font_t *fon
 static void print_serial_prompt(const fb_ctx_t *ctx)
 {
     printf("[firstboot] rev=v%s screen=%s swap_br=%lu | UART blind cmds: "
-           "'firstboot rev <0.2|0.3|0.5|0.6>', 'firstboot screen <laowu|hsd|boe|boe_035|hsd_nv3052|hg4274>', "
+           "'firstboot rev <0.2|0.3|0.5|0.6|b0.1>', 'firstboot screen <laowu|hsd|boe|boe_035|hsd_nv3052|hg4274|lcd10>', "
            "'firstboot swap <0|1>', 'firstboot preview', 'firstboot confirm'\n",
            syscfg_board_rev_name(ctx->draft_rev),
            syscfg_screen_name(ctx->draft_screen),
@@ -180,17 +181,17 @@ static void refresh_ui(fb_ctx_t *ctx)
         if (i == 4) {
             lv_obj_set_style_bg_color(ctx->rows[i], lv_color_hex(sel ? FB_ACCENT : 0x123850U), 0);
             lv_obj_set_style_border_color(ctx->rows[i], lv_color_hex(sel ? 0x81D4FAU : FB_ACCENT), 0);
-            lv_obj_set_style_border_width(ctx->rows[i], sel ? 2 : 1, 0);
+            lv_obj_set_style_border_width(ctx->rows[i], (sel ? 2 : 1) * s_fb_scale, 0);
             lv_obj_t *l = lv_obj_get_child(ctx->rows[i], 0);
             if (l) lv_obj_set_style_text_color(l, lv_color_hex(sel ? 0x06101AU : FB_TEXT_PRI), 0);
         } else if (i == 3) {
             lv_obj_set_style_bg_color(ctx->rows[i], lv_color_hex(sel ? 0x1C3A2CU : FB_BG_CARD_ALT), 0);
             lv_obj_set_style_border_color(ctx->rows[i], lv_color_hex(sel ? FB_GREEN : FB_BORDER), 0);
-            lv_obj_set_style_border_width(ctx->rows[i], sel ? 2 : 1, 0);
+            lv_obj_set_style_border_width(ctx->rows[i], (sel ? 2 : 1) * s_fb_scale, 0);
         } else {
             lv_obj_set_style_bg_color(ctx->rows[i], lv_color_hex(sel ? FB_BG_SEL : FB_BG_CARD), 0);
             lv_obj_set_style_border_color(ctx->rows[i], lv_color_hex(sel ? FB_ACCENT : FB_BORDER), 0);
-            lv_obj_set_style_border_width(ctx->rows[i], sel ? 2 : 1, 0);
+            lv_obj_set_style_border_width(ctx->rows[i], (sel ? 2 : 1) * s_fb_scale, 0);
         }
     }
 
@@ -316,6 +317,18 @@ int app_firstboot_hw_main(void)
     bsp_disp_layer_enable(2, true);
     bsp_disp_commit();
 
+    uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
+    bsp_disp_get_safe_size(&sw, &sh);
+    s_fb_scale = (sw >= 640U) ? 2 : 1;
+    const int sc = s_fb_scale;
+    const int W = (int)sw;
+    const int H = (int)sh;
+    const int pad_x = (sc > 1) ? 36 : 16;
+    const int hdr_h = 56 * sc;
+    const int ftr_h = 52 * sc;
+    const int body_y = hdr_h + 2 * sc;
+    const int body_h = H - body_y - ftr_h - 2 * sc;
+
     lv_obj_t *scr = lv_screen_active();
     lv_obj_remove_style_all(scr);
     lv_obj_set_style_bg_color(scr, lv_color_hex(FB_BG_MAIN), 0);
@@ -324,25 +337,25 @@ int app_firstboot_hw_main(void)
 
     lv_obj_t *root = lv_obj_create(scr);
     lv_obj_remove_style_all(root);
-    lv_obj_set_size(root, 360, 640);
+    lv_obj_set_size(root, W, H);
     lv_obj_set_style_bg_color(root, lv_color_hex(FB_BG_MAIN), 0);
     lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
     lv_obj_clear_flag(root, LV_OBJ_FLAG_SCROLLABLE);
 
-    /* Header (y=0..56) */
+    /* Header */
     lv_obj_t *hdr = lv_obj_create(root);
     lv_obj_remove_style_all(hdr);
     lv_obj_set_pos(hdr, 0, 0);
-    lv_obj_set_size(hdr, 360, 56);
+    lv_obj_set_size(hdr, W, hdr_h);
     lv_obj_set_style_bg_color(hdr, lv_color_hex(FB_BG_HDR), 0);
     lv_obj_set_style_bg_opa(hdr, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(hdr, lv_color_hex(FB_BORDER), 0);
-    lv_obj_set_style_border_width(hdr, 1, 0);
+    lv_obj_set_style_border_width(hdr, sc, 0);
     lv_obj_set_style_border_side(hdr, LV_BORDER_SIDE_BOTTOM, 0);
     lv_obj_clear_flag(hdr, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_t *ht = add_lbl(hdr, "首次硬件初始化", fb_ftitle(16), FB_ACCENT, 0);
-    lv_obj_align(ht, LV_ALIGN_LEFT_MID, 16, 0);
+    lv_obj_align(ht, LV_ALIGN_LEFT_MID, pad_x, 0);
 
     const plat_soc_info_t *soc = plat_soc_get_info();
     ota_status_t ost;
@@ -352,26 +365,26 @@ int app_firstboot_hw_main(void)
              (soc->soc_id == EPASS_SOC_SUNIV_F1C100S) ? "F1C100s" : "F1C200s",
              ost.booted_slot == 0U ? 'A' : 'B');
     lv_obj_t *hb = add_lbl(hdr, badge, fb_fbody(12), FB_TEXT_SEC, 0);
-    lv_obj_align(hb, LV_ALIGN_RIGHT_MID, -16, 0);
+    lv_obj_align(hb, LV_ALIGN_RIGHT_MID, -pad_x, 0);
 
-    /* Main Column (y=58..586) */
+    /* Main Column */
     lv_obj_t *body = lv_obj_create(root);
     lv_obj_remove_style_all(body);
-    lv_obj_set_pos(body, 0, 58);
-    lv_obj_set_size(body, 360, 528);
-    lv_obj_set_style_pad_hor(body, 16, 0);
-    lv_obj_set_style_pad_ver(body, 10, 0);
-    lv_obj_set_style_pad_row(body, 8, 0);
+    lv_obj_set_pos(body, 0, body_y);
+    lv_obj_set_size(body, W, body_h);
+    lv_obj_set_style_pad_hor(body, pad_x, 0);
+    lv_obj_set_style_pad_ver(body, 10 * sc, 0);
+    lv_obj_set_style_pad_row(body, 8 * sc, 0);
     lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
     lv_obj_clear_flag(body, LV_OBJ_FLAG_SCROLLABLE);
 
-    const int cw = 328;
+    const int cw = W - pad_x * 2;
 
     /* Top R / G / B / Orientation Calibration Bar */
     lv_obj_t *cal = lv_obj_create(body);
     lv_obj_remove_style_all(cal);
-    lv_obj_set_size(cal, cw, 30);
-    lv_obj_set_style_radius(cal, 8, 0);
+    lv_obj_set_size(cal, cw, 30 * sc);
+    lv_obj_set_style_radius(cal, 8 * sc, 0);
     lv_obj_set_style_clip_corner(cal, true, 0);
     lv_obj_set_flex_flow(cal, LV_FLEX_FLOW_ROW);
     lv_obj_clear_flag(cal, LV_OBJ_FLAG_SCROLLABLE);
@@ -385,7 +398,7 @@ int app_firstboot_hw_main(void)
     for (int i = 0; i < 4; i++) {
         lv_obj_t *b = lv_obj_create(cal);
         lv_obj_remove_style_all(b);
-        lv_obj_set_size(b, cw / 4, 30);
+        lv_obj_set_size(b, cw / 4, 30 * sc);
         lv_obj_set_style_bg_color(b, lv_color_hex(k_bars[i].bg), 0);
         lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
         lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
@@ -404,10 +417,10 @@ int app_firstboot_hw_main(void)
     for (int i = 0; i < 3; i++) {
         lv_obj_t *row = lv_obj_create(body);
         lv_obj_remove_style_all(row);
-        lv_obj_set_size(row, cw, 54);
+        lv_obj_set_size(row, cw, 54 * sc);
         lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(row, 10, 0);
-        lv_obj_set_style_pad_hor(row, 14, 0);
+        lv_obj_set_style_radius(row, 10 * sc, 0);
+        lv_obj_set_style_pad_hor(row, 14 * sc, 0);
         lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
@@ -424,19 +437,19 @@ int app_firstboot_hw_main(void)
     lv_obj_set_style_bg_color(nc, lv_color_hex(FB_BG_CARD_ALT), 0);
     lv_obj_set_style_bg_opa(nc, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(nc, lv_color_hex(FB_BORDER), 0);
-    lv_obj_set_style_border_width(nc, 1, 0);
-    lv_obj_set_style_radius(nc, 10, 0);
-    lv_obj_set_style_pad_hor(nc, 12, 0);
-    lv_obj_set_style_pad_ver(nc, 10, 0);
+    lv_obj_set_style_border_width(nc, sc, 0);
+    lv_obj_set_style_radius(nc, 10 * sc, 0);
+    lv_obj_set_style_pad_hor(nc, 12 * sc, 0);
+    lv_obj_set_style_pad_ver(nc, 10 * sc, 0);
     lv_obj_clear_flag(nc, LV_OBJ_FLAG_SCROLLABLE);
-    ctx.note_lbl = add_lbl(nc, "", fb_fbody(12), FB_TEXT_SEC, cw - 24);
+    ctx.note_lbl = add_lbl(nc, "", fb_fbody(12), FB_TEXT_SEC, cw - 24 * sc);
 
     /* Row 3: Live Panel Preview */
     lv_obj_t *btn_prev = lv_obj_create(body);
     lv_obj_remove_style_all(btn_prev);
-    lv_obj_set_size(btn_prev, cw, 46);
+    lv_obj_set_size(btn_prev, cw, 46 * sc);
     lv_obj_set_style_bg_opa(btn_prev, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(btn_prev, 10, 0);
+    lv_obj_set_style_radius(btn_prev, 10 * sc, 0);
     lv_obj_set_flex_flow(btn_prev, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(btn_prev, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     add_lbl(btn_prev, "立即点亮测试当前屏幕（不重启）", fb_fbody(13), FB_GREEN, 0);
@@ -445,23 +458,23 @@ int app_firstboot_hw_main(void)
     /* Row 4: Confirm & Continue */
     lv_obj_t *btn_ok = lv_obj_create(body);
     lv_obj_remove_style_all(btn_ok);
-    lv_obj_set_size(btn_ok, cw, 54);
+    lv_obj_set_size(btn_ok, cw, 54 * sc);
     lv_obj_set_style_bg_opa(btn_ok, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(btn_ok, 11, 0);
+    lv_obj_set_style_radius(btn_ok, 11 * sc, 0);
     lv_obj_set_flex_flow(btn_ok, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(btn_ok, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     add_lbl(btn_ok, "确认硬件配置并继续", fb_ftitle(16), FB_TEXT_PRI, 0);
     ctx.rows[4] = btn_ok;
 
-    /* Footer (y=588..640) */
+    /* Footer */
     lv_obj_t *ftr = lv_obj_create(root);
     lv_obj_remove_style_all(ftr);
-    lv_obj_set_pos(ftr, 0, 588);
-    lv_obj_set_size(ftr, 360, 52);
+    lv_obj_set_pos(ftr, 0, H - ftr_h);
+    lv_obj_set_size(ftr, W, ftr_h);
     lv_obj_set_style_bg_color(ftr, lv_color_hex(FB_BG_HDR), 0);
     lv_obj_set_style_bg_opa(ftr, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(ftr, lv_color_hex(FB_BORDER), 0);
-    lv_obj_set_style_border_width(ftr, 1, 0);
+    lv_obj_set_style_border_width(ftr, sc, 0);
     lv_obj_set_style_border_side(ftr, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_flex_flow(ftr, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(ftr, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -480,10 +493,10 @@ int app_firstboot_hw_main(void)
             s_remote_req.pending = false;
             taskEXIT_CRITICAL();
 
-            if (req.set_rev >= 0 && req.set_rev <= 3) {
+            if (req.set_rev >= 0 && req.set_rev <= (int)EPASS_BOARD_REV_B0_1) {
                 ctx.draft_rev = (uint32_t)req.set_rev;
             }
-            if (req.set_screen >= 0 && req.set_screen <= 5) {
+            if (req.set_screen >= 0 && req.set_screen <= (int)EPASS_SCREEN_LCD10_SSD2828) {
                 ctx.draft_screen = (uint32_t)req.set_screen;
             }
             if (req.set_swap >= 0 && req.set_swap <= 1) {
