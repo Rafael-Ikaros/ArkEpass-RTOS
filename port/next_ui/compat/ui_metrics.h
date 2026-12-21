@@ -14,6 +14,9 @@
 #if defined(EPASS_RUNTIME_UI_SCALE) && !defined(EPASS_HOST_TEST)
 extern int ui_host_get_scale(void);
 #define S(x) ((x) * ui_host_get_scale())
+#include "ui/font_registry.h"
+#define font_get(role, base_px) font_get((role), S(base_px))
+#define lv_image_set_scale(obj, zoom) lv_image_set_scale((obj), (uint32_t)S(zoom))
 #else
 #define S(x) ((x) * UI_SCALE)
 #endif

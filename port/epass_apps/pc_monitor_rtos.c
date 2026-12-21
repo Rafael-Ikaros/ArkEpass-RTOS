@@ -99,15 +99,17 @@ typedef struct {
     lv_obj_t      *big_net_lbl;
 } pcmon_ctx_t;
 
+static int s_pm_scale = 1;
+
 static const lv_font_t *pm_font_title(int sz)
 {
-    const lv_font_t *f = font_get(FONT_TITLE, sz);
+    const lv_font_t *f = font_get(FONT_TITLE, sz * s_pm_scale);
     return f ? f : lv_font_get_default();
 }
 
 static const lv_font_t *pm_font_body(int sz)
 {
-    const lv_font_t *f = font_get(FONT_BODY, sz);
+    const lv_font_t *f = font_get(FONT_BODY, sz * s_pm_scale);
     return f ? f : lv_font_get_default();
 }
 
@@ -151,9 +153,9 @@ static lv_obj_t *pm_make_card(lv_obj_t *parent, int x, int y, int w, int h)
     lv_obj_set_style_bg_color(c, lv_color_hex(PM_BG_CARD), 0);
     lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(c, lv_color_hex(PM_BORDER), 0);
-    lv_obj_set_style_border_width(c, 1, 0);
-    lv_obj_set_style_radius(c, 10, 0);
-    lv_obj_set_style_pad_all(c, 10, 0);
+    lv_obj_set_style_border_width(c, s_pm_scale, 0);
+    lv_obj_set_style_radius(c, 10 * s_pm_scale, 0);
+    lv_obj_set_style_pad_all(c, 10 * s_pm_scale, 0);
     lv_obj_clear_flag(c, LV_OBJ_FLAG_SCROLLABLE);
     return c;
 }
@@ -167,10 +169,10 @@ static lv_obj_t *pm_make_bar(lv_obj_t *parent, int x, int y, int w, int h, uint3
     lv_bar_set_value(bar, 0, LV_ANIM_OFF);
     lv_obj_set_style_bg_color(bar, lv_color_hex(0x0F1724U), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_radius(bar, 4, LV_PART_MAIN);
+    lv_obj_set_style_radius(bar, 4 * s_pm_scale, LV_PART_MAIN);
     lv_obj_set_style_bg_color(bar, lv_color_hex(color_hex), LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
-    lv_obj_set_style_radius(bar, 4, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(bar, 4 * s_pm_scale, LV_PART_INDICATOR);
     return bar;
 }
 
@@ -211,16 +213,30 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
     lv_obj_set_style_bg_opa(ctx->root, LV_OPA_COVER, 0);
     lv_obj_clear_flag(ctx->root, LV_OBJ_FLAG_SCROLLABLE);
 
+    uint32_t phys_w = DISP_SAFE_WIDTH, phys_h = DISP_SAFE_HEIGHT;
+    bsp_disp_get_safe_size(&phys_w, &phys_h);
+    const int sc = (phys_w >= 640U) ? 2 : 1;
+    s_pm_scale = sc;
+
     static const char *const kViewNames[PM_VIEW_COUNT] = { "总览仪表", "实时曲线", "桌面大字" };
 
     if (ctx->landscape) {
-        /* ==================== LANDSCAPE 640x360 AIDA64 SENSOR BAR ==================== */
-        const int W = DISP_SAFE_HEIGHT; /* 640 */
-        const int H = DISP_SAFE_WIDTH;  /* 360 */
+        /* ==================== LANDSCAPE SENSOR BAR (640x360 & 1280x800) ==================== */
+        const int W = (int)phys_h;
+        const int H = (int)phys_w;
+        const int pad = 12 * sc;
+        const int gap = 8 * sc;
+        const int body_y = 48 * sc;
+        const int body_h = H - body_y - 26 * sc;
+        const int col_w = (W - 2 * pad - gap) / 2;
+        const int in_w = col_w - 24 * sc;
+        const int top_h = (body_h - 4 * sc - gap - 6 * sc) / 2;
+        const int btm_h = body_h - 4 * sc - top_h - gap - 6 * sc;
+        const int y_btm = 4 * sc + top_h + gap;
 
         lv_obj_t *hdr = lv_obj_create(ctx->root);
         lv_obj_set_pos(hdr, 0, 0);
-        lv_obj_set_size(hdr, W, 44);
+        lv_obj_set_size(hdr, W, 44 * sc);
         lv_obj_set_style_bg_color(hdr, lv_color_hex(0x111A2BU), 0);
         lv_obj_set_style_border_width(hdr, 0, 0);
         lv_obj_set_style_radius(hdr, 0, 0);
@@ -231,19 +247,19 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
         lv_label_set_text(title, "PC 性能监控");
         lv_obj_set_style_text_font(title, pm_font_title(16), 0);
         lv_obj_set_style_text_color(title, lv_color_hex(PM_TEXT_PRI), 0);
-        lv_obj_set_pos(title, 12, 4);
+        lv_obj_set_pos(title, pad, 4 * sc);
 
         ctx->hdr_host = lv_label_create(hdr);
         lv_label_set_text(ctx->hdr_host, "UDP 192.168.7.1:9001");
         lv_obj_set_style_text_font(ctx->hdr_host, pm_font_body(11), 0);
         lv_obj_set_style_text_color(ctx->hdr_host, lv_color_hex(PM_TEXT_SEC), 0);
-        lv_obj_set_pos(ctx->hdr_host, 12, 25);
+        lv_obj_set_pos(ctx->hdr_host, pad, 25 * sc);
 
         for (int i = 0; i < PM_VIEW_COUNT; i++) {
             lv_obj_t *pill = lv_obj_create(hdr);
-            lv_obj_set_pos(pill, 236 + i * 96, 8);
-            lv_obj_set_size(pill, 88, 28);
-            lv_obj_set_style_radius(pill, 6, 0);
+            lv_obj_set_pos(pill, 236 * sc + i * 96 * sc, 8 * sc);
+            lv_obj_set_size(pill, 88 * sc, 28 * sc);
+            lv_obj_set_style_radius(pill, 6 * sc, 0);
             lv_obj_set_style_border_width(pill, 0, 0);
             lv_obj_set_style_pad_all(pill, 0, 0);
             lv_obj_clear_flag(pill, LV_OBJ_FLAG_SCROLLABLE);
@@ -259,151 +275,160 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
         lv_obj_set_style_text_font(ctx->hdr_status, pm_font_body(12), 0);
         lv_obj_set_style_text_color(ctx->hdr_status,
                                     lv_color_hex(ctx->connected_ui ? PM_GREEN : PM_AMBER), 0);
-        lv_obj_align(ctx->hdr_status, LV_ALIGN_RIGHT_MID, -12, 0);
+        lv_obj_align(ctx->hdr_status, LV_ALIGN_RIGHT_MID, -pad, 0);
 
         /* Waiting card (landscape) */
-        ctx->wait_card = pm_make_card(ctx->root, 16, 56, W - 32, 268);
+        const int wait_h = body_h - 18 * sc;
+        ctx->wait_card = pm_make_card(ctx->root, 16 * sc, 56 * sc, W - 32 * sc, wait_h);
         lv_obj_t *wt = lv_label_create(ctx->wait_card);
-        lv_label_set_text(wt, "等待电脑端性能遥测（横屏 640×360 模式）");
+        char wt_buf[96];
+        snprintf(wt_buf, sizeof(wt_buf), "等待电脑端性能遥测（横屏 %d×%d 模式）", W, H);
+        lv_label_set_text(wt, wt_buf);
         lv_obj_set_style_text_font(wt, pm_font_title(20), 0);
         lv_obj_set_style_text_color(wt, lv_color_hex(PM_CYAN), 0);
-        lv_obj_set_pos(wt, 10, 16);
+        lv_obj_set_pos(wt, 10 * sc, 16 * sc);
 
         lv_obj_t *wg = lv_label_create(ctx->wait_card);
-        lv_label_set_text(wg,
+        char wg_buf[384];
+        snprintf(wg_buf, sizeof(wg_buf),
             "1. 本应用已自动切换为免驱 USB RNDIS 网络 (192.168.7.1 : 9001)\n"
             "2. 在电脑打开「ArkEPass 全能桌面工具箱」→「性能监控/隧道」→ 点击启动推送\n"
-            "3. 随时按 KEY3 可自由切换 横屏 (640×360) / 竖屏 (360×640)，退出自动恢复原 USB 模式");
+            "3. 随时按 KEY3 可自由切换 横屏 (%d×%d) / 竖屏 (%d×%d)，退出自动恢复原 USB 模式",
+            W, H, H, W);
+        lv_label_set_text(wg, wg_buf);
         lv_label_set_long_mode(wg, LV_LABEL_LONG_WRAP);
-        lv_obj_set_width(wg, W - 76);
+        lv_obj_set_width(wg, W - 76 * sc);
         lv_obj_set_style_text_font(wg, pm_font_body(14), 0);
         lv_obj_set_style_text_color(wg, lv_color_hex(PM_TEXT_PRI), 0);
-        lv_obj_set_style_text_line_space(wg, 8, 0);
-        lv_obj_set_pos(wg, 10, 62);
+        lv_obj_set_style_text_line_space(wg, 8 * sc, 0);
+        lv_obj_set_pos(wg, 10 * sc, 62 * sc);
 
         ctx->wait_net_lbl = lv_label_create(ctx->wait_card);
         lv_label_set_text(ctx->wait_net_lbl, "USB 状态：正在初始化 RNDIS...");
         lv_obj_set_style_text_font(ctx->wait_net_lbl, pm_font_body(13), 0);
         lv_obj_set_style_text_color(ctx->wait_net_lbl, lv_color_hex(PM_AMBER), 0);
-        lv_obj_set_pos(ctx->wait_net_lbl, 10, 204);
+        lv_obj_set_pos(ctx->wait_net_lbl, 10 * sc, wait_h - 64 * sc);
 
         /* View 0: 2x2 Widescreen Cards */
         ctx->v0_cont = lv_obj_create(ctx->root);
-        lv_obj_set_pos(ctx->v0_cont, 0, 48);
-        lv_obj_set_size(ctx->v0_cont, W, 286);
+        lv_obj_set_pos(ctx->v0_cont, 0, body_y);
+        lv_obj_set_size(ctx->v0_cont, W, body_h);
         lv_obj_set_style_bg_opa(ctx->v0_cont, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(ctx->v0_cont, 0, 0);
         lv_obj_set_style_pad_all(ctx->v0_cont, 0, 0);
         lv_obj_clear_flag(ctx->v0_cont, LV_OBJ_FLAG_SCROLLABLE);
 
         /* Top-Left: CPU */
-        lv_obj_t *c_cpu = pm_make_card(ctx->v0_cont, 12, 4, 304, 134);
+        lv_obj_t *c_cpu = pm_make_card(ctx->v0_cont, pad, 4 * sc, col_w, top_h);
         lv_obj_t *ct = lv_label_create(c_cpu);
         lv_label_set_text(ct, "CPU 处理器");
         lv_obj_set_style_text_font(ct, pm_font_body(13), 0);
         lv_obj_set_style_text_color(ct, lv_color_hex(PM_TEXT_SEC), 0);
-        lv_obj_set_pos(ct, 2, 0);
+        lv_obj_set_pos(ct, 2 * sc, 0);
 
         ctx->cpu_val_lbl = lv_label_create(c_cpu);
         lv_label_set_text(ctx->cpu_val_lbl, "0.0%");
         lv_obj_set_style_text_font(ctx->cpu_val_lbl, pm_font_title(34), 0);
         lv_obj_set_style_text_color(ctx->cpu_val_lbl, lv_color_hex(PM_CYAN), 0);
-        lv_obj_set_pos(ctx->cpu_val_lbl, 2, 26);
+        lv_obj_set_pos(ctx->cpu_val_lbl, 2 * sc, 26 * sc);
 
         ctx->cpu_sub_lbl = lv_label_create(c_cpu);
         lv_label_set_text(ctx->cpu_sub_lbl, "-- MHz\n-- °C");
         lv_obj_set_style_text_font(ctx->cpu_sub_lbl, pm_font_body(13), 0);
         lv_obj_set_style_text_color(ctx->cpu_sub_lbl, lv_color_hex(PM_TEXT_PRI), 0);
         lv_obj_set_style_text_align(ctx->cpu_sub_lbl, LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_align(ctx->cpu_sub_lbl, LV_ALIGN_TOP_RIGHT, -2, 24);
+        lv_obj_align(ctx->cpu_sub_lbl, LV_ALIGN_TOP_RIGHT, -2 * sc, 24 * sc);
 
-        ctx->cpu_bar = pm_make_bar(c_cpu, 2, 94, 280, 14, PM_CYAN);
+        ctx->cpu_bar = pm_make_bar(c_cpu, 2 * sc, top_h - 40 * sc, in_w, 14 * sc, PM_CYAN);
 
         /* Top-Right: GPU */
-        lv_obj_t *c_gpu = pm_make_card(ctx->v0_cont, 324, 4, 304, 134);
+        lv_obj_t *c_gpu = pm_make_card(ctx->v0_cont, pad + col_w + gap, 4 * sc, col_w, top_h);
         ctx->gpu_name_lbl = lv_label_create(c_gpu);
         lv_label_set_text(ctx->gpu_name_lbl, "GPU 显卡");
-        lv_obj_set_width(ctx->gpu_name_lbl, 280);
+        lv_obj_set_width(ctx->gpu_name_lbl, in_w);
         lv_label_set_long_mode(ctx->gpu_name_lbl, LV_LABEL_LONG_DOT);
         lv_obj_set_style_text_font(ctx->gpu_name_lbl, pm_font_body(13), 0);
         lv_obj_set_style_text_color(ctx->gpu_name_lbl, lv_color_hex(PM_TEXT_SEC), 0);
-        lv_obj_set_pos(ctx->gpu_name_lbl, 2, 0);
+        lv_obj_set_pos(ctx->gpu_name_lbl, 2 * sc, 0);
 
         ctx->gpu_val_lbl = lv_label_create(c_gpu);
         lv_label_set_text(ctx->gpu_val_lbl, "0.0%");
         lv_obj_set_style_text_font(ctx->gpu_val_lbl, pm_font_title(34), 0);
         lv_obj_set_style_text_color(ctx->gpu_val_lbl, lv_color_hex(PM_AMBER), 0);
-        lv_obj_set_pos(ctx->gpu_val_lbl, 2, 26);
+        lv_obj_set_pos(ctx->gpu_val_lbl, 2 * sc, 26 * sc);
 
         ctx->gpu_sub_lbl = lv_label_create(c_gpu);
         lv_label_set_text(ctx->gpu_sub_lbl, "显存 -- / -- MB\n温度 -- °C  功耗 -- W");
         lv_obj_set_style_text_font(ctx->gpu_sub_lbl, pm_font_body(12), 0);
         lv_obj_set_style_text_color(ctx->gpu_sub_lbl, lv_color_hex(PM_TEXT_PRI), 0);
         lv_obj_set_style_text_align(ctx->gpu_sub_lbl, LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_align(ctx->gpu_sub_lbl, LV_ALIGN_TOP_RIGHT, -2, 24);
+        lv_obj_align(ctx->gpu_sub_lbl, LV_ALIGN_TOP_RIGHT, -2 * sc, 24 * sc);
 
-        ctx->gpu_bar = pm_make_bar(c_gpu, 2, 94, 280, 14, PM_AMBER);
+        ctx->gpu_bar = pm_make_bar(c_gpu, 2 * sc, top_h - 40 * sc, in_w, 14 * sc, PM_AMBER);
 
         /* Bottom-Left: RAM + Host Uptime */
-        lv_obj_t *c_ram = pm_make_card(ctx->v0_cont, 12, 146, 304, 132);
+        lv_obj_t *c_ram = pm_make_card(ctx->v0_cont, pad, y_btm, col_w, btm_h);
         lv_obj_t *rt = lv_label_create(c_ram);
         lv_label_set_text(rt, "RAM 内存");
         lv_obj_set_style_text_font(rt, pm_font_body(13), 0);
         lv_obj_set_style_text_color(rt, lv_color_hex(PM_TEXT_SEC), 0);
-        lv_obj_set_pos(rt, 2, 0);
+        lv_obj_set_pos(rt, 2 * sc, 0);
 
         ctx->ram_val_lbl = lv_label_create(c_ram);
         lv_label_set_text(ctx->ram_val_lbl, "0.0 / 0.0 GB (0%)");
         lv_obj_set_style_text_font(ctx->ram_val_lbl, pm_font_title(20), 0);
         lv_obj_set_style_text_color(ctx->ram_val_lbl, lv_color_hex(PM_GREEN), 0);
-        lv_obj_set_pos(ctx->ram_val_lbl, 2, 26);
+        lv_obj_set_pos(ctx->ram_val_lbl, 2 * sc, 26 * sc);
 
-        ctx->ram_bar = pm_make_bar(c_ram, 2, 62, 280, 14, PM_GREEN);
+        ctx->ram_bar = pm_make_bar(c_ram, 2 * sc, (sc > 1) ? 148 : 62, in_w, 14 * sc, PM_GREEN);
 
         ctx->clock_lbl = lv_label_create(c_ram);
         lv_label_set_text(ctx->clock_lbl, "主机 --:--:--  |  已开机 --");
         lv_obj_set_style_text_font(ctx->clock_lbl, pm_font_body(12), 0);
         lv_obj_set_style_text_color(ctx->clock_lbl, lv_color_hex(PM_TEXT_SEC), 0);
-        lv_obj_set_pos(ctx->clock_lbl, 2, 92);
+        lv_obj_set_pos(ctx->clock_lbl, 2 * sc, btm_h - 40 * sc);
 
         /* Bottom-Right: Network + Disk side by side */
-        lv_obj_t *c_io = pm_make_card(ctx->v0_cont, 324, 146, 304, 132);
+        lv_obj_t *c_io = pm_make_card(ctx->v0_cont, pad + col_w + gap, y_btm, col_w, btm_h);
         lv_obj_t *nt = lv_label_create(c_io);
         lv_label_set_text(nt, "网络吞吐");
         lv_obj_set_style_text_font(nt, pm_font_body(13), 0);
         lv_obj_set_style_text_color(nt, lv_color_hex(PM_CYAN), 0);
-        lv_obj_set_pos(nt, 2, 2);
+        lv_obj_set_pos(nt, 2 * sc, 2 * sc);
 
         ctx->net_val_lbl = lv_label_create(c_io);
         lv_label_set_text(ctx->net_val_lbl, "下 0 KB/s\n上 0 KB/s");
         lv_obj_set_style_text_font(ctx->net_val_lbl, pm_font_body(16), 0);
         lv_obj_set_style_text_color(ctx->net_val_lbl, lv_color_hex(PM_TEXT_PRI), 0);
-        lv_obj_set_style_text_line_space(ctx->net_val_lbl, 10, 0);
-        lv_obj_set_pos(ctx->net_val_lbl, 2, 32);
+        lv_obj_set_style_text_line_space(ctx->net_val_lbl, 10 * sc, 0);
+        lv_obj_set_pos(ctx->net_val_lbl, 2 * sc, 32 * sc);
 
+        const int io_col2_x = (col_w / 2) - 4 * sc;
         lv_obj_t *dt = lv_label_create(c_io);
         lv_label_set_text(dt, "磁盘读写");
         lv_obj_set_style_text_font(dt, pm_font_body(13), 0);
         lv_obj_set_style_text_color(dt, lv_color_hex(PM_AMBER), 0);
-        lv_obj_set_pos(dt, 148, 2);
+        lv_obj_set_pos(dt, io_col2_x, 2 * sc);
 
         ctx->disk_val_lbl = lv_label_create(c_io);
         lv_label_set_text(ctx->disk_val_lbl, "R 0 KB/s\nW 0 KB/s");
         lv_obj_set_style_text_font(ctx->disk_val_lbl, pm_font_body(16), 0);
         lv_obj_set_style_text_color(ctx->disk_val_lbl, lv_color_hex(PM_TEXT_PRI), 0);
-        lv_obj_set_style_text_line_space(ctx->disk_val_lbl, 10, 0);
-        lv_obj_set_pos(ctx->disk_val_lbl, 148, 32);
+        lv_obj_set_style_text_line_space(ctx->disk_val_lbl, 10 * sc, 0);
+        lv_obj_set_pos(ctx->disk_val_lbl, io_col2_x, 32 * sc);
 
         /* View 1: Widescreen Chart */
         ctx->v1_cont = lv_obj_create(ctx->root);
-        lv_obj_set_pos(ctx->v1_cont, 0, 48);
-        lv_obj_set_size(ctx->v1_cont, W, 286);
+        lv_obj_set_pos(ctx->v1_cont, 0, body_y);
+        lv_obj_set_size(ctx->v1_cont, W, body_h);
         lv_obj_set_style_bg_opa(ctx->v1_cont, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(ctx->v1_cont, 0, 0);
         lv_obj_set_style_pad_all(ctx->v1_cont, 0, 0);
         lv_obj_clear_flag(ctx->v1_cont, LV_OBJ_FLAG_SCROLLABLE);
 
-        lv_obj_t *c_ch = pm_make_card(ctx->v1_cont, 12, 4, 434, 274);
+        const int ch_h = body_h - 12 * sc;
+        const int w_ch = (W * 68) / 100 - 1;
+        lv_obj_t *c_ch = pm_make_card(ctx->v1_cont, pad, 4 * sc, w_ch, ch_h);
         lv_obj_t *ch_t = lv_label_create(c_ch);
         lv_label_set_text(ch_t, "负载趋势 (60 采样 · 青=CPU / 橙=GPU)");
         lv_obj_set_style_text_font(ch_t, pm_font_body(13), 0);
@@ -411,8 +436,8 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
         lv_obj_set_pos(ch_t, 0, 0);
 
         ctx->chart = lv_chart_create(c_ch);
-        lv_obj_set_pos(ctx->chart, 0, 26);
-        lv_obj_set_size(ctx->chart, 412, 224);
+        lv_obj_set_pos(ctx->chart, 0, 26 * sc);
+        lv_obj_set_size(ctx->chart, w_ch - 22 * sc, ch_h - 50 * sc);
         lv_chart_set_type(ctx->chart, LV_CHART_TYPE_LINE);
         lv_chart_set_point_count(ctx->chart, PM_CHART_PTS);
         lv_chart_set_range(ctx->chart, LV_CHART_AXIS_PRIMARY_Y, 0, 100);
@@ -421,87 +446,102 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
         lv_obj_set_style_border_color(ctx->chart, lv_color_hex(PM_BORDER), 0);
         lv_obj_set_style_line_color(ctx->chart, lv_color_hex(0x1E2D42U), LV_PART_MAIN);
         lv_obj_set_style_size(ctx->chart, 0, 0, LV_PART_INDICATOR);
-        lv_obj_set_style_line_width(ctx->chart, 2, LV_PART_ITEMS);
+        lv_obj_set_style_line_width(ctx->chart, 2 * sc, LV_PART_ITEMS);
         ctx->ser_cpu = lv_chart_add_series(ctx->chart, lv_color_hex(PM_CYAN), LV_CHART_AXIS_PRIMARY_Y);
         ctx->ser_gpu = lv_chart_add_series(ctx->chart, lv_color_hex(PM_AMBER), LV_CHART_AXIS_PRIMARY_Y);
 
-        lv_obj_t *c_cs = pm_make_card(ctx->v1_cont, 454, 4, 174, 274);
+        const int x_cs = pad + w_ch + gap;
+        const int w_cs = W - pad - x_cs;
+        lv_obj_t *c_cs = pm_make_card(ctx->v1_cont, x_cs, 4 * sc, w_cs, ch_h);
         ctx->chart_stat_lbl = lv_label_create(c_cs);
         lv_label_set_long_mode(ctx->chart_stat_lbl, LV_LABEL_LONG_WRAP);
-        lv_obj_set_width(ctx->chart_stat_lbl, 152);
+        lv_obj_set_width(ctx->chart_stat_lbl, w_cs - 22 * sc);
         lv_label_set_text(ctx->chart_stat_lbl, "CPU\n当前 0.0%\n峰值 0.0%\n\nGPU\n当前 0.0%\n峰值 0.0%");
         lv_obj_set_style_text_font(ctx->chart_stat_lbl, pm_font_body(14), 0);
         lv_obj_set_style_text_color(ctx->chart_stat_lbl, lv_color_hex(PM_TEXT_PRI), 0);
-        lv_obj_set_style_text_line_space(ctx->chart_stat_lbl, 6, 0);
-        lv_obj_set_pos(ctx->chart_stat_lbl, 2, 6);
+        lv_obj_set_style_text_line_space(ctx->chart_stat_lbl, 6 * sc, 0);
+        lv_obj_set_pos(ctx->chart_stat_lbl, 2 * sc, 6 * sc);
 
         /* View 2: 3-Column Widescreen Big-Digit Desk Mode */
         ctx->v2_cont = lv_obj_create(ctx->root);
-        lv_obj_set_pos(ctx->v2_cont, 0, 48);
-        lv_obj_set_size(ctx->v2_cont, W, 286);
+        lv_obj_set_pos(ctx->v2_cont, 0, body_y);
+        lv_obj_set_size(ctx->v2_cont, W, body_h);
         lv_obj_set_style_bg_opa(ctx->v2_cont, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(ctx->v2_cont, 0, 0);
         lv_obj_set_style_pad_all(ctx->v2_cont, 0, 0);
         lv_obj_clear_flag(ctx->v2_cont, LV_OBJ_FLAG_SCROLLABLE);
 
-        lv_obj_t *b_cpu = pm_make_card(ctx->v2_cont, 12, 6, 198, 270);
+        const int bgap = 11 * sc;
+        const int bw = (W - 2 * pad - 2 * bgap) / 3;
+        const int bh = body_h - 16 * sc;
+        lv_obj_t *b_cpu = pm_make_card(ctx->v2_cont, pad, 6 * sc, bw, bh);
         lv_obj_t *bt1 = lv_label_create(b_cpu);
         lv_label_set_text(bt1, "CPU");
         lv_obj_set_style_text_font(bt1, pm_font_title(20), 0);
         lv_obj_set_style_text_color(bt1, lv_color_hex(PM_TEXT_SEC), 0);
-        lv_obj_set_pos(bt1, 4, 6);
+        lv_obj_set_pos(bt1, 4 * sc, 6 * sc);
         ctx->big_cpu_lbl = lv_label_create(b_cpu);
         lv_label_set_text(ctx->big_cpu_lbl, "0%");
         lv_obj_set_style_text_font(ctx->big_cpu_lbl, pm_font_title(44), 0);
         lv_obj_set_style_text_color(ctx->big_cpu_lbl, lv_color_hex(PM_CYAN), 0);
-        lv_obj_align(ctx->big_cpu_lbl, LV_ALIGN_CENTER, 0, -4);
+        lv_obj_align(ctx->big_cpu_lbl, LV_ALIGN_CENTER, 0, -4 * sc);
         ctx->big_cpu_temp = lv_label_create(b_cpu);
         lv_label_set_text(ctx->big_cpu_temp, "-- °C");
         lv_obj_set_style_text_font(ctx->big_cpu_temp, pm_font_title(22), 0);
         lv_obj_set_style_text_color(ctx->big_cpu_temp, lv_color_hex(PM_TEXT_PRI), 0);
-        lv_obj_align(ctx->big_cpu_temp, LV_ALIGN_BOTTOM_LEFT, 4, -8);
+        lv_obj_align(ctx->big_cpu_temp, LV_ALIGN_BOTTOM_LEFT, 4 * sc, -8 * sc);
 
-        lv_obj_t *b_gpu = pm_make_card(ctx->v2_cont, 221, 6, 198, 270);
+        lv_obj_t *b_gpu = pm_make_card(ctx->v2_cont, pad + bw + bgap, 6 * sc, bw, bh);
         lv_obj_t *bt2 = lv_label_create(b_gpu);
         lv_label_set_text(bt2, "GPU");
         lv_obj_set_style_text_font(bt2, pm_font_title(20), 0);
         lv_obj_set_style_text_color(bt2, lv_color_hex(PM_TEXT_SEC), 0);
-        lv_obj_set_pos(bt2, 4, 6);
+        lv_obj_set_pos(bt2, 4 * sc, 6 * sc);
         ctx->big_gpu_lbl = lv_label_create(b_gpu);
         lv_label_set_text(ctx->big_gpu_lbl, "0%");
         lv_obj_set_style_text_font(ctx->big_gpu_lbl, pm_font_title(44), 0);
         lv_obj_set_style_text_color(ctx->big_gpu_lbl, lv_color_hex(PM_AMBER), 0);
-        lv_obj_align(ctx->big_gpu_lbl, LV_ALIGN_CENTER, 0, -4);
+        lv_obj_align(ctx->big_gpu_lbl, LV_ALIGN_CENTER, 0, -4 * sc);
         ctx->big_gpu_temp = lv_label_create(b_gpu);
         lv_label_set_text(ctx->big_gpu_temp, "-- °C");
         lv_obj_set_style_text_font(ctx->big_gpu_temp, pm_font_title(22), 0);
         lv_obj_set_style_text_color(ctx->big_gpu_temp, lv_color_hex(PM_TEXT_PRI), 0);
-        lv_obj_align(ctx->big_gpu_temp, LV_ALIGN_BOTTOM_LEFT, 4, -8);
+        lv_obj_align(ctx->big_gpu_temp, LV_ALIGN_BOTTOM_LEFT, 4 * sc, -8 * sc);
 
-        lv_obj_t *b_ram = pm_make_card(ctx->v2_cont, 430, 6, 198, 270);
+        lv_obj_t *b_ram = pm_make_card(ctx->v2_cont, pad + 2 * (bw + bgap), 6 * sc, bw, bh);
         ctx->big_ram_lbl = lv_label_create(b_ram);
         lv_label_set_text(ctx->big_ram_lbl, "RAM\n0%\n0.0 / 0.0 GB");
         lv_obj_set_style_text_font(ctx->big_ram_lbl, pm_font_title(24), 0);
         lv_obj_set_style_text_color(ctx->big_ram_lbl, lv_color_hex(PM_GREEN), 0);
-        lv_obj_set_pos(ctx->big_ram_lbl, 4, 8);
+        lv_obj_set_pos(ctx->big_ram_lbl, 4 * sc, 8 * sc);
         ctx->big_net_lbl = lv_label_create(b_ram);
         lv_label_set_text(ctx->big_net_lbl, "下 0 KB/s\n上 0 KB/s");
         lv_obj_set_style_text_font(ctx->big_net_lbl, pm_font_body(16), 0);
         lv_obj_set_style_text_color(ctx->big_net_lbl, lv_color_hex(PM_TEXT_PRI), 0);
-        lv_obj_set_style_text_line_space(ctx->big_net_lbl, 6, 0);
-        lv_obj_align(ctx->big_net_lbl, LV_ALIGN_BOTTOM_LEFT, 4, -8);
+        lv_obj_set_style_text_line_space(ctx->big_net_lbl, 6 * sc, 0);
+        lv_obj_align(ctx->big_net_lbl, LV_ALIGN_BOTTOM_LEFT, 4 * sc, -8 * sc);
 
         lv_obj_t *ftr = lv_label_create(ctx->root);
         lv_label_set_text(ftr, "KEY1/2 切视图  ·  KEY3 切换竖屏  ·  KEY4 退出");
         lv_obj_set_style_text_font(ftr, pm_font_body(12), 0);
         lv_obj_set_style_text_color(ftr, lv_color_hex(PM_TEXT_MUTED), 0);
-        lv_obj_align(ftr, LV_ALIGN_BOTTOM_MID, 0, -6);
-        (void)H;
+        lv_obj_align(ftr, LV_ALIGN_BOTTOM_MID, 0, -6 * sc);
     } else {
-        /* ==================== PORTRAIT 360x640 LAYOUT ==================== */
+        /* ==================== PORTRAIT LAYOUT (360x640 & 800x1280) ==================== */
+        const int W = (int)phys_w;
+        const int H = (int)phys_h;
+        const int pad = (sc > 1) ? 28 : 12;
+        const int cw = W - 2 * pad;
+        const int in_w = cw - 24 * sc;
+        const int half_w = (cw - 8 * sc) / 2;
+        const int pill_gap = 6 * sc;
+        const int pill_w = (cw - 2 * pill_gap) / 3;
+        const int body_y = 100 * sc;
+        const int body_h = H - body_y - 46 * sc;
+
         lv_obj_t *hdr = lv_obj_create(ctx->root);
         lv_obj_set_pos(hdr, 0, 0);
-        lv_obj_set_size(hdr, DISP_SAFE_WIDTH, 56);
+        lv_obj_set_size(hdr, W, 56 * sc);
         lv_obj_set_style_bg_color(hdr, lv_color_hex(0x111A2BU), 0);
         lv_obj_set_style_border_width(hdr, 0, 0);
         lv_obj_set_style_radius(hdr, 0, 0);
@@ -512,26 +552,26 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
         lv_label_set_text(title, "PC 性能监控");
         lv_obj_set_style_text_font(title, pm_font_title(18), 0);
         lv_obj_set_style_text_color(title, lv_color_hex(PM_TEXT_PRI), 0);
-        lv_obj_set_pos(title, 14, 10);
+        lv_obj_set_pos(title, pad + 2 * sc, 10 * sc);
 
         ctx->hdr_host = lv_label_create(hdr);
         lv_label_set_text(ctx->hdr_host, "UDP 192.168.7.1:9001");
         lv_obj_set_style_text_font(ctx->hdr_host, pm_font_body(12), 0);
         lv_obj_set_style_text_color(ctx->hdr_host, lv_color_hex(PM_TEXT_SEC), 0);
-        lv_obj_set_pos(ctx->hdr_host, 14, 34);
+        lv_obj_set_pos(ctx->hdr_host, pad + 2 * sc, 34 * sc);
 
         ctx->hdr_status = lv_label_create(hdr);
         lv_label_set_text(ctx->hdr_status, ctx->connected_ui ? "竖屏 · 在线" : "等待连接");
         lv_obj_set_style_text_font(ctx->hdr_status, pm_font_body(12), 0);
         lv_obj_set_style_text_color(ctx->hdr_status,
                                     lv_color_hex(ctx->connected_ui ? PM_GREEN : PM_AMBER), 0);
-        lv_obj_align(ctx->hdr_status, LV_ALIGN_RIGHT_MID, -14, 0);
+        lv_obj_align(ctx->hdr_status, LV_ALIGN_RIGHT_MID, -(pad + 2 * sc), 0);
 
         for (int i = 0; i < PM_VIEW_COUNT; i++) {
             lv_obj_t *pill = lv_obj_create(ctx->root);
-            lv_obj_set_pos(pill, 12 + i * 114, 64);
-            lv_obj_set_size(pill, 108, 28);
-            lv_obj_set_style_radius(pill, 6, 0);
+            lv_obj_set_pos(pill, pad + i * (pill_w + pill_gap), 64 * sc);
+            lv_obj_set_size(pill, pill_w, 28 * sc);
+            lv_obj_set_style_radius(pill, 6 * sc, 0);
             lv_obj_set_style_border_width(pill, 0, 0);
             lv_obj_set_style_pad_all(pill, 0, 0);
             lv_obj_clear_flag(pill, LV_OBJ_FLAG_SCROLLABLE);
@@ -542,12 +582,12 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
             ctx->view_pills[i] = pill;
         }
 
-        ctx->wait_card = pm_make_card(ctx->root, 14, 112, DISP_SAFE_WIDTH - 28, 390);
+        ctx->wait_card = pm_make_card(ctx->root, pad, 112 * sc, cw, 390 * sc);
         lv_obj_t *wt = lv_label_create(ctx->wait_card);
         lv_label_set_text(wt, "等待电脑端性能遥测");
         lv_obj_set_style_text_font(wt, pm_font_title(20), 0);
         lv_obj_set_style_text_color(wt, lv_color_hex(PM_CYAN), 0);
-        lv_obj_set_pos(wt, 10, 26);
+        lv_obj_set_pos(wt, 10 * sc, 26 * sc);
 
         lv_obj_t *wg = lv_label_create(ctx->wait_card);
         lv_label_set_text(wg,
@@ -557,81 +597,81 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
             "4. 按 KEY3 可随时切换 横屏 / 竖屏\n\n"
             "退出本应用后将自动恢复原 USB 模式");
         lv_label_set_long_mode(wg, LV_LABEL_LONG_WRAP);
-        lv_obj_set_width(wg, DISP_SAFE_WIDTH - 68);
+        lv_obj_set_width(wg, cw - 40 * sc);
         lv_obj_set_style_text_font(wg, pm_font_body(14), 0);
         lv_obj_set_style_text_color(wg, lv_color_hex(PM_TEXT_PRI), 0);
-        lv_obj_set_style_text_line_space(wg, 6, 0);
-        lv_obj_set_pos(wg, 10, 72);
+        lv_obj_set_style_text_line_space(wg, 6 * sc, 0);
+        lv_obj_set_pos(wg, 10 * sc, 72 * sc);
 
         ctx->wait_net_lbl = lv_label_create(ctx->wait_card);
         lv_label_set_text(ctx->wait_net_lbl, "USB 状态：正在初始化 RNDIS...");
         lv_label_set_long_mode(ctx->wait_net_lbl, LV_LABEL_LONG_WRAP);
-        lv_obj_set_width(ctx->wait_net_lbl, DISP_SAFE_WIDTH - 68);
+        lv_obj_set_width(ctx->wait_net_lbl, cw - 40 * sc);
         lv_obj_set_style_text_font(ctx->wait_net_lbl, pm_font_body(13), 0);
         lv_obj_set_style_text_color(ctx->wait_net_lbl, lv_color_hex(PM_AMBER), 0);
-        lv_obj_set_pos(ctx->wait_net_lbl, 10, 290);
+        lv_obj_set_pos(ctx->wait_net_lbl, 10 * sc, 290 * sc);
 
         ctx->v0_cont = lv_obj_create(ctx->root);
-        lv_obj_set_pos(ctx->v0_cont, 0, 100);
-        lv_obj_set_size(ctx->v0_cont, DISP_SAFE_WIDTH, 494);
+        lv_obj_set_pos(ctx->v0_cont, 0, body_y);
+        lv_obj_set_size(ctx->v0_cont, W, body_h);
         lv_obj_set_style_bg_opa(ctx->v0_cont, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(ctx->v0_cont, 0, 0);
         lv_obj_set_style_pad_all(ctx->v0_cont, 0, 0);
         lv_obj_clear_flag(ctx->v0_cont, LV_OBJ_FLAG_SCROLLABLE);
 
-        lv_obj_t *c_cpu = pm_make_card(ctx->v0_cont, 12, 4, DISP_SAFE_WIDTH - 24, 114);
+        lv_obj_t *c_cpu = pm_make_card(ctx->v0_cont, pad, 4 * sc, cw, 114 * sc);
         lv_obj_t *cpu_t = lv_label_create(c_cpu);
         lv_label_set_text(cpu_t, "CPU 处理器");
         lv_obj_set_style_text_font(cpu_t, pm_font_body(13), 0);
         lv_obj_set_style_text_color(cpu_t, lv_color_hex(PM_TEXT_SEC), 0);
-        lv_obj_set_pos(cpu_t, 2, 0);
+        lv_obj_set_pos(cpu_t, 2 * sc, 0);
         ctx->cpu_val_lbl = lv_label_create(c_cpu);
         lv_label_set_text(ctx->cpu_val_lbl, "0.0%");
         lv_obj_set_style_text_font(ctx->cpu_val_lbl, pm_font_title(28), 0);
         lv_obj_set_style_text_color(ctx->cpu_val_lbl, lv_color_hex(PM_CYAN), 0);
-        lv_obj_set_pos(ctx->cpu_val_lbl, 2, 24);
+        lv_obj_set_pos(ctx->cpu_val_lbl, 2 * sc, 24 * sc);
         ctx->cpu_sub_lbl = lv_label_create(c_cpu);
         lv_label_set_text(ctx->cpu_sub_lbl, "-- MHz  |  -- °C");
         lv_obj_set_style_text_font(ctx->cpu_sub_lbl, pm_font_body(13), 0);
         lv_obj_set_style_text_color(ctx->cpu_sub_lbl, lv_color_hex(PM_TEXT_PRI), 0);
-        lv_obj_align(ctx->cpu_sub_lbl, LV_ALIGN_TOP_RIGHT, -2, 34);
-        ctx->cpu_bar = pm_make_bar(c_cpu, 2, 74, DISP_SAFE_WIDTH - 48, 14, PM_CYAN);
+        lv_obj_align(ctx->cpu_sub_lbl, LV_ALIGN_TOP_RIGHT, -2 * sc, 34 * sc);
+        ctx->cpu_bar = pm_make_bar(c_cpu, 2 * sc, 74 * sc, in_w, 14 * sc, PM_CYAN);
 
-        lv_obj_t *c_gpu = pm_make_card(ctx->v0_cont, 12, 126, DISP_SAFE_WIDTH - 24, 128);
+        lv_obj_t *c_gpu = pm_make_card(ctx->v0_cont, pad, 126 * sc, cw, 128 * sc);
         ctx->gpu_name_lbl = lv_label_create(c_gpu);
         lv_label_set_text(ctx->gpu_name_lbl, "GPU 显卡");
-        lv_obj_set_width(ctx->gpu_name_lbl, DISP_SAFE_WIDTH - 52);
+        lv_obj_set_width(ctx->gpu_name_lbl, in_w);
         lv_label_set_long_mode(ctx->gpu_name_lbl, LV_LABEL_LONG_DOT);
         lv_obj_set_style_text_font(ctx->gpu_name_lbl, pm_font_body(13), 0);
         lv_obj_set_style_text_color(ctx->gpu_name_lbl, lv_color_hex(PM_TEXT_SEC), 0);
-        lv_obj_set_pos(ctx->gpu_name_lbl, 2, 0);
+        lv_obj_set_pos(ctx->gpu_name_lbl, 2 * sc, 0);
         ctx->gpu_val_lbl = lv_label_create(c_gpu);
         lv_label_set_text(ctx->gpu_val_lbl, "0.0%");
         lv_obj_set_style_text_font(ctx->gpu_val_lbl, pm_font_title(28), 0);
         lv_obj_set_style_text_color(ctx->gpu_val_lbl, lv_color_hex(PM_AMBER), 0);
-        lv_obj_set_pos(ctx->gpu_val_lbl, 2, 24);
+        lv_obj_set_pos(ctx->gpu_val_lbl, 2 * sc, 24 * sc);
         ctx->gpu_sub_lbl = lv_label_create(c_gpu);
         lv_label_set_text(ctx->gpu_sub_lbl, "显存 -- / -- MB\n温度 -- °C  功耗 -- W");
         lv_obj_set_style_text_font(ctx->gpu_sub_lbl, pm_font_body(12), 0);
         lv_obj_set_style_text_color(ctx->gpu_sub_lbl, lv_color_hex(PM_TEXT_PRI), 0);
         lv_obj_set_style_text_align(ctx->gpu_sub_lbl, LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_align(ctx->gpu_sub_lbl, LV_ALIGN_TOP_RIGHT, -2, 24);
-        ctx->gpu_bar = pm_make_bar(c_gpu, 2, 86, DISP_SAFE_WIDTH - 48, 14, PM_AMBER);
+        lv_obj_align(ctx->gpu_sub_lbl, LV_ALIGN_TOP_RIGHT, -2 * sc, 24 * sc);
+        ctx->gpu_bar = pm_make_bar(c_gpu, 2 * sc, 86 * sc, in_w, 14 * sc, PM_AMBER);
 
-        lv_obj_t *c_ram = pm_make_card(ctx->v0_cont, 12, 262, DISP_SAFE_WIDTH - 24, 88);
+        lv_obj_t *c_ram = pm_make_card(ctx->v0_cont, pad, 262 * sc, cw, 88 * sc);
         lv_obj_t *ram_t = lv_label_create(c_ram);
         lv_label_set_text(ram_t, "RAM 内存");
         lv_obj_set_style_text_font(ram_t, pm_font_body(13), 0);
         lv_obj_set_style_text_color(ram_t, lv_color_hex(PM_TEXT_SEC), 0);
-        lv_obj_set_pos(ram_t, 2, 0);
+        lv_obj_set_pos(ram_t, 2 * sc, 0);
         ctx->ram_val_lbl = lv_label_create(c_ram);
         lv_label_set_text(ctx->ram_val_lbl, "0.0 / 0.0 GB (0%)");
         lv_obj_set_style_text_font(ctx->ram_val_lbl, pm_font_body(15), 0);
         lv_obj_set_style_text_color(ctx->ram_val_lbl, lv_color_hex(PM_GREEN), 0);
-        lv_obj_align(ctx->ram_val_lbl, LV_ALIGN_TOP_RIGHT, -2, 0);
-        ctx->ram_bar = pm_make_bar(c_ram, 2, 42, DISP_SAFE_WIDTH - 48, 14, PM_GREEN);
+        lv_obj_align(ctx->ram_val_lbl, LV_ALIGN_TOP_RIGHT, -2 * sc, 0);
+        ctx->ram_bar = pm_make_bar(c_ram, 2 * sc, 42 * sc, in_w, 14 * sc, PM_GREEN);
 
-        lv_obj_t *c_net = pm_make_card(ctx->v0_cont, 12, 358, 164, 90);
+        lv_obj_t *c_net = pm_make_card(ctx->v0_cont, pad, 358 * sc, half_w, 90 * sc);
         lv_obj_t *net_t = lv_label_create(c_net);
         lv_label_set_text(net_t, "网络吞吐");
         lv_obj_set_style_text_font(net_t, pm_font_body(12), 0);
@@ -641,10 +681,10 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
         lv_label_set_text(ctx->net_val_lbl, "下 0 KB/s\n上 0 KB/s");
         lv_obj_set_style_text_font(ctx->net_val_lbl, pm_font_body(14), 0);
         lv_obj_set_style_text_color(ctx->net_val_lbl, lv_color_hex(PM_TEXT_PRI), 0);
-        lv_obj_set_style_text_line_space(ctx->net_val_lbl, 6, 0);
-        lv_obj_set_pos(ctx->net_val_lbl, 0, 24);
+        lv_obj_set_style_text_line_space(ctx->net_val_lbl, 6 * sc, 0);
+        lv_obj_set_pos(ctx->net_val_lbl, 0, 24 * sc);
 
-        lv_obj_t *c_dsk = pm_make_card(ctx->v0_cont, 184, 358, 164, 90);
+        lv_obj_t *c_dsk = pm_make_card(ctx->v0_cont, pad + half_w + 8 * sc, 358 * sc, half_w, 90 * sc);
         lv_obj_t *dsk_t = lv_label_create(c_dsk);
         lv_label_set_text(dsk_t, "磁盘读写");
         lv_obj_set_style_text_font(dsk_t, pm_font_body(12), 0);
@@ -654,24 +694,24 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
         lv_label_set_text(ctx->disk_val_lbl, "R 0 KB/s\nW 0 KB/s");
         lv_obj_set_style_text_font(ctx->disk_val_lbl, pm_font_body(14), 0);
         lv_obj_set_style_text_color(ctx->disk_val_lbl, lv_color_hex(PM_TEXT_PRI), 0);
-        lv_obj_set_style_text_line_space(ctx->disk_val_lbl, 6, 0);
-        lv_obj_set_pos(ctx->disk_val_lbl, 0, 24);
+        lv_obj_set_style_text_line_space(ctx->disk_val_lbl, 6 * sc, 0);
+        lv_obj_set_pos(ctx->disk_val_lbl, 0, 24 * sc);
 
         ctx->clock_lbl = lv_label_create(ctx->v0_cont);
         lv_label_set_text(ctx->clock_lbl, "主机时间 --:--:--  |  已开机 --:--");
         lv_obj_set_style_text_font(ctx->clock_lbl, pm_font_body(12), 0);
         lv_obj_set_style_text_color(ctx->clock_lbl, lv_color_hex(PM_TEXT_MUTED), 0);
-        lv_obj_set_pos(ctx->clock_lbl, 16, 458);
+        lv_obj_set_pos(ctx->clock_lbl, pad + 4 * sc, 458 * sc);
 
         ctx->v1_cont = lv_obj_create(ctx->root);
-        lv_obj_set_pos(ctx->v1_cont, 0, 100);
-        lv_obj_set_size(ctx->v1_cont, DISP_SAFE_WIDTH, 494);
+        lv_obj_set_pos(ctx->v1_cont, 0, body_y);
+        lv_obj_set_size(ctx->v1_cont, W, body_h);
         lv_obj_set_style_bg_opa(ctx->v1_cont, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(ctx->v1_cont, 0, 0);
         lv_obj_set_style_pad_all(ctx->v1_cont, 0, 0);
         lv_obj_clear_flag(ctx->v1_cont, LV_OBJ_FLAG_SCROLLABLE);
 
-        lv_obj_t *c_ch = pm_make_card(ctx->v1_cont, 12, 8, DISP_SAFE_WIDTH - 24, 340);
+        lv_obj_t *c_ch = pm_make_card(ctx->v1_cont, pad, 8 * sc, cw, 340 * sc);
         lv_obj_t *ch_t = lv_label_create(c_ch);
         lv_label_set_text(ch_t, "负载趋势 (60 采样 · 青=CPU / 橙=GPU)");
         lv_obj_set_style_text_font(ch_t, pm_font_body(13), 0);
@@ -679,8 +719,8 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
         lv_obj_set_pos(ch_t, 0, 0);
 
         ctx->chart = lv_chart_create(c_ch);
-        lv_obj_set_pos(ctx->chart, 0, 28);
-        lv_obj_set_size(ctx->chart, DISP_SAFE_WIDTH - 46, 286);
+        lv_obj_set_pos(ctx->chart, 0, 28 * sc);
+        lv_obj_set_size(ctx->chart, cw - 22 * sc, 286 * sc);
         lv_chart_set_type(ctx->chart, LV_CHART_TYPE_LINE);
         lv_chart_set_point_count(ctx->chart, PM_CHART_PTS);
         lv_chart_set_range(ctx->chart, LV_CHART_AXIS_PRIMARY_Y, 0, 100);
@@ -689,77 +729,77 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
         lv_obj_set_style_border_color(ctx->chart, lv_color_hex(PM_BORDER), 0);
         lv_obj_set_style_line_color(ctx->chart, lv_color_hex(0x1E2D42U), LV_PART_MAIN);
         lv_obj_set_style_size(ctx->chart, 0, 0, LV_PART_INDICATOR);
-        lv_obj_set_style_line_width(ctx->chart, 2, LV_PART_ITEMS);
+        lv_obj_set_style_line_width(ctx->chart, 2 * sc, LV_PART_ITEMS);
         ctx->ser_cpu = lv_chart_add_series(ctx->chart, lv_color_hex(PM_CYAN), LV_CHART_AXIS_PRIMARY_Y);
         ctx->ser_gpu = lv_chart_add_series(ctx->chart, lv_color_hex(PM_AMBER), LV_CHART_AXIS_PRIMARY_Y);
 
-        lv_obj_t *c_cs = pm_make_card(ctx->v1_cont, 12, 358, DISP_SAFE_WIDTH - 24, 118);
+        lv_obj_t *c_cs = pm_make_card(ctx->v1_cont, pad, 358 * sc, cw, 118 * sc);
         ctx->chart_stat_lbl = lv_label_create(c_cs);
         lv_label_set_text(ctx->chart_stat_lbl, "CPU 当前 0.0%  峰值 0.0%\nGPU 当前 0.0%  峰值 0.0%");
         lv_obj_set_style_text_font(ctx->chart_stat_lbl, pm_font_body(14), 0);
         lv_obj_set_style_text_color(ctx->chart_stat_lbl, lv_color_hex(PM_TEXT_PRI), 0);
-        lv_obj_set_style_text_line_space(ctx->chart_stat_lbl, 8, 0);
-        lv_obj_set_pos(ctx->chart_stat_lbl, 4, 4);
+        lv_obj_set_style_text_line_space(ctx->chart_stat_lbl, 8 * sc, 0);
+        lv_obj_set_pos(ctx->chart_stat_lbl, 4 * sc, 4 * sc);
 
         ctx->v2_cont = lv_obj_create(ctx->root);
-        lv_obj_set_pos(ctx->v2_cont, 0, 100);
-        lv_obj_set_size(ctx->v2_cont, DISP_SAFE_WIDTH, 494);
+        lv_obj_set_pos(ctx->v2_cont, 0, body_y);
+        lv_obj_set_size(ctx->v2_cont, W, body_h);
         lv_obj_set_style_bg_opa(ctx->v2_cont, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(ctx->v2_cont, 0, 0);
         lv_obj_set_style_pad_all(ctx->v2_cont, 0, 0);
         lv_obj_clear_flag(ctx->v2_cont, LV_OBJ_FLAG_SCROLLABLE);
 
-        lv_obj_t *b_cpu = pm_make_card(ctx->v2_cont, 12, 8, DISP_SAFE_WIDTH - 24, 146);
+        lv_obj_t *b_cpu = pm_make_card(ctx->v2_cont, pad, 8 * sc, cw, 146 * sc);
         lv_obj_t *bt1 = lv_label_create(b_cpu);
         lv_label_set_text(bt1, "CPU");
         lv_obj_set_style_text_font(bt1, pm_font_title(18), 0);
         lv_obj_set_style_text_color(bt1, lv_color_hex(PM_TEXT_SEC), 0);
-        lv_obj_set_pos(bt1, 4, 4);
+        lv_obj_set_pos(bt1, 4 * sc, 4 * sc);
         ctx->big_cpu_temp = lv_label_create(b_cpu);
         lv_label_set_text(ctx->big_cpu_temp, "-- °C");
         lv_obj_set_style_text_font(ctx->big_cpu_temp, pm_font_title(22), 0);
         lv_obj_set_style_text_color(ctx->big_cpu_temp, lv_color_hex(PM_TEXT_PRI), 0);
-        lv_obj_align(ctx->big_cpu_temp, LV_ALIGN_TOP_RIGHT, -4, 4);
+        lv_obj_align(ctx->big_cpu_temp, LV_ALIGN_TOP_RIGHT, -4 * sc, 4 * sc);
         ctx->big_cpu_lbl = lv_label_create(b_cpu);
         lv_label_set_text(ctx->big_cpu_lbl, "0%");
         lv_obj_set_style_text_font(ctx->big_cpu_lbl, pm_font_title(44), 0);
         lv_obj_set_style_text_color(ctx->big_cpu_lbl, lv_color_hex(PM_CYAN), 0);
-        lv_obj_align(ctx->big_cpu_lbl, LV_ALIGN_BOTTOM_LEFT, 4, -4);
+        lv_obj_align(ctx->big_cpu_lbl, LV_ALIGN_BOTTOM_LEFT, 4 * sc, -4 * sc);
 
-        lv_obj_t *b_gpu = pm_make_card(ctx->v2_cont, 12, 164, DISP_SAFE_WIDTH - 24, 146);
+        lv_obj_t *b_gpu = pm_make_card(ctx->v2_cont, pad, 164 * sc, cw, 146 * sc);
         lv_obj_t *bt2 = lv_label_create(b_gpu);
         lv_label_set_text(bt2, "GPU");
         lv_obj_set_style_text_font(bt2, pm_font_title(18), 0);
         lv_obj_set_style_text_color(bt2, lv_color_hex(PM_TEXT_SEC), 0);
-        lv_obj_set_pos(bt2, 4, 4);
+        lv_obj_set_pos(bt2, 4 * sc, 4 * sc);
         ctx->big_gpu_temp = lv_label_create(b_gpu);
         lv_label_set_text(ctx->big_gpu_temp, "-- °C");
         lv_obj_set_style_text_font(ctx->big_gpu_temp, pm_font_title(22), 0);
         lv_obj_set_style_text_color(ctx->big_gpu_temp, lv_color_hex(PM_TEXT_PRI), 0);
-        lv_obj_align(ctx->big_gpu_temp, LV_ALIGN_TOP_RIGHT, -4, 4);
+        lv_obj_align(ctx->big_gpu_temp, LV_ALIGN_TOP_RIGHT, -4 * sc, 4 * sc);
         ctx->big_gpu_lbl = lv_label_create(b_gpu);
         lv_label_set_text(ctx->big_gpu_lbl, "0%");
         lv_obj_set_style_text_font(ctx->big_gpu_lbl, pm_font_title(44), 0);
         lv_obj_set_style_text_color(ctx->big_gpu_lbl, lv_color_hex(PM_AMBER), 0);
-        lv_obj_align(ctx->big_gpu_lbl, LV_ALIGN_BOTTOM_LEFT, 4, -4);
+        lv_obj_align(ctx->big_gpu_lbl, LV_ALIGN_BOTTOM_LEFT, 4 * sc, -4 * sc);
 
-        lv_obj_t *b_ram = pm_make_card(ctx->v2_cont, 12, 320, DISP_SAFE_WIDTH - 24, 152);
+        lv_obj_t *b_ram = pm_make_card(ctx->v2_cont, pad, 320 * sc, cw, 152 * sc);
         ctx->big_ram_lbl = lv_label_create(b_ram);
         lv_label_set_text(ctx->big_ram_lbl, "RAM 0%\n0.0 / 0.0 GB");
         lv_obj_set_style_text_font(ctx->big_ram_lbl, pm_font_title(24), 0);
         lv_obj_set_style_text_color(ctx->big_ram_lbl, lv_color_hex(PM_GREEN), 0);
-        lv_obj_set_pos(ctx->big_ram_lbl, 4, 6);
+        lv_obj_set_pos(ctx->big_ram_lbl, 4 * sc, 6 * sc);
         ctx->big_net_lbl = lv_label_create(b_ram);
         lv_label_set_text(ctx->big_net_lbl, "下 0 KB/s   上 0 KB/s");
         lv_obj_set_style_text_font(ctx->big_net_lbl, pm_font_body(16), 0);
         lv_obj_set_style_text_color(ctx->big_net_lbl, lv_color_hex(PM_TEXT_PRI), 0);
-        lv_obj_align(ctx->big_net_lbl, LV_ALIGN_BOTTOM_LEFT, 4, -6);
+        lv_obj_align(ctx->big_net_lbl, LV_ALIGN_BOTTOM_LEFT, 4 * sc, -6 * sc);
 
         lv_obj_t *ftr = lv_label_create(ctx->root);
         lv_label_set_text(ftr, "KEY1/2 切视图  ·  KEY3 切换横屏  ·  KEY4 退出");
         lv_obj_set_style_text_font(ftr, pm_font_body(12), 0);
         lv_obj_set_style_text_color(ftr, lv_color_hex(PM_TEXT_MUTED), 0);
-        lv_obj_align(ftr, LV_ALIGN_BOTTOM_MID, 0, -14);
+        lv_obj_align(ftr, LV_ALIGN_BOTTOM_MID, 0, -14 * sc);
     }
 
     /* Replay preserved rolling history into rebuilt chart */

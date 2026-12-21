@@ -225,8 +225,10 @@ int hal_display_destroy(hal_display_t *d) { if (d) memset(d, 0, sizeof(*d)); ret
 int hal_display_display_size(const hal_display_t *d, int *w, int *h)
 {
     (void)d;
-    if (w) *w = (int)DISP_SAFE_WIDTH;
-    if (h) *h = (int)DISP_SAFE_HEIGHT;
+    uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
+    bsp_disp_get_safe_size(&sw, &sh);
+    if (w) *w = (int)sw;
+    if (h) *h = (int)sh;
     return 0;
 }
 
@@ -497,8 +499,10 @@ bool vp_platform_init(vp_platform_t *p)
     memset(p, 0, sizeof(*p));
     hal_display_init(&p->drm);
     hal_input_init(&p->input);
-    p->width = (int)DISP_SAFE_WIDTH;
-    p->height = (int)DISP_SAFE_HEIGHT;
+    uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
+    bsp_disp_get_safe_size(&sw, &sh);
+    p->width = (int)sw;
+    p->height = (int)sh;
     p->bar_width = p->width;
     p->bar_height = VP_BAR_HEIGHT_REF * p->width / VP_BAR_WIDTH_REF;
     p->bar_y = p->height - p->bar_height;
@@ -520,7 +524,7 @@ void vp_platform_show_bar(vp_platform_t *p, bool show)
     if (show && fb) {
         bool rgb565 = ui_host_is_rgb565();
         bsp_disp_layer_config(2, 2, rgb565 ? DISP_FMT_RGB565 : DISP_FMT_ARGB8888,
-                              DISP_SAFE_OFFSET_X, (uint32_t)p->bar_y,
+                              bsp_disp_get_safe_offset_x(), (uint32_t)p->bar_y,
                               (uint32_t)p->bar_width, (uint32_t)p->bar_height,
                               (uint32_t)p->bar_width * (rgb565 ? 2U : 4U), fb, 255, false);
         bsp_disp_layer_enable(2, true);

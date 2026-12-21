@@ -54,12 +54,20 @@ void ui_battery_set_hwc_manual(bool manual_on)
     s_hwc_manual_override = manual_on;
 }
 
+static int status_bar_pad_x(void)
+{
+    uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
+    bsp_disp_get_safe_size(&sw, &sh);
+    int cw = S(UI_BASE_WIDTH);
+    return ((int)sw > cw) ? (((int)sw - cw) / 2) : 0;
+}
+
 static void layout_status_bar(void)
 {
     if (!s_bat_lbl || !s_clk_lbl) {
         return;
     }
-    int x = S(UI_BATTERY_PADDING);
+    int x = status_bar_pad_x() + S(UI_BATTERY_PADDING);
     lv_obj_set_x(s_bat_lbl, x);
     if (*lv_label_get_text(s_bat_lbl)) {
         lv_obj_update_layout(s_bat_lbl);

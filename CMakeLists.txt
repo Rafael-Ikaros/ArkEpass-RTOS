@@ -574,7 +574,7 @@ function(epass_pack_epapp SLUG OBJ_TARGET ENTRY NAME DESC ICON EXTS DEF_FILE ARG
                 --icon "${ICON}"
                 ${MK_EXTRA_ARGS}
                 --out-dir "${OUT_DIR}"
-        DEPENDS ${OBJ_TARGET} ${EXTRA_LIBS} ${ICON} ${CMAKE_CURRENT_SOURCE_DIR}/tools/mk_epapp.py
+        DEPENDS ${OBJ_TARGET} $<TARGET_OBJECTS:${OBJ_TARGET}> ${EXTRA_LIBS} ${ICON} ${CMAKE_CURRENT_SOURCE_DIR}/tools/mk_epapp.py
         COMMAND_EXPAND_LISTS
         COMMENT "Packaging dynamic ARM926 app: ${SLUG}.epapp"
     )
@@ -761,6 +761,7 @@ set_source_files_properties(
     port/next_ui/screen_manager_next.c
     port/next_ui/screen_shell_next.c
     port/next_ui/ui_status_bar_next.c
+    ${NEXT_UI_SRC}/ui/ui_theme.c
     ${NEXT_UI_SRC}/ui_screens/handoff.c
     ${NEXT_UI_SRC}/ui_screens/styles.c
     ${NEXT_UI_SRC}/ui_screens/screens/screen_common.c

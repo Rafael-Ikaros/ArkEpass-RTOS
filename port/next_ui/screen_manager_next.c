@@ -93,6 +93,28 @@ static screen_id_t oplist_return = SCREEN_MAINMENU;
 screen_id_t screens_oplist_return_target(void) { return oplist_return; }
 bool screens_palette_ready(void) { return !palette_pending; }
 
+static void fit_and_center_root(screen_id_t id, lv_obj_t *root)
+{
+    if (!root) return;
+    uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
+    bsp_disp_get_safe_size(&sw, &sh);
+    int content_w = S(UI_BASE_WIDTH);
+    int content_h = S(UI_BASE_HEIGHT);
+    int pad_x = ((int)sw > content_w) ? (((int)sw - content_w) / 2) : 0;
+    int pad_y = ((int)sh > content_h) ? (((int)sh - content_h) / 2) : 0;
+    if ((int)sw != content_w || (int)sh != content_h) {
+        lv_obj_set_size(root, (int32_t)sw, (int32_t)sh);
+        lv_obj_set_style_pad_left(root, pad_x, 0);
+        lv_obj_set_style_pad_right(root, pad_x, 0);
+        lv_obj_set_style_pad_top(root, pad_y, 0);
+        lv_obj_set_style_pad_bottom(root, pad_y, 0);
+    }
+    if (ui_host_is_rgb565() && id != SCREEN_SPINNER) {
+        lv_obj_set_style_bg_color(root, lv_color_hex(0x0E141C), 0);
+        lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
+    }
+}
+
 static void load(screen_id_t id)
 {
     screen_entry_t *page = &pages[id];
@@ -105,6 +127,7 @@ static void load(screen_id_t id)
         page->obj = page->create();
         page->rebuild = false;
     }
+    fit_and_center_root(id, page->obj);
     lv_screen_load(page->obj);
     if (old) {
         lv_obj_delete(old);

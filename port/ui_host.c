@@ -619,6 +619,7 @@ void ui_host_show_screen(const char *name)
                name);
         return;
     }
+    key_rtos_notify_remote_activity();
     ui_schedule_screen_transition(target);
 }
 

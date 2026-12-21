@@ -126,17 +126,24 @@ typedef struct {
     lv_obj_t *ota_prog_stg;
     lv_obj_t *btn_cancel;
     lv_obj_t *btn_ok;
+
+    uint32_t  scr_w;
+    uint32_t  scr_h;
+    int       sc;
+    int       ota_prog_max_w;
 } sm_ctx_t;
+
+static int s_sm_scale = 1;
 
 static const lv_font_t *sm_ftitle(int sz)
 {
-    const lv_font_t *f = font_get(FONT_TITLE, sz);
+    const lv_font_t *f = font_get(FONT_TITLE, sz * s_sm_scale);
     return f ? f : lv_font_get_default();
 }
 
 static const lv_font_t *sm_fbody(int sz)
 {
-    const lv_font_t *f = font_get(FONT_BODY, sz);
+    const lv_font_t *f = font_get(FONT_BODY, sz * s_sm_scale);
     return f ? f : lv_font_get_default();
 }
 
@@ -161,7 +168,7 @@ static const char *rev_hw_note(uint32_t rev)
     case EPASS_BOARD_REV_0_3: return "Rev 0.3: 屏 CS=PE3 · 早期分压按键";
     case EPASS_BOARD_REV_0_5: return "Rev 0.5: 屏 CS=PE11 · 5键 LRADC";
     case EPASS_BOARD_REV_0_6:  return "Rev 0.6: 屏 CS=PE11 · 5键 LRADC · PE2断电";
-    case EPASS_BOARD_REV_B0_1: return "B0.1 保资10寸价签: SSD2828 · PA1电量 · 5键LRADC";
+    case EPASS_BOARD_REV_B0_1: return "B0.1 保资10寸价签: SSD2828 · PA1电量 · 无按键(RNDIS遥控)";
     default:                   return "未知主板版本";
     }
 }
@@ -188,11 +195,11 @@ static lv_obj_t *make_card(lv_obj_t *parent, int w, int px, int py, uint32_t bg,
     lv_obj_set_style_bg_color(c, lv_color_hex(bg), 0);
     lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(c, lv_color_hex(border), 0);
-    lv_obj_set_style_border_width(c, 1, 0);
-    lv_obj_set_style_radius(c, 12, 0);
-    lv_obj_set_style_pad_hor(c, px, 0);
-    lv_obj_set_style_pad_ver(c, py, 0);
-    lv_obj_set_style_pad_row(c, 6, 0);
+    lv_obj_set_style_border_width(c, s_sm_scale, 0);
+    lv_obj_set_style_radius(c, 12 * s_sm_scale, 0);
+    lv_obj_set_style_pad_hor(c, px * s_sm_scale, 0);
+    lv_obj_set_style_pad_ver(c, py * s_sm_scale, 0);
+    lv_obj_set_style_pad_row(c, 6 * s_sm_scale, 0);
     lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
     lv_obj_clear_flag(c, LV_OBJ_FLAG_SCROLLABLE);
     return c;
@@ -228,7 +235,7 @@ static void style_row_sel(lv_obj_t *row, bool selected, uint32_t normal_bg, uint
     if (!row) return;
     lv_obj_set_style_bg_color(row, lv_color_hex(selected ? sel_bg : normal_bg), 0);
     lv_obj_set_style_border_color(row, lv_color_hex(selected ? sel_bd : SM_BORDER), 0);
-    lv_obj_set_style_border_width(row, selected ? 2 : 1, 0);
+    lv_obj_set_style_border_width(row, (selected ? 2 : 1) * s_sm_scale, 0);
 }
 
 static void refresh_menu_focus(sm_ctx_t *ctx)
@@ -337,7 +344,8 @@ static void ota_ui_progress_cb(int pct, const char *stage, void *uctx)
     sm_ctx_t *ctx = (sm_ctx_t *)uctx;
     if (!ctx) return;
     if (ctx->ota_prog_bar) {
-        int w = (300 * (pct < 0 ? 0 : (pct > 100 ? 100 : pct))) / 100;
+        int max_w = (ctx->ota_prog_max_w > 0) ? ctx->ota_prog_max_w : (300 * s_sm_scale);
+        int w = (max_w * (pct < 0 ? 0 : (pct > 100 ? 100 : pct))) / 100;
         lv_obj_set_width(ctx->ota_prog_bar, w);
     }
     if (ctx->ota_prog_pct) {
@@ -371,7 +379,9 @@ static void render_view(sm_ctx_t *ctx)
     ota_status_t ost;
     (void)ota_get_status(&ost);
     const plat_soc_info_t *soc = plat_soc_get_info();
-    const int cw = 328;
+    const int sc = (ctx->sc > 0) ? ctx->sc : 1;
+    const int pad_x = (sc > 1) ? 36 : 16;
+    const int cw = ((ctx->scr_w > 0U) ? (int)ctx->scr_w : 360) - pad_x * 2;
 
     bool booted_sd = (ost.boot_source == EPASS_BOOT_SRC_SD);
     char badge[40];
@@ -442,10 +452,10 @@ static void render_view(sm_ctx_t *ctx)
         for (int i = 0; i < SM_MENU_COUNT; i++) {
             lv_obj_t *row = lv_obj_create(ctx->body);
             lv_obj_remove_style_all(row);
-            lv_obj_set_size(row, cw, 53);
+            lv_obj_set_size(row, cw, 53 * sc);
             lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
-            lv_obj_set_style_radius(row, 10, 0);
-            lv_obj_set_style_pad_hor(row, 14, 0);
+            lv_obj_set_style_radius(row, 10 * sc, 0);
+            lv_obj_set_style_pad_hor(row, 14 * sc, 0);
             lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
             lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
             lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
@@ -469,10 +479,10 @@ static void render_view(sm_ctx_t *ctx)
         for (int i = 0; i < 3; i++) {
             lv_obj_t *row = lv_obj_create(ctx->body);
             lv_obj_remove_style_all(row);
-            lv_obj_set_size(row, cw, 58);
+            lv_obj_set_size(row, cw, 58 * sc);
             lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
-            lv_obj_set_style_radius(row, 10, 0);
-            lv_obj_set_style_pad_hor(row, 14, 0);
+            lv_obj_set_style_radius(row, 10 * sc, 0);
+            lv_obj_set_style_pad_hor(row, 14 * sc, 0);
             lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
             lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
             lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
@@ -483,14 +493,14 @@ static void render_view(sm_ctx_t *ctx)
         }
 
         lv_obj_t *note_card = make_card(ctx->body, cw, 12, 12, SM_BG_CARD_ALT, SM_BORDER);
-        ctx->hw_note = add_lbl(note_card, "", sm_fbody(13), SM_TEXT_SEC, cw - 24);
+        ctx->hw_note = add_lbl(note_card, "", sm_fbody(13), SM_TEXT_SEC, cw - 24 * sc);
 
         /* Row 3: Save & Reboot (primary) */
         lv_obj_t *btn_sr = lv_obj_create(ctx->body);
         lv_obj_remove_style_all(btn_sr);
-        lv_obj_set_size(btn_sr, cw, 54);
+        lv_obj_set_size(btn_sr, cw, 54 * sc);
         lv_obj_set_style_bg_opa(btn_sr, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(btn_sr, 11, 0);
+        lv_obj_set_style_radius(btn_sr, 11 * sc, 0);
         lv_obj_set_flex_flow(btn_sr, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(btn_sr, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         add_lbl(btn_sr, "保存配置并安全重启生效", sm_ftitle(15), SM_TEXT_PRI, 0);
@@ -499,9 +509,9 @@ static void render_view(sm_ctx_t *ctx)
         /* Row 4: Save Only */
         lv_obj_t *btn_so = lv_obj_create(ctx->body);
         lv_obj_remove_style_all(btn_so);
-        lv_obj_set_size(btn_so, cw, 48);
+        lv_obj_set_size(btn_so, cw, 48 * sc);
         lv_obj_set_style_bg_opa(btn_so, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(btn_so, 11, 0);
+        lv_obj_set_style_radius(btn_so, 11 * sc, 0);
         lv_obj_set_flex_flow(btn_so, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(btn_so, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         add_lbl(btn_so, "仅保存配置（稍后手动重启）", sm_fbody(13), SM_TEXT_SEC, 0);
@@ -515,7 +525,7 @@ static void render_view(sm_ctx_t *ctx)
     case SM_VIEW_OTA: {
         lv_label_set_text(ctx->hdr_title, "A/B 固件更新");
         lv_obj_t *c1 = make_card(ctx->body, cw, 14, 12, SM_BG_CARD, SM_BORDER);
-        add_lbl(c1, "双分区槽位状态", sm_ftitle(15), SM_ACCENT, cw - 28);
+        add_lbl(c1, "双分区槽位状态", sm_ftitle(15), SM_ACCENT, cw - 28 * sc);
         char cur_s[48], sa_s[48], sb_s[48];
         snprintf(cur_s, sizeof(cur_s), "Slot %c (%s · %lums)",
                  ost.booted_slot == 0U ? 'A' : 'B',
@@ -531,7 +541,7 @@ static void render_view(sm_ctx_t *ctx)
         lv_obj_t *c2 = make_card(ctx->body, cw, 14, 12, SM_BG_CARD_ALT,
                                  ctx->ota_pkg_found ? SM_GREEN : SM_BORDER);
         add_lbl(c2, "本地更新包 (update/ 或 TF 卡)", sm_ftitle(14),
-                ctx->ota_pkg_found ? SM_GREEN : SM_AMBER, cw - 28);
+                ctx->ota_pkg_found ? SM_GREEN : SM_AMBER, cw - 28 * sc);
         if (ctx->ota_pkg_found) {
             char pbuf[160];
             snprintf(pbuf, sizeof(pbuf), "%s\n格式: %s  大小: %u KiB\n标签: %s",
@@ -539,12 +549,12 @@ static void render_view(sm_ctx_t *ctx)
                      ctx->ota_pkg_info.is_epu ? "EPU 通用多架构包" : "EPFW 固件",
                      (unsigned)(ctx->ota_pkg_info.payload_len / 1024U),
                      ctx->ota_pkg_info.build_tag);
-            add_lbl(c2, pbuf, sm_fbody(12), SM_TEXT_PRI, cw - 28);
+            add_lbl(c2, pbuf, sm_fbody(12), SM_TEXT_PRI, cw - 28 * sc);
         } else if (ctx->ota_pkg_err[0]) {
-            add_lbl(c2, ctx->ota_pkg_err, sm_fbody(12), SM_AMBER, cw - 28);
+            add_lbl(c2, ctx->ota_pkg_err, sm_fbody(12), SM_AMBER, cw - 28 * sc);
         } else {
             add_lbl(c2, "未发现 .epu / .epfw 更新包。\n请经 MTP 或网页管理器放入 update/ 目录后再进入本页。",
-                    sm_fbody(12), SM_TEXT_SEC, cw - 28);
+                    sm_fbody(12), SM_TEXT_SEC, cw - 28 * sc);
         }
 
         char btn_txt[48];
@@ -553,9 +563,9 @@ static void render_view(sm_ctx_t *ctx)
                  (ost.booted_slot ^ 1U) == 0U ? 'A' : 'B');
         lv_obj_t *b0 = lv_obj_create(ctx->body);
         lv_obj_remove_style_all(b0);
-        lv_obj_set_size(b0, cw, 52);
+        lv_obj_set_size(b0, cw, 52 * sc);
         lv_obj_set_style_bg_opa(b0, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(b0, 11, 0);
+        lv_obj_set_style_radius(b0, 11 * sc, 0);
         lv_obj_set_flex_flow(b0, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(b0, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         add_lbl(b0, btn_txt, sm_ftitle(15), SM_TEXT_PRI, 0);
@@ -568,9 +578,9 @@ static void render_view(sm_ctx_t *ctx)
                  other == 0U ? 'A' : 'B', other_ok ? "可用" : "无镜像");
         lv_obj_t *b1 = lv_obj_create(ctx->body);
         lv_obj_remove_style_all(b1);
-        lv_obj_set_size(b1, cw, 46);
+        lv_obj_set_size(b1, cw, 46 * sc);
         lv_obj_set_style_bg_opa(b1, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(b1, 11, 0);
+        lv_obj_set_style_radius(b1, 11 * sc, 0);
         lv_obj_set_flex_flow(b1, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(b1, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         add_lbl(b1, rb_txt, sm_fbody(13), other_ok ? SM_AMBER : SM_TEXT_MUTED, 0);
@@ -578,9 +588,9 @@ static void render_view(sm_ctx_t *ctx)
 
         lv_obj_t *b2 = lv_obj_create(ctx->body);
         lv_obj_remove_style_all(b2);
-        lv_obj_set_size(b2, cw, 44);
+        lv_obj_set_size(b2, cw, 44 * sc);
         lv_obj_set_style_bg_opa(b2, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(b2, 11, 0);
+        lv_obj_set_style_radius(b2, 11 * sc, 0);
         lv_obj_set_flex_flow(b2, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(b2, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         add_lbl(b2, "重启进入 Bootloader", sm_fbody(13), SM_ACCENT, 0);
@@ -594,26 +604,27 @@ static void render_view(sm_ctx_t *ctx)
     case SM_VIEW_OTA_PROGRESS: {
         lv_label_set_text(ctx->hdr_title, "正在更新固件");
         lv_obj_t *card = make_card(ctx->body, cw, 14, 18, SM_BG_CARD, SM_ACCENT);
-        add_lbl(card, "OTA // DO NOT POWER OFF", sm_fbody(12), SM_AMBER, cw - 28);
-        ctx->ota_prog_stg = add_lbl(card, "准备校验更新包...", sm_ftitle(16), SM_TEXT_PRI, cw - 28);
+        add_lbl(card, "OTA // DO NOT POWER OFF", sm_fbody(12), SM_AMBER, cw - 28 * sc);
+        ctx->ota_prog_stg = add_lbl(card, "准备校验更新包...", sm_ftitle(16), SM_TEXT_PRI, cw - 28 * sc);
         ctx->ota_prog_pct = add_lbl(card, "0%", sm_ftitle(22), SM_ACCENT, 0);
 
+        ctx->ota_prog_max_w = cw - 28 * sc;
         lv_obj_t *trk = lv_obj_create(card);
         lv_obj_remove_style_all(trk);
-        lv_obj_set_size(trk, 300, 14);
+        lv_obj_set_size(trk, ctx->ota_prog_max_w, 14 * sc);
         lv_obj_set_style_bg_color(trk, lv_color_hex(0x1E293BU), 0);
         lv_obj_set_style_bg_opa(trk, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(trk, 7, 0);
+        lv_obj_set_style_radius(trk, 7 * sc, 0);
         lv_obj_set_style_clip_corner(trk, true, 0);
 
         ctx->ota_prog_bar = lv_obj_create(trk);
         lv_obj_remove_style_all(ctx->ota_prog_bar);
-        lv_obj_set_size(ctx->ota_prog_bar, 0, 14);
+        lv_obj_set_size(ctx->ota_prog_bar, 0, 14 * sc);
         lv_obj_set_style_bg_color(ctx->ota_prog_bar, lv_color_hex(SM_ACCENT), 0);
         lv_obj_set_style_bg_opa(ctx->ota_prog_bar, LV_OPA_COVER, 0);
 
         add_lbl(card, "仅写入非活动槽位，当前运行系统不受影响；写入完成后自动回读校验 CRC32。",
-                sm_fbody(12), SM_TEXT_SEC, cw - 28);
+                sm_fbody(12), SM_TEXT_SEC, cw - 28 * sc);
         lv_label_set_text(ctx->footer_lbl, "请勿断电，完成后自动重启...");
         break;
     }
@@ -622,7 +633,7 @@ static void render_view(sm_ctx_t *ctx)
         lv_label_set_text(ctx->hdr_title, "系统与存储总览");
 
         lv_obj_t *c1 = make_card(ctx->body, cw, 14, 11, SM_BG_CARD, SM_BORDER);
-        add_lbl(c1, "主控、固件与 A/B 引导", sm_ftitle(15), SM_ACCENT, cw - 28);
+        add_lbl(c1, "主控、固件与 A/B 引导", sm_ftitle(15), SM_ACCENT, cw - 28 * sc);
         char cpu_s[40], slot_s[40], rev_s[32], scr_s[40];
         snprintf(cpu_s, sizeof(cpu_s), "%s · %luMHz",
                  (soc->soc_id == EPASS_SOC_SUNIV_F1C100S) ? "F1C100s" : "F1C200s",
@@ -644,7 +655,7 @@ static void render_view(sm_ctx_t *ctx)
         add_kv_row(c1, "首次向导", (cfg && cfg->hw_configured && cfg->onboarding_done) ? "已完成" : "待引导", SM_TEXT_PRI);
 
         lv_obj_t *c2 = make_card(ctx->body, cw, 14, 12, SM_BG_CARD_ALT, SM_BORDER);
-        add_lbl(c2, "存储、内存与供电", sm_ftitle(15), SM_GREEN, cw - 28);
+        add_lbl(c2, "存储、内存与供电", sm_ftitle(15), SM_GREEN, cw - 28 * sc);
         char nand_s[40], tf_s[40], mem_s[48], bat_s[48], op_s[32];
         if (vst.nand_mounted) {
             char sz[28];
@@ -657,6 +668,8 @@ static void render_view(sm_ctx_t *ctx)
             char sz[28];
             vfs_format_kib_pair(vst.sd_free_kib, vst.sd_total_kib, sz, sizeof(sz));
             snprintf(tf_s, sizeof(tf_s), "可用 %s", sz);
+        } else if (cfg && cfg->board_rev == EPASS_BOARD_REV_B0_1) {
+            snprintf(tf_s, sizeof(tf_s), "无卡槽 (板载XR819)");
         } else {
             snprintf(tf_s, sizeof(tf_s), "未插入");
         }
@@ -708,24 +721,24 @@ static void render_view(sm_ctx_t *ctx)
 
         lv_label_set_text(ctx->hdr_title, "安全操作确认");
         lv_obj_t *card = make_card(ctx->body, cw, 16, 18, SM_RED_BG, SM_RED);
-        add_lbl(card, "WARNING // CONFIRM", sm_fbody(12), SM_AMBER, cw - 32);
-        add_lbl(card, ctitle, sm_ftitle(20), SM_TEXT_PRI, cw - 32);
-        add_lbl(card, cdesc, sm_fbody(14), 0xE2E8F0U, cw - 32);
+        add_lbl(card, "WARNING // CONFIRM", sm_fbody(12), SM_AMBER, cw - 32 * sc);
+        add_lbl(card, ctitle, sm_ftitle(20), SM_TEXT_PRI, cw - 32 * sc);
+        add_lbl(card, cdesc, sm_fbody(14), 0xE2E8F0U, cw - 32 * sc);
 
         ctx->btn_cancel = lv_obj_create(ctx->body);
         lv_obj_remove_style_all(ctx->btn_cancel);
-        lv_obj_set_size(ctx->btn_cancel, cw, 54);
+        lv_obj_set_size(ctx->btn_cancel, cw, 54 * sc);
         lv_obj_set_style_bg_opa(ctx->btn_cancel, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(ctx->btn_cancel, 12, 0);
+        lv_obj_set_style_radius(ctx->btn_cancel, 12 * sc, 0);
         lv_obj_set_flex_flow(ctx->btn_cancel, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(ctx->btn_cancel, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         add_lbl(ctx->btn_cancel, "取消并返回", sm_ftitle(16), SM_TEXT_PRI, 0);
 
         ctx->btn_ok = lv_obj_create(ctx->body);
         lv_obj_remove_style_all(ctx->btn_ok);
-        lv_obj_set_size(ctx->btn_ok, cw, 54);
+        lv_obj_set_size(ctx->btn_ok, cw, 54 * sc);
         lv_obj_set_style_bg_opa(ctx->btn_ok, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(ctx->btn_ok, 12, 0);
+        lv_obj_set_style_radius(ctx->btn_ok, 12 * sc, 0);
         lv_obj_set_flex_flow(ctx->btn_ok, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(ctx->btn_ok, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         add_lbl(ctx->btn_ok, cok, sm_ftitle(16), 0xFFCDD2U, 0);
@@ -740,8 +753,8 @@ static void render_view(sm_ctx_t *ctx)
     default: {
         lv_label_set_text(ctx->hdr_title, "操作结果");
         lv_obj_t *card = make_card(ctx->body, cw, 16, 18, ctx->msg_bg, ctx->msg_accent);
-        add_lbl(card, ctx->msg_title, sm_ftitle(20), SM_TEXT_PRI, cw - 32);
-        add_lbl(card, ctx->msg_body, sm_fbody(14), 0xE2E8F0U, cw - 32);
+        add_lbl(card, ctx->msg_title, sm_ftitle(20), SM_TEXT_PRI, cw - 32 * sc);
+        add_lbl(card, ctx->msg_body, sm_fbody(14), 0xE2E8F0U, cw - 32 * sc);
         lv_label_set_text(ctx->footer_lbl, "按 KEY3 或 KEY4 返回");
         break;
     }
@@ -1044,6 +1057,20 @@ int app_system_maintenance_main(void)
     bsp_disp_layer_enable(2, true);
     bsp_disp_commit();
 
+    ctx.scr_w = DISP_SAFE_WIDTH;
+    ctx.scr_h = DISP_SAFE_HEIGHT;
+    bsp_disp_get_safe_size(&ctx.scr_w, &ctx.scr_h);
+    ctx.sc = (ctx.scr_w >= 640U) ? 2 : 1;
+    s_sm_scale = ctx.sc;
+    const int sc = ctx.sc;
+    const int W = (int)ctx.scr_w;
+    const int H = (int)ctx.scr_h;
+    const int pad_x = (sc > 1) ? 36 : 16;
+    const int hdr_h = 60 * sc;
+    const int ftr_h = 54 * sc;
+    const int body_y = hdr_h + 4 * sc;
+    const int body_h = H - body_y - ftr_h - 2 * sc;
+
     lv_obj_t *scr = lv_screen_active();
     lv_obj_remove_style_all(scr);
     lv_obj_set_style_bg_color(scr, lv_color_hex(SM_BG_MAIN), 0);
@@ -1052,49 +1079,49 @@ int app_system_maintenance_main(void)
 
     ctx.root = lv_obj_create(scr);
     lv_obj_remove_style_all(ctx.root);
-    lv_obj_set_size(ctx.root, 360, 640);
+    lv_obj_set_size(ctx.root, W, H);
     lv_obj_set_style_bg_color(ctx.root, lv_color_hex(SM_BG_MAIN), 0);
     lv_obj_set_style_bg_opa(ctx.root, LV_OPA_COVER, 0);
     lv_obj_clear_flag(ctx.root, LV_OBJ_FLAG_SCROLLABLE);
 
-    /* Top Header (y=0..60) */
+    /* Top Header */
     lv_obj_t *hdr = lv_obj_create(ctx.root);
     lv_obj_remove_style_all(hdr);
     lv_obj_set_pos(hdr, 0, 0);
-    lv_obj_set_size(hdr, 360, 60);
+    lv_obj_set_size(hdr, W, hdr_h);
     lv_obj_set_style_bg_color(hdr, lv_color_hex(SM_BG_HDR), 0);
     lv_obj_set_style_bg_opa(hdr, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(hdr, lv_color_hex(SM_BORDER), 0);
-    lv_obj_set_style_border_width(hdr, 1, 0);
+    lv_obj_set_style_border_width(hdr, sc, 0);
     lv_obj_set_style_border_side(hdr, LV_BORDER_SIDE_BOTTOM, 0);
     lv_obj_clear_flag(hdr, LV_OBJ_FLAG_SCROLLABLE);
 
     ctx.hdr_title = add_lbl(hdr, "系统维护 · SYSTEM", sm_ftitle(16), SM_ACCENT, 0);
-    lv_obj_align(ctx.hdr_title, LV_ALIGN_LEFT_MID, 16, 0);
+    lv_obj_align(ctx.hdr_title, LV_ALIGN_LEFT_MID, pad_x, 0);
 
     ctx.hdr_badge = add_lbl(hdr, "", sm_fbody(12), SM_TEXT_SEC, 0);
-    lv_obj_align(ctx.hdr_badge, LV_ALIGN_RIGHT_MID, -16, 0);
+    lv_obj_align(ctx.hdr_badge, LV_ALIGN_RIGHT_MID, -pad_x, 0);
 
-    /* Main Content Container (y=64..584) */
+    /* Main Content Container */
     ctx.body = lv_obj_create(ctx.root);
     lv_obj_remove_style_all(ctx.body);
-    lv_obj_set_pos(ctx.body, 0, 64);
-    lv_obj_set_size(ctx.body, 360, 520);
-    lv_obj_set_style_pad_hor(ctx.body, 16, 0);
-    lv_obj_set_style_pad_ver(ctx.body, 10, 0);
-    lv_obj_set_style_pad_row(ctx.body, 8, 0);
+    lv_obj_set_pos(ctx.body, 0, body_y);
+    lv_obj_set_size(ctx.body, W, body_h);
+    lv_obj_set_style_pad_hor(ctx.body, pad_x, 0);
+    lv_obj_set_style_pad_ver(ctx.body, 10 * sc, 0);
+    lv_obj_set_style_pad_row(ctx.body, 8 * sc, 0);
     lv_obj_set_flex_flow(ctx.body, LV_FLEX_FLOW_COLUMN);
     lv_obj_clear_flag(ctx.body, LV_OBJ_FLAG_SCROLLABLE);
 
-    /* Bottom Footer (y=586..640) */
+    /* Bottom Footer */
     lv_obj_t *ftr = lv_obj_create(ctx.root);
     lv_obj_remove_style_all(ftr);
-    lv_obj_set_pos(ftr, 0, 586);
-    lv_obj_set_size(ftr, 360, 54);
+    lv_obj_set_pos(ftr, 0, H - ftr_h);
+    lv_obj_set_size(ftr, W, ftr_h);
     lv_obj_set_style_bg_color(ftr, lv_color_hex(SM_BG_HDR), 0);
     lv_obj_set_style_bg_opa(ftr, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(ftr, lv_color_hex(SM_BORDER), 0);
-    lv_obj_set_style_border_width(ftr, 1, 0);
+    lv_obj_set_style_border_width(ftr, sc, 0);
     lv_obj_set_style_border_side(ftr, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_flex_flow(ftr, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(ftr, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);

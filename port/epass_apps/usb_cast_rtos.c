@@ -530,32 +530,34 @@ static void cast_build_ui(usb_cast_ctx_t *c)
     lv_image_set_src(c->tile_img, &c->tile_dsc);
     lv_obj_add_flag(c->tile_img, LV_OBJ_FLAG_HIDDEN);
 
-    /* Waiting connection card */
-    int32_t card_w = (c->scr_w > 560U) ? 500 : ((int32_t)c->scr_w - 28);
+    /* Waiting connection card (responsive 360x640 & 800x1280) */
+    const int sc = (c->scr_w >= 640U) ? 2 : 1;
+    int32_t card_w = (sc > 1) ? ((int32_t)c->scr_w - 72) : ((int32_t)c->scr_w - 28);
+    int32_t card_h = (sc > 1) ? 980 : 530;
     int32_t card_x = ((int32_t)c->scr_w - card_w) / 2;
-    int32_t card_y = ((int32_t)c->scr_h > 700U) ? (((int32_t)c->scr_h - 530) / 2) : 44;
+    int32_t card_y = (sc > 1) ? (((int32_t)c->scr_h - card_h) / 2) : 44;
     c->wait_card = lv_obj_create(c->root);
     lv_obj_set_pos(c->wait_card, card_x, card_y);
-    lv_obj_set_size(c->wait_card, card_w, 530);
+    lv_obj_set_size(c->wait_card, card_w, card_h);
     lv_obj_set_style_bg_color(c->wait_card, lv_color_hex(CAST_BG_CARD), 0);
     lv_obj_set_style_bg_opa(c->wait_card, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(c->wait_card, lv_color_hex(CAST_BORDER), 0);
-    lv_obj_set_style_border_width(c->wait_card, 1, 0);
-    lv_obj_set_style_radius(c->wait_card, 12, 0);
-    lv_obj_set_style_pad_all(c->wait_card, 16, 0);
+    lv_obj_set_style_border_width(c->wait_card, sc, 0);
+    lv_obj_set_style_radius(c->wait_card, 12 * sc, 0);
+    lv_obj_set_style_pad_all(c->wait_card, 16 * sc, 0);
     lv_obj_clear_flag(c->wait_card, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_t *t = lv_label_create(c->wait_card);
     lv_label_set_text(t, "USB 副屏投屏");
-    lv_obj_set_style_text_font(t, cast_font_title(24), 0);
+    lv_obj_set_style_text_font(t, cast_font_title(24 * sc), 0);
     lv_obj_set_style_text_color(t, lv_color_hex(CAST_CYAN), 0);
-    lv_obj_set_pos(t, 0, 8);
+    lv_obj_set_pos(t, 0, 8 * sc);
 
     lv_obj_t *sub = lv_label_create(c->wait_card);
     lv_label_set_text(sub, "Cedrus H.264 60FPS 硬解  ·  免驱 RLE565 副屏");
-    lv_obj_set_style_text_font(sub, cast_font_body(13), 0);
+    lv_obj_set_style_text_font(sub, cast_font_body(13 * sc), 0);
     lv_obj_set_style_text_color(sub, lv_color_hex(CAST_TEXT_SEC), 0);
-    lv_obj_set_pos(sub, 0, 44);
+    lv_obj_set_pos(sub, 0, 44 * sc);
 
     lv_obj_t *guide = lv_label_create(c->wait_card);
     lv_label_set_text(guide,
@@ -570,36 +572,36 @@ static void cast_build_ui(usb_cast_ctx_t *c)
         "• KEY3  显示或隐藏右上角帧率浮层\n"
         "• KEY4  安全断开并恢复原 USB 模式");
     lv_label_set_long_mode(guide, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(guide, card_w - 36);
-    lv_obj_set_style_text_font(guide, cast_font_body(14), 0);
+    lv_obj_set_width(guide, card_w - 36 * sc);
+    lv_obj_set_style_text_font(guide, cast_font_body(14 * sc), 0);
     lv_obj_set_style_text_color(guide, lv_color_hex(CAST_TEXT_PRI), 0);
-    lv_obj_set_style_text_line_space(guide, 6, 0);
-    lv_obj_set_pos(guide, 0, 84);
+    lv_obj_set_style_text_line_space(guide, 6 * sc, 0);
+    lv_obj_set_pos(guide, 0, 84 * sc);
 
     c->wait_status = lv_label_create(c->wait_card);
     lv_label_set_text(c->wait_status, "等待连接：192.168.7.1 : 9000 (TCP)");
     lv_label_set_long_mode(c->wait_status, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(c->wait_status, card_w - 36);
-    lv_obj_set_style_text_font(c->wait_status, cast_font_body(13), 0);
+    lv_obj_set_width(c->wait_status, card_w - 36 * sc);
+    lv_obj_set_style_text_font(c->wait_status, cast_font_body(13 * sc), 0);
     lv_obj_set_style_text_color(c->wait_status, lv_color_hex(CAST_AMBER), 0);
-    lv_obj_set_pos(c->wait_status, 0, 420);
+    lv_obj_set_pos(c->wait_status, 0, card_h - 90 * sc);
 
     /* Compact translucent HUD pill (shown on top of video/tile stream) */
     c->hud_pill = lv_obj_create(c->root);
-    lv_obj_align(c->hud_pill, LV_ALIGN_TOP_RIGHT, -8, 8);
+    lv_obj_align(c->hud_pill, LV_ALIGN_TOP_RIGHT, -8 * sc, 8 * sc);
     lv_obj_set_size(c->hud_pill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_style_bg_color(c->hud_pill, lv_color_hex(0x0B1018U), 0);
     lv_obj_set_style_bg_opa(c->hud_pill, LV_OPA_70, 0);
     lv_obj_set_style_border_color(c->hud_pill, lv_color_hex(CAST_CYAN), 0);
-    lv_obj_set_style_border_width(c->hud_pill, 1, 0);
-    lv_obj_set_style_radius(c->hud_pill, 6, 0);
-    lv_obj_set_style_pad_hor(c->hud_pill, 8, 0);
-    lv_obj_set_style_pad_ver(c->hud_pill, 4, 0);
+    lv_obj_set_style_border_width(c->hud_pill, sc, 0);
+    lv_obj_set_style_radius(c->hud_pill, 6 * sc, 0);
+    lv_obj_set_style_pad_hor(c->hud_pill, 8 * sc, 0);
+    lv_obj_set_style_pad_ver(c->hud_pill, 4 * sc, 0);
     lv_obj_add_flag(c->hud_pill, LV_OBJ_FLAG_HIDDEN);
 
     c->hud_lbl = lv_label_create(c->hud_pill);
     lv_label_set_text(c->hud_lbl, "CAST");
-    lv_obj_set_style_text_font(c->hud_lbl, cast_font_body(12), 0);
+    lv_obj_set_style_text_font(c->hud_lbl, cast_font_body(12 * sc), 0);
     lv_obj_set_style_text_color(c->hud_lbl, lv_color_hex(CAST_GREEN), 0);
 }
 
