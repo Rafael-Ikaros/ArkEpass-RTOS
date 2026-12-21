@@ -19,6 +19,10 @@
 void bl_ui_init(uint32_t board_rev, uint32_t screen_type, bool swap_br);
 void bl_ui_reinit_display(uint32_t board_rev, uint32_t screen_type, bool swap_br);
 void bl_ui_set_swap_br(bool swap_br);
+int  bl_ui_width(void);
+int  bl_ui_height(void);
+int  bl_ui_scale(void);
+const uint16_t *bl_ui_get_fb(int *out_w, int *out_h);
 
 void bl_ui_clear(uint16_t color);
 void bl_ui_fill_rect(int x, int y, int w, int h, uint16_t color);

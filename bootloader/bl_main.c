@@ -993,15 +993,21 @@ static void bl_poweroff_now(void)
     bl_usb_msc_stop();
     bsp_pwm0_set_backlight(0);
     bsp_udelay(50000);
-    /* Configure PE2 as output low (board v0.6 soft-power cut) */
-    uint32_t pe_cfg0 = SUNIV_PIO_BASE + 4U * 0x24U;
-    uint32_t pe_dat  = pe_cfg0 + 0x10U;
-    uint32_t cfg = REG32(pe_cfg0);
-    cfg &= ~(0x7UL << 8);
-    cfg |= (0x1UL << 8);
-    REG32(pe_cfg0) = cfg;
-    REG32(pe_dat) &= ~BIT(2);
+    /* Configure PE2 as output low (board v0.6 soft-power cut; skip on B0.1) */
+    if (s_cfg.board_rev != EPASS_BOARD_REV_B0_1) {
+        uint32_t pe_cfg0 = SUNIV_PIO_BASE + 4U * 0x24U;
+        uint32_t pe_dat  = pe_cfg0 + 0x10U;
+        uint32_t cfg = REG32(pe_cfg0);
+        cfg &= ~(0x7UL << 8);
+        cfg |= (0x1UL << 8);
+        REG32(pe_cfg0) = cfg;
+        REG32(pe_dat) &= ~BIT(2);
+    }
     for (;;) {
+        int ch = bsp_uart0_getc_nonblock();
+        if (ch == 'r' || ch == 'R' || ch == '\r' || ch == '\n') {
+            bsp_wdt_reboot_now();
+        }
         uint32_t z = 0;
         __asm volatile ("mcr p15, 0, %0, c7, c0, 4" :: "r"(z));
     }
@@ -1034,27 +1040,33 @@ static void bl_persist_syscfg(void)
 static void render_main(void)
 {
     const plat_soc_info_t *soc = plat_soc_get_info();
+    const int sc = bl_ui_scale();
+    const int W = bl_ui_width();
+    const int pad = (W >= 760) ? 28 : (12 * sc);
+    const int cw = W - 2 * pad;
     bl_ui_clear(BL_COL_BG);
 
     char badge[24];
-    snprintf(badge, sizeof(badge), "F1C %luM", (unsigned long)soc->dram_mib);
+    snprintf(badge, sizeof(badge),
+             s_cfg.board_rev == EPASS_BOARD_REV_B0_1 ? "B0.1 · %luM" : "F1C %luM",
+             (unsigned long)soc->dram_mib);
     bl_ui_draw_header("ArkEPass 引导程序", badge);
 
     /* Hardware & A/B status card */
-    bl_ui_draw_card(12, 54, 336, 98, BL_COL_CARD, BL_COL_BORDER);
+    bl_ui_draw_card(pad, 54 * sc, cw, 98 * sc, BL_COL_CARD, BL_COL_BORDER);
     char l1[80], l2[80], l3[80], l4[80];
-    snprintf(l1, sizeof(l1), "主控: %s @ %lu MHz",
-             soc->soc_name, (unsigned long)(bsp_ccu_get_cpu_hz() / 1000000UL));
+    snprintf(l1, sizeof(l1), "主控: %s @ %lu MHz (%dx%d)",
+             soc->soc_name, (unsigned long)(bsp_ccu_get_cpu_hz() / 1000000UL), W, bl_ui_height());
     snprintf(l2, sizeof(l2), "当前槽位: %c | 已确认: %c (seq=%lu)",
              s_st.bc.active_slot == 0U ? 'A' : 'B',
              s_st.bc.confirmed_slot == 0U ? 'A' : 'B',
              (unsigned long)s_st.bc.seq);
-    snprintf(l3, sizeof(l3), "槽位 A: %.34s", s_st.slot_a_tag);
-    snprintf(l4, sizeof(l4), "槽位 B: %.34s", s_st.slot_b_tag);
-    bl_ui_draw_text_trans(22, 60,  l1, BL_COL_CYAN, 1);
-    bl_ui_draw_text_trans(22, 82,  l2, BL_COL_AMBER, 1);
-    bl_ui_draw_text_trans(22, 104, l3, s_st.slot_a_ok ? BL_COL_GREEN : BL_COL_RED, 1);
-    bl_ui_draw_text_trans(22, 126, l4, s_st.slot_b_ok ? BL_COL_GREEN : BL_COL_MUTED, 1);
+    snprintf(l3, sizeof(l3), "槽位 A: %.42s", s_st.slot_a_tag);
+    snprintf(l4, sizeof(l4), "槽位 B: %.42s", s_st.slot_b_tag);
+    bl_ui_draw_text_trans(pad + 12 * sc, 60 * sc,  l1, BL_COL_CYAN, 1);
+    bl_ui_draw_text_trans(pad + 12 * sc, 82 * sc,  l2, BL_COL_AMBER, 1);
+    bl_ui_draw_text_trans(pad + 12 * sc, 104 * sc, l3, s_st.slot_a_ok ? BL_COL_GREEN : BL_COL_RED, 1);
+    bl_ui_draw_text_trans(pad + 12 * sc, 126 * sc, l4, s_st.slot_b_ok ? BL_COL_GREEN : BL_COL_MUTED, 1);
 
     static const char *const titles[MAIN_ITEMS] = {
         "1. 启动槽位 A (Slot A)",
@@ -1075,33 +1087,38 @@ static void render_main(void)
         "主板版本 / 屏驱 / 红蓝反转 / 关机",
     };
 
-    int y = 160;
+    int y = 160 * sc;
     for (int i = 0; i < MAIN_ITEMS; i++) {
         bool sel = (i == s_focus);
         uint16_t bg  = sel ? BL_COL_CARD_SEL : BL_COL_CARD;
         uint16_t brd = sel ? BL_COL_CYAN : BL_COL_BORDER;
-        bl_ui_draw_card(12, y, 336, 52, bg, brd);
+        bl_ui_draw_card(pad, y, cw, 52 * sc, bg, brd);
         if (sel) {
-            bl_ui_fill_rect(12, y, 5, 52, BL_COL_CYAN);
+            bl_ui_fill_rect(pad, y, 5 * sc, 52 * sc, BL_COL_CYAN);
         }
-        bl_ui_draw_text_trans(24, y + 7,  titles[i], BL_COL_WHITE, 1);
-        bl_ui_draw_text_trans(24, y + 28, subs[i],   sel ? BL_COL_CYAN : BL_COL_MUTED, 1);
-        y += 58;
+        bl_ui_draw_text_trans(pad + 14 * sc, y + 7 * sc,  titles[i], BL_COL_WHITE, 1);
+        bl_ui_draw_text_trans(pad + 14 * sc, y + 28 * sc, subs[i],   sel ? BL_COL_CYAN : BL_COL_MUTED, 1);
+        y += 58 * sc;
     }
 
-    bl_ui_draw_text_trans(14, 574, s_status_line, BL_COL_AMBER, 1);
+    bl_ui_draw_text_trans(pad, 574 * sc, s_status_line, BL_COL_AMBER, 1);
     bl_ui_draw_footer("KEY1/2: 移动   KEY3: 确认   串口: help");
     bl_ui_present();
 }
 
 static void render_usb_msc(void)
 {
+    const int sc = bl_ui_scale();
+    const int W = bl_ui_width();
+    const int pad = (W >= 760) ? 28 : (14 * sc);
+    const int cw = W - 2 * pad;
+
     bl_ui_clear(BL_COL_BG);
     bl_ui_draw_header("USB 救砖虚拟 U 盘", "EPASS-BOOT");
 
-    bl_ui_draw_card(14, 66, 332, 248, BL_COL_CARD, BL_COL_CYAN);
-    bl_ui_draw_text_trans(26, 78, "EPASS-BOOT (10 MiB 内存盘)", BL_COL_WHITE, 2);
-    bl_ui_draw_text_trans(26, 114,
+    bl_ui_draw_card(pad, 66 * sc, cw, 248 * sc, BL_COL_CARD, BL_COL_CYAN);
+    bl_ui_draw_text_trans(pad + 14 * sc, 78 * sc, "EPASS-BOOT (10 MiB 内存盘)", BL_COL_WHITE, 2);
+    bl_ui_draw_text_trans(pad + 14 * sc, 114 * sc,
                           bl_usb_msc_is_configured()
                               ? "USB 状态: 已连接电脑主机"
                               : "USB 状态: 等待连接电脑...",
@@ -1109,20 +1126,25 @@ static void render_usb_msc(void)
 
     char wb[64];
     snprintf(wb, sizeof(wb), "主机写入: %lu 扇区", (unsigned long)bl_usb_msc_write_sectors());
-    bl_ui_draw_text_trans(26, 138, wb, BL_COL_CYAN, 1);
+    bl_ui_draw_text_trans(pad + 14 * sc, 138 * sc, wb, BL_COL_CYAN, 1);
 
-    bl_ui_draw_text_trans(26, 174, "1. 使用数据线连接设备与电脑", BL_COL_WHITE, 1);
-    bl_ui_draw_text_trans(26, 198, "2. 打开 EPASS-BOOT 磁盘（免驱动）", BL_COL_WHITE, 1);
-    bl_ui_draw_text_trans(26, 222, "3. 复制 .epu 或 .epfw 到根目录", BL_COL_WHITE, 1);
-    bl_ui_draw_text_trans(26, 246, "4. 自动校验、刷入非活动槽并重启！", BL_COL_GREEN, 1);
+    bl_ui_draw_text_trans(pad + 14 * sc, 174 * sc, "1. 使用数据线连接设备与电脑", BL_COL_WHITE, 1);
+    bl_ui_draw_text_trans(pad + 14 * sc, 198 * sc, "2. 打开 EPASS-BOOT 磁盘（免驱动）", BL_COL_WHITE, 1);
+    bl_ui_draw_text_trans(pad + 14 * sc, 222 * sc, "3. 复制 .epu 或 .epfw 到根目录", BL_COL_WHITE, 1);
+    bl_ui_draw_text_trans(pad + 14 * sc, 246 * sc, "4. 自动校验、刷入非活动槽并重启！", BL_COL_GREEN, 1);
 
-    bl_ui_draw_text_trans(18, 336, s_status_line, BL_COL_AMBER, 1);
+    bl_ui_draw_text_trans(pad, 336 * sc, s_status_line, BL_COL_AMBER, 1);
     bl_ui_draw_footer("KEY4: 取消并返回引导主菜单");
     bl_ui_present();
 }
 
 static void render_maint(void)
 {
+    const int sc = bl_ui_scale();
+    const int W = bl_ui_width();
+    const int pad = (W >= 760) ? 28 : (12 * sc);
+    const int cw = W - 2 * pad;
+
     bl_ui_clear(BL_COL_BG);
     bl_ui_draw_header("维护与显示工具", "工具");
 
@@ -1140,17 +1162,17 @@ static void render_maint(void)
         "7. 立即关机 (PE2)",
     };
 
-    int y = 62;
+    int y = 62 * sc;
     for (int i = 0; i < MAINT_ITEMS; i++) {
         bool sel = (i == s_maint_focus);
-        bl_ui_draw_card(12, y, 336, 52, sel ? BL_COL_CARD_SEL : BL_COL_CARD,
+        bl_ui_draw_card(pad, y, cw, 52 * sc, sel ? BL_COL_CARD_SEL : BL_COL_CARD,
                         sel ? BL_COL_CYAN : BL_COL_BORDER);
-        if (sel) bl_ui_fill_rect(12, y, 5, 52, BL_COL_CYAN);
-        bl_ui_draw_text_trans(24, y + 17, items[i], BL_COL_WHITE, 1);
-        y += 58;
+        if (sel) bl_ui_fill_rect(pad, y, 5 * sc, 52 * sc, BL_COL_CYAN);
+        bl_ui_draw_text_trans(pad + 14 * sc, y + 17 * sc, items[i], BL_COL_WHITE, 1);
+        y += 58 * sc;
     }
 
-    bl_ui_draw_text_trans(14, 480, s_status_line, BL_COL_AMBER, 1);
+    bl_ui_draw_text_trans(pad, 480 * sc, s_status_line, BL_COL_AMBER, 1);
     bl_ui_draw_footer("KEY1/2: 移动   KEY3: 执行   KEY4: 返回");
     bl_ui_present();
 }
@@ -1448,6 +1470,48 @@ static void process_cli_line(char *line)
         bl_ui_set_swap_br(s_cfg.swap_br != 0U);
         printf("swap_br=%lu (saved)\n", (unsigned long)s_cfg.swap_br);
         render_current();
+    } else if (strcmp(argv[0], "shot") == 0) {
+        const char *spath = (argc >= 2) ? argv[1] : "1:/bl_shot.bmp";
+        int fw = 0, fh = 0;
+        const uint16_t *fb = bl_ui_get_fb(&fw, &fh);
+        FIL f;
+        if (!fb || fw <= 0 || fh <= 0 || f_open(&f, spath, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) {
+            printf("shot failed (%s)\n", spath);
+            return;
+        }
+        uint32_t row_sz = ((uint32_t)fw * 3U + 3U) & ~3U;
+        uint32_t img_sz = row_sz * (uint32_t)fh;
+        uint32_t fsz = 54U + img_sz;
+        uint8_t hdr[54] = {0};
+        hdr[0] = 'B'; hdr[1] = 'M';
+        hdr[2] = (uint8_t)fsz; hdr[3] = (uint8_t)(fsz >> 8); hdr[4] = (uint8_t)(fsz >> 16); hdr[5] = (uint8_t)(fsz >> 24);
+        hdr[10] = 54U; hdr[14] = 40U;
+        hdr[18] = (uint8_t)fw; hdr[19] = (uint8_t)(fw >> 8);
+        hdr[22] = (uint8_t)fh; hdr[23] = (uint8_t)(fh >> 8);
+        hdr[26] = 1U; hdr[28] = 24U;
+        hdr[34] = (uint8_t)img_sz; hdr[35] = (uint8_t)(img_sz >> 8); hdr[36] = (uint8_t)(img_sz >> 16); hdr[37] = (uint8_t)(img_sz >> 24);
+        UINT bw = 0;
+        (void)f_write(&f, hdr, 54U, &bw);
+        uint8_t *row = (uint8_t *)malloc(row_sz);
+        if (row) {
+            memset(row, 0, row_sz);
+            for (int y = fh - 1; y >= 0; y--) {
+                const uint16_t *src = fb + y * fw;
+                for (int x = 0; x < fw; x++) {
+                    uint16_t p = src[x];
+                    uint8_t r = (uint8_t)(((p >> 11) & 0x1FU) * 255U / 31U);
+                    uint8_t g = (uint8_t)(((p >> 5)  & 0x3FU) * 255U / 63U);
+                    uint8_t b = (uint8_t)((p & 0x1FU) * 255U / 31U);
+                    row[x * 3 + 0] = b;
+                    row[x * 3 + 1] = g;
+                    row[x * 3 + 2] = r;
+                }
+                (void)f_write(&f, row, (UINT)row_sz, &bw);
+            }
+            free(row);
+        }
+        f_close(&f);
+        printf("shot saved -> %s (%dx%d, %lu B)\n", spath, fw, fh, (unsigned long)fsz);
     } else if (strcmp(argv[0], "reboot") == 0) {
         bsp_wdt_reboot_now();
     } else if (strcmp(argv[0], "poweroff") == 0) {

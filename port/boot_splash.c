@@ -13,6 +13,7 @@
 #include "bsp_timer.h"
 #include "boot_splash_defaults.h"
 #include "ff.h"
+#include "plat_soc.h"
 #include "utils/stb_image.h"
 #include "vfs_storage.h"
 
@@ -243,18 +244,20 @@ void boot_splash_blit_rgb565_centered(uint16_t *fb, uint32_t fb_w, uint32_t fb_h
     }
 }
 
-static void draw_char_565(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
-                          int cx, int cy, char ch, uint16_t color565)
+static int splash_scale(uint32_t fb_w, uint32_t fb_h)
+{
+    return (fb_w >= 640U && fb_h >= 1000U) ? 2 : 1;
+}
+
+static void draw_char_565_scaled(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
+                                  int cx, int cy, char ch, uint16_t color565, int sc)
 {
     if (ch < 32 || ch > 126) {
         ch = ' ';
     }
+    if (sc < 1) sc = 1;
     const uint8_t *glyph = s_font_8x16[ch - 32];
     for (int row = 0; row < SPLASH_FONT_H; row++) {
-        int py = cy + row;
-        if (py < 0 || py >= (int)fb_h) {
-            continue;
-        }
         uint8_t bits = glyph[row];
         if (!bits) {
             continue;
@@ -263,9 +266,17 @@ static void draw_char_565(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
             if (!(bits & (1U << (7 - col)))) {
                 continue;
             }
-            int px = cx + col;
-            if (px >= 0 && px < (int)fb_w) {
-                fb[(uint32_t)py * fb_w + (uint32_t)px] = color565;
+            for (int sy = 0; sy < sc; sy++) {
+                int py = cy + row * sc + sy;
+                if (py < 0 || py >= (int)fb_h) {
+                    continue;
+                }
+                for (int sx = 0; sx < sc; sx++) {
+                    int px = cx + col * sc + sx;
+                    if (px >= 0 && px < (int)fb_w) {
+                        fb[(uint32_t)py * fb_w + (uint32_t)px] = color565;
+                    }
+                }
             }
         }
     }
@@ -277,8 +288,10 @@ void boot_splash_draw_text_centered(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
     if (!fb || !text || !text[0] || fb_w == 0U || fb_h == 0U) {
         return;
     }
+    int sc = splash_scale(fb_w, fb_h);
+    int char_w = SPLASH_FONT_W * sc;
     int len = (int)strlen(text);
-    int first_px = len * SPLASH_FONT_W;
+    int first_px = len * char_w;
     int last_px = 0;
     for (int i = 0; i < len; i++) {
         char ch = text[i];
@@ -293,9 +306,10 @@ void boot_splash_draw_text_centered(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
             }
             for (int col = 0; col < SPLASH_FONT_W; col++) {
                 if (bits & (1U << (7 - col))) {
-                    int px = i * SPLASH_FONT_W + col;
-                    if (px < first_px) first_px = px;
-                    if (px > last_px) last_px = px;
+                    int px0 = i * char_w + col * sc;
+                    int px1 = px0 + sc - 1;
+                    if (px0 < first_px) first_px = px0;
+                    if (px1 > last_px) last_px = px1;
                 }
             }
         }
@@ -306,7 +320,7 @@ void boot_splash_draw_text_centered(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
     int visual_w = last_px - first_px + 1;
     int sx = ((int)fb_w - visual_w) / 2 - first_px;
     for (int i = 0; i < len; i++) {
-        draw_char_565(fb, fb_w, fb_h, sx + i * SPLASH_FONT_W, cy, text[i], color565);
+        draw_char_565_scaled(fb, fb_w, fb_h, sx + i * char_w, cy, text[i], color565, sc);
     }
 }
 
@@ -314,8 +328,10 @@ static void draw_text_left(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
                            int x, int y, const char *text, uint16_t color565)
 {
     if (!fb || !text) return;
+    int sc = splash_scale(fb_w, fb_h);
+    int char_w = SPLASH_FONT_W * sc;
     for (int i = 0; text[i]; i++) {
-        draw_char_565(fb, fb_w, fb_h, x + i * SPLASH_FONT_W, y, text[i], color565);
+        draw_char_565_scaled(fb, fb_w, fb_h, x + i * char_w, y, text[i], color565, sc);
     }
 }
 
@@ -346,29 +362,34 @@ void boot_splash_draw_bios_chrome(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
     if (max_stage == 0U) max_stage = 4U;
     if (stage > max_stage) stage = max_stage;
 
+    const int sc = splash_scale(fb_w, fb_h);
+    const int pad = (sc > 1) ? 28 : 16;
     const uint16_t col_cyan  = 0x1E9FU; /* Rhodes Cyan */
     const uint16_t col_white = 0xFFFFU;
     const uint16_t col_dim   = 0x9CD3U;
     const uint16_t col_barbg = 0x2124U;
     const uint16_t col_black = 0x0000U;
 
-    /* Top srgnboot BIOS header (y = 14..96) */
-    fill_rect_565(fb, fb_w, fb_h, 0, 0, (int)fb_w, 96, col_black);
-    draw_text_left(fb, fb_w, fb_h, 16, 16, "ARKEPASS SRGNBOOT // RTOS", col_cyan);
-    fill_rect_565(fb, fb_w, fb_h, 16, 36, (int)fb_w - 32, 2, col_cyan);
-    draw_text_left(fb, fb_w, fb_h, 16, 44,
+    /* Top srgnboot BIOS header */
+    const int hdr_h = 96 * sc;
+    fill_rect_565(fb, fb_w, fb_h, 0, 0, (int)fb_w, hdr_h, col_black);
+    draw_text_left(fb, fb_w, fb_h, pad, 16 * sc, "ARKEPASS SRGNBOOT // RTOS", col_cyan);
+    fill_rect_565(fb, fb_w, fb_h, pad, 36 * sc, (int)fb_w - 2 * pad, 2 * sc, col_cyan);
+    draw_text_left(fb, fb_w, fb_h, pad, 44 * sc,
                    (hw_line && hw_line[0]) ? hw_line : "F1C200s 408MHz | 64MiB DDR1", col_white);
-    draw_text_left(fb, fb_w, fb_h, 16, 64, "SPI-NAND 50MHz Dual-RX | FreeRTOS 11.3", col_dim);
+    draw_text_left(fb, fb_w, fb_h, pad, 64 * sc, "SPI-NAND 50MHz Dual-RX | FreeRTOS 11.3", col_dim);
 
-    /* Bottom 4-stage progress bar & status caption (y = fb_h - 92 .. fb_h) */
-    int bar_y = (int)fb_h - 62;
-    int bar_x = 32;
-    int bar_w = (int)fb_w - 64;
-    int bar_h = 10;
-    fill_rect_565(fb, fb_w, fb_h, 0, bar_y - 30, (int)fb_w, 92, col_black);
+    /* Bottom 4-stage progress bar & status caption */
+    int bar_y = (int)fb_h - 62 * sc;
+    int bar_x = 32 * sc;
+    int bar_w = (int)fb_w - 64 * sc;
+    int bar_h = 10 * sc;
+    int band_top = bar_y - 30 * sc;
+    fill_rect_565(fb, fb_w, fb_h, 0, band_top, (int)fb_w, (int)fb_h - band_top, col_black);
 
     /* Outer border */
-    fill_rect_565(fb, fb_w, fb_h, bar_x - 2, bar_y - 2, bar_w + 4, bar_h + 4, col_dim);
+    int bdr = 2 * sc;
+    fill_rect_565(fb, fb_w, fb_h, bar_x - bdr, bar_y - bdr, bar_w + 2 * bdr, bar_h + 2 * bdr, col_dim);
     fill_rect_565(fb, fb_w, fb_h, bar_x, bar_y, bar_w, bar_h, col_barbg);
     int fill_w = (int)(((uint32_t)bar_w * stage) / max_stage);
     if (fill_w > 0) {
@@ -379,8 +400,8 @@ void boot_splash_draw_bios_chrome(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
     snprintf(caption, sizeof(caption), "[%lu/%lu] %s",
              (unsigned long)stage, (unsigned long)max_stage,
              (status_text && status_text[0]) ? status_text : "Booting...");
-    boot_splash_draw_text_centered(fb, fb_w, fb_h, bar_y - 22, caption, col_white);
-    boot_splash_draw_text_centered(fb, fb_w, fb_h, bar_y + 20, "RHODES ISLAND TERMINAL", col_dim);
+    boot_splash_draw_text_centered(fb, fb_w, fb_h, bar_y - 26 * sc, caption, col_white);
+    boot_splash_draw_text_centered(fb, fb_w, fb_h, bar_y + 20 * sc, "RHODES ISLAND TERMINAL", col_dim);
 }
 
 #ifndef EPASS_HOST_TEST
@@ -531,11 +552,15 @@ bool boot_splash_show_logo(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h)
 
 static void format_bios_hw_line(char *out, size_t sz)
 {
+    const plat_soc_info_t *soc = plat_soc_get_info();
+    const char *soc_short = (soc && soc->soc_id == EPASS_SOC_SUNIV_F1C100S) ? "F1C100s" : "F1C200s";
+    unsigned dram_mb = (soc && soc->dram_mib >= 32U) ? (unsigned)soc->dram_mib : 64U;
     uint32_t mhz = bsp_ccu_get_cpu_hz() / 1000000UL;
     const spinand_info_t *ni = bsp_spinand_get_info();
     uint32_t up_ms = (uint32_t)(bsp_timer_get_us64() / 1000ULL);
-    snprintf(out, sz, "F1C200s %luMHz | 64MB | %s | +%lums",
-             (unsigned long)mhz, ni ? ni->name : "NAND", (unsigned long)up_ms);
+    snprintf(out, sz, "%s %luMHz | %uMB | %s | +%lums",
+             soc_short, (unsigned long)mhz, dram_mb,
+             ni ? ni->name : "NAND", (unsigned long)up_ms);
 }
 
 bool boot_splash_show_logo_styled(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h,
@@ -590,7 +615,7 @@ static bool play_espl_buffer(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h,
         return false;
     }
 
-    int text_y = (int)fb_h - SPLASH_TEXT_BOTTOM_MARGIN;
+    int text_y = (int)fb_h - SPLASH_TEXT_BOTTOM_MARGIN * splash_scale(fb_w, fb_h);
     uint32_t loops = 1U;
     if (hdr.is_animated) {
         loops = (hdr.frame_count >= 40U) ? 1U : (default_loops ? default_loops : 1U);

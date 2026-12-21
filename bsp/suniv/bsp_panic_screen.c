@@ -48,8 +48,8 @@
 
 #define PANIC_FONT_W                6U
 #define PANIC_FONT_H                10U
-#define PANIC_MAX_COLS              64U
-#define PANIC_MAX_ROWS              64U
+#define PANIC_MAX_COLS              80U
+#define PANIC_MAX_ROWS              80U
 
 /* Compact 5x7 ASCII font (0x20..0x7E) rendered in 6x10 cell (1px H-gap, 3px V-gap).
  * Each glyph is 5 columns (LSB=top row, 7 bits used). */
@@ -298,24 +298,40 @@ static void panic_fill(const panic_canvas_t *cv, uint32_t color)
     }
 }
 
+static uint32_t panic_scale(const panic_canvas_t *cv)
+{
+    return (cv && cv->width >= 640U && cv->height >= 1000U) ? 2U : 1U;
+}
+
 static void panic_char(const panic_canvas_t *cv, uint32_t cx, uint32_t cy,
                        char ch, uint32_t fg, uint32_t bg)
 {
+    uint32_t sc = panic_scale(cv);
     uint8_t c = (uint8_t)ch;
     const uint8_t *glyph = (c >= 0x20U && c <= 0x7EU) ? s_font5x7[c - 0x20U] : s_font5x7[0];
-    uint32_t ox = cx * PANIC_FONT_W;
-    uint32_t oy = cy * PANIC_FONT_H;
+    uint32_t cell_w = PANIC_FONT_W * sc;
+    uint32_t cell_h = PANIC_FONT_H * sc;
+    uint32_t ox = cx * cell_w;
+    uint32_t oy = cy * cell_h;
 
     for (uint32_t row = 0; row < PANIC_FONT_H; row++) {
-        uint8_t *line = cv->va + (intptr_t)(oy + row) * (intptr_t)cv->pitch;
-        for (uint32_t col = 0; col < PANIC_FONT_W; col++) {
-            bool on = (row >= 1U && row <= 7U && col < 5U) &&
-                      ((glyph[col] & (1U << (row - 1U))) != 0U);
-            uint32_t px = on ? fg : bg;
-            if (cv->bpp == 1U) {
-                line[ox + col] = (uint8_t)px;
-            } else {
-                ((uint16_t *)line)[ox + col] = (uint16_t)px;
+        for (uint32_t sy = 0; sy < sc; sy++) {
+            uint32_t py = oy + row * sc + sy;
+            if (py >= cv->height) continue;
+            uint8_t *line = cv->va + (intptr_t)py * (intptr_t)cv->pitch;
+            for (uint32_t col = 0; col < PANIC_FONT_W; col++) {
+                bool on = (row >= 1U && row <= 7U && col < 5U) &&
+                          ((glyph[col] & (1U << (row - 1U))) != 0U);
+                uint32_t px = on ? fg : bg;
+                for (uint32_t sx = 0; sx < sc; sx++) {
+                    uint32_t x = ox + col * sc + sx;
+                    if (x >= cv->width) continue;
+                    if (cv->bpp == 1U) {
+                        line[x] = (uint8_t)px;
+                    } else {
+                        ((uint16_t *)line)[x] = (uint16_t)px;
+                    }
+                }
             }
         }
     }
@@ -378,8 +394,11 @@ static void arm926_clean_dcache_all(void)
 static void panic_render_to_canvas(const panic_canvas_t *cv,
                                    const char *title, const char *detail)
 {
-    uint32_t cols = cv->width / PANIC_FONT_W;
-    uint32_t rows = cv->height / PANIC_FONT_H;
+    uint32_t sc = panic_scale(cv);
+    uint32_t cell_w = PANIC_FONT_W * sc;
+    uint32_t cell_h = PANIC_FONT_H * sc;
+    uint32_t cols = cv->width / cell_w;
+    uint32_t rows = cv->height / cell_h;
     if (cols == 0U || rows < 4U) {
         return;
     }
@@ -400,7 +419,7 @@ static void panic_render_to_canvas(const panic_canvas_t *cv,
     }
 
     panic_fill(cv, bg);
-    for (uint32_t i = 0; i < PANIC_FONT_H; i++) {
+    for (uint32_t i = 0; i < cell_h; i++) {
         panic_hline(cv, 0, i, cv->width, accent);
     }
     panic_puts(cv, 1, 0, title ? title : "ARKEPASS RTOS PANIC",

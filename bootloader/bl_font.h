@@ -18,9 +18,12 @@ typedef struct {
     uint8_t           line_h;
     uint8_t           ascent;
     uint16_t          glyph_count;
+    uint32_t          bitmap_len;
     const bl_glyph_t *glyphs;
     const uint8_t    *bitmap;
 } bl_font_t;
 
 extern const bl_font_t g_bl_font_body;
 extern const bl_font_t g_bl_font_title;
+extern const bl_font_t g_bl_font_body_2x;
+extern const bl_font_t g_bl_font_title_2x;

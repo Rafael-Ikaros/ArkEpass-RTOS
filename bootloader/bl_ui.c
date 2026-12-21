@@ -7,19 +7,15 @@
 #include <string.h>
 
 static uint16_t *s_fb = NULL;
-static const int s_w = (int)DISP_SAFE_WIDTH;   /* 360 logical */
-static const int s_h = (int)DISP_SAFE_HEIGHT;  /* 640 logical */
-static int       s_fb_scale = 1;               /* 2 on >=720x1280 panels (B0.1 10") */
+static int       s_fb_scale = 1;               /* 2 on >=640px high-DPI panels (B0.1 800x1280 / 720p) */
 static int       s_fb_w = (int)DISP_SAFE_WIDTH;
 static int       s_fb_h = (int)DISP_SAFE_HEIGHT;
-static int       s_x_pad = 0;                  /* Horizontal centering pad inside full-panel FB */
-static int       s_y_pad = 0;
 
 static void bind_layer(void)
 {
     uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
     bsp_disp_get_safe_size(&sw, &sh);
-    int want_scale = (sw >= DISP_SAFE_WIDTH * 2U && sh >= DISP_SAFE_HEIGHT * 2U) ? 2 : 1;
+    int want_scale = (sw >= 640U && sh >= 1000U) ? 2 : 1;
     uint32_t want_w = (want_scale == 2) ? sw : DISP_SAFE_WIDTH;
     uint32_t want_h = (want_scale == 2) ? sh : DISP_SAFE_HEIGHT;
     if (!s_fb) {
@@ -30,7 +26,7 @@ static void bind_layer(void)
             want_scale = 1;
             want_w = DISP_SAFE_WIDTH;
             want_h = DISP_SAFE_HEIGHT;
-            s_fb = (uint16_t *)bsp_dma_pool_alloc((size_t)s_w * (size_t)s_h * 2U, 4096U);
+            s_fb = (uint16_t *)bsp_dma_pool_alloc((size_t)DISP_SAFE_WIDTH * (size_t)DISP_SAFE_HEIGHT * 2U, 4096U);
         }
     }
     if (!s_fb) return;
@@ -39,8 +35,6 @@ static void bind_layer(void)
     s_fb_scale = want_scale;
     s_fb_w = (int)want_w;
     s_fb_h = (int)want_h;
-    s_x_pad = (s_fb_w > s_w * s_fb_scale) ? ((s_fb_w - s_w * s_fb_scale) / 2) : 0;
-    s_y_pad = (s_fb_h > s_h * s_fb_scale) ? ((s_fb_h - s_h * s_fb_scale) / 2) : 0;
     uint32_t safe_ox = bsp_disp_get_safe_offset_x();
     uint32_t ox = (sw > (uint32_t)s_fb_w) ? (safe_ox + (sw - (uint32_t)s_fb_w) / 2U) : safe_ox;
     uint32_t oy = (sh > (uint32_t)s_fb_h) ? ((sh - (uint32_t)s_fb_h) / 2U) : 0U;
@@ -52,6 +46,17 @@ static void bind_layer(void)
     bsp_disp_layer_enable(1, false);
     bsp_disp_layer_enable(2, false);
     bsp_disp_commit();
+}
+
+int bl_ui_width(void)  { return s_fb_w; }
+int bl_ui_height(void) { return s_fb_h; }
+int bl_ui_scale(void)  { return s_fb_scale; }
+
+const uint16_t *bl_ui_get_fb(int *out_w, int *out_h)
+{
+    if (out_w) *out_w = s_fb_w;
+    if (out_h) *out_h = s_fb_h;
+    return s_fb;
 }
 
 void bl_ui_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
@@ -89,19 +94,10 @@ void bl_ui_clear(uint16_t color)
 void bl_ui_fill_rect(int x, int y, int w, int h, uint16_t color)
 {
     if (!s_fb || w <= 0 || h <= 0) return;
-    bool full_w = (x <= 0 && w >= s_w);
-    int x0 = x < 0 ? 0 : x;
-    int y0 = y < 0 ? 0 : y;
-    int x1 = (x + w) > s_w ? s_w : (x + w);
-    int y1 = (y + h) > s_h ? s_h : (y + h);
-    int px0 = full_w ? 0 : (s_x_pad + x0 * s_fb_scale);
-    int px1 = full_w ? s_fb_w : (s_x_pad + x1 * s_fb_scale);
-    int py0 = s_y_pad + y0 * s_fb_scale;
-    int py1 = s_y_pad + y1 * s_fb_scale;
-    if (px0 < 0) px0 = 0;
-    if (px1 > s_fb_w) px1 = s_fb_w;
-    if (py0 < 0) py0 = 0;
-    if (py1 > s_fb_h) py1 = s_fb_h;
+    int px0 = x < 0 ? 0 : x;
+    int py0 = y < 0 ? 0 : y;
+    int px1 = (x + w) > s_fb_w ? s_fb_w : (x + w);
+    int py1 = (y + h) > s_fb_h ? s_fb_h : (y + h);
     for (int yy = py0; yy < py1; yy++) {
         uint16_t *row = s_fb + yy * s_fb_w;
         for (int xx = px0; xx < px1; xx++) {
@@ -112,10 +108,11 @@ void bl_ui_fill_rect(int x, int y, int w, int h, uint16_t color)
 
 void bl_ui_draw_rect(int x, int y, int w, int h, uint16_t color)
 {
-    bl_ui_fill_rect(x, y, w, 1, color);
-    bl_ui_fill_rect(x, y + h - 1, w, 1, color);
-    bl_ui_fill_rect(x, y, 1, h, color);
-    bl_ui_fill_rect(x + w - 1, y, 1, h, color);
+    int b = s_fb_scale;
+    bl_ui_fill_rect(x, y, w, b, color);
+    bl_ui_fill_rect(x, y + h - b, w, b, color);
+    bl_ui_fill_rect(x, y, b, h, color);
+    bl_ui_fill_rect(x + w - b, y, b, h, color);
 }
 
 void bl_ui_draw_card(int x, int y, int w, int h, uint16_t bg, uint16_t border)
@@ -188,6 +185,9 @@ static inline uint16_t blend_rgb565(uint16_t fg, uint16_t bg, uint8_t a4)
 
 static const bl_font_t *pick_font(int scale)
 {
+    if (s_fb_scale >= 2) {
+        return (scale >= 2) ? &g_bl_font_title_2x : &g_bl_font_body_2x;
+    }
     return (scale >= 2) ? &g_bl_font_title : &g_bl_font_body;
 }
 
@@ -200,44 +200,41 @@ static void draw_glyph(const bl_font_t *f, const bl_glyph_t *g, int x, int y,
     }
     if (g->w == 0U || g->h == 0U) return;
 
-    const uint8_t *bits = f->bitmap + g->data_off;
+    const uint8_t *p = f->bitmap + g->data_off;
+    const uint8_t *end = f->bitmap + f->bitmap_len;
+    int gw = (int)g->w;
+    int total = gw * (int)g->h;
     int gx0 = x + (int)g->xoff;
     int gy0 = y + (int)g->yoff;
     int idx = 0;
 
-    for (int ry = 0; ry < (int)g->h; ry++) {
-        int py = gy0 + ry;
-        if (py < 0 || py >= s_h) {
-            idx += (int)g->w;
+    while (idx < total && p < end) {
+        uint8_t b = *p++;
+        uint8_t a4;
+        int run;
+        if (b < 0x80U) {
+            idx += (int)b + 1;
             continue;
-        }
-        if (s_fb_scale == 2) {
-            int fy = s_y_pad + py * 2;
-            uint16_t *row0 = s_fb + fy * s_fb_w;
-            uint16_t *row1 = row0 + s_fb_w;
-            for (int rx = 0; rx < (int)g->w; rx++, idx++) {
-                int px = gx0 + rx;
-                if (px < 0 || px >= s_w) continue;
-                uint8_t byte = bits[idx >> 1];
-                uint8_t a4 = (idx & 1) ? (byte & 0x0FU) : (byte >> 4);
-                if (a4 == 0U) continue;
-                int p2 = s_x_pad + px * 2;
-                uint16_t col = blend_rgb565(fg, opaque ? bg : row0[p2], a4);
-                row0[p2] = col;
-                row0[p2 + 1] = col;
-                row1[p2] = col;
-                row1[p2 + 1] = col;
-            }
+        } else if (b < 0xE9U) {
+            uint32_t v = (uint32_t)b - 0x80U;
+            run = (int)(v / 15U) + 1;
+            a4  = (uint8_t)(v % 15U) + 1U;
         } else {
-            uint16_t *row = s_fb + (s_y_pad + py) * s_fb_w;
-            for (int rx = 0; rx < (int)g->w; rx++, idx++) {
-                int px = gx0 + rx;
-                if (px < 0 || px >= s_w) continue;
-                uint8_t byte = bits[idx >> 1];
-                uint8_t a4 = (idx & 1) ? (byte & 0x0FU) : (byte >> 4);
-                if (a4 == 0U) continue;
-                int p1 = s_x_pad + px;
-                row[p1] = blend_rgb565(fg, opaque ? bg : row[p1], a4);
+            a4  = 15U;
+            run = (int)(b - 0xE9U) + 8;
+        }
+        if (idx + run > total) {
+            run = total - idx;
+        }
+        while (run-- > 0) {
+            int ry = idx / gw;
+            int rx = idx - ry * gw;
+            idx++;
+            int py = gy0 + ry;
+            int px = gx0 + rx;
+            if ((unsigned)px < (unsigned)s_fb_w && (unsigned)py < (unsigned)s_fb_h) {
+                uint16_t *dst = &s_fb[py * s_fb_w + px];
+                *dst = blend_rgb565(fg, opaque ? bg : *dst, a4);
             }
         }
     }
@@ -299,50 +296,66 @@ void bl_ui_draw_text_trans(int x, int y, const char *s, uint16_t fg, int scale)
 
 void bl_ui_draw_header(const char *title, const char *badge)
 {
-    bl_ui_fill_rect(0, 0, s_w, 48, BL_COL_CARD);
-    bl_ui_fill_rect(0, 48, s_w, 2, BL_COL_CYAN);
+    const int sc = s_fb_scale;
+    const int pad = (s_fb_w >= 760) ? 28 : (12 * sc);
+    const int ax = pad - 2 * sc;
+    const int tx = ax + 10 * sc;
+
+    bl_ui_fill_rect(0, 0, s_fb_w, 48 * sc, BL_COL_CARD);
+    bl_ui_fill_rect(0, 48 * sc, s_fb_w, 2 * sc, BL_COL_CYAN);
     /* Tactical left accent bar */
-    bl_ui_fill_rect(10, 8, 4, 32, BL_COL_AMBER);
-    bl_ui_draw_text_trans(20, 4, title ? title : "ArkEPass 引导程序", BL_COL_WHITE, 2);
-    bl_ui_draw_text_trans(20, 27, "STAGE 1.5 // 系统救砖与 A/B 引导", BL_COL_CYAN, 1);
+    bl_ui_fill_rect(ax, 8 * sc, 4 * sc, 32 * sc, BL_COL_AMBER);
+    bl_ui_draw_text_trans(tx, 4 * sc, title ? title : "ArkEPass 引导程序", BL_COL_WHITE, 2);
+    bl_ui_draw_text_trans(tx, 27 * sc, "STAGE 1.5 // 系统救砖与 A/B 引导", BL_COL_CYAN, 1);
     if (badge && badge[0]) {
         int tw = bl_ui_measure_text(badge, 1);
-        int bw = tw + 12;
-        int bx = s_w - bw - 10;
-        bl_ui_draw_card(bx, 24, bw, 20, BL_COL_BG, BL_COL_AMBER);
-        bl_ui_draw_text_trans(bx + 6, 26, badge, BL_COL_AMBER, 1);
+        int bw = tw + 14 * sc;
+        int bh = 21 * sc;
+        int bx = s_fb_w - bw - pad;
+        int by = (s_fb_w >= 760) ? (14 * sc) : (23 * sc);
+        bl_ui_draw_card(bx, by, bw, bh, BL_COL_BG, BL_COL_AMBER);
+        bl_ui_draw_text_trans(bx + 7 * sc, by + 2 * sc, badge, BL_COL_AMBER, 1);
     }
 }
 
 void bl_ui_draw_footer(const char *hint)
 {
-    bl_ui_fill_rect(0, s_h - 36, s_w, 1, BL_COL_BORDER);
-    bl_ui_fill_rect(0, s_h - 35, s_w, 35, BL_COL_CARD);
-    bl_ui_draw_text_trans(12, s_h - 26, hint ? hint : "KEY1/2: 移动   KEY3: 确认   KEY4: 返回", BL_COL_MUTED, 1);
+    const int sc = s_fb_scale;
+    const int pad = (s_fb_w >= 760) ? 28 : (12 * sc);
+    bl_ui_fill_rect(0, s_fb_h - 36 * sc, s_fb_w, sc, BL_COL_BORDER);
+    bl_ui_fill_rect(0, s_fb_h - 35 * sc, s_fb_w, 35 * sc, BL_COL_CARD);
+    bl_ui_draw_text_trans(pad, s_fb_h - 26 * sc,
+                          hint ? hint : "KEY1/2: 移动   KEY3: 确认   KEY4: 返回",
+                          BL_COL_MUTED, 1);
 }
 
 void bl_ui_draw_progress(const char *title, const char *subtitle, int pct, const char *detail)
 {
+    const int sc = s_fb_scale;
+    const int pad = (s_fb_w >= 760) ? 28 : (16 * sc);
+    const int cw = s_fb_w - 2 * pad;
+
     if (pct < 0) pct = 0;
     if (pct > 100) pct = 100;
     bl_ui_clear(BL_COL_BG);
     bl_ui_draw_header(title ? title : "正在刷写固件", "请勿断电");
 
-    bl_ui_draw_card(16, 150, s_w - 32, 180, BL_COL_CARD, BL_COL_CYAN);
-    bl_ui_draw_text_trans(28, 166, subtitle ? subtitle : "处理中...", BL_COL_WHITE, 2);
+    bl_ui_draw_card(pad, 150 * sc, cw, 180 * sc, BL_COL_CARD, BL_COL_CYAN);
+    bl_ui_draw_text_trans(pad + 14 * sc, 166 * sc, subtitle ? subtitle : "处理中...", BL_COL_WHITE, 2);
 
     char pb[16];
     snprintf(pb, sizeof(pb), "%3d%%", pct);
-    bl_ui_draw_text_trans(28, 198, pb, BL_COL_CYAN, 2);
+    bl_ui_draw_text_trans(pad + 14 * sc, 198 * sc, pb, BL_COL_CYAN, 2);
 
-    int bar_x = 28, bar_y = 232, bar_w = s_w - 56, bar_h = 22;
+    int bar_x = pad + 14 * sc, bar_y = 232 * sc, bar_w = cw - 28 * sc, bar_h = 22 * sc;
+    int inset = 2 * sc;
     bl_ui_draw_card(bar_x, bar_y, bar_w, bar_h, BL_COL_BG, BL_COL_BORDER);
-    int fill = ((bar_w - 4) * pct) / 100;
+    int fill = ((bar_w - 2 * inset) * pct) / 100;
     if (fill > 0) {
-        bl_ui_fill_rect(bar_x + 2, bar_y + 2, fill, bar_h - 4, BL_COL_CYAN);
+        bl_ui_fill_rect(bar_x + inset, bar_y + inset, fill, bar_h - 2 * inset, BL_COL_CYAN);
     }
     if (detail && detail[0]) {
-        bl_ui_draw_text_trans(28, 270, detail, BL_COL_MUTED, 1);
+        bl_ui_draw_text_trans(pad + 14 * sc, 270 * sc, detail, BL_COL_MUTED, 1);
     }
     bl_ui_draw_footer("刷写与校验期间请勿断开电源或拔线");
     bl_ui_present();
@@ -350,12 +363,16 @@ void bl_ui_draw_progress(const char *title, const char *subtitle, int pct, const
 
 void bl_ui_draw_message(const char *title, const char *line1, const char *line2, uint16_t accent)
 {
+    const int sc = s_fb_scale;
+    const int pad = (s_fb_w >= 760) ? 28 : (16 * sc);
+    const int cw = s_fb_w - 2 * pad;
+
     bl_ui_clear(BL_COL_BG);
     bl_ui_draw_header("ArkEPass 引导程序", "提示");
-    bl_ui_draw_card(16, 180, s_w - 32, 136, BL_COL_CARD, accent);
-    bl_ui_draw_text_trans(28, 196, title ? title : "", accent, 2);
-    if (line1) bl_ui_draw_text_trans(28, 234, line1, BL_COL_WHITE, 1);
-    if (line2) bl_ui_draw_text_trans(28, 260, line2, BL_COL_MUTED, 1);
+    bl_ui_draw_card(pad, 180 * sc, cw, 136 * sc, BL_COL_CARD, accent);
+    bl_ui_draw_text_trans(pad + 14 * sc, 196 * sc, title ? title : "", accent, 2);
+    if (line1) bl_ui_draw_text_trans(pad + 14 * sc, 234 * sc, line1, BL_COL_WHITE, 1);
+    if (line2) bl_ui_draw_text_trans(pad + 14 * sc, 260 * sc, line2, BL_COL_MUTED, 1);
     bl_ui_draw_footer("按任意键继续...");
     bl_ui_present();
 }
