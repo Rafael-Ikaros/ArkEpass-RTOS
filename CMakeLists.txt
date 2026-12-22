@@ -288,6 +288,7 @@ add_library(lwip_rtos STATIC
     ${LWIP_DIR}/src/core/tcp_out.c
     ${LWIP_DIR}/src/core/timeouts.c
     ${LWIP_DIR}/src/core/udp.c
+    ${LWIP_DIR}/src/core/ipv4/dhcp.c
     ${LWIP_DIR}/src/core/ipv4/etharp.c
     ${LWIP_DIR}/src/core/ipv4/icmp.c
     ${LWIP_DIR}/src/core/ipv4/ip4.c
@@ -665,6 +666,7 @@ add_executable(epass-rtos.elf
     bsp/suniv/bsp_spi.c
     bsp/suniv/bsp_spinand.c
     bsp/suniv/bsp_mmc.c
+    bsp/suniv/bsp_sdio.c
     bsp/suniv/bsp_dma_pool.c
     bsp/suniv/bsp_pwm.c
     bsp/suniv/bsp_lradc.c
@@ -710,6 +712,8 @@ add_executable(epass-rtos.elf
     port/usb_mtp_responder.c
     port/usb_service.c
     port/net_service.c
+    port/wifi/xr819_hif.c
+    port/wifi/wifi_sta.c
     port/mpy_app_host.c
     port/ui_host.c
 
@@ -806,6 +810,7 @@ target_include_directories(epass-rtos.elf PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/arch/arm926
     ${CMAKE_CURRENT_SOURCE_DIR}/bsp/suniv
     ${CMAKE_CURRENT_SOURCE_DIR}/port
+    ${CMAKE_CURRENT_SOURCE_DIR}/port/wifi
     ${CMAKE_CURRENT_SOURCE_DIR}/app
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/dhara/include
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fatfs/source
@@ -841,7 +846,7 @@ target_compile_options(epass-rtos.elf PRIVATE
     $<$<COMPILE_LANGUAGE:ASM>:-Wa,-I${CMAKE_CURRENT_SOURCE_DIR};-Wa,-I${CMAKE_CURRENT_BINARY_DIR}>
 )
 
-target_link_libraries(epass-rtos.elf PRIVATE lvgl freetype_rtos cherryusb_rtos lwip_rtos mpy_rtos epass_apps_hal m)
+target_link_libraries(epass-rtos.elf PRIVATE lvgl freetype_rtos cherryusb_rtos lwip_rtos mbedtls_rtos mpy_rtos epass_apps_hal m)
 
 target_link_options(epass-rtos.elf PRIVATE
     -nostartfiles

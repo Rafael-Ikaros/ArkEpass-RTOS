@@ -30,6 +30,9 @@ DECL_BLOB(blob_app_icon_qs)
 DECL_BLOB(blob_next_logo_1x)
 DECL_BLOB(blob_next_sable_tile_1x)
 DECL_BLOB(blob_next_lone_tile_1x)
+DECL_BLOB(blob_xr819_boot)
+DECL_BLOB(blob_xr819_fw)
+DECL_BLOB(blob_xr819_sdd)
 
 typedef struct {
     const char    *path;
@@ -62,6 +65,9 @@ static const romfs_desc_t s_descs[] = {
     { "/root/res/epass-logo-1x.png",                               blob_next_logo_1x_start,      blob_next_logo_1x_end },
     { "/root/res/sable-tile-1x.png",                               blob_next_sable_tile_1x_start, blob_next_sable_tile_1x_end },
     { "/root/res/lone-tile-1x.png",                                blob_next_lone_tile_1x_start, blob_next_lone_tile_1x_end },
+    { "/lib/firmware/xr819/boot_xr819.bin",                        blob_xr819_boot_start,         blob_xr819_boot_end },
+    { "/lib/firmware/xr819/fw_xr819.bin",                          blob_xr819_fw_start,           blob_xr819_fw_end },
+    { "/lib/firmware/xr819/sdd_xr819.bin",                         blob_xr819_sdd_start,          blob_xr819_sdd_end },
 };
 
 #define ROMFS_NUM_ENTRIES (sizeof(s_descs) / sizeof(s_descs[0]))

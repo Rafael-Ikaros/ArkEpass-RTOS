@@ -14,8 +14,10 @@
 #include "bsp_disp.h"
 #include "bsp_timer.h"
 #include "cli_shell.h"
+#include "lwip/dhcp.h"
 #include "lwip/dns.h"
 #include "lwip/init.h"
+#include "lwip/ip.h"
 #include "lwip/ip4_addr.h"
 #include "lwip/netif.h"
 #include "lwip/pbuf.h"
@@ -41,9 +43,30 @@ uint32_t sys_now(void)
 }
 
 static struct netif s_netif;
+static struct netif s_wifi_netif;
 static bool s_lwip_inited = false;
 static volatile bool s_net_active = false;
-static uint8_t s_dev_mac[6] = { 0x02, 0xE5, 0x50, 0x00, 0x01, 0x01 };
+static volatile bool s_wifi_registered = false;
+static volatile bool s_wifi_want_link = false;
+static bool s_wifi_applied_link = false;
+static uint8_t s_dev_mac[6]  = { 0x02, 0xE5, 0x50, 0x00, 0x01, 0x01 };
+static uint8_t s_wifi_mac[6] = { 0x02, 0xE5, 0x50, 0xB0, 0x01, 0x01 };
+static net_wifi_tx_fn_t s_wifi_tx_fn = NULL;
+static void *s_wifi_tx_ctx = NULL;
+
+/* Thread-safe raw Ethernet RX ring from xr819_bh_task -> lwip_net task */
+#define NET_WIFI_RX_SLOTS 16U
+#define NET_WIFI_RX_MTU   1536U
+typedef struct {
+    uint16_t len;
+    uint8_t  data[NET_WIFI_RX_MTU];
+} wifi_rx_slot_t;
+static wifi_rx_slot_t s_wifi_rx_ring[NET_WIFI_RX_SLOTS];
+static volatile uint32_t s_wifi_rx_head = 0;
+static volatile uint32_t s_wifi_rx_tail = 0;
+static uint32_t s_wifi_rx_pkts = 0;
+static uint32_t s_wifi_tx_pkts = 0;
+static uint32_t s_wifi_rx_drop = 0;
 
 static SemaphoreHandle_t s_rx_sem = NULL;
 static SemaphoreHandle_t s_tx_sem = NULL;
@@ -72,6 +95,12 @@ static void dhcp_udp_recv_cb(void *arg, struct udp_pcb *upcb, struct pbuf *p,
     (void)arg;
     (void)addr;
     if (!p) return;
+
+    /* Strictly isolate embedded DHCP server to RNDIS (rn0); never reply on Wi-Fi (wl0) */
+    if (ip_current_input_netif() != &s_netif) {
+        pbuf_free(p);
+        return;
+    }
 
     uint8_t rx[576];
     uint16_t n = (p->tot_len < sizeof(rx)) ? p->tot_len : (uint16_t)sizeof(rx);
@@ -145,6 +174,7 @@ static void dhcp_server_start(void)
     s_dhcp_pcb = udp_new();
     if (!s_dhcp_pcb) return;
     if (udp_bind(s_dhcp_pcb, IP_ADDR_ANY, 67U) == ERR_OK) {
+        udp_bind_netif(s_dhcp_pcb, &s_netif);
         udp_recv(s_dhcp_pcb, dhcp_udp_recv_cb, NULL);
     }
 }
@@ -186,6 +216,48 @@ static err_t rndis_netif_init_cb(struct netif *netif)
     netif->linkoutput = rndis_linkoutput;
     netif->hwaddr_len = 6;
     memcpy(netif->hwaddr, s_dev_mac, 6);
+    return ERR_OK;
+}
+
+static err_t wifi_linkoutput(struct netif *netif, struct pbuf *p)
+{
+    (void)netif;
+    if (!s_wifi_applied_link || !s_wifi_tx_fn || !p || p->tot_len == 0U || p->tot_len > NET_WIFI_RX_MTU) {
+        return ERR_IF;
+    }
+    uint8_t frame[NET_WIFI_RX_MTU];
+    pbuf_copy_partial(p, frame, p->tot_len, 0);
+    if (s_wifi_tx_fn(frame, p->tot_len, s_wifi_tx_ctx) != 0) {
+        return ERR_BUF;
+    }
+    s_wifi_tx_pkts++;
+    return ERR_OK;
+}
+
+static void wifi_status_cb(struct netif *nif)
+{
+    if (!nif) return;
+    if (netif_is_link_up(nif) && !ip4_addr_isany_val(*netif_ip4_addr(nif))) {
+        netif_set_default(nif);
+        char ip_s[20], gw_s[20], nm_s[20];
+        ip4addr_ntoa_r(netif_ip4_addr(nif), ip_s, sizeof(ip_s));
+        ip4addr_ntoa_r(netif_ip4_gw(nif), gw_s, sizeof(gw_s));
+        ip4addr_ntoa_r(netif_ip4_netmask(nif), nm_s, sizeof(nm_s));
+        printf("[net] wl0 DHCP bound: IP=%s GW=%s MASK=%s (default route)\n", ip_s, gw_s, nm_s);
+    }
+}
+
+static err_t wifi_netif_init_cb(struct netif *netif)
+{
+    netif->hostname = "arkepass-wifi";
+    netif->mtu = 1500;
+    netif->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP;
+    netif->name[0] = 'w';
+    netif->name[1] = 'l';
+    netif->output = etharp_output;
+    netif->linkoutput = wifi_linkoutput;
+    netif->hwaddr_len = 6;
+    memcpy(netif->hwaddr, s_wifi_mac, 6);
     return ERR_OK;
 }
 
@@ -1007,6 +1079,26 @@ static void tun_pool_remove(struct tcp_pcb *pcb)
     }
 }
 
+static void tun_pool_close_by_ip(const ip4_addr_t *local_ip)
+{
+    if (!local_ip || ip4_addr_isany_val(*local_ip)) {
+        return;
+    }
+    int i = 0;
+    while (i < s_tun_count) {
+        struct tcp_pcb *p = s_tun_pool[i];
+        if (p && ip4_addr_cmp(ip_2_ip4(&p->local_ip), local_ip)) {
+            tun_pool_remove(p);
+            tcp_arg(p, NULL);
+            tcp_recv(p, NULL);
+            tcp_err(p, NULL);
+            (void)tcp_close(p);
+        } else {
+            i++;
+        }
+    }
+}
+
 static void tun_pool_close_all(void)
 {
     for (int i = 0; i < s_tun_count; i++) {
@@ -1354,7 +1446,8 @@ static void netc_pump_in_net_task(void)
 
 int net_tcp_connect_ch(int ch, const char *host_or_ip, uint16_t port, uint32_t timeout_ms)
 {
-    if (ch < 0 || ch >= NET_TCP_MAX_CH || !host_or_ip || !host_or_ip[0] || !s_lwip_inited || !s_net_active) {
+    if (ch < 0 || ch >= NET_TCP_MAX_CH || !host_or_ip || !host_or_ip[0] || !s_lwip_inited ||
+        (!s_net_active && !s_wifi_applied_link)) {
         return -1;
     }
     netc_t *c = &s_netc[ch];
@@ -1389,7 +1482,8 @@ int net_tcp_connect_ch(int ch, const char *host_or_ip, uint16_t port, uint32_t t
 
 int net_tunnel_acquire_ch(int ch, uint32_t timeout_ms)
 {
-    if (ch < 0 || ch >= NET_TCP_MAX_CH || !s_lwip_inited || !s_net_active) {
+    if (ch < 0 || ch >= NET_TCP_MAX_CH || !s_lwip_inited ||
+        (!s_net_active && !s_wifi_applied_link)) {
         return -1;
     }
     netc_t *c = &s_netc[ch];
@@ -1553,18 +1647,53 @@ static void net_task_entry(void *arg)
             applied_active = want;
             if (want) {
                 netif_set_link_up(&s_netif);
+                if (!s_wifi_applied_link || ip4_addr_isany_val(*netif_ip4_addr(&s_wifi_netif))) {
+                    netif_set_default(&s_netif);
+                }
             } else {
                 netif_set_link_down(&s_netif);
                 if (s_cast.client_pcb) {
                     cast_close_client_in_net_task();
                 }
-                for (int i = 0; i < NET_TCP_MAX_CH; i++) {
-                    if (s_netc[i].pcb) {
-                        netc_abort_in_net_task(&s_netc[i], true);
+                if (!s_wifi_applied_link) {
+                    for (int i = 0; i < NET_TCP_MAX_CH; i++) {
+                        if (s_netc[i].pcb) {
+                            netc_abort_in_net_task(&s_netc[i], true);
+                        }
                     }
+                    tun_pool_close_all();
+                    s_tun_waiter_ch = -1;
+                } else {
+                    tun_pool_close_by_ip(netif_ip4_addr(&s_netif));
                 }
-                tun_pool_close_all();
-                s_tun_waiter_ch = -1;
+            }
+        }
+        bool want_wifi = s_wifi_registered && s_wifi_want_link;
+        if (want_wifi != s_wifi_applied_link) {
+            s_wifi_applied_link = want_wifi;
+            if (want_wifi) {
+                memcpy(s_wifi_netif.hwaddr, s_wifi_mac, 6);
+                netif_set_up(&s_wifi_netif);
+                netif_set_link_up(&s_wifi_netif);
+                (void)dhcp_start(&s_wifi_netif);
+                printf("[net] wl0 link UP -> DHCP Client started\n");
+            } else {
+                tun_pool_close_by_ip(netif_ip4_addr(&s_wifi_netif));
+                dhcp_stop(&s_wifi_netif);
+                netif_set_link_down(&s_wifi_netif);
+                netif_set_down(&s_wifi_netif);
+                netif_set_addr(&s_wifi_netif, IP4_ADDR_ANY4, IP4_ADDR_ANY4, IP4_ADDR_ANY4);
+                netif_set_default(&s_netif);
+                if (!applied_active) {
+                    for (int i = 0; i < NET_TCP_MAX_CH; i++) {
+                        if (s_netc[i].pcb) {
+                            netc_abort_in_net_task(&s_netc[i], true);
+                        }
+                    }
+                    tun_pool_close_all();
+                    s_tun_waiter_ch = -1;
+                }
+                printf("[net] wl0 link DOWN\n");
             }
         }
         if (applied_active) {
@@ -1575,6 +1704,26 @@ static void net_task_entry(void *arg)
                     pbuf_free(p);
                 }
             }
+        }
+        if (s_wifi_applied_link) {
+            while (s_wifi_rx_tail != s_wifi_rx_head) {
+                uint32_t idx = s_wifi_rx_tail & (NET_WIFI_RX_SLOTS - 1U);
+                uint16_t flen = s_wifi_rx_ring[idx].len;
+                struct pbuf *p = pbuf_alloc(PBUF_RAW, flen, PBUF_POOL);
+                if (p) {
+                    pbuf_take(p, s_wifi_rx_ring[idx].data, flen);
+                    s_wifi_rx_tail++;
+                    s_wifi_rx_pkts++;
+                    if (s_wifi_netif.input(p, &s_wifi_netif) != ERR_OK) {
+                        pbuf_free(p);
+                    }
+                } else {
+                    s_wifi_rx_tail++;
+                    s_wifi_rx_drop++;
+                }
+            }
+        }
+        if (applied_active || s_wifi_applied_link) {
             netc_pump_in_net_task();
             sys_check_timeouts();
         }
@@ -1584,6 +1733,11 @@ static void net_task_entry(void *arg)
 void net_service_init(const uint8_t host_mac[6])
 {
     if (s_lwip_inited) {
+        if (host_mac) {
+            memcpy(s_dev_mac, host_mac, 6);
+            s_dev_mac[5] = (uint8_t)(~host_mac[5]);
+            memcpy(s_netif.hwaddr, s_dev_mac, 6);
+        }
         return;
     }
     if (host_mac) {
@@ -1604,6 +1758,13 @@ void net_service_init(const uint8_t host_mac[6])
     netif_set_default(&s_netif);
     netif_set_up(&s_netif);
     netif_set_link_down(&s_netif);
+
+    /* Secondary Wi-Fi netif (wl0, DHCP Client) - stays down until wifi_sta joins */
+    netif_add(&s_wifi_netif, IP4_ADDR_ANY4, IP4_ADDR_ANY4, IP4_ADDR_ANY4,
+              NULL, wifi_netif_init_cb, ethernet_input);
+    netif_set_status_callback(&s_wifi_netif, wifi_status_cb);
+    netif_set_down(&s_wifi_netif);
+    netif_set_link_down(&s_wifi_netif);
 
     /* Public DNS for outbound ICS internet (e.g. on-device mbedTLS Bilibili) */
     ip_addr_t dns0, dns1;
@@ -1679,16 +1840,71 @@ void net_service_notify_tx_done_from_isr(void)
     }
 }
 
+void net_service_wifi_register(const uint8_t mac[6], net_wifi_tx_fn_t tx_fn, void *ctx)
+{
+    if (!s_lwip_inited) {
+        net_service_init(NULL);
+    }
+    if (mac) {
+        memcpy(s_wifi_mac, mac, 6);
+        memcpy(s_wifi_netif.hwaddr, s_wifi_mac, 6);
+    }
+    s_wifi_tx_fn = tx_fn;
+    s_wifi_tx_ctx = ctx;
+    s_wifi_registered = true;
+}
+
+void net_service_wifi_set_link(bool up)
+{
+    s_wifi_want_link = up;
+    net_service_notify_rx_from_isr();
+}
+
+void net_service_wifi_rx_eth(const uint8_t *eth_frame, uint16_t len)
+{
+    if (!eth_frame || len == 0U || len > NET_WIFI_RX_MTU || !s_wifi_applied_link) {
+        return;
+    }
+    uint32_t used = s_wifi_rx_head - s_wifi_rx_tail;
+    if (used >= NET_WIFI_RX_SLOTS) {
+        s_wifi_rx_drop++;
+        return;
+    }
+    uint32_t idx = s_wifi_rx_head & (NET_WIFI_RX_SLOTS - 1U);
+    s_wifi_rx_ring[idx].len = len;
+    memcpy(s_wifi_rx_ring[idx].data, eth_frame, len);
+    s_wifi_rx_head++;
+    net_service_notify_rx_from_isr();
+}
+
+bool net_service_wifi_get_ip(char *ip_buf, size_t ip_sz, char *gw_buf, size_t gw_sz)
+{
+    if (!s_lwip_inited || !s_wifi_applied_link || ip4_addr_isany_val(*netif_ip4_addr(&s_wifi_netif))) {
+        if (ip_buf && ip_sz > 0U) snprintf(ip_buf, ip_sz, "0.0.0.0");
+        if (gw_buf && gw_sz > 0U) snprintf(gw_buf, gw_sz, "0.0.0.0");
+        return false;
+    }
+    if (ip_buf && ip_sz > 0U) ip4addr_ntoa_r(netif_ip4_addr(&s_wifi_netif), ip_buf, (int)ip_sz);
+    if (gw_buf && gw_sz > 0U) ip4addr_ntoa_r(netif_ip4_gw(&s_wifi_netif), gw_buf, (int)gw_sz);
+    return true;
+}
+
 void net_service_get_status(net_status_t *out)
 {
     if (!out) return;
     memset(out, 0, sizeof(*out));
-    out->active = s_net_active;
-    out->link_up = s_net_active && s_lwip_inited;
-    snprintf(out->ip_str, sizeof(out->ip_str), "%s", s_net_active ? "192.168.7.1" : "offline");
+    char wip[20];
+    bool wifi_bound = net_service_wifi_get_ip(wip, sizeof(wip), NULL, 0);
+    out->active = s_net_active || s_wifi_applied_link;
+    out->link_up = (s_net_active || wifi_bound) && s_lwip_inited;
+    if (wifi_bound) {
+        snprintf(out->ip_str, sizeof(out->ip_str), "%s", wip);
+    } else {
+        snprintf(out->ip_str, sizeof(out->ip_str), "%s", s_net_active ? "192.168.7.1" : "offline");
+    }
     snprintf(out->peer_ip_str, sizeof(out->peer_ip_str), "192.168.7.2");
-    out->rx_packets = s_rx_pkts;
-    out->tx_packets = s_tx_pkts;
+    out->rx_packets = s_rx_pkts + s_wifi_rx_pkts;
+    out->tx_packets = s_tx_pkts + s_wifi_tx_pkts;
     out->telnet_clients = s_telnet_clients;
     out->http_requests = s_http_requests;
 }
@@ -1696,21 +1912,23 @@ void net_service_get_status(net_status_t *out)
 void net_service_format_summary(char *buf, size_t sz)
 {
     if (!buf || sz == 0U) return;
-    if (!s_net_active) {
-        snprintf(buf, sz, "RNDIS 网络未激活\n切换 USB 模式为 RNDIS 后将启用 192.168.7.1");
+    char wip[20], wgw[20];
+    bool wbound = net_service_wifi_get_ip(wip, sizeof(wip), wgw, sizeof(wgw));
+    if (!s_net_active && !s_wifi_applied_link) {
+        snprintf(buf, sz, "RNDIS 与 Wi-Fi 均未连接\n切换 USB 为 RNDIS 或执行 wifi join <ssid> [pass]");
         return;
     }
     snprintf(buf, sz,
-             "IP: 192.168.7.1/24 (DHCP->192.168.7.2)\n"
-             "Telnet: 192.168.7.1:23 (clients=%lu)\n"
-             "HTTP: http://192.168.7.1/ (req=%lu)\n"
-             "RX=%lu TX=%lu (err=%lu tmo=%lu dhcp=%lu/%lu)",
+             "rn0(RNDIS): %s (RX=%lu TX=%lu dhcp=%lu/%lu)\n"
+             "wl0(Wi-Fi): %s%s%s (RX=%lu TX=%lu drop=%lu)\n"
+             "Telnet(:23)=%lu HTTP(:80)=%lu",
+             s_net_active ? "192.168.7.1/24" : "down",
+             (unsigned long)s_rx_pkts, (unsigned long)s_tx_pkts,
+             (unsigned long)s_dhcp_rx, (unsigned long)s_dhcp_tx,
+             s_wifi_applied_link ? (wbound ? wip : "DHCP...") : "down",
+             wbound ? " gw=" : "", wbound ? wgw : "",
+             (unsigned long)s_wifi_rx_pkts, (unsigned long)s_wifi_tx_pkts,
+             (unsigned long)s_wifi_rx_drop,
              (unsigned long)s_telnet_clients,
-             (unsigned long)s_http_requests,
-             (unsigned long)s_rx_pkts,
-             (unsigned long)s_tx_pkts,
-             (unsigned long)s_tx_err,
-             (unsigned long)s_tx_tmo,
-             (unsigned long)s_dhcp_rx,
-             (unsigned long)s_dhcp_tx);
+             (unsigned long)s_http_requests);
 }

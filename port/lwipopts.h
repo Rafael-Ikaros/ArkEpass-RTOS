@@ -18,14 +18,16 @@
 #define PBUF_POOL_BUFSIZE               1600
 
 #define LWIP_IPV4                       1
-#define LWIP_IP_ACCEPT_UDP_PORT(dst_port) ((dst_port) == PP_NTOHS(67))
+#define LWIP_IP_ACCEPT_UDP_PORT(dst_port) (((dst_port) == PP_NTOHS(67)) || ((dst_port) == PP_NTOHS(68)))
 #define LWIP_IPV6                       0
 #define LWIP_ARP                        1
 #define LWIP_ETHERNET                   1
 #define LWIP_ICMP                       1
 #define LWIP_UDP                        1
 #define LWIP_TCP                        1
-#define LWIP_DHCP                       0
+#define LWIP_DHCP                       1
+#define LWIP_DHCP_DOES_ACD_CHECK        0
+#define LWIP_ACD                        0
 #define LWIP_DNS                        1
 #define DNS_TABLE_SIZE                  4
 #define DNS_MAX_NAME_LENGTH             128
@@ -38,8 +40,8 @@
 #define TCP_SND_QUEUELEN                (4 * TCP_SND_BUF / TCP_MSS)
 
 #define LWIP_NETIF_HOSTNAME             1
-#define LWIP_NETIF_STATUS_CALLBACK      0
-#define LWIP_NETIF_LINK_CALLBACK        0
+#define LWIP_NETIF_STATUS_CALLBACK      1
+#define LWIP_NETIF_LINK_CALLBACK        1
 #define LWIP_STATS                      0
 #define LWIP_CHECKSUM_CTRL_PER_NETIF    0
 

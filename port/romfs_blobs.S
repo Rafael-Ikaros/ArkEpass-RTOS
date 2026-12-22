@@ -40,3 +40,8 @@
     ROMFS_BLOB blob_next_logo_1x,        "third_party/drm_app_neo/assets/epass-logo-1x.png"
     ROMFS_BLOB blob_next_sable_tile_1x,  "third_party/drm_app_neo/assets/sable-tile-1x.png"
     ROMFS_BLOB blob_next_lone_tile_1x,   "third_party/drm_app_neo/assets/lone-tile-1x.png"
+
+    /* B0.1 XR819 SDIO Wi-Fi firmware blobs (133.5 KiB total) */
+    ROMFS_BLOB blob_xr819_boot,          "assets/wifi/boot_xr819.bin"
+    ROMFS_BLOB blob_xr819_fw,            "assets/wifi/fw_xr819.bin"
+    ROMFS_BLOB blob_xr819_sdd,           "assets/wifi/sdd_xr819.bin"

@@ -268,6 +268,46 @@ static void test_syscfg_ab_recovery(void)
     assert(loaded.screen_type == EPASS_SCREEN_HG4274);
     assert(loaded.onboarding_done == 1U);
 
+    /* Verify Wi-Fi extension persistence + corruption fallback + legacy 72B compatibility */
+    assert(SYSCFG_V1_BASE_SIZE == 72U);
+    syscfg_set_wifi(&loaded, "Rhodes-2.4G", "Amiya#2026", true);
+    assert(syscfg_save(&be, &loaded) == 0); /* seq=2 -> slot 0 */
+
+    syscfg_data_t loaded_wifi;
+    assert(syscfg_load(&be, &loaded_wifi) == 0);
+    assert(loaded_wifi.seq == 2U);
+    assert(loaded_wifi.wifi_auto_connect == 1U);
+    assert(strcmp(loaded_wifi.wifi_ssid, "Rhodes-2.4G") == 0);
+    assert(strcmp(loaded_wifi.wifi_pass, "Amiya#2026") == 0);
+    assert(syscfg_has_wifi(&loaded_wifi));
+
+    /* Corrupt only the Wi-Fi tail of slot 0 -> must recover slot 1 (seq=1) */
+    mem.slots[0].wifi_pass[0] ^= 0x33;
+    assert(syscfg_load(&be, &loaded_wifi) == 0);
+    assert(loaded_wifi.seq == 1U);
+    assert(!syscfg_has_wifi(&loaded_wifi));
+
+    /* Simulate legacy 72-byte record (zero-filled Wi-Fi tail) -> must load cleanly */
+    mem_syscfg_t legacy = {0};
+    syscfg_data_t old_rec;
+    syscfg_defaults(&old_rec);
+    old_rec.seq = 5U;
+    old_rec.board_rev = EPASS_BOARD_REV_B0_1;
+    old_rec.screen_type = EPASS_SCREEN_LCD10_SSD2828;
+    old_rec.crc32 = syscfg_crc32(&old_rec, offsetof(syscfg_data_t, crc32));
+    memset((uint8_t *)&old_rec + SYSCFG_V1_BASE_SIZE, 0, sizeof(old_rec) - SYSCFG_V1_BASE_SIZE);
+    legacy.slots[0] = old_rec;
+    legacy.present[0] = true;
+    syscfg_backend_t lbe = { mem_cfg_read, mem_cfg_write, &legacy };
+    assert(syscfg_load(&lbe, &loaded_wifi) == 0);
+    assert(loaded_wifi.seq == 5U);
+    assert(loaded_wifi.board_rev == EPASS_BOARD_REV_B0_1);
+    assert(!syscfg_has_wifi(&loaded_wifi));
+    assert(loaded_wifi.wifi_auto_connect == 0U);
+
+    syscfg_clear_wifi(&loaded_wifi);
+    assert(!syscfg_has_wifi(&loaded_wifi));
+
     syscfg_defaults(&loaded);
     assert(loaded.onboarding_done == 0U);
 }

@@ -21,6 +21,7 @@ Thumbs.db
 
 # Local Antigravity <-> Gemini Web Bridge queue
 .agent-bridge/
+AGENTS.md
 
 # Local promo video workspace & renders
 promo_video/

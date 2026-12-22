@@ -17,6 +17,36 @@ uint32_t syscfg_crc32(const void *data, size_t len)
     return ~crc;
 }
 
+static uint32_t syscfg_wifi_ext_crc32(const syscfg_data_t *cfg)
+{
+    const uint8_t *base = (const uint8_t *)cfg + offsetof(syscfg_data_t, wifi_ext_magic);
+    size_t len = offsetof(syscfg_data_t, wifi_ext_crc32) - offsetof(syscfg_data_t, wifi_ext_magic);
+    return syscfg_crc32(base, len);
+}
+
+static bool syscfg_wifi_ext_all_zero(const syscfg_data_t *cfg)
+{
+    const uint8_t *p = (const uint8_t *)cfg + offsetof(syscfg_data_t, wifi_ext_magic);
+    size_t len = sizeof(syscfg_data_t) - offsetof(syscfg_data_t, wifi_ext_magic);
+    for (size_t i = 0; i < len; i++) {
+        if (p[i] != 0U) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void syscfg_stamp_wifi_ext(syscfg_data_t *cfg)
+{
+    cfg->wifi_ext_magic = SYSCFG_WIFI_EXT_MAGIC;
+    cfg->wifi_auto_connect = (cfg->wifi_auto_connect && cfg->wifi_ssid[0] != '\0') ? 1U : 0U;
+    memset(cfg->wifi_reserved, 0, sizeof(cfg->wifi_reserved));
+    cfg->wifi_ssid[SYSCFG_WIFI_SSID_MAX] = '\0';
+    cfg->wifi_pass[SYSCFG_WIFI_PASS_MAX] = '\0';
+    memset(cfg->wifi_pad, 0, sizeof(cfg->wifi_pad));
+    cfg->wifi_ext_crc32 = syscfg_wifi_ext_crc32(cfg);
+}
+
 void syscfg_defaults(syscfg_data_t *cfg)
 {
     memset(cfg, 0, sizeof(*cfg));
@@ -30,12 +60,54 @@ void syscfg_defaults(syscfg_data_t *cfg)
     cfg->brightness = 6;
     cfg->switch_interval = 0;
     cfg->switch_mode = 0;
-    cfg->usb_mode = 0;
+    cfg->usb_mode = 5;         /* Default USB_SVC_MODE_EPASS */
     cfg->ctrl_word = 0;
     cfg->boot_slot = 0;
     cfg->boot_style = 0;       /* Default Style 0: Clean Logo + 18-frame fade */
     cfg->tz_offset_hours = 8;  /* Default UTC+8 */
     cfg->crc32 = syscfg_crc32(cfg, offsetof(syscfg_data_t, crc32));
+    syscfg_stamp_wifi_ext(cfg);
+}
+
+void syscfg_set_wifi(syscfg_data_t *cfg, const char *ssid, const char *pass, bool auto_connect)
+{
+    if (!cfg) {
+        return;
+    }
+    memset(cfg->wifi_ssid, 0, sizeof(cfg->wifi_ssid));
+    memset(cfg->wifi_pass, 0, sizeof(cfg->wifi_pass));
+    if (ssid && ssid[0] != '\0') {
+        size_t slen = strlen(ssid);
+        if (slen > SYSCFG_WIFI_SSID_MAX) slen = SYSCFG_WIFI_SSID_MAX;
+        memcpy(cfg->wifi_ssid, ssid, slen);
+        cfg->wifi_ssid[slen] = '\0';
+        if (pass && pass[0] != '\0') {
+            size_t plen = strlen(pass);
+            if (plen > SYSCFG_WIFI_PASS_MAX) plen = SYSCFG_WIFI_PASS_MAX;
+            memcpy(cfg->wifi_pass, pass, plen);
+            cfg->wifi_pass[plen] = '\0';
+        }
+        cfg->wifi_auto_connect = auto_connect ? 1U : 0U;
+    } else {
+        cfg->wifi_auto_connect = 0U;
+    }
+    syscfg_stamp_wifi_ext(cfg);
+}
+
+void syscfg_clear_wifi(syscfg_data_t *cfg)
+{
+    if (!cfg) {
+        return;
+    }
+    memset(cfg->wifi_ssid, 0, sizeof(cfg->wifi_ssid));
+    memset(cfg->wifi_pass, 0, sizeof(cfg->wifi_pass));
+    cfg->wifi_auto_connect = 0U;
+    syscfg_stamp_wifi_ext(cfg);
+}
+
+bool syscfg_has_wifi(const syscfg_data_t *cfg)
+{
+    return cfg && cfg->wifi_ssid[0] != '\0';
 }
 
 static bool syscfg_is_valid(const syscfg_data_t *cfg)
@@ -44,7 +116,17 @@ static bool syscfg_is_valid(const syscfg_data_t *cfg)
         return false;
     }
     uint32_t expect = syscfg_crc32(cfg, offsetof(syscfg_data_t, crc32));
-    return cfg->crc32 == expect;
+    if (cfg->crc32 != expect) {
+        return false;
+    }
+    /* Accept legacy 72-byte records where the appended Wi-Fi tail is all zeros */
+    if (syscfg_wifi_ext_all_zero(cfg)) {
+        return true;
+    }
+    if (cfg->wifi_ext_magic != SYSCFG_WIFI_EXT_MAGIC) {
+        return false;
+    }
+    return cfg->wifi_ext_crc32 == syscfg_wifi_ext_crc32(cfg);
 }
 
 int syscfg_load(const syscfg_backend_t *be, syscfg_data_t *out_cfg)
@@ -57,6 +139,8 @@ int syscfg_load(const syscfg_backend_t *be, syscfg_data_t *out_cfg)
     if (!out_cfg) {
         return -1;
     }
+    memset(&slot_a, 0, sizeof(slot_a));
+    memset(&slot_b, 0, sizeof(slot_b));
     if (be && be->read_slot) {
         if (be->read_slot(be->ctx, 0, &slot_a, sizeof(slot_a)) == 0) {
             valid_a = syscfg_is_valid(&slot_a);
@@ -68,14 +152,17 @@ int syscfg_load(const syscfg_backend_t *be, syscfg_data_t *out_cfg)
 
     if (valid_a && valid_b) {
         *out_cfg = ((int32_t)(slot_a.seq - slot_b.seq) >= 0) ? slot_a : slot_b;
+        syscfg_stamp_wifi_ext(out_cfg);
         return 0;
     }
     if (valid_a) {
         *out_cfg = slot_a;
+        syscfg_stamp_wifi_ext(out_cfg);
         return 0;
     }
     if (valid_b) {
         *out_cfg = slot_b;
+        syscfg_stamp_wifi_ext(out_cfg);
         return 0;
     }
 
@@ -94,6 +181,7 @@ int syscfg_save(const syscfg_backend_t *be, syscfg_data_t *cfg)
     cfg->version = SYSCFG_VERSION;
     cfg->seq++;
     cfg->crc32 = syscfg_crc32(cfg, offsetof(syscfg_data_t, crc32));
+    syscfg_stamp_wifi_ext(cfg);
     target_slot = (int)(cfg->seq & 1U);
     return be->write_slot(be->ctx, target_slot, cfg, sizeof(*cfg));
 }

@@ -42,6 +42,7 @@
 #include "utils/settings.h"
 #include "utils/timer.h"
 #include "vfs_storage.h"
+#include "wifi/wifi_sta.h"
 #include "ff.h"
 
 extern void ui_plane_rtos_bind(int debe_layer, int x_offset);
@@ -465,6 +466,9 @@ static void ui_task_entry(void *arg)
     /* Start on SCREEN_SPINNER so live 60 FPS video + PRTS overlay take center stage */
     screen_show(SCREEN_SPINNER);
     drm_warpper_mark_gui_ready(&g_drm_warpper);
+
+    /* Non-blocking background auto-connect for saved XR819 Wi-Fi credentials */
+    wifi_sta_start_auto_connect_task();
 
     /* Stage 1/2 First-boot orchestration:
      *  - hw_configured == 0 -> launch universal hardware & screen selection wizard

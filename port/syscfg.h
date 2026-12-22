@@ -6,6 +6,9 @@
 
 #define SYSCFG_MAGIC            0x3147464353415045ULL /* "EPASCFG1" */
 #define SYSCFG_VERSION          1U
+#define SYSCFG_WIFI_EXT_MAGIC   0x31464957UL /* "WIF1" */
+#define SYSCFG_WIFI_SSID_MAX    32U
+#define SYSCFG_WIFI_PASS_MAX    64U
 
 typedef enum {
     EPASS_BOARD_REV_0_2  = 0,
@@ -46,7 +49,19 @@ typedef struct {
     uint8_t  hw_configured;    /* 0 = factory universal boot (run HW/screen wizard); 1 = confirmed */
     uint8_t  reserved[10];
     uint32_t crc32;
+
+    /* Appended v1.1 Wi-Fi auto-connect extension (offset 72..183, independent CRC32 so
+     * legacy 72-byte epass_cfg_a/b.bin files and older bootloaders stay 100% compatible). */
+    uint32_t wifi_ext_magic;    /* SYSCFG_WIFI_EXT_MAGIC when present */
+    uint8_t  wifi_auto_connect; /* 1 = auto-join saved SSID at boot */
+    uint8_t  wifi_reserved[3];
+    char     wifi_ssid[SYSCFG_WIFI_SSID_MAX + 1U];
+    char     wifi_pass[SYSCFG_WIFI_PASS_MAX + 1U];
+    uint8_t  wifi_pad[2];
+    uint32_t wifi_ext_crc32;    /* CRC32 of [wifi_ext_magic .. wifi_pad] */
 } syscfg_data_t;
+
+#define SYSCFG_V1_BASE_SIZE     (offsetof(syscfg_data_t, crc32) + sizeof(uint32_t))
 
 typedef struct {
     int (*read_slot)(void *ctx, int slot, void *buf, size_t len);
@@ -58,5 +73,8 @@ uint32_t syscfg_crc32(const void *data, size_t len);
 void syscfg_defaults(syscfg_data_t *cfg);
 int  syscfg_load(const syscfg_backend_t *be, syscfg_data_t *out_cfg);
 int  syscfg_save(const syscfg_backend_t *be, syscfg_data_t *cfg);
+void syscfg_set_wifi(syscfg_data_t *cfg, const char *ssid, const char *pass, bool auto_connect);
+void syscfg_clear_wifi(syscfg_data_t *cfg);
+bool syscfg_has_wifi(const syscfg_data_t *cfg);
 const char *syscfg_board_rev_name(uint32_t rev);
 const char *syscfg_screen_name(uint32_t screen);

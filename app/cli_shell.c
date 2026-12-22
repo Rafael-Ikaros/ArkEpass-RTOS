@@ -35,6 +35,9 @@
 #include "render/mediaplayer.h"
 #include "usb_service.h"
 #include "net_service.h"
+#include "bsp_sdio.h"
+#include "wifi/xr819_hif.h"
+#include "wifi/wifi_sta.h"
 #include "mpy_app_host.h"
 #include "boot_splash.h"
 #include "operator_catalog.h"
@@ -840,6 +843,138 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
         char sbuf[256];
         net_service_format_summary(sbuf, sizeof(sbuf));
         cli_printf(out, ctx, "%s\n", sbuf);
+    } else if (strcmp(argv[0], "wifi") == 0) {
+        if (argc >= 2 && strcmp(argv[1], "probe") == 0) {
+            int rc = wifi_sta_probe();
+            bsp_sdio_info_t sdi;
+            xr819_caps_t caps;
+            bsp_sdio_get_info(&sdi);
+            xr819_hif_get_caps(&caps);
+            cli_printf(out, ctx,
+                       "wifi probe rc=%d | SDIO: vid=0x%04x pid=0x%04x %u-bit clk=%luHz irq=%lu\n"
+                       "  SDIO diag: cmd=%u err=%d rint=0x%08lx st=0x%08lx resp0=0x%08lx ccu=0x%08lx\n"
+                       "  GPIO diag: PE_CFG0=0x%08lx PE_DAT=0x%08lx(pre=0x%08lx) PF_CFG0=0x%08lx\n"
+                       "  XR819: ready=%d bufs=%ux%u hw=%u.%u fw=%u.%u dpll=0x%08lx label=\"%s\"\n",
+                       rc, (unsigned)sdi.vendor_id, (unsigned)sdi.device_id,
+                       (unsigned)sdi.bus_width, (unsigned long)sdi.clock_hz, (unsigned long)sdi.irq_count,
+                       (unsigned)sdi.last_cmd, (int)sdi.last_err,
+                       (unsigned long)sdi.last_rint, (unsigned long)sdi.last_status,
+                       (unsigned long)sdi.last_resp0, (unsigned long)sdi.ccu_clk,
+                       (unsigned long)sdi.pe_cfg0, (unsigned long)sdi.pe_dat,
+                       (unsigned long)sdi.pe_dat_pre, (unsigned long)sdi.pf_cfg0,
+                       caps.ready ? 1 : 0, (unsigned)caps.num_inp_ch_bufs, (unsigned)caps.size_inp_ch_buf,
+                       (unsigned)caps.hw_id, (unsigned)caps.hw_sub_id,
+                       (unsigned)caps.fw_ver, (unsigned)caps.fw_build,
+                       (unsigned long)caps.dpll_val, caps.fw_label);
+        } else if (argc >= 2 && strcmp(argv[1], "scan") == 0) {
+            wifi_ap_info_t *aps = (wifi_ap_info_t *)malloc(WIFI_STA_MAX_SCAN_APS * sizeof(wifi_ap_info_t));
+            if (!aps) {
+                cli_printf(out, ctx, "OOM\n");
+                return;
+            }
+            int cnt = wifi_sta_scan(aps, WIFI_STA_MAX_SCAN_APS, 5000U);
+            if (cnt < 0) {
+                cli_printf(out, ctx, "wifi scan failed (rc=%d)\n", cnt);
+            } else {
+                cli_printf(out, ctx, "Found %d APs:\n", cnt);
+                for (int i = 0; i < cnt; i++) {
+                    cli_printf(out, ctx, "  [%2d] ch=%2u rssi=%4d %-8s %02X:%02X:%02X:%02X:%02X:%02X  %s\n",
+                               i, (unsigned)aps[i].channel, (int)aps[i].rssi,
+                               wifi_sec_name(aps[i].sec),
+                               aps[i].bssid[0], aps[i].bssid[1], aps[i].bssid[2],
+                               aps[i].bssid[3], aps[i].bssid[4], aps[i].bssid[5],
+                               aps[i].ssid[0] ? aps[i].ssid : "<hidden>");
+                }
+            }
+            free(aps);
+        } else if (argc >= 3 && strcmp(argv[1], "join") == 0) {
+            const char *ssid = argv[2];
+            const char *pass = (argc >= 4) ? argv[3] : NULL;
+            int rc = wifi_sta_join(ssid, pass, 8000U);
+            if (rc != 0) {
+                cli_printf(out, ctx, "wifi join '%s' failed (rc=%d)\n", ssid, rc);
+            } else {
+                char ip[20], gw[20];
+                bool bound = false;
+                for (int i = 0; i < 60; i++) {
+                    if (net_service_wifi_get_ip(ip, sizeof(ip), gw, sizeof(gw))) {
+                        bound = true;
+                        break;
+                    }
+                    vTaskDelay(pdMS_TO_TICKS(100));
+                }
+                if (bound) {
+                    cli_printf(out, ctx, "wifi joined '%s' -> IP=%s GW=%s\n", ssid, ip, gw);
+                } else {
+                    cli_printf(out, ctx, "wifi joined '%s' (DHCP still pending, check 'wifi status')\n", ssid);
+                }
+            }
+        } else if (argc >= 3 && strcmp(argv[1], "save") == 0) {
+            const char *ssid = argv[2];
+            const char *pass = (argc >= 4) ? argv[3] : NULL;
+            syscfg_data_t *cfg = vfs_get_syscfg();
+            if (!cfg) {
+                cli_printf(out, ctx, "syscfg unavailable\n");
+            } else {
+                syscfg_set_wifi(cfg, ssid, pass, true);
+                int rc = vfs_save_syscfg();
+                if (rc == 0) {
+                    cli_printf(out, ctx, "wifi saved '%s' (auto=1)\n", cfg->wifi_ssid);
+                } else {
+                    cli_printf(out, ctx, "wifi save failed (rc=%d)\n", rc);
+                }
+            }
+        } else if (argc >= 2 && strcmp(argv[1], "clear") == 0) {
+            syscfg_data_t *cfg = vfs_get_syscfg();
+            if (!cfg) {
+                cli_printf(out, ctx, "syscfg unavailable\n");
+            } else {
+                syscfg_clear_wifi(cfg);
+                int rc = vfs_save_syscfg();
+                if (rc == 0) {
+                    cli_printf(out, ctx, "wifi config cleared\n");
+                } else {
+                    cli_printf(out, ctx, "wifi clear failed (rc=%d)\n", rc);
+                }
+            }
+        } else if (argc >= 2 && strcmp(argv[1], "cfg") == 0) {
+            syscfg_data_t *cfg = vfs_get_syscfg();
+            cli_printf(out, ctx,
+                       "Wi-Fi cfg: saved=%s auto=%u pass=%s\n",
+                       (cfg && cfg->wifi_ssid[0]) ? cfg->wifi_ssid : "-",
+                       (cfg && cfg->wifi_auto_connect) ? 1U : 0U,
+                       (cfg && cfg->wifi_pass[0]) ? "set" : "none");
+        } else if (argc >= 2 && (strcmp(argv[1], "disconnect") == 0 || strcmp(argv[1], "off") == 0)) {
+            int rc = wifi_sta_disconnect();
+            cli_printf(out, ctx, "wifi disconnect rc=%d\n", rc);
+        } else if (argc < 2 || strcmp(argv[1], "status") == 0) {
+            wifi_sta_status_t wst;
+            xr819_caps_t caps;
+            wifi_sta_get_status(&wst);
+            xr819_hif_get_caps(&caps);
+            char ip[20], gw[20];
+            bool bound = net_service_wifi_get_ip(ip, sizeof(ip), gw, sizeof(gw));
+            syscfg_data_t *cfg = vfs_get_syscfg();
+            cli_printf(out, ctx,
+                       "Wi-Fi: state=%s hw=%d mac=%02X:%02X:%02X:%02X:%02X:%02X\n"
+                       "  SSID=%s ch=%u rssi=%d sec=%s aid=%u\n"
+                       "  wl0 IP=%s GW=%s | data RX=%lu TX=%lu eapol=%lu/%lu | bh tx=%lu/%lu rx=%lu err=%lu\n"
+                       "  saved=%s auto=%u pass=%s\n",
+                       wifi_state_name(wst.state), wst.hw_ready ? 1 : 0,
+                       wst.mac[0], wst.mac[1], wst.mac[2], wst.mac[3], wst.mac[4], wst.mac[5],
+                       wst.ssid[0] ? wst.ssid : "-", (unsigned)wst.channel, (int)wst.rssi,
+                       wifi_sec_name(wst.sec), (unsigned)wst.aid,
+                       bound ? ip : "0.0.0.0", bound ? gw : "0.0.0.0",
+                       (unsigned long)wst.rx_data_pkts, (unsigned long)wst.tx_data_pkts,
+                       (unsigned long)wst.eapol_rx_pkts, (unsigned long)wst.eapol_tx_pkts,
+                       (unsigned long)caps.tx_frames, (unsigned long)caps.tx_confirms,
+                       (unsigned long)caps.rx_frames, (unsigned long)caps.bh_errors,
+                       (cfg && cfg->wifi_ssid[0]) ? cfg->wifi_ssid : "-",
+                       (cfg && cfg->wifi_auto_connect) ? 1U : 0U,
+                       (cfg && cfg->wifi_pass[0]) ? "set" : "none");
+        } else {
+            cli_printf(out, ctx, "Usage: wifi [probe|scan|join <ssid> [pass]|save <ssid> [pass]|clear|cfg|disconnect|status]\n");
+        }
     } else if (strcmp(argv[0], "mpy") == 0) {
         if (argc < 2 || strcmp(argv[1], "list") == 0) {
             int n = mpy_app_host_count();

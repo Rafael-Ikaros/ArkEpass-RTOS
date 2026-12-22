@@ -44,6 +44,26 @@ void bsp_wdt_disable(void)
 
 void bsp_wdt_reboot_now(void)
 {
+    /*
+     * Drive PE2 LOW before watchdog reset:
+     * - On ArkEPass B0.1, PE2 is XR819_RESET_N (active-low): holds XR819 in
+     *   clean hardware reset throughout the 0.5s WDT countdown.
+     * - On ArkEPass v0.5/v0.6, PE2 is gpio-poweroff (active-high): clearing
+     *   DAT before setting Output keeps it safely inactive with no high glitch.
+     * Also release PF0..PF5 to Hi-Z input to avoid back-powering XR819 SDIO pins.
+     */
+    uint32_t pe_cfg0 = SUNIV_PIO_BASE + 0x90UL;
+    uint32_t pe_dat  = SUNIV_PIO_BASE + 0xA0UL;
+    uint32_t pf_cfg0 = SUNIV_PIO_BASE + 0xB4UL;
+    uint32_t pf_pul0 = SUNIV_PIO_BASE + 0xD0UL;
+    REG32(pf_cfg0) &= ~0x00FFFFFFUL;
+    REG32(pf_pul0) &= ~0x00000FFFUL;
+    REG32(pe_dat)  &= ~BIT(2);
+    uint32_t v = REG32(pe_cfg0);
+    v &= ~(0x7UL << 8);
+    v |= (0x1UL << 8); /* PE2 = Output */
+    REG32(pe_cfg0) = v;
+
     REG32(WDT_CFG_REG) = WDT_CFG_SYS_RESET;
     REG32(WDT_MODE_REG) = (0x0UL << 4) | WDT_MODE_EN; /* 0.5s shortest interval */
     for (;;) {

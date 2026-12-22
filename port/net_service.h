@@ -27,6 +27,13 @@ void net_service_notify_tx_done_from_isr(void);
 void net_service_get_status(net_status_t *out);
 void net_service_format_summary(char *buf, size_t sz);
 
+/* Dual-netif Wi-Fi (wl0 + LwIP DHCP Client) integration */
+typedef int (*net_wifi_tx_fn_t)(const uint8_t *eth_frame, uint16_t len, void *ctx);
+void net_service_wifi_register(const uint8_t mac[6], net_wifi_tx_fn_t tx_fn, void *ctx);
+void net_service_wifi_set_link(bool up);
+void net_service_wifi_rx_eth(const uint8_t *eth_frame, uint16_t len);
+bool net_service_wifi_get_ip(char *ip_buf, size_t ip_sz, char *gw_buf, size_t gw_sz);
+
 /* UDP :9001 callback for PC Performance Monitor telemetry */
 typedef void (*net_udp_rx_cb_t)(const uint8_t *data, uint16_t len,
                                 uint32_t src_ip_be, uint16_t src_port, void *ctx);
