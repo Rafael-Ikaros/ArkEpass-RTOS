@@ -220,6 +220,15 @@ func (t *BiliTunnel) IsRunning() bool {
 	return t.running
 }
 
+func (t *BiliTunnel) TargetAddr() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.targetAddr == "" {
+		return fmt.Sprintf("%s:%d", DefaultDeviceIP, TunnelTCPPort)
+	}
+	return t.targetAddr
+}
+
 func (t *BiliTunnel) Stats() (running bool, ready int32, active int32, total uint64) {
 	t.mu.Lock()
 	running = t.running
@@ -263,6 +272,92 @@ func (t *BiliTunnel) Stop() {
 	t.mu.Unlock()
 }
 
+// isPrivateLANIPv4 returns true for RFC1918 and link-local IPv4 addresses (excluding 198.18.0.0/15 TUN proxy).
+func isPrivateLANIPv4(ip net.IP) bool {
+	v4 := ip.To4()
+	if v4 == nil {
+		return false
+	}
+	if v4[0] == 10 {
+		return true
+	}
+	if v4[0] == 172 && v4[1] >= 16 && v4[1] <= 31 {
+		return true
+	}
+	if v4[0] == 192 && v4[1] == 168 {
+		return true
+	}
+	if v4[0] == 169 && v4[1] == 254 {
+		return true
+	}
+	return false
+}
+
+// findLocalLANIP locates a local non-TUN physical/RNDIS interface IPv4 on the same subnet as targetIP.
+func findLocalLANIP(targetIP net.IP) net.IP {
+	v4 := targetIP.To4()
+	if v4 == nil || !isPrivateLANIPv4(v4) {
+		return nil
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var bestIP net.IP
+	bestOnes := -1
+	for _, iface := range ifaces {
+		if (iface.Flags&net.FlagUp) == 0 || (iface.Flags&net.FlagLoopback) != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			localV4 := ipNet.IP.To4()
+			if localV4 == nil {
+				continue
+			}
+			// Never bind to Clash/Mihomo/v2ray fake-ip TUN adapters (198.18.0.0/15)
+			if localV4[0] == 198 && (localV4[1] == 18 || localV4[1] == 19) {
+				continue
+			}
+			if ipNet.Contains(v4) {
+				ones, _ := ipNet.Mask.Size()
+				if ones > bestOnes {
+					bestOnes = ones
+					bestIP = append(net.IP(nil), localV4...)
+				}
+			}
+		}
+	}
+	return bestIP
+}
+
+// dialDirectLAN dials addr directly through the matching local LAN NIC when target is a private IPv4,
+// preventing Windows proxy TUN default routes (e.g. 198.18.0.1) from hijacking LAN device/printer traffic.
+func dialDirectLAN(network, addr string, timeout time.Duration) (net.Conn, error) {
+	host, _, err := net.SplitHostPort(addr)
+	if err == nil {
+		if targetIP := net.ParseIP(host); targetIP != nil {
+			if localIP := findLocalLANIP(targetIP); localIP != nil {
+				d := &net.Dialer{
+					Timeout:   timeout,
+					LocalAddr: &net.TCPAddr{IP: localIP},
+				}
+				if conn, derr := d.Dial(network, addr); derr == nil {
+					return conn, nil
+				}
+			}
+		}
+	}
+	return net.DialTimeout(network, addr, timeout)
+}
+
 func (t *BiliTunnel) workerLoop(deviceAddr string, stopCh chan struct{}) {
 	for {
 		select {
@@ -270,7 +365,7 @@ func (t *BiliTunnel) workerLoop(deviceAddr string, stopCh chan struct{}) {
 			return
 		default:
 		}
-		conn, err := net.DialTimeout("tcp", deviceAddr, 1200*time.Millisecond)
+		conn, err := dialDirectLAN("tcp", deviceAddr, 1200*time.Millisecond)
 		if err != nil {
 			select {
 			case <-stopCh:
@@ -341,7 +436,7 @@ func (t *BiliTunnel) serveReverseConn(devConn net.Conn, stopCh chan struct{}) {
 		return
 	}
 
-	remote, err := net.DialTimeout("tcp", target, 8*time.Second)
+	remote, err := dialDirectLAN("tcp", target, 8*time.Second)
 	if err != nil {
 		_, _ = devConn.Write([]byte("HTTP/1.1 502 Bad Gateway\r\n\r\n"))
 		return

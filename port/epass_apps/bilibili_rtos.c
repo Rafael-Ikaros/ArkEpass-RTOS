@@ -38,7 +38,6 @@
 #include "net_service.h"
 #include "ui/font_registry.h"
 #include "ui_host.h"
-#include "usb_service.h"
 
 #include "mbedtls/ctr_drbg.h"
 #include "mbedtls/entropy.h"
@@ -1968,7 +1967,7 @@ static void bili_build_ui(bili_ctx_t *b)
     lv_obj_add_flag(b->qr_box, LV_OBJ_FLAG_HIDDEN);
 
     b->qr_status_lbl = lv_label_create(b->qr_cont);
-    lv_label_set_text(b->qr_status_lbl, "初始化 RNDIS 网络...");
+    lv_label_set_text(b->qr_status_lbl, "等待 Wi-Fi 网络就绪...");
     lv_label_set_long_mode(b->qr_status_lbl, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(b->qr_status_lbl, W - 40 * sc);
     lv_obj_set_style_text_font(b->qr_status_lbl, bl_font_body(14), 0);
@@ -2401,8 +2400,6 @@ int app_bilibili_main(void)
     atomic_store(&b->stop_req, 0);
     atomic_store(&b->dl_cancel, 0);
 
-    usb_svc_mode_t saved_usb = USB_SVC_MODE_MTP;
-    (void)usb_service_enter_temp_rndis(&saved_usb);
     bili_refresh_cache_storage(b);
 
     b->logged_in = bili_load_cookie(b);
@@ -2411,7 +2408,7 @@ int app_bilibili_main(void)
         b->cur_tab = BILI_TAB_RCMD;
         b->tab_cursor = BILI_TAB_RCMD;
     }
-    snprintf(b->status_msg, sizeof(b->status_msg), "等待 RNDIS 网络与隧道就绪...");
+    snprintf(b->status_msg, sizeof(b->status_msg), "等待 Wi-Fi 网络就绪...");
 
     hal_input_t in;
     hal_input_init(&in);
@@ -2437,8 +2434,10 @@ int app_bilibili_main(void)
         if (!initial_triggered) {
             net_status_t ns;
             net_service_get_status(&ns);
+            char wip[20];
+            bool wifi_up = net_service_wifi_get_ip(wip, sizeof(wip), NULL, 0);
             if (ns.link_up && t_link_up == 0ULL) t_link_up = now;
-            bool ready = net_tunnel_has_peer() ||
+            bool ready = wifi_up || net_tunnel_has_peer() ||
                          (t_link_up != 0ULL && (now - t_link_up) >= 2200000ULL && ns.rx_packets >= 2U);
             if (ready || (now - t_start) > 4500000ULL) {
                 initial_triggered = true;
@@ -2752,7 +2751,6 @@ int app_bilibili_main(void)
     (void)f_unlink(BILI_CACHE_FLASH_FF);
     bsp_disp_video_enable(false);
     hal_input_destroy(&in);
-    usb_service_restore_temp_mode(saved_usb);
     for (int i = 0; i < BILI_FEED_VISIBLE; i++) {
         if (b->thumb_bufs[i]) free(b->thumb_bufs[i]);
     }

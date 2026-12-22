@@ -100,6 +100,23 @@ type logEntry struct {
 	Line string `json:"line"`
 }
 
+// deviceHTTPClient creates a direct-connect HTTP client that explicitly bypasses
+// Windows system/environment HTTP proxies so RNDIS (192.168.7.1) and local LAN
+// Wi-Fi device requests are never hijacked by local proxy software.
+func deviceHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			Proxy: nil,
+			DialContext: (&net.Dialer{
+				Timeout:   timeout,
+				KeepAlive: 15 * time.Second,
+			}).DialContext,
+			DisableKeepAlives: true,
+		},
+	}
+}
+
 type rndisStatus struct {
 	Online bool
 	IP     string
@@ -121,9 +138,18 @@ type AppState struct {
 	appStore   *AppStoreService
 	vddMgr     *VDDManager
 
-	// Device discovery
+	// Device discovery & dynamic target IP (default 192.168.7.1 RNDIS, or wl0 LAN IP)
+	targetIP  string
 	felStatus FelDeviceStatus
 	rndis     rndisStatus
+
+	// On-device XR819 Wi-Fi state
+	wifiStatus   WifiStatus
+	wifiAPs      []WifiAP
+	wifiBusy     bool
+	wifiLastErr  string
+	wifiLastScan string
+	wifiProbeRaw string
 
 	// Firmware & NAND flash
 	fwPkg        *FirmwarePackage
@@ -181,6 +207,7 @@ func newAppState() *AppState {
 		progressStage: "就绪：等待开始操作",
 		bambuClient:   NewBambuCloudClient(),
 		bambuStatus:   "输入拓竹邮箱或手机号 → 发验证码 → 登录，自动拉取名下打印机并探测局域网 IP。",
+		targetIP:      DefaultDeviceIP,
 		rndis:         rndisStatus{IP: DefaultDeviceIP},
 	}
 	if sess, err := LoadBambuSession(); err == nil && sess != nil {
@@ -293,33 +320,88 @@ func (a *AppState) probeEpmAsync(verbose bool) {
 	}()
 }
 
+func (a *AppState) getTargetIP() string {
+	a.mu.Lock()
+	ip := a.targetIP
+	a.mu.Unlock()
+	if ip == "" {
+		return DefaultDeviceIP
+	}
+	return ip
+}
+
+func (a *AppState) setTargetIP(raw string) (string, error) {
+	ip, err := ValidateDeviceIP(raw)
+	if err != nil {
+		return "", err
+	}
+	a.mu.Lock()
+	prev := a.targetIP
+	a.targetIP = ip
+	if prev != ip {
+		a.rndis.Online = false
+		a.rndis.IP = ip
+	}
+	a.mu.Unlock()
+
+	a.castSvc.SetTargetIP(ip)
+	a.pcmonSvc.SetTargetIP(ip)
+
+	if prev != ip {
+		mode := "Wi-Fi 局域网"
+		if ip == DefaultDeviceIP {
+			mode = "USB RNDIS"
+		}
+		a.appendLog(fmt.Sprintf("[网络] 已切换设备目标 IP -> %s (%s)", ip, mode))
+		if a.biliTunnel.IsRunning() {
+			a.biliTunnel.Stop()
+			_ = a.biliTunnel.Start(fmt.Sprintf("%s:%d", ip, TunnelTCPPort), a.appendLog)
+		}
+		if pRun, _, _, _, _ := a.pcmonSvc.Snapshot(); pRun {
+			a.pcmonSvc.Stop(nil)
+			a.pcmonSvc.Start(func() {}, a.appendLog)
+		}
+	}
+	a.probeRndisAsync(true)
+	return ip, nil
+}
+
 func (a *AppState) probeRndisAsync(verbose bool) {
 	go func() {
-		cli := &http.Client{Timeout: 900 * time.Millisecond}
-		resp, err := cli.Get("http://" + DefaultDeviceIP + "/api/info")
+		ip := a.getTargetIP()
+		isWifiIP := ip != DefaultDeviceIP
+		tag := "RNDIS"
+		if isWifiIP {
+			tag = "Wi-Fi"
+		}
+		cli := deviceHTTPClient(900 * time.Millisecond)
+		resp, err := cli.Get("http://" + ip + "/api/info")
 		if err != nil {
 			// Fallback: probe /api/cmd?c=info
-			resp, err = cli.Get("http://" + DefaultDeviceIP + "/api/cmd?c=info")
+			resp, err = cli.Get("http://" + ip + "/api/cmd?c=info")
 		}
 		if err != nil {
 			a.mu.Lock()
-			a.rndis.Online = false
+			if a.targetIP == ip {
+				a.rndis.Online = false
+				a.rndis.IP = ip
+			}
 			a.mu.Unlock()
 			if verbose {
-				a.appendLog("[RNDIS] 未检测到 192.168.7.1 设备")
+				a.appendLog(fmt.Sprintf("[%s] 未检测到 %s 设备", tag, ip))
 			}
 			return
 		}
 		defer resp.Body.Close()
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		txt := strings.TrimSpace(string(body))
-		if resp2, err2 := cli.Get("http://" + DefaultDeviceIP + "/api/cmd?c=syscfg"); err2 == nil {
+		if resp2, err2 := cli.Get("http://" + ip + "/api/cmd?c=syscfg"); err2 == nil {
 			b2, _ := io.ReadAll(io.LimitReader(resp2.Body, 1024))
 			resp2.Body.Close()
 			txt += " " + string(b2)
 		}
 		lower := strings.ToLower(txt)
-		model := "ArkEPass (RNDIS)"
+		model := "ArkEPass (" + tag + ")"
 		if strings.Contains(lower, "b0.1") || strings.Contains(lower, "lcd10") || strings.Contains(lower, "800x1280") {
 			model = "ArkEPass B0.1 (10\" 800×1280)"
 		} else if strings.Contains(lower, "f1c200s") {
@@ -328,12 +410,54 @@ func (a *AppState) probeRndisAsync(verbose bool) {
 			model = "ArkEPass F1C100s"
 		}
 		a.mu.Lock()
-		a.rndis = rndisStatus{Online: true, IP: DefaultDeviceIP, Model: model}
+		wasOnline := a.rndis.Online
+		wifiEmpty := a.wifiStatus.UpdatedAt == ""
+		if a.targetIP == ip {
+			a.rndis = rndisStatus{Online: true, IP: ip, Model: model}
+		}
 		a.mu.Unlock()
 		if verbose {
-			a.appendLog("[RNDIS] 设备在线: http://" + DefaultDeviceIP + " (" + model + ")")
+			a.appendLog(fmt.Sprintf("[%s] 设备在线: http://%s (%s)", tag, ip, model))
+		}
+		if verbose || !wasOnline || wifiEmpty {
+			a.refreshWifiStatusAsync(false)
 		}
 	}()
+}
+
+func (a *AppState) refreshWifiStatusAsync(verbose bool) {
+	go func() {
+		_, _ = a.fetchWifiStatus(verbose)
+	}()
+}
+
+func (a *AppState) fetchWifiStatus(verbose bool) (WifiStatus, error) {
+	out, via, err := a.execRemoteCommandTimeout("wifi status", 5*time.Second)
+	if err != nil {
+		if verbose {
+			a.appendLog("[Wi-Fi] 获取状态失败: " + err.Error())
+		}
+		return WifiStatus{}, err
+	}
+	st, perr := ParseWifiStatusOutput(out)
+	if perr != nil {
+		a.mu.Lock()
+		a.wifiLastErr = perr.Error()
+		a.mu.Unlock()
+		if verbose {
+			a.appendLog("[Wi-Fi] " + perr.Error())
+		}
+		return st, perr
+	}
+	st.UpdatedAt = time.Now().Format("15:04:05")
+	a.mu.Lock()
+	a.wifiStatus = st
+	a.wifiLastErr = ""
+	a.mu.Unlock()
+	if verbose {
+		a.appendLog(fmt.Sprintf("[Wi-Fi:%s] state=%s hw=%v ssid=%s ip=%s rssi=%d", via, st.State, st.HWReady, st.SSID, st.IP, st.RSSI))
+	}
+	return st, nil
 }
 
 func (a *AppState) refreshDisksAsync(verbose bool) {
@@ -534,29 +658,46 @@ func (a *AppState) refreshBambuDevices() {
 	a.appendLog(fmt.Sprintf("[拓竹账号] 已识别 %d 台打印机。", len(devs)))
 }
 
-// execRemoteCommand sends a CLI command over RNDIS HTTP first, then falls back to WinUSB EPM.
+// execRemoteCommand sends a CLI command over HTTP (RNDIS or Wi-Fi LAN IP) first,
+// then falls back to WinUSB EPM.
 func (a *AppState) execRemoteCommand(cmd string) (string, string, error) {
+	return a.execRemoteCommandTimeout(cmd, 2500*time.Millisecond)
+}
+
+func (a *AppState) execRemoteCommandTimeout(cmd string, timeout time.Duration) (string, string, error) {
 	cmd = strings.TrimSpace(cmd)
 	if cmd == "" {
 		return "", "", fmt.Errorf("命令为空")
 	}
+	if timeout <= 0 {
+		timeout = 2500 * time.Millisecond
+	}
 
-	// 1. Try RNDIS HTTP (192.168.7.1/api/cmd?c=...)
-	cli := &http.Client{Timeout: 2500 * time.Millisecond}
-	u := "http://" + DefaultDeviceIP + "/api/cmd?c=" + url.QueryEscape(cmd)
+	ip := a.getTargetIP()
+	via := "RNDIS"
+	if ip != DefaultDeviceIP {
+		via = "Wi-Fi"
+	}
+
+	// 1. Try device HTTP (<targetIP>/api/cmd?c=...)
+	cli := deviceHTTPClient(timeout)
+	u := "http://" + ip + "/api/cmd?c=" + url.QueryEscape(cmd)
 	if resp, err := cli.Get(u); err == nil {
 		defer resp.Body.Close()
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 16384))
 		a.mu.Lock()
-		a.rndis.Online = true
+		if a.targetIP == ip {
+			a.rndis.Online = true
+			a.rndis.IP = ip
+		}
 		a.mu.Unlock()
-		return string(body), "RNDIS", nil
+		return string(body), via, nil
 	}
 
 	// 2. Fallback: WinUSB EPM ExecCommand
 	epm, err := OpenEPMClient()
 	if err != nil {
-		return "", "", fmt.Errorf("未检测到 RNDIS (192.168.7.1) 或 WinUSB EPM 设备")
+		return "", "", fmt.Errorf("未检测到 %s (%s) 或 WinUSB EPM 设备", via, ip)
 	}
 	defer epm.Close()
 	out, err := epm.ExecCommand(cmd)
@@ -579,7 +720,7 @@ func (a *AppState) startBackgroundMonitors(stopCh <-chan struct{}) {
 	go func() {
 		time.Sleep(1200 * time.Millisecond)
 		if !a.biliTunnel.IsRunning() {
-			_ = a.biliTunnel.Start(fmt.Sprintf("%s:%d", DefaultDeviceIP, TunnelTCPPort), a.appendLog)
+			_ = a.biliTunnel.Start(fmt.Sprintf("%s:%d", a.getTargetIP(), TunnelTCPPort), a.appendLog)
 		}
 	}()
 
@@ -738,9 +879,20 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 				"nand_free":  epmDev.NANDFreeBytes,
 			},
 			"rndis": map[string]any{
-				"online": a.rndis.Online,
-				"ip":     a.rndis.IP,
-				"model":  a.rndis.Model,
+				"online":     a.rndis.Online,
+				"ip":         a.rndis.IP,
+				"target_ip":  a.targetIP,
+				"is_wifi_ip": a.targetIP != DefaultDeviceIP,
+				"model":      a.rndis.Model,
+			},
+			"wifi": map[string]any{
+				"busy":      a.wifiBusy,
+				"status":    a.wifiStatus,
+				"has_ip":    a.wifiStatus.HasBoundIP(),
+				"aps":       a.wifiAPs,
+				"last_err":  a.wifiLastErr,
+				"last_scan": a.wifiLastScan,
+				"probe_raw": a.wifiProbeRaw,
 			},
 			"flash": map[string]any{
 				"has_fw":        a.fwPkg != nil,
@@ -807,6 +959,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		}
 		resp["cast"] = map[string]any{
 			"running": cRun,
+			"target":  a.castSvc.TargetAddr(),
 			"status":  cStat,
 			"mode":    cMode,
 			"fps":     cFPS,
@@ -824,6 +977,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		}
 		resp["pcmon"] = map[string]any{
 			"running":   pRun,
+			"target":    a.pcmonSvc.TargetAddr(),
 			"hz":        pHz,
 			"sent":      pSent,
 			"cpu_pct":   float64(pPkt.CPUPctX10) / 10.0,
@@ -833,6 +987,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		}
 		resp["tunnel"] = map[string]any{
 			"running": tRun,
+			"target":  a.biliTunnel.TargetAddr(),
 			"ready":   tReady,
 			"active":  tAct,
 			"total":   tTot,
@@ -863,9 +1018,310 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		writeJSON(w, map[string]any{"via": via, "output": out})
 	})
 
+	// Dynamic device target IP (RNDIS 192.168.7.1 or Wi-Fi wl0 LAN IP)
+	mux.HandleFunc("/api/device/ip", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			IP string `json:"ip"`
+		}
+		readJSON(r, &req)
+		ip, err := a.setTargetIP(req.IP)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{
+			"ok":      true,
+			"ip":      ip,
+			"message": "已切换目标设备 IP 为 " + ip,
+		})
+	})
+
+	// XR819 Wi-Fi endpoints (use extended timeouts for scan / join / DHCP)
+	mux.HandleFunc("/api/wifi/status", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Quiet bool `json:"quiet"`
+		}
+		readJSON(r, &req)
+		st, err := a.fetchWifiStatus(!req.Quiet)
+		if err != nil {
+			if req.Quiet {
+				writeJSON(w, map[string]any{"ok": false})
+				return
+			}
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "status": st})
+	})
+
+	mux.HandleFunc("/api/wifi/probe", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		if a.wifiBusy {
+			a.mu.Unlock()
+			writeJSON(w, map[string]any{"error": "正在执行其他 Wi-Fi 操作，请稍候"})
+			return
+		}
+		a.wifiBusy = true
+		a.wifiLastErr = ""
+		a.mu.Unlock()
+
+		go func() {
+			defer func() {
+				a.mu.Lock()
+				a.wifiBusy = false
+				a.mu.Unlock()
+			}()
+			out, via, err := a.execRemoteCommandTimeout("wifi probe", 12*time.Second)
+			if err != nil {
+				a.mu.Lock()
+				a.wifiLastErr = err.Error()
+				a.mu.Unlock()
+				a.appendLog("[Wi-Fi] 探测失败: " + err.Error())
+				return
+			}
+			a.mu.Lock()
+			a.wifiProbeRaw = strings.TrimSpace(out)
+			a.mu.Unlock()
+			firstLine := strings.TrimSpace(strings.Split(strings.TrimSpace(out), "\n")[0])
+			a.appendLog(fmt.Sprintf("[Wi-Fi:%s] %s", via, firstLine))
+			_, _ = a.fetchWifiStatus(false)
+		}()
+		writeJSON(w, map[string]any{"message": "正在探测板载 XR819 Wi-Fi 芯片..."})
+	})
+
+	mux.HandleFunc("/api/wifi/scan", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		if a.wifiBusy {
+			a.mu.Unlock()
+			writeJSON(w, map[string]any{"error": "正在执行其他 Wi-Fi 操作，请稍候"})
+			return
+		}
+		a.wifiBusy = true
+		a.wifiLastErr = ""
+		a.mu.Unlock()
+
+		go func() {
+			defer func() {
+				a.mu.Lock()
+				a.wifiBusy = false
+				a.mu.Unlock()
+			}()
+			a.appendLog("[Wi-Fi] 开始扫描 2.4GHz 热点（约 5 秒）...")
+			out, via, err := a.execRemoteCommandTimeout("wifi scan", 18*time.Second)
+			if err != nil {
+				a.mu.Lock()
+				a.wifiLastErr = err.Error()
+				a.mu.Unlock()
+				a.appendLog("[Wi-Fi] 扫描失败: " + err.Error())
+				return
+			}
+			aps, perr := ParseWifiScanOutput(out)
+			if perr != nil {
+				a.mu.Lock()
+				a.wifiLastErr = perr.Error()
+				a.mu.Unlock()
+				a.appendLog("[Wi-Fi] 扫描失败: " + perr.Error())
+				return
+			}
+			a.mu.Lock()
+			a.wifiAPs = aps
+			a.wifiLastScan = time.Now().Format("15:04:05")
+			a.wifiLastErr = ""
+			a.mu.Unlock()
+			a.appendLog(fmt.Sprintf("[Wi-Fi:%s] 扫描完成，共发现 %d 个 2.4GHz 热点。", via, len(aps)))
+			_, _ = a.fetchWifiStatus(false)
+		}()
+		writeJSON(w, map[string]any{"message": "正在扫描周边 2.4GHz 热点（约 5 秒）..."})
+	})
+
+	mux.HandleFunc("/api/wifi/join", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			SSID         string `json:"ssid"`
+			Password     string `json:"password"`
+			AutoSwitchIP bool   `json:"auto_switch_ip"`
+			SaveConfig   bool   `json:"save_config"`
+		}
+		readJSON(r, &req)
+		cmd, err := FormatWifiJoinCmd(req.SSID, req.Password)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		var saveCmd string
+		if req.SaveConfig {
+			saveCmd, err = FormatWifiSaveCmd(req.SSID, req.Password)
+			if err != nil {
+				writeJSON(w, map[string]any{"error": err.Error()})
+				return
+			}
+		}
+		a.mu.Lock()
+		if a.wifiBusy {
+			a.mu.Unlock()
+			writeJSON(w, map[string]any{"error": "正在执行其他 Wi-Fi 操作，请稍候"})
+			return
+		}
+		a.wifiBusy = true
+		a.wifiLastErr = ""
+		a.mu.Unlock()
+
+		go func() {
+			defer func() {
+				a.mu.Lock()
+				a.wifiBusy = false
+				a.mu.Unlock()
+			}()
+			a.appendLog(fmt.Sprintf("[Wi-Fi] 正在连接热点 '%s'（含 WPA2 握手与 DHCP，最多 14 秒）...", req.SSID))
+			out, via, err := a.execRemoteCommandTimeout(cmd, 22*time.Second)
+			if err != nil {
+				a.mu.Lock()
+				a.wifiLastErr = err.Error()
+				a.mu.Unlock()
+				a.appendLog("[Wi-Fi] 连接请求失败: " + err.Error())
+				return
+			}
+			ip, gw, pending, perr := ParseWifiJoinOutput(out)
+			if perr != nil {
+				a.mu.Lock()
+				a.wifiLastErr = perr.Error()
+				a.mu.Unlock()
+				a.appendLog("[Wi-Fi] " + perr.Error())
+				_, _ = a.fetchWifiStatus(false)
+				return
+			}
+			if pending {
+				a.appendLog(fmt.Sprintf("[Wi-Fi:%s] 已关联 '%s'，DHCP 仍在分配中，请稍候点击刷新状态。", via, req.SSID))
+			} else {
+				a.appendLog(fmt.Sprintf("[Wi-Fi:%s] 已连接 '%s' -> IP=%s GW=%s", via, req.SSID, ip, gw))
+			}
+			if saveCmd != "" {
+				sout, svia, serr := a.execRemoteCommandTimeout(saveCmd, 8*time.Second)
+				if serr != nil {
+					a.appendLog("[Wi-Fi] 保存开机配置失败: " + serr.Error())
+				} else {
+					a.appendLog(fmt.Sprintf("[Wi-Fi:%s] %s（下次开机将自动回连）", svia, strings.TrimSpace(sout)))
+				}
+			}
+			_, _ = a.fetchWifiStatus(false)
+			if req.AutoSwitchIP && ip != "" && ip != "0.0.0.0" {
+				_, _ = a.setTargetIP(ip)
+			}
+		}()
+		writeJSON(w, map[string]any{"message": fmt.Sprintf("正在连接 '%s'...", req.SSID)})
+	})
+
+	mux.HandleFunc("/api/wifi/save", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			SSID     string `json:"ssid"`
+			Password string `json:"password"`
+		}
+		readJSON(r, &req)
+		cmd, err := FormatWifiSaveCmd(req.SSID, req.Password)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		a.mu.Lock()
+		if a.wifiBusy {
+			a.mu.Unlock()
+			writeJSON(w, map[string]any{"error": "正在执行其他 Wi-Fi 操作，请稍候"})
+			return
+		}
+		a.wifiBusy = true
+		a.wifiLastErr = ""
+		a.mu.Unlock()
+
+		go func() {
+			defer func() {
+				a.mu.Lock()
+				a.wifiBusy = false
+				a.mu.Unlock()
+			}()
+			out, via, err := a.execRemoteCommandTimeout(cmd, 8*time.Second)
+			if err != nil {
+				a.mu.Lock()
+				a.wifiLastErr = err.Error()
+				a.mu.Unlock()
+				a.appendLog("[Wi-Fi] 保存配置失败: " + err.Error())
+				return
+			}
+			a.appendLog(fmt.Sprintf("[Wi-Fi:%s] %s", via, strings.TrimSpace(out)))
+			_, _ = a.fetchWifiStatus(false)
+		}()
+		writeJSON(w, map[string]any{"message": fmt.Sprintf("正在保存 Wi-Fi 配置 '%s' 到 Flash...", req.SSID)})
+	})
+
+	mux.HandleFunc("/api/wifi/clear", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		if a.wifiBusy {
+			a.mu.Unlock()
+			writeJSON(w, map[string]any{"error": "正在执行其他 Wi-Fi 操作，请稍候"})
+			return
+		}
+		a.wifiBusy = true
+		a.wifiLastErr = ""
+		a.mu.Unlock()
+
+		go func() {
+			defer func() {
+				a.mu.Lock()
+				a.wifiBusy = false
+				a.mu.Unlock()
+			}()
+			out, via, err := a.execRemoteCommandTimeout("wifi clear", 8*time.Second)
+			if err != nil {
+				a.mu.Lock()
+				a.wifiLastErr = err.Error()
+				a.mu.Unlock()
+				a.appendLog("[Wi-Fi] 清除已存配置失败: " + err.Error())
+				return
+			}
+			a.appendLog(fmt.Sprintf("[Wi-Fi:%s] %s", via, strings.TrimSpace(out)))
+			_, _ = a.fetchWifiStatus(false)
+		}()
+		writeJSON(w, map[string]any{"message": "正在清除板载已保存的 Wi-Fi 配置..."})
+	})
+
+	mux.HandleFunc("/api/wifi/disconnect", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		if a.wifiBusy {
+			a.mu.Unlock()
+			writeJSON(w, map[string]any{"error": "正在执行其他 Wi-Fi 操作，请稍候"})
+			return
+		}
+		a.wifiBusy = true
+		a.wifiLastErr = ""
+		prevWifiIP := a.wifiStatus.IP
+		a.mu.Unlock()
+
+		go func() {
+			defer func() {
+				a.mu.Lock()
+				a.wifiBusy = false
+				a.mu.Unlock()
+			}()
+			out, via, err := a.execRemoteCommandTimeout("wifi disconnect", 10*time.Second)
+			if err != nil {
+				a.mu.Lock()
+				a.wifiLastErr = err.Error()
+				a.mu.Unlock()
+				a.appendLog("[Wi-Fi] 断开失败: " + err.Error())
+				return
+			}
+			a.appendLog(fmt.Sprintf("[Wi-Fi:%s] %s", via, strings.TrimSpace(out)))
+			// If toolbox was targeting the disconnected Wi-Fi IP, fall back to RNDIS IP
+			if prevWifiIP != "" && a.getTargetIP() == prevWifiIP {
+				_, _ = a.setTargetIP(DefaultDeviceIP)
+			}
+			_, _ = a.fetchWifiStatus(false)
+		}()
+		writeJSON(w, map[string]any{"message": "正在断开 Wi-Fi 连接..."})
+	})
+
 	mux.HandleFunc("/api/remote/screenshot", func(w http.ResponseWriter, r *http.Request) {
-		cli := &http.Client{Timeout: 15 * time.Second}
-		resp, err := cli.Get("http://" + DefaultDeviceIP + "/api/screenshot")
+		ip := a.getTargetIP()
+		cli := deviceHTTPClient(15 * time.Second)
+		resp, err := cli.Get("http://" + ip + "/api/screenshot")
 		if err != nil {
 			http.Error(w, err.Error(), 502)
 			return
@@ -1367,7 +1823,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			a.appendLog("免防火墙反向网络隧道已关闭。")
 			writeJSON(w, map[string]any{"message": "反向隧道已停止"})
 		} else {
-			if err := a.biliTunnel.Start(fmt.Sprintf("%s:%d", DefaultDeviceIP, TunnelTCPPort), a.appendLog); err != nil {
+			if err := a.biliTunnel.Start(fmt.Sprintf("%s:%d", a.getTargetIP(), TunnelTCPPort), a.appendLog); err != nil {
 				writeJSON(w, map[string]any{"error": err.Error()})
 				return
 			}

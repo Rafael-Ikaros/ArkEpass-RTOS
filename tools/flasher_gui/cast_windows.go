@@ -230,12 +230,13 @@ func BitrateForPreset(preset int) int {
 }
 
 type CastService struct {
-	mu      sync.Mutex
-	running bool
-	stopCh  chan struct{}
-	cfg     CastConfig
-	sources []CastSource
-	ffmpeg  string
+	mu       sync.Mutex
+	running  bool
+	stopCh   chan struct{}
+	cfg      CastConfig
+	sources  []CastSource
+	ffmpeg   string
+	targetIP string
 
 	status  string
 	modeStr string
@@ -256,10 +257,30 @@ func NewCastService() *CastService {
 			AutoVDD:       true,
 			SourceIdx:     0,
 		},
-		sources: ListCastSources(),
-		ffmpeg:  FindFFmpeg(),
-		status:  "待机：请在通行证打开「USB 副屏投屏」，再点击下方开始 60FPS 高清投屏",
+		sources:  ListCastSources(),
+		ffmpeg:   FindFFmpeg(),
+		targetIP: DefaultDeviceIP,
+		status:   "待机：请在通行证打开「USB 副屏投屏」，再点击下方开始 60FPS 高清投屏",
 	}
+}
+
+func (c *CastService) SetTargetIP(ip string) {
+	if ip == "" {
+		ip = DefaultDeviceIP
+	}
+	c.mu.Lock()
+	c.targetIP = ip
+	c.mu.Unlock()
+}
+
+func (c *CastService) TargetAddr() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ip := c.targetIP
+	if ip == "" {
+		ip = DefaultDeviceIP
+	}
+	return fmt.Sprintf("%s:%d", ip, CastTCPPort)
 }
 
 func (c *CastService) RefreshSources() {
@@ -482,7 +503,12 @@ func (c *CastService) Start(onUpdate func(), onLog func(string)) {
 	c.running = true
 	c.stopCh = make(chan struct{})
 	stopCh := c.stopCh
-	c.status = "正在连接通行证 192.168.7.1:9000 ..."
+	targetIP := c.targetIP
+	if targetIP == "" {
+		targetIP = DefaultDeviceIP
+	}
+	target := fmt.Sprintf("%s:%d", targetIP, CastTCPPort)
+	c.status = "正在连接通行证 " + target + " ..."
 	c.fps = 0
 	c.kbps = 0
 	c.frames = 0
@@ -506,14 +532,13 @@ func (c *CastService) Start(onUpdate func(), onLog func(string)) {
 			}
 		}()
 
-		target := fmt.Sprintf("%s:%d", DefaultDeviceIP, CastTCPPort)
 		conn, err := net.DialTimeout("tcp", target, 4*time.Second)
 		if err != nil {
 			c.mu.Lock()
-			c.status = "连接失败：请确认通行证已打开「USB 副屏投屏」并已枚举 RNDIS (" + err.Error() + ")"
+			c.status = "连接失败：请确认通行证已打开「副屏投屏」且 " + targetIP + " 网络可达 (" + err.Error() + ")"
 			c.mu.Unlock()
 			if onLog != nil {
-				onLog("[投屏] 连接 192.168.7.1:9000 失败: " + err.Error())
+				onLog("[投屏] 连接 " + target + " 失败: " + err.Error())
 			}
 			return
 		}
@@ -598,8 +623,12 @@ func (c *CastService) runTileLoop(conn net.Conn, stopCh chan struct{}, onUpdate 
 	c.mu.Lock()
 	landscape := c.cfg.Landscape
 	fpsTarget := c.cfg.TargetFPS
+	targetIP := c.targetIP
+	if targetIP == "" {
+		targetIP = DefaultDeviceIP
+	}
 	c.modeStr = "内置 RLE565 增量瓦片 (零依赖)"
-	c.status = "正在推流 -> 192.168.7.1:9000（内置 RLE565 引擎）"
+	c.status = fmt.Sprintf("正在推流 -> %s:%d（内置 RLE565 引擎）", targetIP, CastTCPPort)
 	c.mu.Unlock()
 	if onLog != nil {
 		onLog("[投屏] 已连接设备，使用内置零依赖 RLE565 增量瓦片引擎推流。")
@@ -764,8 +793,12 @@ func (c *CastService) runMFH264Loop(conn net.Conn, stopCh chan struct{}, onUpdat
 	defer capObj.Close()
 
 	c.mu.Lock()
+	targetIP := c.targetIP
+	if targetIP == "" {
+		targetIP = DefaultDeviceIP
+	}
 	c.modeStr = fmt.Sprintf("Windows 内置 H.264 → Cedrus 硬解 (%dx%d)", capW, capH)
-	c.status = fmt.Sprintf("推流中 -> 192.168.7.1:9000（内置 H.264 零依赖 %dFPS）", fpsTarget)
+	c.status = fmt.Sprintf("推流中 -> %s:%d（内置 H.264 零依赖 %dFPS）", targetIP, CastTCPPort, fpsTarget)
 	c.mu.Unlock()
 	if onLog != nil {
 		onLog(fmt.Sprintf("[投屏] 已启用 Windows 内置 Media Foundation H.264 引擎 (%dx%d @ %dfps %dkbps，免 ffmpeg)", capW, capH, fpsTarget, bitrateK))
@@ -909,8 +942,12 @@ func (c *CastService) runH264Loop(conn net.Conn, ffmpegPath string, stopCh chan 
 	}()
 
 	c.mu.Lock()
+	targetIP := c.targetIP
+	if targetIP == "" {
+		targetIP = DefaultDeviceIP
+	}
 	c.modeStr = fmt.Sprintf("H.264 Cedrus 硬解 (%dx%d @ %dfps)", capW, capH, fpsTarget)
-	c.status = "正在推流 -> 192.168.7.1:9000（H.264 低延迟硬解模式）"
+	c.status = fmt.Sprintf("正在推流 -> %s:%d（H.264 低延迟硬解模式）", targetIP, CastTCPPort)
 	c.mu.Unlock()
 	if onLog != nil {
 		onLog(fmt.Sprintf("[投屏] 已启用 H.264 低延迟硬件解码推流：%dx%d @ %dfps %dkbps", capW, capH, fpsTarget, bitrateK))

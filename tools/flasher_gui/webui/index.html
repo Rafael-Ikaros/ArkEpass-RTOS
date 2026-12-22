@@ -152,6 +152,19 @@ button.sm{padding:5px 10px;font-size:12px}
 .printer-row:hover{border-color:rgba(148,163,184,.35)}
 .printer-row.active{border-color:var(--green);background:rgba(34,197,94,.09)}
 
+/* Wi-Fi AP list */
+.wifi-list{display:flex;flex-direction:column;gap:6px;max-height:390px;overflow-y:auto;padding-right:2px}
+.wifi-list::-webkit-scrollbar{width:6px}
+.wifi-list::-webkit-scrollbar-thumb{background:#243147;border-radius:99px}
+.wifi-row{padding:9px 11px;border-radius:8px;background:#0e1524;border:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;transition:all .14s}
+.wifi-row:hover{border-color:rgba(56,189,248,.45);background:#131d33}
+.wifi-row.active{border-color:var(--accent);background:rgba(56,189,248,.11)}
+.wifi-rssi{font-family:var(--mono);font-size:12px;font-weight:700;min-width:66px;text-align:right}
+.wifi-rssi.good{color:var(--green)}
+.wifi-rssi.mid{color:var(--amber)}
+.wifi-rssi.weak{color:var(--red)}
+.wifi-err-box{padding:8px 10px;border-radius:7px;background:var(--red-bg);border:1px solid rgba(239,68,68,.35);color:#fca5a5;font-size:12px;display:none}
+
 /* Telemetry bar */
 .meter{display:flex;flex-direction:column;gap:4px}
 .meter-top{display:flex;justify-content:space-between;font-size:12px}
@@ -187,6 +200,7 @@ button.sm{padding:5px 10px;font-size:12px}
       <div class="pill" id="pill-fel"><span class="dot"></span><span id="pill-fel-txt">FEL 未连接</span></div>
       <div class="pill" id="pill-epm"><span class="dot"></span><span id="pill-epm-txt">EPM 未连接</span></div>
       <div class="pill" id="pill-rndis"><span class="dot"></span><span id="pill-rndis-txt">RNDIS 未连接</span></div>
+      <div class="pill" id="pill-wifi" style="cursor:pointer;display:none" onclick="go('wifi')" title="点击进入 Wi-Fi 无线配网"><span class="dot"></span><span id="pill-wifi-txt">wl0 未连接</span></div>
       <div class="pill" id="pill-admin" style="display:none"><span class="dot"></span><span>管理员</span></div>
       <button class="sm" onclick="probeAll()">刷新设备</button>
     </div>
@@ -199,6 +213,10 @@ button.sm{padding:5px 10px;font-size:12px}
       <div class="nav-item active" data-page="overview" onclick="go('overview')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
         <span>设备总览与遥控</span>
+      </div>
+      <div class="nav-item" data-page="wifi" onclick="go('wifi')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+        <span>Wi-Fi 无线配网</span>
       </div>
       <div class="nav-item" data-page="flash" onclick="go('flash')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
@@ -231,7 +249,7 @@ button.sm{padding:5px 10px;font-size:12px}
         <div class="page-hdr">
           <div>
             <h1>设备总览与无按键虚拟遥控</h1>
-            <p>支持通过 USB RNDIS（192.168.7.1）或 WinUSB EPM 远程操控无实体按键的 B0.1 10寸价签，零引脚冲突</p>
+            <p>支持通过 USB RNDIS（192.168.7.1）、板载 Wi-Fi 局域网 IP 或 WinUSB EPM 远程操控无实体按键的 B0.1 10寸价签</p>
           </div>
           <div class="row">
             <button class="sm" onclick="probeAll()">探测全部接口</button>
@@ -250,7 +268,14 @@ button.sm{padding:5px 10px;font-size:12px}
                 <div class="kv"><div class="k">硬件型号 / 屏幕</div><div class="v" id="ov-model">—</div></div>
                 <div class="kv"><div class="k">系统 / 架构</div><div class="v" id="ov-kernel">—</div></div>
                 <div class="kv"><div class="k">板载 Flash 可用</div><div class="v" id="ov-nand">—</div></div>
-                <div class="kv"><div class="k">USB 网卡 / 遥控通道</div><div class="v" id="ov-link">—</div></div>
+                <div class="kv"><div class="k">网络 / 遥控通道</div><div class="v" id="ov-link">—</div></div>
+              </div>
+              <div class="row" style="margin-top:2px">
+                <span style="font-size:12px;color:var(--muted)">目标设备 IP：</span>
+                <input id="target-ip-input" style="width:146px;font-family:var(--mono)" placeholder="192.168.7.1" onkeydown="if(event.key==='Enter')applyTargetIP()">
+                <button class="sm primary" onclick="applyTargetIP()">切换 IP</button>
+                <button class="sm" onclick="applyTargetIP('192.168.7.1')">恢复 RNDIS</button>
+                <button class="sm" id="btn-ov-use-wifi" style="display:none" onclick="useWifiIP()">切到 wl0</button>
               </div>
               <div class="row" style="margin-top:2px">
                 <span style="font-size:12px;color:var(--muted)">一键切换 USB 模式：</span>
@@ -305,9 +330,100 @@ button.sm{padding:5px 10px;font-size:12px}
             </div>
             <div class="screen-box">
               <img id="preview-img" style="display:none" alt="设备实时画面">
-              <div class="empty" id="preview-empty">连接 USB RNDIS（192.168.7.1）后点击「截屏」即可实时查看 B0.1 / 通行证当前画面</div>
+              <div class="empty" id="preview-empty">连接 USB RNDIS（192.168.7.1）或切换为板端 Wi-Fi IP 后，点击「截屏」即可实时查看设备画面</div>
             </div>
             <div class="card-sub" id="preview-hint">提示：点击左侧任意虚拟按键后约 0.4 秒会自动刷新画面（开启自动刷新时每 2 秒同步）。</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAGE 1.5: XR819 WI-FI PROVISIONING & DYNAMIC IP -->
+      <section class="page" id="page-wifi">
+        <div class="page-hdr">
+          <div>
+            <h1>XR819 Wi-Fi 无线配网与局域网直连</h1>
+            <p>扫描并连接 2.4GHz 无线热点，获取板载 wl0 局域网 IP 后可摆脱 USB 数据线进行无线遥控、截屏、投屏与监控推送</p>
+          </div>
+          <div class="row">
+            <button class="sm" id="btn-wifi-probe" onclick="wifiProbe()">探测芯片</button>
+            <button class="sm" onclick="wifiStatus(false)">刷新状态</button>
+            <button class="sm primary" id="btn-wifi-scan-hdr" onclick="wifiScan()">扫描热点</button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <!-- Left: Status + Join form -->
+          <div style="display:flex;flex-direction:column;gap:14px">
+            <div class="card">
+              <div class="card-hdr">
+                <div class="card-title">板载 Wi-Fi (wl0) 连接状态</div>
+                <span class="badge" id="wifi-state-badge">未检测</span>
+              </div>
+              <div class="kv-grid">
+                <div class="kv"><div class="k">已连热点 / 信道</div><div class="v" id="wifi-ssid">—</div></div>
+                <div class="kv"><div class="k">wl0 IP / 网关</div><div class="v" id="wifi-ip">0.0.0.0</div></div>
+                <div class="kv"><div class="k">信号 / 加密 / MAC</div><div class="v" id="wifi-meta">—</div></div>
+                <div class="kv"><div class="k">数据 / EAPOL / BH</div><div class="v" id="wifi-diag">—</div></div>
+                <div class="kv" style="grid-column:1 / -1"><div class="k">开机自动回连（Flash syscfg）</div><div class="v" id="wifi-saved">未保存</div></div>
+              </div>
+              <div class="wifi-err-box" id="wifi-err"></div>
+              <div class="row">
+                <button class="sm primary" id="btn-wifi-use-ip" onclick="useWifiIP()" disabled>切工具箱到此 Wi-Fi IP</button>
+                <button class="sm" id="btn-wifi-back-rndis" style="display:none" onclick="applyTargetIP('192.168.7.1')">切回 RNDIS (192.168.7.1)</button>
+                <button class="sm danger" id="btn-wifi-disc" onclick="wifiDisconnect()">断开 Wi-Fi</button>
+                <button class="sm" id="btn-wifi-clear" onclick="wifiClear()">清除已存配置</button>
+              </div>
+              <div class="card-sub" id="wifi-target-hint">当前工具箱目标 IP：192.168.7.1（USB RNDIS）</div>
+            </div>
+
+            <div class="card">
+              <div class="card-hdr">
+                <div class="card-title">连接 2.4GHz 无线热点（wifi join）</div>
+                <span class="badge info">OPEN / WPA2-PSK</span>
+              </div>
+              <div class="field">
+                <label>热点名称 (SSID)</label>
+                <input id="wifi-join-ssid" placeholder="点击右侧扫描列表自动填入，或手动输入 2.4GHz SSID" maxlength="32">
+              </div>
+              <div class="field">
+                <label>热点密码（开放网络可留空）</label>
+                <div class="row">
+                  <input id="wifi-join-pass" type="password" style="flex:1" placeholder="输入 WPA2-PSK 密码" maxlength="64" onkeydown="if(event.key==='Enter')wifiJoin()">
+                  <button class="sm" type="button" id="btn-wifi-eye" onclick="toggleWifiPassVis()">显示</button>
+                </div>
+              </div>
+              <label style="display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);cursor:pointer">
+                <input type="checkbox" id="wifi-save-cfg" style="width:auto" checked>
+                <span>连接成功后保存到板载 Flash（下次开机自动回连此热点）</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);cursor:pointer">
+                <input type="checkbox" id="wifi-auto-switch" style="width:auto">
+                <span>获取 wl0 局域网 IP 后自动切换工具箱目标 IP（需与电脑处于同一局域网）</span>
+              </label>
+              <div class="row">
+                <button class="primary" id="btn-wifi-join" onclick="wifiJoin()">连接热点</button>
+                <button class="sm" id="btn-wifi-save" onclick="wifiSave()">仅保存配置</button>
+              </div>
+              <div class="card-sub">提示：XR819 仅支持 2.4GHz 频段，暂不支持 5GHz 或纯 WPA3。扫描耗时约 5 秒，关联及 DHCP 分配最多需 14 秒。</div>
+            </div>
+          </div>
+
+          <!-- Right: Scanned AP list -->
+          <div class="card">
+            <div class="card-hdr">
+              <div class="card-title">周边 2.4GHz 热点列表</div>
+              <div class="row">
+                <span class="badge" id="wifi-scan-badge">尚未扫描</span>
+                <button class="sm primary" id="btn-wifi-scan" onclick="wifiScan()">扫描 2.4GHz</button>
+              </div>
+            </div>
+            <div class="wifi-list" id="wifi-ap-list">
+              <div class="card-sub" style="padding:16px 4px">点击右上角「扫描 2.4GHz」扫描周边热点，点击任意热点即可自动填入 SSID。</div>
+            </div>
+            <div class="kv" id="wifi-probe-box" style="display:none">
+              <div class="k">最近一次 XR819 硬件探测（wifi probe）</div>
+              <div class="v" id="wifi-probe-out" style="font-size:11px;white-space:pre-wrap;font-weight:400;color:#cbd5e1"></div>
+            </div>
           </div>
         </div>
       </section>
@@ -562,7 +678,10 @@ button.sm{padding:5px 10px;font-size:12px}
         <div class="page-hdr">
           <div>
             <h1>60 FPS 副屏投屏与电脑性能监控</h1>
-            <p>通过 USB RNDIS（192.168.7.1）提供硬编 H.264 投屏、MttVDD 虚拟扩展屏、实时硬件监控及 B 站/拓竹反向隧道</p>
+            <p id="comp-target-sub">通过 USB RNDIS（192.168.7.1）或板载 Wi-Fi 局域网 IP 提供硬编 H.264 投屏、MttVDD 虚拟扩展屏、实时硬件监控及 B 站/拓竹反向隧道</p>
+          </div>
+          <div class="row">
+            <span class="badge info" id="comp-target-badge">目标: 192.168.7.1</span>
           </div>
         </div>
 
@@ -734,6 +853,11 @@ let logLines = [];
 let previewRot = 0;
 let autoSnapTimer = null;
 let selectedPrinterIdx = 0;
+let selectedWifiBSSID = '';
+
+function escHtml(s){
+  return String(s ?? '').replace(/[&<>"']/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
 
 function toast(msg){
   const el = document.getElementById('toast');
@@ -763,6 +887,7 @@ function go(page){
   document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active', p.id==='page-'+page));
   if(page==='apps') apiPost('/api/epm/probe',{quiet:true});
   if(page==='companion') apiPost('/api/cast/refresh',{quiet:true});
+  if(page==='wifi') apiPost('/api/wifi/status',{quiet:true});
 }
 
 function setFlashTab(t){
@@ -790,6 +915,123 @@ function copyLogs(){
 
 function probeAll(){
   apiPost('/api/probe-all',{});
+}
+
+async function applyTargetIP(overrideIP){
+  const inp = document.getElementById('target-ip-input');
+  const raw = (overrideIP !== undefined) ? overrideIP : (inp ? inp.value.trim() : '');
+  const j = await apiPost('/api/device/ip',{ip: raw});
+  if(j && j.ok && inp){
+    inp.value = j.ip;
+    didAutoSnap = false;
+  }
+}
+
+async function useWifiIP(){
+  const ip = S && S.wifi && S.wifi.status && S.wifi.status.ip;
+  if(!ip || ip === '0.0.0.0'){
+    toast('板载 wl0 尚未获取到有效 IP');
+    return;
+  }
+  await applyTargetIP(ip);
+}
+
+async function wifiStatus(quiet){
+  await apiPost('/api/wifi/status',{quiet: !!quiet});
+}
+async function wifiProbe(){
+  await apiPost('/api/wifi/probe',{});
+}
+async function wifiScan(){
+  await apiPost('/api/wifi/scan',{});
+}
+async function wifiJoin(){
+  const ssid = document.getElementById('wifi-join-ssid').value.trim();
+  const password = document.getElementById('wifi-join-pass').value;
+  const autoSwitch = document.getElementById('wifi-auto-switch').checked;
+  const saveConfig = document.getElementById('wifi-save-cfg').checked;
+  if(!ssid){
+    toast('请先输入或选择要连接的 2.4GHz 热点名称 (SSID)');
+    return;
+  }
+  await apiPost('/api/wifi/join',{ssid, password, auto_switch_ip: autoSwitch, save_config: saveConfig});
+}
+async function wifiSave(){
+  const ssid = document.getElementById('wifi-join-ssid').value.trim();
+  const password = document.getElementById('wifi-join-pass').value;
+  if(!ssid){
+    toast('请先输入或选择要保存的 2.4GHz 热点名称 (SSID)');
+    return;
+  }
+  await apiPost('/api/wifi/save',{ssid, password});
+}
+async function wifiClear(){
+  await apiPost('/api/wifi/clear',{});
+}
+async function wifiDisconnect(){
+  await apiPost('/api/wifi/disconnect',{});
+}
+function toggleWifiPassVis(){
+  const inp = document.getElementById('wifi-join-pass');
+  const btn = document.getElementById('btn-wifi-eye');
+  const show = inp.type === 'password';
+  inp.type = show ? 'text' : 'password';
+  btn.textContent = show ? '隐藏' : '显示';
+}
+function selectWifiAP(idx){
+  const aps = (S && S.wifi && S.wifi.aps) || [];
+  const ap = aps[idx];
+  if(!ap) return;
+  selectedWifiBSSID = ap.bssid || '';
+  const ssidInp = document.getElementById('wifi-join-ssid');
+  const passInp = document.getElementById('wifi-join-pass');
+  if(!ap.hidden && ap.ssid){
+    ssidInp.value = ap.ssid;
+  } else {
+    ssidInp.value = '';
+    ssidInp.focus();
+  }
+  if(ap.sec === 'OPEN'){
+    passInp.value = '';
+  } else if(!ap.hidden){
+    passInp.focus();
+  }
+  renderWifiAPs();
+}
+function rssiClass(rssi){
+  if(rssi >= -60) return 'good';
+  if(rssi >= -75) return 'mid';
+  return 'weak';
+}
+function renderWifiAPs(){
+  const box = document.getElementById('wifi-ap-list');
+  if(!box) return;
+  const aps = (S && S.wifi && S.wifi.aps) || [];
+  if(!aps.length){
+    box.innerHTML = '<div class="card-sub" style="padding:16px 4px">暂无扫描结果，点击右上角「扫描 2.4GHz」获取周边热点列表。</div>';
+    return;
+  }
+  box.innerHTML = '';
+  const curSSID = (S && S.wifi && S.wifi.status && S.wifi.status.state === 'CONNECTED') ? (S.wifi.status.ssid || '') : '';
+  aps.forEach((ap, i)=>{
+    const row = document.createElement('div');
+    const isSel = selectedWifiBSSID && selectedWifiBSSID === ap.bssid;
+    row.className = 'wifi-row' + (isSel ? ' active' : '');
+    row.onclick = ()=>selectWifiAP(i);
+    const title = ap.hidden ? '&lt;隐藏网络&gt;' : escHtml(ap.ssid);
+    const connectedTag = (!ap.hidden && curSSID && ap.ssid === curSSID) ? ' <span class="badge ok">已连接</span>' : '';
+    const secCls = ap.sec === 'OPEN' ? 'warn' : 'info';
+    row.innerHTML = `
+      <div style="min-width:0;flex:1">
+        <div style="font-weight:700;font-size:13px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span>${title}</span>
+          <span class="badge ${secCls}">${escHtml(ap.sec || 'OPEN')}</span>${connectedTag}
+        </div>
+        <div style="font-size:11.5px;color:var(--muted);font-family:var(--mono);margin-top:2px">CH ${ap.channel} · ${escHtml(ap.bssid)}</div>
+      </div>
+      <div class="wifi-rssi ${rssiClass(ap.rssi)}">${ap.rssi} dBm</div>`;
+    box.appendChild(row);
+  });
 }
 
 async function remoteCmd(cmd){
@@ -826,7 +1068,8 @@ function snapNow(){
     empty.style.display = 'none';
   };
   tmp.onerror = ()=>{
-    if(!img.src) empty.textContent = '未检测到 RNDIS 设备（192.168.7.1），请先在设备端或左侧切到 RNDIS 模式';
+    const tip = (S && S.rndis && (S.rndis.target_ip || S.rndis.ip)) || '192.168.7.1';
+    if(!img.src) empty.textContent = `未检测到设备（${tip}），请确认已连接 RNDIS 或切换为正确的板端 Wi-Fi 局域网 IP`;
   };
   tmp.src = url;
 }
@@ -962,9 +1205,24 @@ function renderState(s){
   pEpm.className = 'pill ' + (s.epm.connected ? 'info' : '');
   document.getElementById('pill-epm-txt').textContent = s.epm.connected ? ('EPM: '+(s.epm.model||'已连接')) : 'EPM 未连接';
 
+  const targetIP = s.rndis.target_ip || s.rndis.ip || '192.168.7.1';
+  const linkLabel = s.rndis.is_wifi_ip ? 'Wi-Fi' : 'RNDIS';
   const pRnd = document.getElementById('pill-rndis');
   pRnd.className = 'pill ' + (s.rndis.online ? 'ok' : '');
-  document.getElementById('pill-rndis-txt').textContent = s.rndis.online ? ('RNDIS: '+s.rndis.ip) : 'RNDIS 未连接';
+  document.getElementById('pill-rndis-txt').textContent = s.rndis.online ? `${linkLabel}: ${targetIP}` : `${linkLabel} 未连接 (${targetIP})`;
+
+  const wSt = (s.wifi && s.wifi.status) || {};
+  const wHasIP = !!(s.wifi && s.wifi.has_ip);
+  const pWifi = document.getElementById('pill-wifi');
+  if(pWifi){
+    if(wHasIP || wSt.state === 'CONNECTED'){
+      pWifi.style.display = 'inline-flex';
+      pWifi.className = 'pill ' + (wHasIP ? 'info' : 'warn');
+      document.getElementById('pill-wifi-txt').textContent = wHasIP ? `wl0: ${wSt.ip}` : `wl0: ${wSt.ssid || '已关联'}`;
+    } else {
+      pWifi.style.display = 'none';
+    }
+  }
 
   document.getElementById('pill-admin').style.display = s.is_admin ? 'inline-flex' : 'none';
   if(s.is_admin) document.getElementById('pill-admin').className = 'pill warn';
@@ -973,7 +1231,7 @@ function renderState(s){
   const ovBadge = document.getElementById('ov-conn-badge');
   if(s.rndis.online || s.epm.connected){
     ovBadge.className = 'badge ok';
-    ovBadge.textContent = s.rndis.online && s.epm.connected ? 'RNDIS + EPM 双在线' : (s.rndis.online ? 'RNDIS 在线' : 'EPM 在线');
+    ovBadge.textContent = s.rndis.online && s.epm.connected ? `${linkLabel} + EPM 双在线` : (s.rndis.online ? `${linkLabel} 在线` : 'EPM 在线');
   } else if(s.fel.connected){
     ovBadge.className = 'badge warn';
     ovBadge.textContent = 'FEL 刷机模式';
@@ -981,10 +1239,86 @@ function renderState(s){
     ovBadge.className = 'badge';
     ovBadge.textContent = '未检测到设备';
   }
-  document.getElementById('ov-model').textContent = s.epm.connected ? s.epm.model : (s.rndis.online ? (s.rndis.model || 'ArkEPass (RNDIS)') : (s.fel.connected ? s.fel.soc : '—'));
+  document.getElementById('ov-model').textContent = s.epm.connected ? s.epm.model : (s.rndis.online ? (s.rndis.model || `ArkEPass (${linkLabel})`) : (s.fel.connected ? s.fel.soc : '—'));
   document.getElementById('ov-kernel').textContent = s.epm.connected ? `${s.epm.kernel} (${s.epm.arch})` : (s.rndis.online ? 'ArkEPass FreeRTOS Next' : '—');
   document.getElementById('ov-nand').textContent = s.epm.connected ? `${fmtMB(s.epm.nand_free)} / ${fmtMB(s.epm.nand_total)}` : (s.fel.nand || '—');
-  document.getElementById('ov-link').textContent = s.rndis.online ? `http://${s.rndis.ip} (可用虚拟遥控+截屏)` : (s.epm.connected ? 'WinUSB EPM (可用虚拟遥控)' : '请插入 USB');
+  document.getElementById('ov-link').textContent = s.rndis.online ? `http://${targetIP} (${linkLabel} 遥控+截屏)` : (s.epm.connected ? 'WinUSB EPM (可用虚拟遥控)' : `目标 ${targetIP} 未连接`);
+
+  const ipInp = document.getElementById('target-ip-input');
+  if(ipInp && document.activeElement !== ipInp && ipInp.value !== targetIP){
+    ipInp.value = targetIP;
+  }
+  const ovUseWifi = document.getElementById('btn-ov-use-wifi');
+  if(ovUseWifi){
+    if(wHasIP && targetIP !== wSt.ip){
+      ovUseWifi.style.display = 'inline-flex';
+      ovUseWifi.textContent = `切到 wl0 (${wSt.ip})`;
+    } else {
+      ovUseWifi.style.display = 'none';
+    }
+  }
+
+  // Wi-Fi page
+  if(s.wifi){
+    const wBusy = !!s.wifi.busy;
+    const wBadge = document.getElementById('wifi-state-badge');
+    if(wBusy){
+      wBadge.className = 'badge warn';
+      wBadge.textContent = '操作执行中...';
+    } else if(wSt.state === 'CONNECTED' && wHasIP){
+      wBadge.className = 'badge ok';
+      wBadge.textContent = '已连接 · DHCP 就绪';
+    } else if(wSt.state === 'CONNECTED'){
+      wBadge.className = 'badge warn';
+      wBadge.textContent = '已关联 · 等待 DHCP';
+    } else if(wSt.state){
+      wBadge.className = 'badge';
+      wBadge.textContent = `${wSt.state}${wSt.hw_ready ? ' (HW就绪)' : ''}`;
+    } else {
+      wBadge.className = 'badge';
+      wBadge.textContent = '未检测';
+    }
+    document.getElementById('wifi-ssid').textContent = wSt.ssid ? `${wSt.ssid} (CH ${wSt.channel || '-'})` : '未连接热点';
+    document.getElementById('wifi-ip').textContent = wHasIP ? `${wSt.ip} / ${wSt.gw || '-'}` : (wSt.ip || '0.0.0.0');
+    document.getElementById('wifi-meta').textContent = wSt.mac ? `${wSt.rssi || 0} dBm · ${wSt.sec || '-'} · ${wSt.mac}` : '—';
+    document.getElementById('wifi-diag').textContent = wSt.updated_at ? `RX=${wSt.data_rx} TX=${wSt.data_tx} · EAPOL=${wSt.eapol_rx}/${wSt.eapol_tx} · BH err=${wSt.bh_err}` : '—';
+    const savedEl = document.getElementById('wifi-saved');
+    if(savedEl){
+      savedEl.textContent = wSt.saved_ssid ? `${wSt.saved_ssid} · ${wSt.saved_auto ? '开机自动回连已开启' : '未启用自动回连'}${wSt.saved_has_pass ? ' · 已存密码' : ' · 开放网络'}` : '未保存开机热点';
+    }
+    const wErr = document.getElementById('wifi-err');
+    if(s.wifi.last_err){
+      wErr.style.display = 'block';
+      wErr.textContent = s.wifi.last_err;
+    } else {
+      wErr.style.display = 'none';
+    }
+    const btnUseIP = document.getElementById('btn-wifi-use-ip');
+    btnUseIP.disabled = !wHasIP || targetIP === wSt.ip;
+    btnUseIP.textContent = (wHasIP && targetIP === wSt.ip) ? `已使用 wl0 (${wSt.ip})` : (wHasIP ? `切工具箱到此 IP (${wSt.ip})` : '切工具箱到此 Wi-Fi IP');
+    document.getElementById('btn-wifi-back-rndis').style.display = s.rndis.is_wifi_ip ? 'inline-flex' : 'none';
+    document.getElementById('wifi-target-hint').textContent = `当前工具箱目标 IP：${targetIP}（${s.rndis.is_wifi_ip ? 'Wi-Fi 局域网直连' : 'USB RNDIS'}）` + (wSt.updated_at ? ` · 状态更新于 ${wSt.updated_at}` : '');
+    ['btn-wifi-probe','btn-wifi-scan','btn-wifi-scan-hdr','btn-wifi-join','btn-wifi-save','btn-wifi-clear','btn-wifi-disc'].forEach(id=>{
+      const el = document.getElementById(id);
+      if(el) el.disabled = wBusy;
+    });
+    const scanBadge = document.getElementById('wifi-scan-badge');
+    const apCount = (s.wifi.aps || []).length;
+    scanBadge.className = 'badge ' + (apCount ? 'info' : '');
+    scanBadge.textContent = s.wifi.last_scan ? `${apCount} 个热点 · ${s.wifi.last_scan}` : (wBusy ? '扫描中...' : '尚未扫描');
+    const apKey = JSON.stringify({aps: s.wifi.aps || [], ssid: wSt.ssid || '', st: wSt.state || ''});
+    if(renderState._lastWifiAPKey !== apKey){
+      renderState._lastWifiAPKey = apKey;
+      renderWifiAPs();
+    }
+    const probeBox = document.getElementById('wifi-probe-box');
+    if(s.wifi.probe_raw){
+      probeBox.style.display = 'block';
+      document.getElementById('wifi-probe-out').textContent = s.wifi.probe_raw;
+    } else {
+      probeBox.style.display = 'none';
+    }
+  }
 
   // Flash
   document.getElementById('flash-stage').textContent = s.progress.stage || '就绪';
@@ -1065,6 +1399,8 @@ function renderState(s){
   }
 
   // Companion: Cast
+  const compBadge = document.getElementById('comp-target-badge');
+  if(compBadge) compBadge.textContent = `目标: ${targetIP} (${linkLabel})`;
   const cBadge = document.getElementById('cast-badge');
   cBadge.className = 'badge ' + (s.cast.running ? 'ok' : '');
   cBadge.textContent = s.cast.running ? `推流中 ${s.cast.fps.toFixed(1)} FPS` : '未启动';
@@ -1112,7 +1448,7 @@ function renderState(s){
   const tBadge = document.getElementById('tun-badge');
   tBadge.className = 'badge ' + (s.tunnel.running ? 'ok' : '');
   tBadge.textContent = s.tunnel.running ? '运行中（含拓竹 X2D 桥接）' : '未启动';
-  document.getElementById('tun-stat').textContent = `就绪 ${s.tunnel.ready} · 活跃 ${s.tunnel.active} · 累计转发 ${s.tunnel.total}`;
+  document.getElementById('tun-stat').textContent = `目标 ${s.tunnel.target || targetIP+':9002'} · 就绪 ${s.tunnel.ready} · 活跃 ${s.tunnel.active} · 累计转发 ${s.tunnel.total}`;
   const btnTun = document.getElementById('btn-tun-toggle');
   btnTun.textContent = s.tunnel.running ? '停止反向网络隧道' : '启动反向网络隧道';
   btnTun.className = s.tunnel.running ? 'danger' : 'primary';
@@ -1154,6 +1490,7 @@ async function pullState(){
 
 const initTab = new URLSearchParams(location.search).get('tab');
 if(initTab === 'sd'){ go('flash'); setFlashTab('sd'); }
+else if(initTab === 'wifi'){ go('wifi'); }
 else if(initTab === 'flash'){ go('flash'); }
 else if(initTab === 'apps'){ go('apps'); }
 else if(initTab === 'companion' || initTab === 'cast'){ go('companion'); }

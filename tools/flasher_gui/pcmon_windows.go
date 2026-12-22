@@ -342,6 +342,24 @@ func (s *PCMonService) SetHz(hz int) {
 	s.mu.Unlock()
 }
 
+func (s *PCMonService) SetTargetIP(ip string) {
+	if ip == "" {
+		ip = DefaultDeviceIP
+	}
+	s.mu.Lock()
+	s.target = fmt.Sprintf("%s:%d", ip, PCMonUDPPort)
+	s.mu.Unlock()
+}
+
+func (s *PCMonService) TargetAddr() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.target == "" {
+		return fmt.Sprintf("%s:%d", DefaultDeviceIP, PCMonUDPPort)
+	}
+	return s.target
+}
+
 func (s *PCMonService) Start(onUpdate func(), onLog func(string)) {
 	s.mu.Lock()
 	if s.running {

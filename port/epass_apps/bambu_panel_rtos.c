@@ -37,7 +37,6 @@
 #include "net_service.h"
 #include "ui/font_registry.h"
 #include "ui_host.h"
-#include "usb_service.h"
 
 #include "mbedtls/ctr_drbg.h"
 #include "mbedtls/entropy.h"
@@ -109,6 +108,7 @@ typedef struct {
     atomic_int        state_dirty;
     atomic_int        cam_dirty;
     atomic_uint       cam_frames;
+    atomic_int        mqtt_handshaking;
 
     SemaphoreHandle_t lock;
     TaskHandle_t      mqtt_task;
@@ -231,7 +231,11 @@ static int bm_bio_send(void *ctx, const unsigned char *buf, size_t len)
     bm_bio_ctx_t *bc = (bm_bio_ctx_t *)ctx;
     if (bc->stop_req && atomic_load(bc->stop_req)) return MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY;
     int r = net_tcp_send_ch(bc->ch, buf, len, 5000U);
-    return (r > 0) ? r : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+    if (r <= 0) {
+        printf("[bambu] ch%d bio_send(len=%u) failed rc=%d\n", bc->ch, (unsigned)len, r);
+        return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+    }
+    return r;
 }
 
 static int bm_bio_recv(void *ctx, unsigned char *buf, size_t len)
@@ -240,36 +244,57 @@ static int bm_bio_recv(void *ctx, unsigned char *buf, size_t len)
     if (bc->stop_req && atomic_load(bc->stop_req)) return MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY;
     int r = net_tcp_recv_ch(bc->ch, buf, len, bc->recv_timeout_ms);
     if (r == -2) return MBEDTLS_ERR_SSL_TIMEOUT;
-    if (r < 0) return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+    if (r < 0) {
+        printf("[bambu] ch%d bio_recv(len=%u,tmo=%lu) failed rc=%d\n",
+               bc->ch, (unsigned)len, (unsigned long)bc->recv_timeout_ms, r);
+        return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+    }
     return r;
 }
 
 static int bm_tcp_dial(int ch, const char *host, uint16_t port)
 {
-    if (net_tunnel_acquire_ch(ch, 2500U) == 0) {
-        char req[256];
-        int n = snprintf(req, sizeof(req),
-                         "CONNECT %s:%u HTTP/1.1\r\nHost: %s:%u\r\n\r\n",
-                         host, (unsigned)port, host, (unsigned)port);
-        if (net_tcp_send_ch(ch, (const uint8_t *)req, (size_t)n, 3000U) == n) {
-            char resp[128];
-            size_t rlen = 0;
-            bool ok = false;
-            while (rlen + 1U < sizeof(resp)) {
-                int r = net_tcp_recv_ch(ch, (uint8_t *)resp + rlen, 1U, 4000U);
-                if (r <= 0) break;
-                rlen++;
-                resp[rlen] = '\0';
-                if (rlen >= 4U && strcmp(resp + rlen - 4U, "\r\n\r\n") == 0) {
-                    ok = (strstr(resp, " 200 ") != NULL);
-                    break;
+    uint64_t t0 = bsp_timer_get_us64();
+    char wip[20];
+    bool wifi_up = net_service_wifi_get_ip(wip, sizeof(wip), NULL, 0);
+    bool has_tun = net_tunnel_has_peer();
+
+    if (has_tun || !wifi_up) {
+        if (net_tunnel_acquire_ch(ch, 2500U) == 0) {
+            char req[256];
+            int n = snprintf(req, sizeof(req),
+                             "CONNECT %s:%u HTTP/1.1\r\nHost: %s:%u\r\n\r\n",
+                             host, (unsigned)port, host, (unsigned)port);
+            if (net_tcp_send_ch(ch, (const uint8_t *)req, (size_t)n, 3000U) == n) {
+                char resp[128];
+                size_t rlen = 0;
+                bool ok = false;
+                while (rlen + 1U < sizeof(resp)) {
+                    int r = net_tcp_recv_ch(ch, (uint8_t *)resp + rlen, 1U, 4000U);
+                    if (r <= 0) break;
+                    rlen++;
+                    resp[rlen] = '\0';
+                    if (rlen >= 4U && strcmp(resp + rlen - 4U, "\r\n\r\n") == 0) {
+                        ok = (strstr(resp, " 200 ") != NULL);
+                        break;
+                    }
+                }
+                if (ok) {
+                    printf("[bambu] ch%d dial %s:%u via tunnel ok (%lums)\n",
+                           ch, host, (unsigned)port,
+                           (unsigned long)((bsp_timer_get_us64() - t0) / 1000ULL));
+                    return 0;
                 }
             }
-            if (ok) return 0;
+            net_tcp_close_ch(ch);
         }
-        net_tcp_close_ch(ch);
     }
-    return net_tcp_connect_ch(ch, host, port, 4000U);
+
+    int rc = net_tcp_connect_ch(ch, host, port, 5000U);
+    printf("[bambu] ch%d dial %s:%u direct(%s) rc=%d (%lums)\n",
+           ch, host, (unsigned)port, wifi_up ? wip : "rndis", rc,
+           (unsigned long)((bsp_timer_get_us64() - t0) / 1000ULL));
+    return rc;
 }
 
 static int bm_tls_open(bm_tls_t *t, int ch, atomic_int *stop_req,
@@ -278,10 +303,13 @@ static int bm_tls_open(bm_tls_t *t, int ch, atomic_int *stop_req,
     memset(t, 0, sizeof(*t));
     t->bio.ch = ch;
     t->bio.stop_req = stop_req;
-    t->bio.recv_timeout_ms = recv_tmo_ms;
+    /* Use generous recv timeout during TLS handshake (soft crypto on ARM926 + Wi-Fi RTT),
+     * then restore caller's recv_tmo_ms once handshake succeeds. */
+    t->bio.recv_timeout_ms = (recv_tmo_ms > 8000U) ? recv_tmo_ms : 8000U;
 
     if (bm_tcp_dial(ch, host, port) != 0) return -1;
 
+    uint64_t t_hs = bsp_timer_get_us64();
     mbedtls_ssl_init(&t->ssl);
     mbedtls_ssl_config_init(&t->conf);
     mbedtls_ctr_drbg_init(&t->drbg);
@@ -309,13 +337,19 @@ static int bm_tls_open(bm_tls_t *t, int ch, atomic_int *stop_req,
     int ret;
     while ((ret = mbedtls_ssl_handshake(&t->ssl)) != 0) {
         if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
-            printf("[bambu] ch%d TLS handshake(%s:%u) failed: -0x%04X\n",
-                   ch, host, (unsigned)port, (unsigned)(-ret));
+            printf("[bambu] ch%d TLS handshake(%s:%u) failed: -0x%04X state=%d (%lums)\n",
+                   ch, host, (unsigned)port, (unsigned)(-ret), (int)t->ssl.state,
+                   (unsigned long)((bsp_timer_get_us64() - t_hs) / 1000ULL));
             goto fail;
         }
         if (stop_req && atomic_load(stop_req)) goto fail;
     }
+    t->bio.recv_timeout_ms = recv_tmo_ms;
     t->open = true;
+    printf("[bambu] ch%d TLS handshake(%s:%u) ok (%lums, cipher=%s)\n",
+           ch, host, (unsigned)port,
+           (unsigned long)((bsp_timer_get_us64() - t_hs) / 1000ULL),
+           mbedtls_ssl_get_ciphersuite(&t->ssl));
     return 0;
 
 fail:
@@ -562,7 +596,10 @@ static void bambu_mqtt_task_entry(void *arg)
         bm_set_conn_note(b, use_cloud ? "正在连接拓竹云…" : "正在连接局域网打印机…");
 
         bm_tls_t tls;
-        if (bm_tls_open(&tls, 0, &b->stop_req, host, BAMBU_MQTT_PORT, 600U) != 0) {
+        atomic_store(&b->mqtt_handshaking, 1);
+        int tls_rc = bm_tls_open(&tls, 0, &b->stop_req, host, BAMBU_MQTT_PORT, 600U);
+        atomic_store(&b->mqtt_handshaking, 0);
+        if (tls_rc != 0) {
             if (!use_cloud) {
                 lan_fails++;
                 if (lan_fails >= 3 && bambu_cfg_has_cloud(&b->cfg)) {
@@ -601,6 +638,7 @@ static void bambu_mqtt_task_entry(void *arg)
         }
 
         lan_fails = 0;
+        printf("[bambu] ch0 MQTT CONNACK ok (%s, serial=%s)\n", use_cloud ? "CLOUD" : "LAN", serial);
         char topic_rep[96], topic_req[96];
         snprintf(topic_rep, sizeof(topic_rep), "device/%s/report", serial);
         snprintf(topic_req, sizeof(topic_req), "device/%s/request", serial);
@@ -754,11 +792,21 @@ static void bambu_cam_task_entry(void *arg)
     uint8_t auth[BAMBU_CAM_AUTH_LEN];
     bambu_cam_build_auth(auth, b->cfg.access_code);
 
+    /* Stagger camera TLS handshake so MQTT (ch0) finishes soft-crypto handshake first */
+    for (int w = 0; w < 25 && !atomic_load(&b->stop_req); w++) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+
     while (!atomic_load(&b->stop_req)) {
         if (!b->cfg.camera || !b->cfg.printer_ip[0] || !b->cfg.access_code[0]) {
             vTaskDelay(pdMS_TO_TICKS(500));
             continue;
         }
+
+        for (int w = 0; w < 100 && atomic_load(&b->mqtt_handshaking) && !atomic_load(&b->stop_req); w++) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+        if (atomic_load(&b->stop_req)) break;
 
         xSemaphoreTake(b->lock, portMAX_DELAY);
         snprintf(b->cam_note, sizeof(b->cam_note), "连接相机…");
@@ -766,7 +814,7 @@ static void bambu_cam_task_entry(void *arg)
         atomic_store(&b->state_dirty, 1);
 
         bm_tls_t tls;
-        if (bm_tls_open(&tls, 1, &b->stop_req, b->cfg.printer_ip, BAMBU_CAM_PORT, 5000U) != 0) {
+        if (bm_tls_open(&tls, 1, &b->stop_req, b->cfg.printer_ip, BAMBU_CAM_PORT, 9000U) != 0) {
             xSemaphoreTake(b->lock, portMAX_DELAY);
             snprintf(b->cam_note, sizeof(b->cam_note), "相机等待连接");
             xSemaphoreGive(b->lock);
@@ -1420,6 +1468,7 @@ int app_bambu_panel_main(void)
     atomic_store(&b->state_dirty, 1);
     atomic_store(&b->cam_dirty, 0);
     atomic_store(&b->cam_frames, 0U);
+    atomic_store(&b->mqtt_handshaking, 0);
 
     bsp_disp_get_safe_size(&b->phys_w, &b->phys_h);
     b->big_screen = (b->phys_w >= 600U);
@@ -1435,9 +1484,13 @@ int app_bambu_panel_main(void)
         bambu_init_mock_state(b);
     }
 
-    usb_svc_mode_t saved_usb = USB_SVC_MODE_MTP;
     if (!use_mock) {
-        (void)usb_service_enter_temp_rndis(&saved_usb);
+        char wip[20];
+        if (net_service_wifi_get_ip(wip, sizeof(wip), NULL, 0)) {
+            printf("[bambu] wl0 ready (%s), keeping current USB mode\n", wip);
+        } else {
+            printf("[bambu] wl0 pending, keeping current USB mode\n");
+        }
     }
 
     hal_input_t in;
@@ -1567,9 +1620,6 @@ int app_bambu_panel_main(void)
     }
     ui_host_set_landscape(false);
     hal_input_destroy(&in);
-    if (!use_mock) {
-        usb_service_restore_temp_mode(saved_usb);
-    }
     if (b->cam_fb) free(b->cam_fb);
     vSemaphoreDelete(b->lock);
     free(b);

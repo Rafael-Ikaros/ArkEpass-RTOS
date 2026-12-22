@@ -90,7 +90,7 @@ func isRTSPSPrinter(host string) bool {
 	}
 	rtspProbeMu.Unlock()
 
-	c, err := net.DialTimeout("tcp", net.JoinHostPort(host, "322"), 1200*time.Millisecond)
+	c, err := dialDirectLAN("tcp", net.JoinHostPort(host, "322"), 1200*time.Millisecond)
 	ok := err == nil
 	if ok {
 		_ = c.Close()
@@ -426,31 +426,111 @@ func (d *rtpH264Depack) pushRTP(pkt []byte) (readyAU []byte) {
 	return readyAU
 }
 
+type rtspActiveSession struct {
+	cancelOnce sync.Once
+	cancelCh   chan struct{}
+	doneCh     chan struct{}
+}
+
+func (s *rtspActiveSession) cancel() {
+	s.cancelOnce.Do(func() { close(s.cancelCh) })
+}
+
+var (
+	rtspSessMu    sync.Mutex
+	rtspActiveMap = map[string]*rtspActiveSession{}
+)
+
+func acquireRTSPSSession(host string, onLog func(string)) *rtspActiveSession {
+	cur := &rtspActiveSession{
+		cancelCh: make(chan struct{}),
+		doneCh:   make(chan struct{}),
+	}
+	rtspSessMu.Lock()
+	prev := rtspActiveMap[host]
+	rtspActiveMap[host] = cur
+	rtspSessMu.Unlock()
+
+	if prev != nil {
+		bridgeLog(onLog, fmt.Sprintf("[拓竹相机桥] 正在回收旧的 %s RTSPS 会话（避免 LIVE555 并发冲突）...", host))
+		prev.cancel()
+		select {
+		case <-prev.doneCh:
+		case <-time.After(1800 * time.Millisecond):
+		}
+	}
+	return cur
+}
+
+func releaseRTSPSSession(host string, cur *rtspActiveSession) {
+	rtspSessMu.Lock()
+	if rtspActiveMap[host] == cur {
+		delete(rtspActiveMap, host)
+	}
+	rtspSessMu.Unlock()
+	close(cur.doneCh)
+}
+
 func streamRTSPSToBambu6000(devConn net.Conn, host, accessCode string, stopCh chan struct{}, onLog func(string)) error {
-	dialer := &net.Dialer{Timeout: 5 * time.Second}
-	rtspConn, err := tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(host, "322"), &tls.Config{
+	sess := acquireRTSPSSession(host, onLog)
+	defer releaseRTSPSSession(host, sess)
+
+	rawConn, err := dialDirectLAN("tcp", net.JoinHostPort(host, "322"), 5*time.Second)
+	if err != nil {
+		return fmt.Errorf("RTSPS TCP 直连失败: %w", err)
+	}
+	rtspConn := tls.Client(rawConn, &tls.Config{
 		InsecureSkipVerify: true,
 	})
-	if err != nil {
-		return fmt.Errorf("RTSPS TLS 连接失败: %w", err)
+	_ = rtspConn.SetDeadline(time.Now().Add(5 * time.Second))
+	if err := rtspConn.Handshake(); err != nil {
+		_ = rtspConn.Close()
+		return fmt.Errorf("RTSPS TLS 握手失败: %w", err)
 	}
-	defer rtspConn.Close()
+	_ = rtspConn.SetDeadline(time.Time{})
 
-	// Close RTSPS connection promptly if tunnel stops
+	// Watch device disconnect (device sends nothing after 80B auth until close/abort)
 	doneCh := make(chan struct{})
 	defer close(doneCh)
 	go func() {
+		var b [1]byte
+		_, _ = devConn.Read(b[:])
+		sess.cancel()
+	}()
+	// Unblock rtspConn reads promptly without hard-closing first so TEARDOWN can flush on the wire
+	go func() {
 		select {
 		case <-stopCh:
-			_ = rtspConn.Close()
+			sess.cancel()
+		case <-sess.cancelCh:
 		case <-doneCh:
+			return
+		}
+		_ = rtspConn.SetReadDeadline(time.Now())
+		select {
+		case <-doneCh:
+		case <-time.After(1200 * time.Millisecond):
+			_ = rtspConn.Close()
 		}
 	}()
 
 	br := bufio.NewReaderSize(rtspConn, 64*1024)
 	baseURL := fmt.Sprintf("rtsps://%s:322/streaming/live/1", host)
+	contentBase := baseURL
 	auth := &rtspAuthState{user: "bblp", pass: accessCode}
 	cseq := 1
+	session := ""
+
+	defer func() {
+		if session != "" {
+			td := fmt.Sprintf("TEARDOWN %s RTSP/1.0\r\nCSeq: %d\r\nUser-Agent: BambuPanel/1.1\r\n%sSession: %s\r\n\r\n",
+				contentBase, cseq, auth.header("TEARDOWN", contentBase), session)
+			_ = rtspConn.SetWriteDeadline(time.Now().Add(800 * time.Millisecond))
+			_, _ = rtspConn.Write([]byte(td))
+			bridgeLog(onLog, fmt.Sprintf("[拓竹相机桥] 已发送 RTSP TEARDOWN (%s, Session=%s)", host, session))
+		}
+		_ = rtspConn.Close()
+	}()
 
 	doAuthReq := func(method, uri, extra string) (int, string, string, error) {
 		st, hdr, body, err := rtspRoundtrip(rtspConn, br, method, uri, cseq, auth, extra)
@@ -477,7 +557,7 @@ func streamRTSPSToBambu6000(devConn net.Conn, host, accessCode string, stopCh ch
 		return fmt.Errorf("RTSP DESCRIBE 被拒绝 (RTSP %d) — 请核对打印机屏幕上的 8 位访问码并确认已开启「局域网实时画面」", st)
 	}
 
-	contentBase := baseURL
+	contentBase = baseURL
 	for _, ln := range strings.Split(hdr, "\n") {
 		tr := strings.TrimSpace(ln)
 		if strings.HasPrefix(strings.ToLower(tr), "content-base:") {
@@ -495,7 +575,7 @@ func streamRTSPSToBambu6000(devConn net.Conn, host, accessCode string, stopCh ch
 	}
 	bridgeLog(onLog, fmt.Sprintf("[拓竹相机桥] RTSP SETUP -> %d", st))
 
-	session := ""
+	session = ""
 	for _, ln := range strings.Split(hdr, "\n") {
 		tr := strings.TrimSpace(ln)
 		if strings.HasPrefix(strings.ToLower(tr), "session:") {
