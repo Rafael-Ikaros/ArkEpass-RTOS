@@ -88,6 +88,9 @@ func enableDarkTitleBar(hwnd unsafe.Pointer) {
 func main() {
 	runtime.LockOSThread()
 	_, _, _ = procSetProcessDpiAware.Call()
+	if exe, err := os.Executable(); err == nil {
+		CleanupOldExecutable(exe)
+	}
 
 	initTab := ""
 	serveOnly := false
@@ -150,7 +153,7 @@ func main() {
 		AutoFocus: true,
 		DataPath:  dataDir,
 		WindowOptions: webview2.WindowOptions{
-			Title:  "ArkEPass 统一桌面工具箱 · v1.1.0",
+			Title:  "ArkEPass 统一桌面工具箱 · " + DisplayAppVersion(),
 			Width:  1240,
 			Height: 820,
 			IconId: 2,

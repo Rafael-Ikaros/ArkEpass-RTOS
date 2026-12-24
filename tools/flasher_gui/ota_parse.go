@@ -12,6 +12,8 @@ type AppPkgManifest struct {
 	Name        string   `json:"name"`
 	Desc        string   `json:"desc"`
 	Version     string   `json:"version"`
+	Author      string   `json:"author,omitempty"`
+	Category    string   `json:"category,omitempty"`
 	Entry       string   `json:"entry"`
 	NeedsFile   bool     `json:"needs_file"`
 	Exts        []string `json:"exts"`

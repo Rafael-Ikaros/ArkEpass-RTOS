@@ -137,6 +137,8 @@ type AppState struct {
 	biliTunnel *BiliTunnel
 	appStore   *AppStoreService
 	vddMgr     *VDDManager
+	updater    *UpdateManager
+	cloudStore *CloudStoreManager
 
 	// Device discovery & dynamic target IP (default 192.168.7.1 RNDIS, or wl0 LAN IP)
 	targetIP  string
@@ -201,6 +203,8 @@ type AppState struct {
 }
 
 func newAppState() *AppState {
+	upd := NewUpdateManager("", "", "")
+	cStore := NewCloudStoreManager(upd.Config, "", "")
 	a := &AppState{
 		isAdmin:       IsRunningAsAdmin(),
 		castSvc:       NewCastService(),
@@ -208,6 +212,8 @@ func newAppState() *AppState {
 		biliTunnel:    &BiliTunnel{},
 		appStore:      NewAppStoreService(),
 		vddMgr:        NewVDDManager(),
+		updater:       upd,
+		cloudStore:    cStore,
 		factoryClean:    true,
 		turboRAM:        true,
 		singlePreconfig: false,
@@ -225,6 +231,9 @@ func newAppState() *AppState {
 		targetIP:      DefaultDeviceIP,
 		rndis:         rndisStatus{IP: DefaultDeviceIP},
 	}
+	a.appStore.SetCloudAppDownloader(a.cloudStore.AppsCacheRoot(), func(slug string) (string, error) {
+		return a.cloudStore.DownloadAppSync(slug, a.appendLog)
+	})
 	if sess, err := LoadBambuSession(); err == nil && sess != nil {
 		a.bambuSess = sess
 		a.bambuStatus = fmt.Sprintf("已恢复拓竹会话 (UID=%s, %s)，正在刷新打印机...", sess.UID, strings.ToUpper(sess.Region))
@@ -297,9 +306,12 @@ func (a *AppState) selectFirmwareVariant(id string) bool {
 			a.fwErr = ""
 			a.sdImg = v.SD
 			a.sdErr = ""
-			if v.Embedded {
-				a.bundlePath = "内置 · " + v.Label
-			} else {
+			switch v.Source {
+			case "cache":
+				a.bundlePath = "云端缓存 · " + v.Label
+			case "offline":
+				a.bundlePath = "离线包 · " + v.Label
+			default:
 				a.bundlePath = "本地 · " + v.Label
 			}
 			return true
@@ -310,7 +322,11 @@ func (a *AppState) selectFirmwareVariant(id string) bool {
 
 func (a *AppState) autoDiscoverFiles() {
 	base := exeDir()
-	variants := LoadBuiltinFirmwareVariants(base)
+	cacheDir := ""
+	if a.updater != nil {
+		cacheDir = a.updater.CacheRoot()
+	}
+	variants := LoadLocalFirmwareVariants(base, cacheDir)
 	if len(variants) > 0 {
 		a.mu.Lock()
 		a.variants = variants
@@ -320,17 +336,19 @@ func (a *AppState) autoDiscoverFiles() {
 		}
 		var names []string
 		for _, v := range variants {
-			tag := ""
-			if v.FW != nil {
-				tag = v.FW.ReleaseTag
-			}
+			tag := variantVersionTag(v)
 			src := "本地"
-			if v.Embedded {
-				src = "内置"
+			switch v.Source {
+			case "cache":
+				src = "云端缓存"
+			case "offline":
+				src = "离线包"
+			case "dev":
+				src = "开发构建"
 			}
 			names = append(names, fmt.Sprintf("%s[%s %s]", v.Label, src, tag))
 		}
-		a.appendLog("已就绪内置固件版本: " + strings.Join(names, " | "))
+		a.appendLog("已加载本地/缓存固件版本: " + strings.Join(names, " | "))
 		return
 	}
 
@@ -919,6 +937,21 @@ func (a *AppState) startBackgroundMonitors(stopCh <-chan struct{}) {
 	a.castSvc.RefreshSources()
 	go a.vddMgr.Probe()
 
+	// Quietly check for toolbox, firmware & cloud store updates in background if enabled
+	if a.updater != nil && a.updater.Config().AutoCheck {
+		go func() {
+			time.Sleep(1800 * time.Millisecond)
+			a.updater.CheckAsync(false, a.appendLog)
+		}()
+		if a.cloudStore != nil {
+			go func() {
+				time.Sleep(2400 * time.Millisecond)
+				a.cloudStore.RefreshAppsAsync(a.appStore.MergeCloudApps, a.appendLog)
+				a.cloudStore.RefreshOperatorsAsync(a.appendLog)
+			}()
+		}
+	}
+
 	// Auto-start reverse tunnel quietly so X2D RTSPS bridge & Bilibili work seamlessly
 	go func() {
 		time.Sleep(1200 * time.Millisecond)
@@ -1005,7 +1038,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		_, _ = w.Write(data)
 	})
 
-	// App Store icon endpoint
+	// App Store icon endpoint (bundled/local first, then cloud icon proxy/cache)
 	mux.HandleFunc("/api/apps/icon/", func(w http.ResponseWriter, r *http.Request) {
 		slug := strings.TrimPrefix(r.URL.Path, "/api/apps/icon/")
 		cat, _, _, _, _ := a.appStore.Snapshot()
@@ -1014,6 +1047,28 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 				w.Header().Set("Content-Type", "image/png")
 				w.Header().Set("Cache-Control", "max-age=3600")
 				_, _ = w.Write(c.IconPNG)
+				return
+			}
+		}
+		if a.cloudStore != nil {
+			if data, err := a.cloudStore.GetOrFetchAppIcon(slug); err == nil && len(data) > 0 {
+				w.Header().Set("Content-Type", "image/png")
+				w.Header().Set("Cache-Control", "max-age=3600")
+				_, _ = w.Write(data)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	})
+
+	// Operator preview image proxy/cache endpoint
+	mux.HandleFunc("/api/store/operators/preview/", func(w http.ResponseWriter, r *http.Request) {
+		opID := strings.TrimPrefix(r.URL.Path, "/api/store/operators/preview/")
+		if a.cloudStore != nil && opID != "" {
+			if data, mime, err := a.cloudStore.GetOrFetchOperatorPreview(opID); err == nil && len(data) > 0 {
+				w.Header().Set("Content-Type", mime)
+				w.Header().Set("Cache-Control", "max-age=3600")
+				_, _ = w.Write(data)
 				return
 			}
 		}
@@ -1091,6 +1146,8 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 				"id":       v.ID,
 				"label":    v.Label,
 				"desc":     v.Desc,
+				"source":   v.Source,
+				"version":  v.Version,
 				"embedded": v.Embedded,
 				"has_fw":   v.FW != nil,
 				"has_sd":   v.SD != nil,
@@ -1102,8 +1159,9 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			brSnap.HostIP != "" && a.bambuDeviceCfg.CameraHost != "" && a.bambuDeviceCfg.CameraHost != brSnap.HostIP
 
 		resp := map[string]any{
-			"busy":     a.busy,
-			"is_admin": a.isAdmin,
+			"app_version": DisplayAppVersion(),
+			"busy":        a.busy,
+			"is_admin":    a.isAdmin,
 			"progress": map[string]any{"pct": a.progressPct, "stage": a.progressStage},
 			"fel": map[string]any{
 				"connected":   a.felStatus.Connected,
@@ -1230,20 +1288,36 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			if updSt == "update_available" {
 				outdatedCount++
 			}
+			appSize := len(c.EpappBin)
+			if appSize == 0 {
+				appSize = c.Manifest.Size
+			}
+			if appSize == 0 {
+				appSize = c.CloudSize
+			}
 			catOut = append(catOut, map[string]any{
-				"slug":              c.Manifest.Slug,
-				"name":              c.Manifest.Name,
-				"desc":              c.Manifest.Desc,
-				"version":           c.Manifest.Version,
-				"size":              len(c.EpappBin),
-				"selected":          c.Selected,
-				"installed_flash":   epmDev.InstalledFlash[c.Manifest.Slug],
-				"installed_sd":      epmDev.InstalledSD[c.Manifest.Slug],
-				"installed_version": instVer,
-				"update_status":     updSt,
+				"slug":                   c.Manifest.Slug,
+				"name":                   c.Manifest.Name,
+				"desc":                   c.Manifest.Desc,
+				"version":                c.Manifest.Version,
+				"author":                 c.Manifest.Author,
+				"category":               c.Manifest.Category,
+				"size":                   appSize,
+				"selected":               c.Selected,
+				"source":                 c.Source,
+				"cached":                 c.Cached,
+				"cloud_version":          c.CloudVersion,
+				"cloud_update_available": c.CloudUpdateAvail,
+				"installed_flash":        epmDev.InstalledFlash[c.Manifest.Slug],
+				"installed_sd":           epmDev.InstalledSD[c.Manifest.Slug],
+				"installed_version":      instVer,
+				"update_status":          updSt,
 			})
 		}
 		resp["apps"] = map[string]any{"to_sd": toSD, "outdated_count": outdatedCount, "catalog": catOut}
+		if a.cloudStore != nil {
+			resp["store"] = a.cloudStore.Snapshot(epmDev.InstalledOpsFlash, epmDev.InstalledOpsSD)
+		}
 
 		srcOut := make([]map[string]any, 0, len(cSrcs))
 		for _, s := range cSrcs {
@@ -1283,6 +1357,9 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			"ready":   tReady,
 			"active":  tAct,
 			"total":   tTot,
+		}
+		if a.updater != nil {
+			resp["update"] = a.updater.Snapshot(DisplayAppVersion(), epmDev.OTAStatus, fwTag)
 		}
 		writeJSON(w, resp)
 	})
@@ -1738,10 +1815,10 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		}
 		readJSON(r, &req)
 		if !a.selectFirmwareVariant(req.ID) {
-			writeJSON(w, map[string]any{"error": "未找到对应的内置固件版本: " + req.ID})
+			writeJSON(w, map[string]any{"error": "未找到对应的本地或缓存固件版本: " + req.ID})
 			return
 		}
-		a.appendLog("[固件切换] 已切换到内置固件版本: " + req.ID)
+		a.appendLog("[固件切换] 已切换到固件版本: " + req.ID)
 		writeJSON(w, map[string]any{"ok": true, "message": "已切换固件版本"})
 	})
 	mux.HandleFunc("/api/flash/config", func(w http.ResponseWriter, r *http.Request) {
@@ -2041,6 +2118,174 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			return
 		}
 		writeJSON(w, map[string]any{"message": fmt.Sprintf("开始增量更新 %d 个应用...", n)})
+	})
+
+	// Dual-branch Cloud Store endpoints (store-apps & store-operators)
+	mux.HandleFunc("/api/store/refresh", func(w http.ResponseWriter, r *http.Request) {
+		if a.cloudStore == nil {
+			writeJSON(w, map[string]any{"error": "云端商店服务未初始化"})
+			return
+		}
+		var req struct {
+			Target string `json:"target"` // "all" | "apps" | "operators"
+		}
+		readJSON(r, &req)
+		target := strings.ToLower(strings.TrimSpace(req.Target))
+		if target == "" {
+			target = "all"
+		}
+		startedApps := false
+		startedOps := false
+		if target == "all" || target == "apps" {
+			startedApps = a.cloudStore.RefreshAppsAsync(a.appStore.MergeCloudApps, a.appendLog)
+		}
+		if target == "all" || target == "operators" {
+			startedOps = a.cloudStore.RefreshOperatorsAsync(a.appendLog)
+		}
+		if !startedApps && !startedOps {
+			writeJSON(w, map[string]any{"message": "云端商店正在同步中，请稍候..."})
+			return
+		}
+		msg := "正在同步云端应用与干员素材库索引..."
+		if target == "apps" {
+			msg = "正在刷新云端第三方应用索引 (store-apps)..."
+		} else if target == "operators" {
+			msg = "正在刷新云端干员素材库索引 (store-operators)..."
+		}
+		writeJSON(w, map[string]any{"ok": true, "message": msg})
+	})
+	mux.HandleFunc("/api/store/apps/download", func(w http.ResponseWriter, r *http.Request) {
+		if a.cloudStore == nil {
+			writeJSON(w, map[string]any{"error": "云端商店服务未初始化"})
+			return
+		}
+		var req struct {
+			Slug string `json:"slug"`
+		}
+		readJSON(r, &req)
+		slug := strings.TrimSpace(req.Slug)
+		item, ok := a.cloudStore.FindCloudApp(slug)
+		if !ok {
+			writeJSON(w, map[string]any{"error": "云端应用商店中未找到该应用"})
+			return
+		}
+		go func() {
+			if _, err := a.cloudStore.DownloadAppSync(slug, a.appendLog); err == nil {
+				a.appStore.ReloadCatalog()
+			}
+		}()
+		writeJSON(w, map[string]any{"ok": true, "message": fmt.Sprintf("开始下载云端应用「%s」...", item.Name)})
+	})
+	mux.HandleFunc("/api/store/operators/download", func(w http.ResponseWriter, r *http.Request) {
+		if a.cloudStore == nil {
+			writeJSON(w, map[string]any{"error": "云端商店服务未初始化"})
+			return
+		}
+		var req struct {
+			ID string `json:"id"`
+		}
+		readJSON(r, &req)
+		opID := strings.TrimSpace(req.ID)
+		item, ok := a.cloudStore.FindCloudOperator(opID)
+		if !ok {
+			writeJSON(w, map[string]any{"error": "云端干员库中未找到该干员"})
+			return
+		}
+		go func() {
+			_, _ = a.cloudStore.DownloadOperatorSync(opID, a.appendLog)
+		}()
+		writeJSON(w, map[string]any{"ok": true, "message": fmt.Sprintf("开始下载干员素材「%s」...", item.Name)})
+	})
+	mux.HandleFunc("/api/store/operators/install", func(w http.ResponseWriter, r *http.Request) {
+		if a.cloudStore == nil {
+			writeJSON(w, map[string]any{"error": "云端商店服务未初始化"})
+			return
+		}
+		var req struct {
+			ID   string `json:"id"`
+			ToSD bool   `json:"to_sd"`
+		}
+		readJSON(r, &req)
+		opID := strings.TrimSpace(req.ID)
+		item, ok := a.cloudStore.FindCloudOperator(opID)
+		if !ok {
+			writeJSON(w, map[string]any{"error": "云端干员库中未找到该干员"})
+			return
+		}
+		go func() {
+			zipPath := CachedOperatorZipPath(a.cloudStore.OpsCacheRoot(), opID)
+			if st, err := os.Stat(zipPath); err != nil || st.IsDir() || st.Size() == 0 {
+				a.setProgress(5, fmt.Sprintf("正在下载干员素材「%s」...", item.Name), "")
+				downloaded, derr := a.cloudStore.DownloadOperatorSync(opID, a.appendLog)
+				if derr != nil {
+					a.setProgress(0, "干员素材下载失败", "[干员推送] "+derr.Error())
+					return
+				}
+				zipPath = downloaded
+			}
+			if err := a.appStore.InstallOperatorZip(item.ID, item.Name, zipPath, req.ToSD, a.setProgress, nil); err != nil {
+				a.setProgress(0, "干员推送失败: "+err.Error(), "[干员推送] "+err.Error())
+			}
+		}()
+		dstName := "板载 Flash"
+		if req.ToSD {
+			dstName = "TF 卡"
+		}
+		writeJSON(w, map[string]any{"ok": true, "message": fmt.Sprintf("开始下载并热推送干员「%s」到%s...", item.Name, dstName)})
+	})
+	mux.HandleFunc("/api/store/operators/uninstall", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}
+		readJSON(r, &req)
+		opID := strings.TrimSpace(req.ID)
+		if opID == "" {
+			writeJSON(w, map[string]any{"error": "请指定要卸载的干员 ID"})
+			return
+		}
+		name := strings.TrimSpace(req.Name)
+		if name == "" && a.cloudStore != nil {
+			if item, ok := a.cloudStore.FindCloudOperator(opID); ok {
+				name = item.Name
+			}
+		}
+		if err := a.appStore.UninstallOperator(opID, name, a.setProgress, nil); err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "message": fmt.Sprintf("正在从设备卸载干员「%s」...", opID)})
+	})
+	mux.HandleFunc("/api/store/operators/clear-cache", func(w http.ResponseWriter, r *http.Request) {
+		if a.cloudStore == nil {
+			writeJSON(w, map[string]any{"error": "云端商店服务未初始化"})
+			return
+		}
+		freed, err := ClearOperatorCache(a.cloudStore.OpsCacheRoot())
+		if err != nil {
+			writeJSON(w, map[string]any{"error": "清理干员缓存失败: " + err.Error()})
+			return
+		}
+		msg := fmt.Sprintf("已清理本地干员缓存 %.1f MB", float64(freed)/(1024*1024))
+		a.appendLog("[云端干员库] " + msg)
+		writeJSON(w, map[string]any{"ok": true, "message": msg})
+	})
+	mux.HandleFunc("/api/store/open-branch", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Kind string `json:"kind"` // "apps" | "operators"
+		}
+		readJSON(r, &req)
+		cfg := DefaultUpdaterConfig()
+		if a.updater != nil {
+			cfg = a.updater.Config()
+		}
+		branch := cfg.AppsBranch
+		if req.Kind == "operators" {
+			branch = cfg.OperatorsBranch
+		}
+		target := fmt.Sprintf("https://github.com/%s/tree/%s", cfg.Repo, branch)
+		openURLInDefaultBrowser(target)
+		writeJSON(w, map[string]any{"ok": true, "message": fmt.Sprintf("已在浏览器中打开支线 %s", branch)})
 	})
 
 	// Bambu Cloud inline endpoints
@@ -2390,6 +2635,171 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		}
 		a.appendLog("已以管理员权限启动 Zadig: " + z)
 		writeJSON(w, map[string]any{"message": "已启动 Zadig"})
+	})
+	// Software & Firmware Update Center endpoints
+	mux.HandleFunc("/api/update/check", func(w http.ResponseWriter, r *http.Request) {
+		if a.updater == nil {
+			writeJSON(w, map[string]any{"error": "更新服务未初始化"})
+			return
+		}
+		if !a.updater.CheckAsync(true, a.appendLog) {
+			writeJSON(w, map[string]any{"error": "正在检查更新，请稍候"})
+			return
+		}
+		writeJSON(w, map[string]any{"message": "正在连接更新源检查软件与固件版本..."})
+	})
+	mux.HandleFunc("/api/update/config", func(w http.ResponseWriter, r *http.Request) {
+		if a.updater == nil {
+			writeJSON(w, map[string]any{"error": "更新服务未初始化"})
+			return
+		}
+		var req struct {
+			Repo            *string `json:"repo"`
+			MirrorPrefix    *string `json:"mirror_prefix"`
+			CustomManifest  *string `json:"custom_manifest"`
+			AppsBranch      *string `json:"apps_branch"`
+			OperatorsBranch *string `json:"operators_branch"`
+			AutoCheck       *bool   `json:"auto_check"`
+			CheckAfterSave  bool    `json:"check_after_save"`
+		}
+		readJSON(r, &req)
+		cfg := a.updater.Config()
+		if req.Repo != nil {
+			cfg.Repo = *req.Repo
+		}
+		if req.MirrorPrefix != nil {
+			cfg.MirrorPrefix = *req.MirrorPrefix
+		}
+		if req.CustomManifest != nil {
+			cfg.CustomManifest = *req.CustomManifest
+		}
+		if req.AppsBranch != nil {
+			cfg.AppsBranch = *req.AppsBranch
+		}
+		if req.OperatorsBranch != nil {
+			cfg.OperatorsBranch = *req.OperatorsBranch
+		}
+		if req.AutoCheck != nil {
+			cfg.AutoCheck = *req.AutoCheck
+		}
+		if err := a.updater.UpdateConfig(cfg); err != nil {
+			writeJSON(w, map[string]any{"error": "保存更新源配置失败: " + err.Error()})
+			return
+		}
+		a.appendLog(fmt.Sprintf("[更新源] 已保存配置 (仓库=%s, 镜像=%q, 应用支线=%s, 干员支线=%s, 自动检测=%v)",
+			cfg.Repo, cfg.MirrorPrefix, cfg.AppsBranch, cfg.OperatorsBranch, cfg.AutoCheck))
+		if req.CheckAfterSave {
+			a.updater.CheckAsync(true, a.appendLog)
+			if a.cloudStore != nil {
+				a.cloudStore.RefreshAppsAsync(a.appStore.MergeCloudApps, a.appendLog)
+				a.cloudStore.RefreshOperatorsAsync(a.appendLog)
+			}
+			writeJSON(w, map[string]any{"ok": true, "message": "已保存更新源配置，正在检查软件/固件与双支线商店..."})
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "message": "已保存更新源配置"})
+	})
+	mux.HandleFunc("/api/update/download-fw", func(w http.ResponseWriter, r *http.Request) {
+		if a.updater == nil {
+			writeJSON(w, map[string]any{"error": "更新服务未初始化"})
+			return
+		}
+		var req struct {
+			Variant string `json:"variant"`
+			Part    string `json:"part"` // "epu" | "sdcard" | "both"
+		}
+		readJSON(r, &req)
+		if req.Variant == "" {
+			req.Variant = "standard"
+		}
+		if req.Part == "" {
+			req.Part = "epu"
+		}
+		err := a.updater.DownloadFirmwareAsync(req.Variant, req.Part, func(variantID, part, filePath string) {
+			a.reloadFirmwareVariants(variantID)
+			a.appendLog(fmt.Sprintf("[固件缓存] 已自动加载并选中 %s（可直接在烧录中心刷写或 OTA）", variantDisplayLabel(variantID)))
+		}, a.appendLog)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"message": fmt.Sprintf("开始下载 %s（%s）...", variantDisplayLabel(req.Variant), req.Part)})
+	})
+	mux.HandleFunc("/api/update/activate-cache", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Version string `json:"version"`
+			Variant string `json:"variant"`
+		}
+		readJSON(r, &req)
+		if err := a.activateCachedFirmware(req.Version, req.Variant); err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "message": fmt.Sprintf("已切换为缓存固件 %s (%s)", req.Version, variantDisplayLabel(req.Variant))})
+	})
+	mux.HandleFunc("/api/update/clear-cache", func(w http.ResponseWriter, r *http.Request) {
+		if a.updater == nil {
+			writeJSON(w, map[string]any{"error": "更新服务未初始化"})
+			return
+		}
+		var req struct {
+			KeepLatest bool `json:"keep_latest"`
+		}
+		readJSON(r, &req)
+		keepVer := ""
+		if req.KeepLatest {
+			snap := a.updater.Snapshot(DisplayAppVersion(), OTAStatusInfo{}, "")
+			keepVer = snap.FirmwareLatestVer
+			if keepVer == "" && len(snap.Cached) > 0 {
+				keepVer = snap.Cached[0].Version
+			}
+		}
+		freed, err := ClearFirmwareCache(a.updater.CacheRoot(), keepVer)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": "清理缓存失败: " + err.Error()})
+			return
+		}
+		a.updater.RefreshCache()
+		a.reloadFirmwareVariants("")
+		msg := fmt.Sprintf("已清理缓存 %.1f MB", float64(freed)/(1024*1024))
+		a.appendLog("[固件缓存] " + msg)
+		writeJSON(w, map[string]any{"ok": true, "message": msg})
+	})
+	mux.HandleFunc("/api/update/self-update", func(w http.ResponseWriter, r *http.Request) {
+		if a.updater == nil {
+			writeJSON(w, map[string]any{"error": "更新服务未初始化"})
+			return
+		}
+		a.mu.Lock()
+		busy := a.busy
+		a.mu.Unlock()
+		if busy {
+			writeJSON(w, map[string]any{"error": "当前有烧录或写卡任务正在进行，请完成后再更新工具箱"})
+			return
+		}
+		exePath, err := os.Executable()
+		if err != nil || exePath == "" {
+			writeJSON(w, map[string]any{"error": "无法定位当前程序路径"})
+			return
+		}
+		if err := a.updater.DownloadToolboxUpdateAsync(exePath, a.relaunchAfterSelfUpdate, a.appendLog); err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"message": "开始下载新版工具箱并校验 SHA-256，完成后将自动重启..."})
+	})
+	mux.HandleFunc("/api/update/open-release", func(w http.ResponseWriter, r *http.Request) {
+		target := fmt.Sprintf("https://github.com/%s/releases", DefaultGitHubRepo)
+		if a.updater != nil {
+			snap := a.updater.Snapshot(DisplayAppVersion(), OTAStatusInfo{}, "")
+			if snap.ReleaseURL != "" {
+				target = snap.ReleaseURL
+			} else if snap.Config.Repo != "" {
+				target = fmt.Sprintf("https://github.com/%s/releases", snap.Config.Repo)
+			}
+		}
+		openURLInDefaultBrowser(target)
+		writeJSON(w, map[string]any{"ok": true, "message": "已在浏览器中打开 Release 页面"})
 	})
 	mux.HandleFunc("/api/logs/clear", func(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()

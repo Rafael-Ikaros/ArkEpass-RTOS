@@ -224,9 +224,33 @@ button.sm{padding:5px 10px;font-size:12px}
 .bridge-bar.stale{border-color:rgba(245,158,11,.55);background:linear-gradient(135deg,rgba(245,158,11,.1),#10192b)}
 details.adv-fold summary{cursor:pointer;font-size:12px;color:var(--muted);user-select:none}
 details.adv-fold[open] summary{margin-bottom:8px;color:var(--text)}
+.upd-variant-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.upd-var-card{background:#0c1322;border:1px solid var(--border);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:9px}
+.upd-var-card.ready{border-color:rgba(34,197,94,.4)}
+.upd-notes{background:#0c1322;border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:12px;color:#cbd5e1;line-height:1.5;max-height:145px;overflow-y:auto;white-space:pre-wrap;word-break:break-word}
+.upd-cache-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:8px;border:1px solid var(--border);background:#0c1322;flex-wrap:wrap}
+.upd-dev-bar{padding:11px 14px;border-radius:var(--radius);border:1px solid var(--border);background:#10192b;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.upd-dev-bar.avail{border-color:rgba(245,158,11,.55);background:linear-gradient(135deg,rgba(245,158,11,.13),#10192b)}
+.upd-dev-bar.ok{border-color:rgba(34,197,94,.42);background:linear-gradient(135deg,rgba(34,197,94,.1),#10192b)}
+.store-bar{background:#0c1322;border:1px solid var(--border);border-radius:8px;padding:9px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.app-icon-fallback{width:42px;height:42px;border-radius:9px;background:linear-gradient(135deg,#1e293b,#0f172a);border:1px solid rgba(56,189,248,.3);flex-shrink:0;display:grid;place-items:center;font-weight:800;font-size:13px;color:var(--accent);font-family:var(--mono)}
+.op-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.op-card{background:#0f172a;border:1px solid var(--border);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;transition:all .14s}
+.op-card:hover{border-color:rgba(56,189,248,.42);transform:translateY(-1px)}
+.op-card.installed{border-color:rgba(34,197,94,.45)}
+.op-cover{height:138px;background:linear-gradient(135deg,#0c1528,#162440);position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;border-bottom:1px solid var(--border)}
+.op-cover img{width:100%;height:100%;object-fit:cover;display:block}
+.op-cover-ph{font-family:var(--mono);font-size:18px;font-weight:800;letter-spacing:1.5px;color:rgba(125,211,252,.55);text-align:center;padding:12px}
+.op-cover-badges{position:absolute;top:8px;left:8px;right:8px;display:flex;justify-content:space-between;gap:6px;pointer-events:none}
+.op-body{padding:11px 12px;display:flex;flex-direction:column;gap:7px;flex:1}
+.op-title{font-weight:700;font-size:13.5px;display:flex;align-items:center;justify-content:space-between;gap:6px}
+.op-sub{font-size:11.5px;color:var(--muted);line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.op-tags{display:flex;gap:5px;flex-wrap:wrap}
+.op-tag{font-size:10.5px;padding:1px 7px;border-radius:99px;background:#162238;border:1px solid var(--border);color:#cbd5e1}
+.op-foot{margin-top:auto;padding-top:6px;border-top:1px solid rgba(148,163,184,.08);display:flex;flex-direction:column;gap:7px}
 @media (max-width: 1120px){
   .sidebar{width:184px;padding:10px 8px}
-  .grid-2,.grid-remote{grid-template-columns:1fr}
+  .grid-2,.grid-remote,.upd-variant-grid{grid-template-columns:1fr}
   .main{padding:14px 16px 20px}
 }
 </style>
@@ -238,10 +262,11 @@ details.adv-fold[open] summary{margin-bottom:8px;color:var(--text)}
     <div class="brand">
       <div class="brand-mark">EP</div>
       <div>
-        <div class="brand-title">ArkEPass 统一桌面工具箱 <span class="brand-ver">v1.1.0</span></div>
+        <div class="brand-title">ArkEPass 统一桌面工具箱 <span class="brand-ver" id="brand-ver">v1.2.0</span></div>
       </div>
     </div>
     <div class="dev-pills">
+      <div class="pill warn" id="pill-update" style="cursor:pointer;display:none" onclick="go('update')" title="发现软件或固件更新，点击前往更新中心"><span class="dot"></span><span id="pill-update-txt">发现新版本</span></div>
       <div class="pill warn" id="pill-adb" style="cursor:pointer;display:none" onclick="go('flash')" title="检测到原厂 Android ADB，点击前往免拆机一键进 FEL"><span class="dot"></span><span id="pill-adb-txt">ADB 已连接</span></div>
       <div class="pill" id="pill-fel" style="cursor:pointer" onclick="go('flash')" title="点击进入固件烧录中心"><span class="dot"></span><span id="pill-fel-txt">FEL 未连接</span></div>
       <div class="pill" id="pill-epm"><span class="dot"></span><span id="pill-epm-txt">EPM 未连接</span></div>
@@ -273,10 +298,21 @@ details.adv-fold[open] summary{margin-bottom:8px;color:var(--text)}
       <div class="nav-item" data-page="apps" onclick="go('apps')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
         <span>应用商店与拓竹</span>
+        <span class="nav-badge badge info" id="nav-apps-badge"></span>
+      </div>
+      <div class="nav-item" data-page="operators" onclick="go('operators')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+        <span>干员素材库</span>
+        <span class="nav-badge badge info" id="nav-ops-badge"></span>
       </div>
       <div class="nav-item" data-page="companion" onclick="go('companion')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
         <span>投屏与性能监控</span>
+      </div>
+      <div class="nav-item" data-page="update" onclick="go('update')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>软件与固件更新</span>
+        <span class="nav-badge badge warn" id="nav-update-badge"></span>
       </div>
       <div class="nav-sep"></div>
       <div class="nav-item" data-page="tools" onclick="go('tools')">
@@ -508,12 +544,12 @@ details.adv-fold[open] summary{margin-bottom:8px;color:var(--text)}
           </div>
         </div>
 
-        <!-- Unified Builtin Firmware Selector Hero -->
+        <!-- Unified Firmware Selector Hero -->
         <div class="bundle-hero">
           <div class="bundle-meta">
             <div class="bundle-title">
-              <span>内置固件版本</span>
-              <span class="badge ok" id="bundle-tag-badge">内置就绪</span>
+              <span>当前固件版本</span>
+              <span class="badge" id="bundle-tag-badge">未加载</span>
               <span class="card-sub" id="bundle-src-name" style="font-family:var(--mono)"></span>
             </div>
             <div class="seg" id="fw-variant-seg" style="max-width:460px"></div>
@@ -521,17 +557,24 @@ details.adv-fold[open] summary{margin-bottom:8px;color:var(--text)}
               <div class="chip-part" id="chip-fw">
                 <span id="chip-fw-dot">○</span>
                 <span>板载固件 / OTA：</span>
-                <span class="tag" id="fw-summary">加载中...</span>
+                <span class="tag" id="fw-summary">未加载</span>
               </div>
               <div class="chip-part" id="chip-sd">
                 <span id="chip-sd-dot">○</span>
                 <span>TF 卡冷启镜像：</span>
-                <span class="tag" id="sd-summary">加载中...</span>
+                <span class="tag" id="sd-summary">未加载</span>
               </div>
+            </div>
+            <div class="row" id="flash-empty-cloud-bar" style="display:none;margin-top:4px">
+              <span class="card-sub">本地未发现离线固件包，可按需从云端下载（自动缓存，下次免重下）：</span>
+              <button class="sm primary" onclick="downloadCloudFW('standard','epu')">下载标准版 (.epu)</button>
+              <button class="sm" onclick="downloadCloudFW('lite','epu')">下载大屏精简版 (.epu)</button>
+              <button class="sm ghost" onclick="go('update')">前往更新中心</button>
             </div>
           </div>
           <div class="row" style="align-self:flex-start">
-            <button class="sm ghost" onclick="pickUnifiedPkg()" title="仅用于测试第三方或自定义固件包">导入自定义固件...</button>
+            <button class="sm primary" onclick="go('update')" title="检查云端最新固件并按需下载或管理缓存">云端下载 / 更新</button>
+            <button class="sm ghost" onclick="pickUnifiedPkg()" title="从本地磁盘导入 .epu / .img / 融合包 .zip">导入本地固件...</button>
           </div>
         </div>
 
@@ -655,7 +698,7 @@ details.adv-fold[open] summary{margin-bottom:8px;color:var(--text)}
         <!-- Path C: Zero-FEL A/B OTA Upgrade -->
         <div class="card ota-card">
           <div class="card-hdr">
-            <div class="card-title">路径 C · 免拆机一键 A/B OTA 升级 <span class="badge" id="ota-path-badge">需 EPM 连接</span></div>
+            <div class="card-title">路径 C · 免拆机一键 A/B OTA 升级 <span class="badge" id="ota-path-badge">需 EPM 连接</span> <span class="badge warn" id="ota-upd-badge" style="display:none"></span></div>
             <div class="row">
               <button class="sm amber" id="btn-ota-to-epm" style="display:none" onclick="remoteCmd('usb mode epm')">一键切到 EPM 模式</button>
               <button class="sm" onclick="apiPost('/api/epm/probe',{})">刷新 A/B 槽位</button>
@@ -728,10 +771,12 @@ details.adv-fold[open] summary{margin-bottom:8px;color:var(--text)}
         <div class="page-hdr">
           <div>
             <h1>应用商店与拓竹副屏中心</h1>
-            <p>按 epm.iccmc.cc WinUSB 协议在线安装/卸载独立 .epapp 应用，并在本页直接登录拓竹账号与绑定 X2D/A1/P1 打印机</p>
+            <p>内置官方应用 + 云端 <code>store-apps</code> 第三方 .epapp 扩展商店，按 WinUSB EPM 协议一键热安装，并在本页登录拓竹账号</p>
           </div>
           <div class="row">
             <button class="sm amber" id="btn-apps-to-epm" style="display:none" onclick="remoteCmd('usb mode epm')">一键切到 EPM 模式</button>
+            <button class="sm" onclick="openStoreBranch('apps')">查看 store-apps 支线</button>
+            <button class="sm primary" id="btn-apps-cloud-sync" onclick="refreshCloudStore('apps')">同步云端应用</button>
             <button class="sm" onclick="apiPost('/api/epm/probe',{})">探测 EPM 设备</button>
           </div>
         </div>
@@ -739,7 +784,7 @@ details.adv-fold[open] summary{margin-bottom:8px;color:var(--text)}
         <!-- App Store Card -->
         <div class="card">
           <div class="card-hdr">
-            <div class="card-title">内置可选应用包（.epapp）<span class="badge info" id="epm-dev-lbl">未连接 EPM</span></div>
+            <div class="card-title">应用包商店（.epapp）<span class="badge info" id="epm-dev-lbl">未连接 EPM</span></div>
             <div class="row">
               <div class="seg">
                 <button id="epm-dst-flash" class="active" onclick="apiPost('/api/apps/target',{to_sd:false})">安装到板载 Flash</button>
@@ -751,6 +796,24 @@ details.adv-fold[open] summary{margin-bottom:8px;color:var(--text)}
               <button class="sm primary" onclick="apiPost('/api/apps/install',{})">安装选中</button>
               <button class="sm danger" onclick="apiPost('/api/apps/uninstall',{})">卸载选中</button>
             </div>
+          </div>
+          <div class="store-bar">
+            <div class="row">
+              <span class="badge info" id="apps-cloud-badge">云端未同步</span>
+              <span class="card-sub" id="apps-cloud-desc">点击右上角「同步云端应用」拉取 store-apps 支线中的第三方 .epapp 扩展；选中云端应用点击「安装选中」时将自动下载并校验 SHA-256。</span>
+            </div>
+            <div class="seg" id="apps-filter-seg">
+              <button class="active" data-f="all" onclick="setAppsFilter('all')">全部</button>
+              <button data-f="builtin" onclick="setAppsFilter('builtin')">官方内置</button>
+              <button data-f="cloud" onclick="setAppsFilter('cloud')">云端扩展</button>
+            </div>
+          </div>
+          <div class="prog-wrap" id="apps-dl-box" style="display:none">
+            <div class="row spread">
+              <span id="apps-dl-stage" style="font-weight:600;font-size:12px">正在下载云端应用...</span>
+              <span id="apps-dl-pct" style="font-family:var(--mono);color:var(--accent)">0%</span>
+            </div>
+            <div class="prog-bar"><div class="prog-fill" id="apps-dl-bar"></div></div>
           </div>
           <div class="app-grid" id="app-grid"></div>
         </div>
@@ -854,6 +917,61 @@ details.adv-fold[open] summary{margin-bottom:8px;color:var(--text)}
               </div>
             </div>
           </details>
+        </div>
+      </section>
+
+      <!-- PAGE 3.5: CLOUD OPERATOR ASSET LIBRARY (store-operators) -->
+      <section class="page" id="page-operators">
+        <div class="page-hdr">
+          <div>
+            <h1>云端干员素材库（store-operators）</h1>
+            <p>从独立孤儿支线自动拉取干员动态/静态通行证素材，SHA-256 校验后经 WinUSB EPM 推送到 <code>assets/&lt;id&gt;/</code> 并执行 <code>prts reload</code> 热生效</p>
+          </div>
+          <div class="row">
+            <button class="sm amber" id="btn-ops-to-epm" style="display:none" onclick="remoteCmd('usb mode epm')">一键切到 EPM 模式</button>
+            <button class="sm" onclick="openStoreBranch('operators')">查看 store-operators 支线</button>
+            <button class="sm" onclick="clearOpsCache()">清理本地缓存</button>
+            <button class="sm primary" id="btn-ops-sync" onclick="refreshCloudStore('operators')">同步云端干员库</button>
+          </div>
+        </div>
+
+        <div class="prog-wrap" id="ops-dl-box" style="display:none">
+          <div class="row spread">
+            <span id="ops-dl-stage" style="font-weight:600;font-size:12.5px">正在下载干员素材包...</span>
+            <span id="ops-dl-pct" style="font-family:var(--mono);color:var(--accent)">0%</span>
+          </div>
+          <div class="prog-bar"><div class="prog-fill" id="ops-dl-bar"></div></div>
+        </div>
+
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">
+              <span>云端干员目录</span>
+              <span class="badge info" id="ops-branch-badge">未同步</span>
+              <span class="badge" id="ops-epm-badge">未连接 EPM</span>
+            </div>
+            <div class="row">
+              <div class="seg">
+                <button id="ops-dst-flash" class="active" onclick="setOpsTargetSD(false)">推送到板载 Flash</button>
+                <button id="ops-dst-sd" onclick="setOpsTargetSD(true)">推送到 TF 卡</button>
+              </div>
+              <button class="sm" onclick="apiPost('/api/epm/probe',{})">探测 EPM</button>
+            </div>
+          </div>
+
+          <div class="store-bar">
+            <div class="row" style="flex:1;min-width:220px">
+              <input id="ops-search" placeholder="搜索干员名称、代号、阵营、作者或标签..." style="max-width:300px" oninput="renderOperatorsGrid()">
+              <div class="seg" id="ops-faction-seg">
+                <button class="active" data-faction="" onclick="setOpsFaction('')">全部阵营</button>
+              </div>
+            </div>
+            <div class="card-sub" id="ops-cache-summary" style="font-family:var(--mono)">本地缓存：0 个 · 0 MB</div>
+          </div>
+
+          <div class="kv" id="ops-err-box" style="display:none;border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.08);color:#fde68a"></div>
+
+          <div class="op-grid" id="ops-grid"></div>
         </div>
       </section>
 
@@ -997,6 +1115,158 @@ details.adv-fold[open] summary{margin-bottom:8px;color:var(--text)}
           </div>
         </div>
       </section>
+
+      <!-- PAGE 6: SOFTWARE & FIRMWARE UPDATE CENTER -->
+      <section class="page" id="page-update">
+        <div class="page-hdr">
+          <div>
+            <h1>软件与固件更新中心</h1>
+            <p>工具箱本体与板端固件完全解耦：支持秒级软件原地自更新、固件按需下载与本地缓存复用，兼容 GitHub 直连与国内镜像加速</p>
+          </div>
+          <div class="row">
+            <button class="sm" onclick="apiPost('/api/update/open-release',{})">打开 Release 页面</button>
+            <button class="sm primary" id="btn-upd-check" onclick="checkUpdates()">检查更新</button>
+          </div>
+        </div>
+
+        <div class="kv" id="upd-err" style="display:none;border-color:rgba(239,68,68,.5);background:rgba(239,68,68,.1);color:#fecaca"></div>
+
+        <div class="prog-wrap" id="upd-dl-box" style="display:none">
+          <div class="row spread">
+            <span id="upd-dl-stage" style="font-weight:600;font-size:12.5px">准备下载...</span>
+            <span id="upd-dl-pct" style="font-family:var(--mono);color:var(--accent)">0%</span>
+          </div>
+          <div class="prog-bar"><div class="prog-fill" id="upd-dl-bar"></div></div>
+        </div>
+
+        <!-- Connected Device Firmware Comparison Bar -->
+        <div class="upd-dev-bar" id="upd-dev-bar">
+          <div>
+            <div style="font-weight:700;font-size:13px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span>已连接设备固件状态</span>
+              <span class="badge" id="upd-dev-badge">未检测</span>
+            </div>
+            <div class="card-sub" id="upd-dev-summary" style="margin-top:3px">连接运行 ArkEPass RTOS 的设备（EPM 模式）后自动对比板端槽位与云端最新版本。</div>
+          </div>
+          <div class="row">
+            <button class="sm amber" id="btn-upd-dev-dl" style="display:none" onclick="downloadDeviceMatchedFW()">下载匹配新版固件 (.epu)</button>
+            <button class="sm" onclick="go('flash')">前往烧录 / OTA</button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <!-- Left: Desktop Toolbox Self-Update -->
+          <div class="card">
+            <div class="card-hdr">
+              <div class="card-title">桌面工具箱本体更新 <span class="badge" id="upd-tb-badge">待检测</span></div>
+              <span class="card-sub" id="upd-last-check" style="font-family:var(--mono)">尚未检查</span>
+            </div>
+            <div class="kv-grid">
+              <div class="kv"><div class="k">当前运行版本</div><div class="v" id="upd-tb-cur">—</div></div>
+              <div class="kv"><div class="k">云端最新版本</div><div class="v" id="upd-tb-lat">—</div></div>
+            </div>
+            <div class="upd-notes" id="upd-tb-notes">点击右上角「检查更新」获取最新工具箱与固件发布说明。</div>
+            <div class="row" style="margin-top:auto">
+              <button class="primary" id="btn-upd-self" onclick="selfUpdateToolbox()" disabled style="flex:1">一键下载并原地更新</button>
+              <button class="sm" onclick="apiPost('/api/update/open-release',{})">浏览器查看</button>
+            </div>
+          </div>
+
+          <!-- Right: Source & Mirror Acceleration Settings -->
+          <div class="card">
+            <div class="card-hdr">
+              <div class="card-title">更新源与国内镜像加速</div>
+              <span class="badge info" id="upd-src-badge">GitHub Releases</span>
+            </div>
+            <div class="field">
+              <label>下载加速预设（解决国内访问 GitHub 较慢或超时）</label>
+              <div class="seg" id="upd-mirror-seg"></div>
+            </div>
+            <div class="field">
+              <label>自定义镜像前缀（留空表示直连，如 https://ghfast.top/）</label>
+              <input id="upd-mirror-input" placeholder="留空直连 GitHub，或填写加速代理前缀">
+            </div>
+            <details class="adv-fold">
+              <summary>高级：自定义 GitHub 仓库 / 云端商店支线 / 自托管 manifest</summary>
+              <div style="display:flex;flex-direction:column;gap:8px;margin-top:6px">
+                <div class="field">
+                  <label>GitHub 仓库（owner/repo）</label>
+                  <input id="upd-repo-input" placeholder="Rafael-Ikaros/ArkEpass-RTOS">
+                </div>
+                <div class="row">
+                  <div class="field">
+                    <label>云端应用商店支线</label>
+                    <input id="upd-apps-branch" placeholder="store-apps">
+                  </div>
+                  <div class="field">
+                    <label>云端干员素材支线</label>
+                    <input id="upd-ops-branch" placeholder="store-operators">
+                  </div>
+                </div>
+                <div class="field">
+                  <label>自定义 update-manifest.json 完整地址（留空使用 GitHub Release）</label>
+                  <input id="upd-custom-manifest" placeholder="https://example.com/arkepass/update-manifest.json">
+                </div>
+              </div>
+            </details>
+            <div class="row spread" style="margin-top:auto">
+              <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text);cursor:pointer">
+                <input type="checkbox" id="upd-autocheck" checked>
+                启动工具箱时静默检查更新
+              </label>
+              <button class="sm primary" onclick="saveUpdateConfig(true)">保存并检查</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Cloud Firmware Variants (On-Demand Download) -->
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">云端固件按需下载（不打包进工具箱，用哪份下哪份） <span class="badge info" id="upd-fw-ver-badge">未获取</span></div>
+            <span class="card-sub">下载自动校验 SHA-256，完成后自动挂载到「固件烧录中心」</span>
+          </div>
+          <div class="upd-variant-grid" id="upd-fw-variants">
+            <div class="card-sub" style="padding:8px 2px">点击右上角「检查更新」拉取云端标准版与大屏精简版固件列表。</div>
+          </div>
+        </div>
+
+        <!-- Dual-Branch Cloud Store Sync Overview -->
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">云端双支线内容商店状态（与 main 代码历史完全隔离）</div>
+            <div class="row">
+              <button class="sm primary" onclick="refreshCloudStore('all')">同步双支线索引</button>
+              <button class="sm" onclick="go('apps')">前往应用商店</button>
+              <button class="sm" onclick="go('operators')">前往干员素材库</button>
+            </div>
+          </div>
+          <div class="kv-grid">
+            <div class="kv">
+              <div class="k">第三方应用支线（<span id="upd-store-apps-br">store-apps</span>）</div>
+              <div class="v" id="upd-store-apps-stat">尚未同步</div>
+            </div>
+            <div class="kv">
+              <div class="k">干员素材支线（<span id="upd-store-ops-br">store-operators</span>）</div>
+              <div class="v" id="upd-store-ops-stat">尚未同步</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Local Firmware Cache Management -->
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">本地固件缓存管理 <span class="badge" id="upd-cache-size-badge">0 MB</span></div>
+            <div class="row">
+              <button class="sm" onclick="clearFwCache(true)">清理旧版（保留最新）</button>
+              <button class="sm danger" onclick="clearFwCache(false)">清空全部缓存</button>
+            </div>
+          </div>
+          <div class="card-sub" id="upd-cache-dir" style="font-family:var(--mono)">缓存目录：—</div>
+          <div id="upd-cache-list" style="display:flex;flex-direction:column;gap:8px">
+            <div class="card-sub">当前暂无本地缓存固件。</div>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -1064,6 +1334,235 @@ function go(page){
   if(page==='apps') apiPost('/api/epm/probe',{quiet:true});
   if(page==='companion') apiPost('/api/cast/refresh',{quiet:true});
   if(page==='wifi') apiPost('/api/wifi/status',{quiet:true});
+  if(page==='update' && S && S.update && !S.update.manifest_ready && !S.update.checking) checkUpdates();
+}
+
+let updateCfgHydrated = false;
+function fmtSize(bytes){
+  if(!bytes || bytes <= 0) return '—';
+  if(bytes < 1024*1024) return (bytes/1024).toFixed(0) + ' KB';
+  return (bytes/(1024*1024)).toFixed(2) + ' MB';
+}
+async function checkUpdates(){ await apiPost('/api/update/check',{}); }
+async function downloadCloudFW(variant, part){
+  if(S && S.update && !S.update.manifest_ready){
+    toast('正在获取云端固件清单，请稍候再试...');
+    await apiPost('/api/update/check',{});
+    go('update');
+    return;
+  }
+  await apiPost('/api/update/download-fw',{variant, part});
+}
+async function downloadDeviceMatchedFW(){
+  const dv = (S && S.update && S.update.device_firmware && S.update.device_firmware.variant) || 'standard';
+  await downloadCloudFW(dv, 'epu');
+}
+async function activateCachedFW(version, variant){
+  const j = await apiPost('/api/update/activate-cache',{version, variant});
+  if(j && j.ok) go('flash');
+}
+async function clearFwCache(keepLatest){
+  const msg = keepLatest ? '确定清理除最新版本以外的历史固件缓存吗？' : '确定清空全部本地下载的固件缓存吗？（离线包同级目录不受影响）';
+  if(!confirm(msg)) return;
+  await apiPost('/api/update/clear-cache',{keep_latest: !!keepLatest});
+}
+async function selfUpdateToolbox(){
+  const ver = (S && S.update && S.update.toolbox_latest && S.update.toolbox_latest.version) || '';
+  if(!confirm(`即将下载 ArkEPass 工具箱 ${ver}，通过 SHA-256 校验后原地替换程序并自动重启。\n\n确定立即更新吗？`)) return;
+  await apiPost('/api/update/self-update',{});
+}
+function selectMirrorPreset(prefix){
+  const inp = document.getElementById('upd-mirror-input');
+  if(inp) inp.value = prefix || '';
+  saveUpdateConfig(false);
+}
+async function saveUpdateConfig(checkAfter){
+  const mirror_prefix = (document.getElementById('upd-mirror-input')?.value || '').trim();
+  const repo = (document.getElementById('upd-repo-input')?.value || '').trim();
+  const custom_manifest = (document.getElementById('upd-custom-manifest')?.value || '').trim();
+  const apps_branch = (document.getElementById('upd-apps-branch')?.value || '').trim();
+  const operators_branch = (document.getElementById('upd-ops-branch')?.value || '').trim();
+  const auto_check = !!document.getElementById('upd-autocheck')?.checked;
+  await apiPost('/api/update/config',{repo, mirror_prefix, custom_manifest, apps_branch, operators_branch, auto_check, check_after_save: !!checkAfter});
+}
+
+let appsFilter = 'all';
+let opsToSD = false;
+let opsFaction = '';
+let lastStoreState = null;
+function setAppsFilter(f){
+  appsFilter = f || 'all';
+  document.querySelectorAll('#apps-filter-seg button').forEach(b=>b.classList.toggle('active', b.dataset.f === appsFilter));
+  const grid = document.getElementById('app-grid');
+  if(grid) grid.dataset.key = '';
+  if(S) renderAppsGrid(S);
+}
+function setOpsTargetSD(toSD){
+  opsToSD = !!toSD;
+  document.getElementById('ops-dst-flash')?.classList.toggle('active', !opsToSD);
+  document.getElementById('ops-dst-sd')?.classList.toggle('active', opsToSD);
+}
+function setOpsFaction(f){
+  opsFaction = f || '';
+  document.querySelectorAll('#ops-faction-seg button').forEach(b=>b.classList.toggle('active', (b.dataset.faction || '') === opsFaction));
+  renderOperatorsGrid();
+}
+async function refreshCloudStore(target){
+  await apiPost('/api/store/refresh',{target: target || 'all'});
+}
+async function downloadCloudApp(slug){
+  await apiPost('/api/store/apps/download',{slug});
+}
+async function downloadCloudOp(id){
+  await apiPost('/api/store/operators/download',{id});
+}
+async function installCloudOp(id){
+  await apiPost('/api/store/operators/install',{id, to_sd: opsToSD});
+}
+async function uninstallCloudOp(id, name){
+  if(!confirm(`确定从设备中卸载干员「${name || id}」吗？`)) return;
+  await apiPost('/api/store/operators/uninstall',{id, name});
+}
+async function clearOpsCache(){
+  if(!confirm('确定清空本地下载的所有干员素材包缓存吗？')) return;
+  await apiPost('/api/store/operators/clear-cache',{});
+}
+async function openStoreBranch(kind){
+  await apiPost('/api/store/open-branch',{kind});
+}
+function renderAppsGrid(s){
+  const grid = document.getElementById('app-grid');
+  if(!grid) return;
+  const all = (s.apps && s.apps.catalog) || [];
+  const filtered = all.filter(item=>{
+    if(appsFilter === 'builtin') return item.source === 'builtin' || !item.source;
+    if(appsFilter === 'cloud') return item.source === 'cloud' || item.source === 'cloud_cached' || item.source === 'local';
+    return true;
+  });
+  const dlBusy = !!(s.store && s.store.downloading);
+  const key = JSON.stringify({filtered, appsFilter, dlBusy});
+  if(grid.dataset.key === key) return;
+  grid.dataset.key = key;
+  grid.innerHTML = '';
+  if(!filtered.length){
+    grid.innerHTML = '<div class="card-sub" style="padding:10px 2px">当前筛选下暂无应用包，可点击右上角「同步云端应用」或切换筛选条件。</div>';
+    return;
+  }
+  const indexBySlug = {};
+  all.forEach((it, idx)=>{ indexBySlug[it.slug] = idx; });
+  filtered.forEach(item=>{
+    const origIdx = indexBySlug[item.slug];
+    const card = document.createElement('div');
+    card.className = 'app-card' + (item.selected ? ' selected' : '');
+    card.onclick = ()=>apiPost('/api/apps/toggle',{index:origIdx});
+    const badges = [];
+    if(item.source === 'cloud'){
+      badges.push('<span class="badge info">云端</span>');
+    } else if(item.source === 'cloud_cached'){
+      badges.push('<span class="badge ok">云端已缓存</span>');
+    } else if(item.source === 'local'){
+      badges.push('<span class="badge">本地</span>');
+    }
+    if(item.cloud_update_available && item.cloud_version){
+      badges.push(`<span class="badge warn">云端 v${escHtml(item.cloud_version)}</span>`);
+    } else if(item.update_status === 'update_available'){
+      const fromV = item.installed_version ? `v${escHtml(item.installed_version)} → ` : '';
+      badges.push(`<span class="badge warn">可更新 ${fromV}v${escHtml(item.version||'1.0')}</span>`);
+    } else if(item.update_status === 'up_to_date'){
+      badges.push('<span class="badge ok">已装最新</span>');
+    } else if(item.installed_flash || item.installed_sd){
+      badges.push(`<span class="badge ok">${item.installed_sd ? '已装 TF' : '已装 Flash'}</span>`);
+    }
+    const initials = escHtml((item.name || item.slug || '?').slice(0,2).toUpperCase());
+    const needCacheBtn = (item.source === 'cloud' || item.cloud_update_available);
+    const slugEsc = escHtml(item.slug);
+    const sizeText = item.size > 0 ? fmtSize(item.size) : '云端包';
+    const metaRight = needCacheBtn
+      ? `<button class="sm" style="padding:2px 8px;font-size:11px" ${dlBusy?'disabled':''} onclick="event.stopPropagation();downloadCloudApp('${slugEsc}')">${item.cloud_update_available ? '拉取新版' : '仅缓存'}</button>`
+      : `<span>${sizeText}</span>`;
+    const authorTxt = item.author ? ` · ${escHtml(item.author)}` : '';
+    card.innerHTML = `
+      <img class="app-icon" src="/api/apps/icon/${slugEsc}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'">
+      <div class="app-icon-fallback" style="display:none">${initials}</div>
+      <div class="app-meta">
+        <div class="name" style="flex-wrap:wrap"><span>${escHtml(item.name)}</span>${badges.join('')}</div>
+        <div class="desc">${escHtml(item.desc||'')}</div>
+        <div class="foot"><span>v${escHtml(item.version||'1.0')}${authorTxt}</span>${metaRight}</div>
+      </div>`;
+    grid.appendChild(card);
+  });
+}
+function renderOperatorsGrid(){
+  const grid = document.getElementById('ops-grid');
+  if(!grid) return;
+  const st = lastStoreState || {};
+  const ops = st.operators || [];
+  const q = (document.getElementById('ops-search')?.value || '').trim().toLowerCase();
+  const dlBusy = !!st.downloading;
+  const epmBusy = !!(S && S.busy);
+  const filtered = ops.filter(op=>{
+    if(opsFaction && (op.faction || '') !== opsFaction) return false;
+    if(!q) return true;
+    const hay = [op.id, op.name, op.code_name, op.faction, op.author, op.desc, ...(op.tags||[])].join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+  grid.innerHTML = '';
+  if(!ops.length){
+    const br = escHtml(st.operators_branch || 'store-operators');
+    grid.innerHTML = `
+      <div class="card-sub" style="grid-column:1 / -1;padding:12px 4px;line-height:1.7">
+        当前云端干员库（<code>${br}</code>）暂无可展示条目。<br>
+        1. 点击右上角「同步云端干员库」从 GitHub 拉取最新 <code>index.json</code>；<br>
+        2. 若尚未创建 <code>${br}</code> 孤儿支线，可在 GitHub Actions 中手动触发 <code>Update Cloud Store Index</code> 自动初始化，随后按 <code>operators/&lt;id&gt;/meta.json + preview.png + pack.zip</code> 提交素材即可自动上架。
+      </div>`;
+    return;
+  }
+  if(!filtered.length){
+    grid.innerHTML = '<div class="card-sub" style="grid-column:1 / -1;padding:10px 2px">没有匹配的干员素材，请调整搜索词或阵营筛选。</div>';
+    return;
+  }
+  filtered.forEach(op=>{
+    const card = document.createElement('div');
+    const installed = !!(op.installed_flash || op.installed_sd);
+    card.className = 'op-card' + (installed ? ' installed' : '');
+    const idEsc = escHtml(op.id);
+    const nameEsc = escHtml(op.name || op.id);
+    const phText = escHtml(op.code_name || op.name || op.id);
+    const leftBadge = op.faction ? `<span class="badge info">${escHtml(op.faction)}</span>` : '<span></span>';
+    let rightBadge = op.cached ? '<span class="badge ok">已缓存</span>' : '<span class="badge">云端</span>';
+    if(op.installed_flash && op.installed_sd) rightBadge = '<span class="badge ok">已装 Flash+TF</span>';
+    else if(op.installed_sd) rightBadge = '<span class="badge ok">已装 TF 卡</span>';
+    else if(op.installed_flash) rightBadge = '<span class="badge ok">已装 Flash</span>';
+    const tags = [];
+    if(op.resolution) tags.push(op.resolution);
+    if(op.version) tags.push('v' + op.version);
+    if(op.file_count) tags.push(op.file_count + ' 文件');
+    (op.tags || []).slice(0, 3).forEach(t=>tags.push(t));
+    const coverHtml = op.has_preview
+      ? `<img src="/api/store/operators/preview/${idEsc}" alt="${nameEsc}" onerror="this.style.display='none';this.nextElementSibling.style.display='block'"><div class="op-cover-ph" style="display:none">${phText}</div>`
+      : `<div class="op-cover-ph">${phText}</div>`;
+    const metaLine = [op.author ? '作者: ' + op.author : '', op.size ? fmtSize(op.size) : ''].filter(Boolean).join(' · ');
+    const dis = (dlBusy || epmBusy) ? 'disabled' : '';
+    card.innerHTML = `
+      <div class="op-cover">
+        ${coverHtml}
+        <div class="op-cover-badges">${leftBadge}${rightBadge}</div>
+      </div>
+      <div class="op-body">
+        <div class="op-title"><span>${nameEsc}</span><span style="font-family:var(--mono);font-size:11px;color:var(--dim)">${escHtml(op.code_name || op.id)}</span></div>
+        <div class="op-sub">${escHtml(op.desc || '包含 epconfig.json 的标准通行证干员素材包')}</div>
+        <div class="op-tags">${tags.map(t=>`<span class="op-tag">${escHtml(t)}</span>`).join('')}</div>
+        <div class="op-foot">
+          <div class="card-sub" style="font-family:var(--mono)">${escHtml(metaLine || op.id)}</div>
+          <div class="row">
+            <button class="sm primary" style="flex:1" ${dis} onclick="installCloudOp('${idEsc}')">${op.cached ? '推送到设备' : '下载并推送'}</button>
+            ${!op.cached ? `<button class="sm" ${dis} onclick="downloadCloudOp('${idEsc}')">仅缓存</button>` : ''}
+            ${installed ? `<button class="sm danger" ${dis} onclick="uninstallCloudOp('${idEsc}','${nameEsc}')">卸载</button>` : ''}
+          </div>
+        </div>
+      </div>`;
+    grid.appendChild(card);
+  });
 }
 
 function toggleBatchPanel(forceOpen){
@@ -1694,20 +2193,24 @@ function renderState(s){
   }
   const bTag = document.getElementById('bundle-tag-badge');
   if(bTag){
+    const activeV = vars.find(v=>v.id === bnd.active_variant);
+    const srcLbl = activeV ? ({cache:'云端缓存', offline:'离线包', dev:'本地开发'}[activeV.source] || '本地就绪') : '本地就绪';
     if(bnd.custom){
       bTag.className = 'badge warn';
       bTag.textContent = (bnd.tag || '自定义包') + ' · 外部导入';
     } else if(bnd.has_fw && bnd.has_sd){
       bTag.className = 'badge ok';
-      bTag.textContent = `内置就绪 · ${bnd.tag || 'v1.1.0'}`;
+      bTag.textContent = `${srcLbl} · ${bnd.tag || '已就绪'}`;
     } else if(bnd.has_fw || bnd.has_sd){
       bTag.className = 'badge info';
-      bTag.textContent = bnd.tag || (bnd.has_fw ? '仅板载固件' : '仅 TF 镜像');
+      bTag.textContent = `${srcLbl} · ${bnd.tag || (bnd.has_fw ? '仅板载固件' : '仅 TF 镜像')}`;
     } else {
       bTag.className = 'badge';
-      bTag.textContent = '未加载';
+      bTag.textContent = '未加载（可按需云端下载）';
     }
   }
+  const emptyCloudBar = document.getElementById('flash-empty-cloud-bar');
+  if(emptyCloudBar) emptyCloudBar.style.display = (!s.flash.has_fw && !s.sd.has_img) ? 'flex' : 'none';
   const bSrc = document.getElementById('bundle-src-name');
   if(bSrc) bSrc.textContent = bnd.source_name || '';
   const chipFw = document.getElementById('chip-fw');
@@ -1851,28 +2354,125 @@ function renderState(s){
   }
   document.getElementById('epm-dst-flash').classList.toggle('active', !s.apps.to_sd);
   document.getElementById('epm-dst-sd').classList.toggle('active', s.apps.to_sd);
-  const grid = document.getElementById('app-grid');
-  grid.innerHTML = '';
-  (s.apps.catalog||[]).forEach((item,idx)=>{
-    const card = document.createElement('div');
-    card.className = 'app-card' + (item.selected ? ' selected' : '');
-    card.onclick = ()=>apiPost('/api/apps/toggle',{index:idx});
-    let stBadge = '';
-    if(item.update_status === 'update_available'){
-      const fromV = item.installed_version ? `v${item.installed_version} → ` : '';
-      stBadge = `<span class="badge warn">可更新 ${fromV}v${item.version||'1.0'}</span>`;
-    } else if(item.update_status === 'up_to_date'){
-      stBadge = `<span class="badge ok">已是最新</span>`;
+  renderAppsGrid(s);
+
+  // Dual-branch Cloud Store state (store-apps & store-operators)
+  if(s.store){
+    const st = s.store;
+    lastStoreState = st;
+    const navAppsB = document.getElementById('nav-apps-badge');
+    if(navAppsB){
+      if(outCnt > 0){ navAppsB.className = 'nav-badge badge warn show'; navAppsB.textContent = outCnt + ' 更新'; }
+      else if(st.apps_total > 0){ navAppsB.className = 'nav-badge badge info show'; navAppsB.textContent = '+' + st.apps_total; }
+      else { navAppsB.classList.remove('show'); }
     }
-    card.innerHTML = `
-      <img class="app-icon" src="/api/apps/icon/${item.slug}" alt="">
-      <div class="app-meta">
-        <div class="name">${item.name} ${stBadge}</div>
-        <div class="desc">${item.desc||''}</div>
-        <div class="foot"><span>v${item.version||'1.0'}</span><span>${(item.size/1024).toFixed(0)} KB</span></div>
-      </div>`;
-    grid.appendChild(card);
-  });
+    const navOpsB = document.getElementById('nav-ops-badge');
+    if(navOpsB){
+      navOpsB.classList.toggle('show', st.ops_total > 0);
+      navOpsB.textContent = st.ops_total > 0 ? String(st.ops_total) : '';
+    }
+    const appsCloudB = document.getElementById('apps-cloud-badge');
+    const appsCloudD = document.getElementById('apps-cloud-desc');
+    if(appsCloudB && appsCloudD){
+      if(st.refreshing_apps){
+        appsCloudB.className = 'badge info'; appsCloudB.textContent = '同步中...';
+      } else if(st.apps_branch_ready){
+        appsCloudB.className = 'badge ok'; appsCloudB.textContent = `云端 ${st.apps_total} 个 · 已缓存 ${st.apps_cached_count}`;
+        appsCloudD.textContent = `已同步 ${st.repo}@${st.apps_branch}${st.apps_last_checked ? '（' + st.apps_last_checked + '）' : ''}，选中云端应用点击「安装选中」将自动下载校验并热装。`;
+      } else if(st.apps_error){
+        appsCloudB.className = 'badge warn'; appsCloudB.textContent = '云端未就绪';
+        appsCloudD.textContent = st.apps_error;
+      } else {
+        appsCloudB.className = 'badge'; appsCloudB.textContent = '云端未同步';
+      }
+    }
+    const btnAppsSync = document.getElementById('btn-apps-cloud-sync');
+    if(btnAppsSync) btnAppsSync.disabled = !!st.refreshing_apps;
+
+    const appDlBox = document.getElementById('apps-dl-box');
+    const isAppDl = !!st.downloading && (st.download_task || '').startsWith('app:');
+    if(appDlBox){
+      appDlBox.style.display = isAppDl ? 'flex' : 'none';
+      if(isAppDl){
+        document.getElementById('apps-dl-stage').textContent = st.download_stage || '正在下载云端应用...';
+        document.getElementById('apps-dl-pct').textContent = (st.download_pct || 0) + '%';
+        document.getElementById('apps-dl-bar').style.width = (st.download_pct || 0) + '%';
+      }
+    }
+
+    // Operators page sync UI
+    const btnOpsEpm = document.getElementById('btn-ops-to-epm');
+    if(btnOpsEpm) btnOpsEpm.style.display = (!s.epm.connected && s.rndis.online) ? 'inline-flex' : 'none';
+    const opsEpmB = document.getElementById('ops-epm-badge');
+    if(opsEpmB){
+      opsEpmB.className = 'badge ' + (s.epm.connected ? 'ok' : '');
+      opsEpmB.textContent = s.epm.connected ? `EPM: ${s.epm.model}${s.epm.sd_mounted ? ' · TF 就绪' : ''}` : '未连接 EPM';
+    }
+    const opsBrB = document.getElementById('ops-branch-badge');
+    if(opsBrB){
+      if(st.refreshing_ops){ opsBrB.className = 'badge info'; opsBrB.textContent = '同步中...'; }
+      else if(st.ops_branch_ready){ opsBrB.className = 'badge ok'; opsBrB.textContent = `已同步 ${st.ops_total} 位干员`; }
+      else if(st.ops_error){ opsBrB.className = 'badge warn'; opsBrB.textContent = '支线未就绪'; }
+      else { opsBrB.className = 'badge'; opsBrB.textContent = '未同步'; }
+    }
+    const btnOpsSync = document.getElementById('btn-ops-sync');
+    if(btnOpsSync) btnOpsSync.disabled = !!st.refreshing_ops;
+    const opsCacheSum = document.getElementById('ops-cache-summary');
+    if(opsCacheSum){
+      opsCacheSum.textContent = `本地缓存：${st.ops_cached_count || 0} 个 · ${fmtSize(st.ops_cache_bytes || 0)}${st.ops_last_checked ? ' · 同步于 ' + st.ops_last_checked : ''}`;
+    }
+    const opsErr = document.getElementById('ops-err-box');
+    if(opsErr){
+      opsErr.style.display = st.ops_error ? 'block' : 'none';
+      if(st.ops_error) opsErr.textContent = st.ops_error;
+    }
+    const opsDlBox = document.getElementById('ops-dl-box');
+    const isOpDl = !!st.downloading && (st.download_task || '').startsWith('op:');
+    if(opsDlBox){
+      opsDlBox.style.display = isOpDl ? 'flex' : 'none';
+      if(isOpDl){
+        document.getElementById('ops-dl-stage').textContent = st.download_stage || '正在下载干员素材...';
+        document.getElementById('ops-dl-pct').textContent = (st.download_pct || 0) + '%';
+        document.getElementById('ops-dl-bar').style.width = (st.download_pct || 0) + '%';
+      }
+    }
+    const facSeg = document.getElementById('ops-faction-seg');
+    if(facSeg){
+      const fKey = JSON.stringify(st.factions || []);
+      if(facSeg.dataset.key !== fKey){
+        facSeg.dataset.key = fKey;
+        facSeg.innerHTML = '<button data-faction="" onclick="setOpsFaction(\'\')">全部阵营</button>';
+        (st.factions || []).forEach(f=>{
+          const b = document.createElement('button');
+          b.dataset.faction = f;
+          b.textContent = f;
+          b.onclick = ()=>setOpsFaction(f);
+          facSeg.appendChild(b);
+        });
+      }
+      facSeg.querySelectorAll('button').forEach(b=>b.classList.toggle('active', (b.dataset.faction || '') === opsFaction));
+    }
+    const opsGrid = document.getElementById('ops-grid');
+    const opsKey = JSON.stringify({ops: st.operators || [], dl: !!st.downloading, busy: !!s.busy, br: st.operators_branch, err: st.ops_error});
+    if(opsGrid && opsGrid.dataset.key !== opsKey){
+      opsGrid.dataset.key = opsKey;
+      renderOperatorsGrid();
+    }
+
+    // Update Center overview counters
+    const uaBr = document.getElementById('upd-store-apps-br'); if(uaBr) uaBr.textContent = st.apps_branch || 'store-apps';
+    const uoBr = document.getElementById('upd-store-ops-br'); if(uoBr) uoBr.textContent = st.operators_branch || 'store-operators';
+    const uaSt = document.getElementById('upd-store-apps-stat');
+    if(uaSt){
+      uaSt.textContent = st.apps_branch_ready ? `已同步 ${st.apps_total} 个云端应用 · 已缓存 ${st.apps_cached_count}`
+        : (st.apps_error ? '支线尚未创建或暂不可用' : '尚未同步');
+    }
+    const uoSt = document.getElementById('upd-store-ops-stat');
+    if(uoSt){
+      uoSt.textContent = st.ops_branch_ready ? `已同步 ${st.ops_total} 位干员 · 缓存 ${fmtSize(st.ops_cache_bytes || 0)}`
+        : (st.ops_error ? '支线尚未创建或暂不可用' : '尚未同步');
+    }
+  }
 
   // Bambu
   const bBadge = document.getElementById('bambu-sess-badge');
@@ -1986,6 +2586,226 @@ function renderState(s){
   document.getElementById('env-vdd').textContent = s.vdd.installed ? (s.vdd.enabled?'已启用':'已安装') : '未安装';
   document.getElementById('env-admin').textContent = s.is_admin ? '管理员权限' : '标准用户';
 
+  // Software & Firmware Update Center
+  if(s.app_version){
+    const bv = document.getElementById('brand-ver');
+    if(bv) bv.textContent = s.app_version;
+  }
+  const u = s.update;
+  if(u){
+    const tbAvail = !!u.toolbox_update_available;
+    const devFw = u.device_firmware || {};
+    const devAvail = !!devFw.update_available;
+    const fwAvail = !!u.firmware_update_available;
+
+    const pUpd = document.getElementById('pill-update');
+    if(pUpd){
+      if(tbAvail || devAvail){
+        pUpd.style.display = 'inline-flex';
+        document.getElementById('pill-update-txt').textContent = tbAvail
+          ? `工具箱可更新 ${u.toolbox_latest.version}`
+          : `设备固件可升级 ${devFw.remote_version}`;
+      } else {
+        pUpd.style.display = 'none';
+      }
+    }
+    const navUpd = document.getElementById('nav-update-badge');
+    if(navUpd){
+      if(tbAvail || devAvail){
+        navUpd.classList.add('show');
+        navUpd.textContent = tbAvail ? 'NEW' : 'OTA';
+      } else {
+        navUpd.classList.remove('show');
+      }
+    }
+    const otaUpdBadge = document.getElementById('ota-upd-badge');
+    if(otaUpdBadge){
+      if(devAvail){
+        otaUpdBadge.style.display = 'inline-block';
+        otaUpdBadge.textContent = `云端新版 ${devFw.current_version} → ${devFw.remote_version}`;
+      } else {
+        otaUpdBadge.style.display = 'none';
+      }
+    }
+
+    const btnChk = document.getElementById('btn-upd-check');
+    if(btnChk){
+      btnChk.disabled = !!u.checking;
+      btnChk.textContent = u.checking ? '检查中...' : '检查更新';
+    }
+    const uErr = document.getElementById('upd-err');
+    if(uErr){
+      uErr.style.display = u.last_error ? 'block' : 'none';
+      uErr.textContent = u.last_error ? ('更新提示：' + u.last_error) : '';
+    }
+    const dlBox = document.getElementById('upd-dl-box');
+    if(dlBox){
+      const showDl = !!u.downloading || !!u.restart_pending || (!!u.download_stage && u.download_pct > 0);
+      dlBox.style.display = showDl ? 'flex' : 'none';
+      document.getElementById('upd-dl-stage').textContent = u.download_stage || '';
+      document.getElementById('upd-dl-pct').textContent = (u.download_pct || 0) + '%';
+      document.getElementById('upd-dl-bar').style.width = (u.download_pct || 0) + '%';
+    }
+
+    // Device firmware bar
+    const devBar = document.getElementById('upd-dev-bar');
+    const devBadge = document.getElementById('upd-dev-badge');
+    if(devBar && devBadge){
+      devBar.className = 'upd-dev-bar ' + (devAvail ? 'avail' : (devFw.status === 'up_to_date' ? 'ok' : ''));
+      if(devAvail){ devBadge.className = 'badge warn'; devBadge.textContent = `可升级 ${devFw.current_version} → ${devFw.remote_version}`; }
+      else if(devFw.status === 'up_to_date'){ devBadge.className = 'badge ok'; devBadge.textContent = `最新 ${devFw.current_version}`; }
+      else if(devFw.status === 'ahead'){ devBadge.className = 'badge info'; devBadge.textContent = `开发版 ${devFw.current_version}`; }
+      else if(devFw.connected){ devBadge.className = 'badge info'; devBadge.textContent = devFw.current_version || '已连接'; }
+      else { devBadge.className = 'badge'; devBadge.textContent = '未连接 EPM'; }
+      document.getElementById('upd-dev-summary').textContent = devFw.summary || '';
+      const btnDevDl = document.getElementById('btn-upd-dev-dl');
+      if(btnDevDl) btnDevDl.style.display = (devAvail && u.manifest_ready && !u.downloading) ? 'inline-flex' : 'none';
+    }
+
+    // Toolbox self-update card
+    document.getElementById('upd-tb-cur').textContent = u.app_version + (u.app_commit ? ` (${u.app_commit})` : '');
+    document.getElementById('upd-tb-lat').textContent = (u.manifest_ready && u.toolbox_latest && u.toolbox_latest.version)
+      ? `${u.toolbox_latest.version}${u.toolbox_latest.size ? ' · ' + fmtSize(u.toolbox_latest.size) : ''}`
+      : '尚未检查';
+    document.getElementById('upd-last-check').textContent = u.last_checked ? ('上次检查 ' + u.last_checked) : '尚未检查';
+    const tbBadge = document.getElementById('upd-tb-badge');
+    if(tbBadge){
+      if(u.restart_pending){ tbBadge.className = 'badge ok'; tbBadge.textContent = '更新完成，重启中...'; }
+      else if(tbAvail){ tbBadge.className = 'badge warn'; tbBadge.textContent = '发现新版本'; }
+      else if(u.manifest_ready){ tbBadge.className = 'badge ok'; tbBadge.textContent = '已是最新'; }
+      else { tbBadge.className = 'badge'; tbBadge.textContent = '待检测'; }
+    }
+    const tbNotes = document.getElementById('upd-tb-notes');
+    if(tbNotes && u.manifest_ready){
+      tbNotes.textContent = (u.toolbox_latest && u.toolbox_latest.notes) || u.firmware_notes || '本次发布未附带额外更新日志。';
+    }
+    const btnSelf = document.getElementById('btn-upd-self');
+    if(btnSelf){
+      const hasUrl = !!(u.toolbox_latest && u.toolbox_latest.url);
+      btnSelf.disabled = !!u.downloading || !!u.restart_pending || !hasUrl || !tbAvail;
+      btnSelf.textContent = u.restart_pending ? '正在自动重启...'
+        : (tbAvail ? (hasUrl ? `一键更新至 ${u.toolbox_latest.version}` : '该版本无独立 exe（请浏览器下载）')
+          : (u.manifest_ready ? '当前已是最新版本' : '请先检查更新'));
+    }
+
+    // Source & Mirror config (hydrate inputs once so user edits are preserved)
+    const cfg = u.config || {};
+    const srcBadge = document.getElementById('upd-src-badge');
+    if(srcBadge){
+      srcBadge.textContent = cfg.custom_manifest ? '自定义清单源'
+        : (cfg.mirror_prefix ? '加速镜像已启用' : 'GitHub 直连');
+    }
+    if(!updateCfgHydrated && cfg.repo){
+      updateCfgHydrated = true;
+      const mi = document.getElementById('upd-mirror-input'); if(mi) mi.value = cfg.mirror_prefix || '';
+      const ri = document.getElementById('upd-repo-input'); if(ri) ri.value = cfg.repo || '';
+      const ab = document.getElementById('upd-apps-branch'); if(ab) ab.value = cfg.apps_branch || 'store-apps';
+      const ob = document.getElementById('upd-ops-branch'); if(ob) ob.value = cfg.operators_branch || 'store-operators';
+      const cm = document.getElementById('upd-custom-manifest'); if(cm) cm.value = cfg.custom_manifest || '';
+      const ac = document.getElementById('upd-autocheck'); if(ac) ac.checked = !!cfg.auto_check;
+    }
+    const mSeg = document.getElementById('upd-mirror-seg');
+    if(mSeg && u.mirror_presets){
+      const mKey = JSON.stringify(u.mirror_presets);
+      if(mSeg.dataset.key !== mKey){
+        mSeg.dataset.key = mKey;
+        mSeg.innerHTML = '';
+        u.mirror_presets.forEach(p=>{
+          const b = document.createElement('button');
+          b.dataset.prefix = p.prefix || '';
+          b.textContent = p.label;
+          b.onclick = ()=>selectMirrorPreset(p.prefix || '');
+          mSeg.appendChild(b);
+        });
+      }
+      const curPref = cfg.mirror_prefix || '';
+      mSeg.querySelectorAll('button').forEach(b=>b.classList.toggle('active', (b.dataset.prefix || '') === curPref));
+    }
+
+    // Cloud firmware variants
+    const fwVerBadge = document.getElementById('upd-fw-ver-badge');
+    if(fwVerBadge){
+      fwVerBadge.className = 'badge ' + (fwAvail ? 'warn' : (u.manifest_ready ? 'ok' : 'info'));
+      fwVerBadge.textContent = u.firmware_latest_version ? `云端 ${u.firmware_latest_version}` : '未获取';
+    }
+    const varBox = document.getElementById('upd-fw-variants');
+    if(varBox){
+      const fvs = u.firmware_variants || [];
+      const fvKey = JSON.stringify({fvs, dl: !!u.downloading, ver: u.firmware_latest_version});
+      if(varBox.dataset.key !== fvKey){
+        varBox.dataset.key = fvKey;
+        if(!fvs.length){
+          varBox.innerHTML = '<div class="card-sub" style="padding:6px 2px">尚未获取到云端固件列表，请点击右上角「检查更新」。</div>';
+        } else {
+          varBox.innerHTML = '';
+          fvs.forEach(v=>{
+            const card = document.createElement('div');
+            card.className = 'upd-var-card' + ((v.epu_cached || v.sd_cached) ? ' ready' : '');
+            const epuSize = v.epu ? fmtSize(v.epu.size) : '无';
+            const sdSize = v.sdcard ? fmtSize(v.sdcard.size) : '无';
+            const epuStatus = v.epu_cached ? '<span class="badge ok">已缓存</span>' : '<span class="badge">未下载</span>';
+            const sdStatus = v.sd_cached ? '<span class="badge ok">已缓存</span>' : '<span class="badge">未下载</span>';
+            const dis = u.downloading ? 'disabled' : '';
+            const verEsc = escHtml(u.firmware_latest_version || '');
+            const idEsc = escHtml(v.id);
+            card.innerHTML = `
+              <div class="row spread">
+                <div style="font-weight:700;font-size:13.5px">${escHtml(v.label)}</div>
+                <span class="badge info" style="font-family:var(--mono)">${escHtml(v.fw_tag || verEsc)}</span>
+              </div>
+              <div class="card-sub">${escHtml(v.desc || '')}</div>
+              <div class="row spread" style="font-size:12px">
+                <span>板载固件 / OTA (.epu · ${epuSize})</span>${epuStatus}
+              </div>
+              <div class="row spread" style="font-size:12px">
+                <span>TF 卡冷启镜像 (.img.zip · ${sdSize})</span>${sdStatus}
+              </div>
+              <div class="row" style="margin-top:4px">
+                ${v.epu ? `<button class="sm primary" ${dis} onclick="downloadCloudFW('${idEsc}','epu')">${v.epu_cached ? '重新下载 .epu' : '下载 .epu'}</button>` : ''}
+                ${v.sdcard ? `<button class="sm" ${dis} onclick="downloadCloudFW('${idEsc}','sdcard')">${v.sd_cached ? '重新下载 TF 镜像' : '下载 TF 镜像'}</button>` : ''}
+                ${(v.epu && v.sdcard) ? `<button class="sm" ${dis} onclick="downloadCloudFW('${idEsc}','both')">下载全套</button>` : ''}
+                ${(v.epu_cached || v.sd_cached) ? `<button class="sm success" onclick="activateCachedFW('${verEsc}','${idEsc}')">加载并去刷机</button>` : ''}
+              </div>`;
+            varBox.appendChild(card);
+          });
+        }
+      }
+    }
+
+    // Local cache management
+    const cacheBadge = document.getElementById('upd-cache-size-badge');
+    if(cacheBadge) cacheBadge.textContent = fmtSize(u.cache_total_bytes || 0);
+    const cacheDirEl = document.getElementById('upd-cache-dir');
+    if(cacheDirEl) cacheDirEl.textContent = '缓存目录：' + (u.cache_dir || '—');
+    const cacheList = document.getElementById('upd-cache-list');
+    if(cacheList){
+      const cached = u.cached || [];
+      const cKey = JSON.stringify(cached);
+      if(cacheList.dataset.key !== cKey){
+        cacheList.dataset.key = cKey;
+        if(!cached.length){
+          cacheList.innerHTML = '<div class="card-sub">当前暂无本地缓存固件（从上方按需下载后会自动保存在此处，离线也可重复刷写）。</div>';
+        } else {
+          cacheList.innerHTML = '';
+          cached.forEach(c=>{
+            const row = document.createElement('div');
+            row.className = 'upd-cache-row';
+            const parts = [];
+            if(c.has_epu) parts.push(`.epu (${fmtSize(c.epu_size)})`);
+            if(c.has_sd) parts.push(`TF镜像 (${fmtSize(c.sd_size)})`);
+            row.innerHTML = `
+              <div>
+                <div style="font-weight:700;font-size:13px">${escHtml(c.version)} · ${escHtml(c.label)}</div>
+                <div class="card-sub" style="font-family:var(--mono)">${escHtml(parts.join(' + '))} · 共 ${fmtSize(c.total_bytes)}</div>
+              </div>
+              <button class="sm primary" onclick="activateCachedFW('${escHtml(c.version)}','${escHtml(c.variant)}')">切换使用此版本</button>`;
+            cacheList.appendChild(row);
+          });
+        }
+      }
+    }
+  }
+
   // Logs incremental
   if(s.logs && s.logs.length){
     const body = document.getElementById('log-body');
@@ -2020,7 +2840,9 @@ if(initTab === 'sd'){ go('flash'); setFlashTab('sd'); }
 else if(initTab === 'wifi'){ go('wifi'); }
 else if(initTab === 'flash'){ go('flash'); }
 else if(initTab === 'apps'){ go('apps'); }
+else if(initTab === 'operators'){ go('operators'); }
 else if(initTab === 'companion' || initTab === 'cast'){ go('companion'); }
+else if(initTab === 'update'){ go('update'); }
 else if(initTab === 'tools'){ go('tools'); }
 
 pullState();

@@ -9,6 +9,7 @@ import (
 	"hash/crc32"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -415,6 +416,8 @@ type EPMDeviceInfo struct {
 	InstalledSD        map[string]bool
 	InstalledFlashMeta map[string]AppPkgManifest
 	InstalledSDMeta    map[string]AppPkgManifest
+	InstalledOpsFlash  map[string]bool
+	InstalledOpsSD     map[string]bool
 	OTAStatus          OTAStatusInfo
 }
 
@@ -443,6 +446,8 @@ func (c *EPMClient) DevInfo() (*EPMDeviceInfo, error) {
 		InstalledSD:        map[string]bool{},
 		InstalledFlashMeta: map[string]AppPkgManifest{},
 		InstalledSDMeta:    map[string]AppPkgManifest{},
+		InstalledOpsFlash:  map[string]bool{},
+		InstalledOpsSD:     map[string]bool{},
 	}
 	info.NANDTotalBytes, _ = strconv.ParseUint(kv["nand_total_bytes"], 10, 64)
 	info.NANDFreeBytes, _ = strconv.ParseUint(kv["nand_free_bytes"], 10, 64)
@@ -586,14 +591,79 @@ func (c *EPMClient) ExecCommandTimeout(cmd string, timeoutMs uint32) (string, er
 // AppPkgManifest is defined in cross-platform ota_parse.go so Linux CI tests can run.
 
 type AppCatalogEntry struct {
-	Manifest     AppPkgManifest
-	ManifestJSON []byte
-	IconPNG      []byte
-	EpappBin     []byte
-	Selected     bool
+	Manifest         AppPkgManifest
+	ManifestJSON     []byte
+	IconPNG          []byte
+	EpappBin         []byte
+	Selected         bool
+	Source           string // "builtin" | "local" | "cloud_cached" | "cloud"
+	Cached           bool
+	CloudVersion     string
+	CloudUpdateAvail bool
+	CloudSHA256      string
+	CloudSize        int
+}
+
+func loadAppFromDir(dir, fallbackSlug, source string, defaultSelected bool) (AppCatalogEntry, bool) {
+	mBytes, err1 := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	bBytes, err3 := os.ReadFile(filepath.Join(dir, "app.epapp"))
+	if err1 != nil || err3 != nil || len(bBytes) == 0 {
+		return AppCatalogEntry{}, false
+	}
+	iBytes, _ := os.ReadFile(filepath.Join(dir, "icon.png"))
+	var man AppPkgManifest
+	if json.Unmarshal(mBytes, &man) != nil {
+		return AppCatalogEntry{}, false
+	}
+	if man.Slug == "" {
+		man.Slug = fallbackSlug
+	}
+	man.Size = len(bBytes)
+	return AppCatalogEntry{
+		Manifest:     man,
+		ManifestJSON: mBytes,
+		IconPNG:      iBytes,
+		EpappBin:     bBytes,
+		Selected:     defaultSelected,
+		Source:       source,
+		Cached:       true,
+	}, true
+}
+
+func sortAppCatalog(bySlug map[string]AppCatalogEntry) []AppCatalogEntry {
+	// Deterministic friendly order: official built-ins first, then third-party alphabetically
+	order := map[string]int{
+		"bilibili":     1,
+		"usb_cast":     2,
+		"pc_monitor":   3,
+		"bambu_panel":  4,
+		"video_player": 5,
+		"image_viewer": 6,
+		"ebook_reader": 7,
+	}
+	list := make([]AppCatalogEntry, 0, len(bySlug))
+	for _, e := range bySlug {
+		list = append(list, e)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		oi, okI := order[list[i].Manifest.Slug]
+		oj, okJ := order[list[j].Manifest.Slug]
+		if okI && okJ {
+			return oi < oj
+		}
+		if okI != okJ {
+			return okI
+		}
+		return list[i].Manifest.Slug < list[j].Manifest.Slug
+	})
+	return list
 }
 
 func LoadAppCatalog() []AppCatalogEntry {
+	return loadAppCatalogWithCache(DefaultStoreAppsCacheDir())
+}
+
+func loadAppCatalogWithCache(cloudCacheRoot string) []AppCatalogEntry {
 	bySlug := map[string]AppCatalogEntry{}
 
 	// 1. Load embedded official optional .epapp packages
@@ -624,11 +694,34 @@ func LoadAppCatalog() []AppCatalogEntry {
 				IconPNG:      iBytes,
 				EpappBin:     bBytes,
 				Selected:     man.Slug == "bilibili" || man.Slug == "usb_cast" || man.Slug == "pc_monitor" || man.Slug == "bambu_panel",
+				Source:       "builtin",
+				Cached:       true,
 			}
 		}
 	}
 
-	// 2. Also load/override any custom external apps/<slug>/ next to ArkEPass-Flasher.exe
+	// 2. Load cached cloud apps from %LocalAppData%/ArkEPassToolbox/store_apps/<slug>/
+	if cloudCacheRoot != "" {
+		if cEntries, err := os.ReadDir(cloudCacheRoot); err == nil {
+			for _, de := range cEntries {
+				if !de.IsDir() {
+					continue
+				}
+				dir := filepath.Join(cloudCacheRoot, de.Name())
+				if entry, ok := loadAppFromDir(dir, de.Name(), "cloud_cached", false); ok {
+					// If builtin already exists, only override if cached cloud version is strictly newer
+					if existing, exists := bySlug[entry.Manifest.Slug]; !exists || IsNewerVersion(existing.Manifest.Version, entry.Manifest.Version) {
+						if exists {
+							entry.Selected = existing.Selected
+						}
+						bySlug[entry.Manifest.Slug] = entry
+					}
+				}
+			}
+		}
+	}
+
+	// 3. Also load/override any custom external apps/<slug>/ next to ArkEPass-Flasher.exe
 	extRoot := filepath.Join(exeDir(), "apps")
 	if extEntries, err := os.ReadDir(extRoot); err == nil {
 		for _, de := range extEntries {
@@ -636,73 +729,122 @@ func LoadAppCatalog() []AppCatalogEntry {
 				continue
 			}
 			dir := filepath.Join(extRoot, de.Name())
-			mBytes, err1 := os.ReadFile(filepath.Join(dir, "manifest.json"))
-			iBytes, err2 := os.ReadFile(filepath.Join(dir, "icon.png"))
-			bBytes, err3 := os.ReadFile(filepath.Join(dir, "app.epapp"))
-			if err1 != nil || err2 != nil || err3 != nil {
-				continue
-			}
-			var man AppPkgManifest
-			if json.Unmarshal(mBytes, &man) != nil {
-				continue
-			}
-			if man.Slug == "" {
-				man.Slug = de.Name()
-			}
-			man.Size = len(bBytes)
-			bySlug[man.Slug] = AppCatalogEntry{
-				Manifest:     man,
-				ManifestJSON: mBytes,
-				IconPNG:      iBytes,
-				EpappBin:     bBytes,
-				Selected:     true,
+			if entry, ok := loadAppFromDir(dir, de.Name(), "local", true); ok {
+				bySlug[entry.Manifest.Slug] = entry
 			}
 		}
 	}
 
-	// Deterministic friendly order: bilibili, usb_cast, pc_monitor, bambu_panel, video_player, image_viewer, ebook_reader, others
-	order := map[string]int{
-		"bilibili":     1,
-		"usb_cast":     2,
-		"pc_monitor":   3,
-		"bambu_panel":  4,
-		"video_player": 5,
-		"image_viewer": 6,
-		"ebook_reader": 7,
-	}
-	list := make([]AppCatalogEntry, 0, len(bySlug))
-	for _, e := range bySlug {
-		list = append(list, e)
-	}
-	sort.Slice(list, func(i, j int) bool {
-		oi, okI := order[list[i].Manifest.Slug]
-		oj, okJ := order[list[j].Manifest.Slug]
-		if okI && okJ {
-			return oi < oj
-		}
-		if okI != okJ {
-			return okI
-		}
-		return list[i].Manifest.Slug < list[j].Manifest.Slug
-	})
-	return list
+	return sortAppCatalog(bySlug)
 }
 
 type AppStoreService struct {
-	mu      sync.Mutex
-	ioMu    sync.Mutex
-	catalog []AppCatalogEntry
-	devInfo EPMDeviceInfo
-	toSD    bool
-	busy    bool
-	status  string
+	mu                 sync.Mutex
+	ioMu               sync.Mutex
+	catalog            []AppCatalogEntry
+	cloudCacheRoot     string
+	cloudIndex         *CloudAppIndex
+	cloudAppDownloader func(slug string) (string, error)
+	devInfo            EPMDeviceInfo
+	toSD               bool
+	busy               bool
+	status             string
 }
 
 func NewAppStoreService() *AppStoreService {
+	cacheRoot := DefaultStoreAppsCacheDir()
 	return &AppStoreService{
-		catalog: LoadAppCatalog(),
-		status:  "请将通行证切到「ePass 设备管理 (WebUSB)」模式，自动按 epm.iccmc.cc 协议识别",
+		catalog:        loadAppCatalogWithCache(cacheRoot),
+		cloudCacheRoot: cacheRoot,
+		status:         "请将通行证切到「ePass 设备管理 (WebUSB)」模式，自动按 epm.iccmc.cc 协议识别",
 	}
+}
+
+func (s *AppStoreService) SetCloudAppDownloader(cacheRoot string, fn func(slug string) (string, error)) {
+	s.mu.Lock()
+	if cacheRoot != "" {
+		s.cloudCacheRoot = cacheRoot
+	}
+	s.cloudAppDownloader = fn
+	s.mu.Unlock()
+	s.rebuildCatalogLocked(nil, false)
+}
+
+// MergeCloudApps merges store-apps/index.json entries into the live catalog while preserving user selections.
+func (s *AppStoreService) MergeCloudApps(idx *CloudAppIndex) {
+	s.rebuildCatalogLocked(idx, true)
+}
+
+func (s *AppStoreService) ReloadCatalog() {
+	s.rebuildCatalogLocked(nil, false)
+}
+
+func (s *AppStoreService) rebuildCatalogLocked(newIdx *CloudAppIndex, updateIdx bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if updateIdx {
+		s.cloudIndex = newIdx
+	}
+	selBySlug := map[string]bool{}
+	for _, e := range s.catalog {
+		selBySlug[e.Manifest.Slug] = e.Selected
+	}
+	base := loadAppCatalogWithCache(s.cloudCacheRoot)
+	bySlug := make(map[string]AppCatalogEntry, len(base))
+	for _, e := range base {
+		if prevSel, ok := selBySlug[e.Manifest.Slug]; ok {
+			e.Selected = prevSel
+		}
+		bySlug[e.Manifest.Slug] = e
+	}
+	if s.cloudIndex != nil {
+		for _, ca := range s.cloudIndex.Apps {
+			if ca.Slug == "" {
+				continue
+			}
+			if existing, ok := bySlug[ca.Slug]; ok {
+				existing.CloudVersion = ca.Version
+				existing.CloudSHA256 = ca.SHA256
+				existing.CloudSize = ca.Size
+				if existing.Manifest.Author == "" {
+					existing.Manifest.Author = ca.Author
+				}
+				if existing.Manifest.Category == "" {
+					existing.Manifest.Category = ca.Category
+				}
+				if IsNewerVersion(existing.Manifest.Version, ca.Version) ||
+					(ca.CRC32 != "" && existing.Manifest.CRC32 != "" && !strings.EqualFold(existing.Manifest.CRC32, ca.CRC32) && existing.Source == "cloud_cached") {
+					existing.CloudUpdateAvail = true
+				}
+				bySlug[ca.Slug] = existing
+			} else {
+				man := AppPkgManifest{
+					Slug:        ca.Slug,
+					Name:        ca.Name,
+					Desc:        ca.Desc,
+					Version:     ca.Version,
+					Author:      ca.Author,
+					Category:    ca.Category,
+					Entry:       ca.Entry,
+					NeedsFile:   ca.NeedsFile,
+					Exts:        ca.Exts,
+					DefaultFile: ca.DefaultFile,
+					Size:        ca.Size,
+					CRC32:       ca.CRC32,
+				}
+				bySlug[ca.Slug] = AppCatalogEntry{
+					Manifest:     man,
+					Selected:     selBySlug[ca.Slug],
+					Source:       "cloud",
+					Cached:       false,
+					CloudVersion: ca.Version,
+					CloudSHA256:  ca.SHA256,
+					CloudSize:    ca.Size,
+				}
+			}
+		}
+	}
+	s.catalog = sortAppCatalog(bySlug)
 }
 
 func (s *AppStoreService) Snapshot() (catalog []AppCatalogEntry, dev EPMDeviceInfo, toSD, busy bool, status string) {
@@ -726,6 +868,14 @@ func (s *AppStoreService) Snapshot() (catalog []AppCatalogEntry, dev EPMDeviceIn
 	d.InstalledSDMeta = map[string]AppPkgManifest{}
 	for k, v := range s.devInfo.InstalledSDMeta {
 		d.InstalledSDMeta[k] = v
+	}
+	d.InstalledOpsFlash = map[string]bool{}
+	for k, v := range s.devInfo.InstalledOpsFlash {
+		d.InstalledOpsFlash[k] = v
+	}
+	d.InstalledOpsSD = map[string]bool{}
+	for k, v := range s.devInfo.InstalledOpsSD {
+		d.InstalledOpsSD[k] = v
 	}
 	return cp, d, s.toSD, s.busy, s.status
 }
@@ -796,6 +946,18 @@ func (s *AppStoreService) Probe() (*EPMDeviceInfo, error) {
 			}
 		}
 	}
+	if dirs, err := c.ListDirs("assets"); err == nil {
+		for _, d := range dirs {
+			info.InstalledOpsFlash[d] = true
+		}
+	}
+	if info.SDMounted {
+		if dirs, err := c.ListDirs("sd/assets"); err == nil {
+			for _, d := range dirs {
+				info.InstalledOpsSD[d] = true
+			}
+		}
+	}
 	if otaRaw, err := c.ExecCommandTimeout("ota status", 4000); err == nil {
 		info.OTAStatus = ParseOTAStatusOutput(otaRaw)
 	}
@@ -840,6 +1002,36 @@ func (s *AppStoreService) InstallSelected(onProgress func(int, string, string), 
 			}
 			return
 		}
+		// Ensure any selected cloud-only or cloud-updated app is downloaded to local cache first
+		s.mu.Lock()
+		dlFn := s.cloudAppDownloader
+		s.mu.Unlock()
+		for i := range todo {
+			if (len(todo[i].EpappBin) == 0 || todo[i].CloudUpdateAvail) && dlFn != nil {
+				if onProgress != nil {
+					onProgress(5, fmt.Sprintf("正在从云端下载 %s...", todo[i].Manifest.Name),
+						fmt.Sprintf("[应用商店] 自动拉取云端应用 %s...", todo[i].Manifest.Slug))
+				}
+				dir, derr := dlFn(todo[i].Manifest.Slug)
+				if derr != nil {
+					if onProgress != nil {
+						onProgress(0, "云端下载失败", "[应用商店] 下载 "+todo[i].Manifest.Slug+" 失败: "+derr.Error())
+					}
+					return
+				}
+				if loaded, ok := loadAppFromDir(dir, todo[i].Manifest.Slug, "cloud_cached", true); ok {
+					todo[i] = loaded
+					s.ReloadCatalog()
+				}
+			}
+			if len(todo[i].EpappBin) == 0 {
+				if onProgress != nil {
+					onProgress(0, "缺少应用文件", "[应用商店] 应用 "+todo[i].Manifest.Slug+" 尚未下载到本地")
+				}
+				return
+			}
+		}
+
 		c, err := OpenEPMClient()
 		if err != nil {
 			if onProgress != nil {
@@ -880,11 +1072,13 @@ func (s *AppStoreService) InstallSelected(onProgress func(int, string, string), 
 				}
 				return
 			}
-			if err := c.PutFile(dir+"/icon.png", app.IconPNG); err != nil {
-				if onProgress != nil {
-					onProgress(pctBase, "写入图标失败", "[应用商店] "+err.Error())
+			if len(app.IconPNG) > 0 {
+				if err := c.PutFile(dir+"/icon.png", app.IconPNG); err != nil {
+					if onProgress != nil {
+						onProgress(pctBase, "写入图标失败", "[应用商店] "+err.Error())
+					}
+					return
 				}
-				return
 			}
 			if err := c.PutFile(dir+"/app.epapp", app.EpappBin); err != nil {
 				if onProgress != nil {
@@ -1100,11 +1294,13 @@ func (s *AppStoreService) UpdateOutdated(onProgress func(int, string, string), o
 				}
 				return
 			}
-			if err := c.PutFile(dir+"/icon.png", app.IconPNG); err != nil {
-				if onProgress != nil {
-					onProgress(pctBase, "写入图标失败", "[应用更新] "+err.Error())
+			if len(app.IconPNG) > 0 {
+				if err := c.PutFile(dir+"/icon.png", app.IconPNG); err != nil {
+					if onProgress != nil {
+						onProgress(pctBase, "写入图标失败", "[应用更新] "+err.Error())
+					}
+					return
 				}
-				return
 			}
 			if err := c.PutFile(dir+"/app.epapp", app.EpappBin); err != nil {
 				if onProgress != nil {
@@ -1221,4 +1417,186 @@ func (s *AppStoreService) StartOTAUpgrade(pkg *FirmwarePackage, autoReboot bool,
 			onDone(nil)
 		}
 	}()
+}
+
+// InstallOperatorZip unpacks a validated operator pack.zip and pushes its contents to
+// `assets/<opID>/` (or `sd/assets/<opID>/`) over WinUSB EPM, then invokes `prts reload`.
+func (s *AppStoreService) InstallOperatorZip(opID, opName, zipPath string, toSD bool, onProgress func(int, string, string), onDone func(error)) error {
+	opID = sanitizePathSegment(opID)
+	if opID == "" || opID == "unknown" {
+		return fmt.Errorf("无效的干员目录 ID")
+	}
+	if opName == "" {
+		opName = opID
+	}
+	entries, err := ExtractOperatorPackFiles(zipPath)
+	if err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	if s.busy {
+		s.mu.Unlock()
+		return fmt.Errorf("当前有其他 EPM 传输任务正在执行，请稍候")
+	}
+	s.busy = true
+	s.mu.Unlock()
+
+	go func() {
+		var finalErr error
+		defer func() {
+			s.mu.Lock()
+			s.busy = false
+			s.mu.Unlock()
+			_, _ = s.Probe()
+			if onDone != nil {
+				onDone(finalErr)
+			}
+		}()
+
+		report := func(pct int, stage, line string) {
+			if onProgress != nil {
+				onProgress(pct, stage, line)
+			}
+		}
+
+		s.ioMu.Lock()
+		defer s.ioMu.Unlock()
+
+		report(5, fmt.Sprintf("正在连接 EPM 设备推送干员「%s」...", opName),
+			fmt.Sprintf("[干员推送] 准备推送 %s (%d 个文件, 目标=%s)", opName, len(entries), map[bool]string{true: "TF 卡", false: "板载 Flash"}[toSD]))
+
+		c, err := OpenEPMClient()
+		if err != nil {
+			finalErr = err
+			report(0, "连接 ePass WebUSB 失败", "[干员推送] "+err.Error())
+			return
+		}
+		defer c.Close()
+		if err := c.Hello(); err != nil {
+			finalErr = err
+			report(0, "EPM 握手失败", "[干员推送] "+err.Error())
+			return
+		}
+
+		prefix := "assets"
+		if toSD {
+			prefix = "sd/assets"
+		}
+		opRoot := prefix + "/" + opID
+		_ = c.Mkdir(prefix)
+		if err := c.Mkdir(opRoot); err != nil {
+			finalErr = err
+			report(0, "创建干员目录失败", "[干员推送] mkdir "+opRoot+" 失败: "+err.Error())
+			return
+		}
+
+		var totalBytes int64
+		for _, e := range entries {
+			totalBytes += int64(len(e.Data))
+		}
+		if totalBytes <= 0 {
+			totalBytes = 1
+		}
+
+		madeDirs := map[string]bool{opRoot: true}
+		var sentBase int64
+		lastPct := 8
+
+		for idx, e := range entries {
+			remoteFile := opRoot + "/" + e.RelPath
+			remoteDir := path.Dir(remoteFile)
+			if !madeDirs[remoteDir] {
+				if err := c.Mkdir(remoteDir); err != nil {
+					finalErr = err
+					report(lastPct, "创建子目录失败", "[干员推送] mkdir "+remoteDir+" 失败: "+err.Error())
+					return
+				}
+				madeDirs[remoteDir] = true
+			}
+			report(lastPct, fmt.Sprintf("推送 %s (%d/%d): %s", opName, idx+1, len(entries), e.RelPath), "")
+			if err := c.PutFileProgress(remoteFile, e.Data, func(done, _ int) {
+				cur := sentBase + int64(done)
+				pct := 8 + int((cur*84)/totalBytes)
+				if pct > 92 {
+					pct = 92
+				}
+				if pct >= lastPct+2 {
+					lastPct = pct
+					report(pct, fmt.Sprintf("推送 %s (%d/%d): %s · %.2f / %.2f MB",
+						opName, idx+1, len(entries), e.RelPath,
+						float64(cur)/(1024*1024), float64(totalBytes)/(1024*1024)), "")
+				}
+			}); err != nil {
+				finalErr = err
+				report(0, "写入干员素材失败", "[干员推送] 写入 "+remoteFile+" 失败: "+err.Error())
+				return
+			}
+			sentBase += int64(len(e.Data))
+		}
+
+		report(95, "正在热刷新板端干员目录 (prts reload)...", "[干员推送] 文件传输完成，执行 prts reload...")
+		out, rerr := c.ExecCommandTimeout("prts reload", 8000)
+		if rerr != nil {
+			report(99, fmt.Sprintf("已推送「%s」（刷新提示: %v）", opName, rerr),
+				"[干员推送] prts reload 返回异常: "+rerr.Error())
+		} else {
+			report(100, fmt.Sprintf("干员「%s」已热安装到设备（无需重启，立即可切）", opName),
+				"[干员推送] 热刷新完成: "+strings.TrimSpace(out))
+		}
+	}()
+	return nil
+}
+
+// UninstallOperator deletes `assets/<opID>` and `sd/assets/<opID>` over EPM and triggers `prts reload`.
+func (s *AppStoreService) UninstallOperator(opID, opName string, onProgress func(int, string, string), onDone func(error)) error {
+	opID = sanitizePathSegment(opID)
+	if opID == "" || opID == "unknown" {
+		return fmt.Errorf("无效的干员目录 ID")
+	}
+	if opName == "" {
+		opName = opID
+	}
+	s.mu.Lock()
+	if s.busy {
+		s.mu.Unlock()
+		return fmt.Errorf("当前有其他 EPM 传输任务正在执行，请稍候")
+	}
+	s.busy = true
+	s.mu.Unlock()
+
+	go func() {
+		var finalErr error
+		defer func() {
+			s.mu.Lock()
+			s.busy = false
+			s.mu.Unlock()
+			_, _ = s.Probe()
+			if onDone != nil {
+				onDone(finalErr)
+			}
+		}()
+		s.ioMu.Lock()
+		defer s.ioMu.Unlock()
+
+		c, err := OpenEPMClient()
+		if err != nil {
+			finalErr = err
+			if onProgress != nil {
+				onProgress(0, "连接 ePass WebUSB 失败", "[干员卸载] "+err.Error())
+			}
+			return
+		}
+		defer c.Close()
+		_ = c.Hello()
+
+		_ = c.DeletePath("assets/" + opID)
+		_ = c.DeletePath("sd/assets/" + opID)
+		out, _ := c.ExecCommandTimeout("prts reload", 8000)
+		if onProgress != nil {
+			onProgress(100, fmt.Sprintf("已从设备卸载干员「%s」", opName),
+				fmt.Sprintf("[干员卸载] 已移除 %s，prts reload: %s", opID, strings.TrimSpace(out)))
+		}
+	}()
+	return nil
 }
