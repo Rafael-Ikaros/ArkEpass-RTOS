@@ -323,7 +323,7 @@ target_compile_options(lwip_rtos PRIVATE -Os -ffunction-sections -fdata-sections
 set(CUSB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/CherryUSB")
 add_library(cherryusb_rtos STATIC
     ${CUSB_DIR}/core/usbd_core.c
-    ${CUSB_DIR}/port/musb/usb_dc_musb.c
+    port/usb_dc_musb_suniv.c
     ${CUSB_DIR}/osal/usb_osal_freertos.c
     ${CUSB_DIR}/class/cdc/usbd_cdc_acm.c
     ${CUSB_DIR}/class/msc/usbd_msc.c
@@ -1043,7 +1043,7 @@ add_executable(epass-bootloader.elf
     third_party/fatfs/source/ffunicode.c
 
     ${CUSB_DIR}/core/usbd_core.c
-    ${CUSB_DIR}/port/musb/usb_dc_musb.c
+    port/usb_dc_musb_suniv.c
     ${CUSB_DIR}/osal/usb_osal_freertos.c
     ${CUSB_DIR}/class/msc/usbd_msc.c
 
