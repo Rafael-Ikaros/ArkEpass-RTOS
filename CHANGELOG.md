@@ -7,10 +7,17 @@
 ### 新增特性
 - **双固件分支正式发布（标准通用版 Full + 大屏精简版 BigScreen Lite）**：
   - 新增 `EPASS_BIGSCREEN_LITE` 构建分支（`ArkEPass-RTOS-Lite-*` 产物），专为 B0.1 10 寸价签与拓竹副屏/USB 副屏投屏场景优化：内置 `bambu_panel`、`usb_cast` 与 `system_maintenance`，裁剪 PRTS / MicroPython / 动态 `.epapp` 生态，释放更大连续 Non-Cacheable DMA 缓冲池以支撑 1080p RTSPS 实时硬解与三缓冲硬件旋转。
-  - GitHub Actions 流水线与 `tools/package_release.py` 同步升级为单次自动构建并发布两套完整产物（Flash Toolkit / SDCard 镜像 / OTA `.epu` + 统一 `SHA256SUMS`）。
+  - GitHub Actions 流水线与 `tools/package_release.py` 同步升级为单次自动构建并发布两套完整产物（一体化 Flash Toolkit / 纯固件融合包 Firmware Bundle / SDCard 镜像 / OTA `.epu` + 统一 `SHA256SUMS`）。
+- **一体化 WebView2 桌面工具箱全面重构（`ArkEPass-Flasher.exe`）**：
+  - 通过 `go:embed`（`bundled_fw.go` + `tools/sync_bundled_fw.py`）直接内嵌标准通用版 + 大屏精简版双版 `.epu` 与 TF 卡 `.img.zip` 镜像，支持零临时文件流式直写 TF 卡与自动 UAC 提权，打开即刷。
+  - 新增**路径 C 一键免拆机 A/B 双槽 OTA 升级**与槽位状态查询（`ota_parse.go` / EPM `GetFile` & OTA RPC），以及**应用商店 CRC32 / 版本号对比与「一键更新全部」**批量升级。
+  - 新增拓竹 `:6000` 相机桥接自动托管、ADB 免拆机一键进 FEL 辅助（`adb_windows.go`）与 Windows CCD 虚拟扩展屏拓扑管理（`vdd_ccd_windows.go`）。
+  - 修复 HiDPI 初始窗口尺寸自适应与窄屏（小于 1120px）响应式排版，默认折叠底部实时日志抽屉以聚焦核心操作。
 - **拓竹副屏（`bambu_panel`）横屏 1080p RTSPS 硬解性能飞跃（~29.7 fps 满帧快转）**：
   - 引入 VE `0x501` 随路 1/2 缩放（`960×540` ST12 暂存缓冲）+ `SDROT` 三缓冲异步旋转管线，将横屏旋转单帧耗时从 `24~26 ms` 降至 **`3.6 ms`**，解码帧率提升至 **`29.7 fps`**、实测送显达 **`28~29.7 fps`**、端到端延迟降至 **`~112 ms`** 并净省 **3.0 MiB DMA**；同时保留 `bambu scale 0` 动态切回 1080p 原画档位及 540p/1080p 自适应追帧阈值。
   - 新增板端直连拓竹 X2D/P1/A1 局域网 RTSPS（TLS + RTP/H.264）与桌面工具箱 RTSPS 实时桥接双通路支持。
+- **B0.1 10 寸价签（800×1280）全面高分适配**：
+  - Stage-1.5 Bootloader 升级至 28/38px RLE 抗锯齿字库与 800×1280 2× 开机 Logo / Panic 界面；Next UI、核心应用及动态 `.epapp`（含 `bilibili` 2× HiDPI 缩放）全面适配 800×1280 大屏。
 - **XR819 SDIO Wi-Fi 无线配网与局域网模式**：
   - 集成 XR819 SDIO Wi-Fi STA、DHCP、`syscfg` 持久化自动重连与看门狗恢复，桌面工具箱 WebUI 同步新增 Wi-Fi 扫描配网管理与局域网无线控制/传输通道。
 - **动态功耗与频率治理（`port/power_gov.c`）**：
@@ -19,8 +26,10 @@
   - 统一启动 Logo（`epass-logo-1x.png`）、固件内嵌 Tag、CLI 提示、烧录脚本与桌面工具箱界面标识。
 
 ### 修复与优化
-- **桌面工具箱与虚拟扩展屏增强 (`tools/flasher_gui/`)**：新增 Windows CCD 虚拟显示器拓扑管理（`vdd_ccd_windows.go`）、拓竹局域网 RTSP 桥接与同步更新内置 `.epapp` 包（`bambu_panel`、`bilibili`、`usb_cast`）。
-- **底层显示与存储加固**：优化 F1C200s DEFE/DEBE 视频层切换与截屏（`screenshot_rtos.c`）、VFS 存储与 `bootctrl` A/B 回滚健壮性，补齐 `test_bootctrl`、`test_storage`、`test_vdec_demux`、`test_v110_apps` 等主机单测。
+- **修复拓竹副屏首次连接中途断连问题（`port/epass_apps/bambu_panel_rtos.c`）**：为 MQTT TLS 分配 4 KiB 读缓冲并将 `rx_body` 扩至 32 KiB，将 `CONNACK`、`pushall` 大包及报文体读取改为容忍 8 秒分片/CPU 抢占抖动的流式读取，并新增 `mqtt_ready` 信号错峰启动相机任务；`:6000` JPEG 会话同步增加 8 KiB 读缓冲与 12 秒容忍窗口，彻底消除首连闪断。
+- **修复 B0.1 硬件边界异常**：修复首次启动 mailbox 越界、软待机 PE2 隔离及 RNDIS 唤醒问题。
+- **同步刷新内置 `.epapp` 应用与校验清单**：更新 `bambu_panel`（`403,228 B`, `0x900615a8`）、`bilibili`（`369,244 B`, `0xea12e128`）、`usb_cast`（`15,488 B`, `0x80d159de`）固件包及 `manifest.json`。
+- **底层显示、存储与测试加固**：优化 F1C200s DEFE/DEBE 视频层切换与截屏（`screenshot_rtos.c`）、VFS 存储与 `bootctrl` A/B 回滚健壮性，主机单元测试扩展至 16 项（新增 `test_power_gov`，完善 `test_bootctrl`、`test_storage`、`test_vdec_demux`、`test_v110_apps`）。
 
 ## [1.1.0] - 2026-12-20
 
