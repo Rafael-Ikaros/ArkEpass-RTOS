@@ -85,5 +85,6 @@ void syscfg_clear_wifi(syscfg_data_t *cfg);
 bool syscfg_has_wifi(const syscfg_data_t *cfg);
 const char *syscfg_board_rev_name(uint32_t rev);
 const char *syscfg_screen_name(uint32_t screen);
+uint32_t    syscfg_default_swap_br(uint32_t screen);
 const char *syscfg_boot_app_name(uint8_t boot_app);
 bool syscfg_parse_boot_app(const char *str, uint8_t *out_boot_app);

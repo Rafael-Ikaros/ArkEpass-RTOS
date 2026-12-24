@@ -174,6 +174,7 @@ int boot_config_save(boot_config_t *c, char *error, size_t error_size)
     else if (strcmp(c->screen, "boe_035") == 0) cfg->screen_type = EPASS_SCREEN_BOE_035;
     else if (strcmp(c->screen, "hsd_nv3052") == 0) cfg->screen_type = EPASS_SCREEN_HSD_NV3052;
     else if (strcmp(c->screen, "hg4274") == 0 || strcmp(c->screen, "hg4274_fix") == 0) cfg->screen_type = EPASS_SCREEN_HG4274;
+    cfg->swap_br = syscfg_default_swap_br(cfg->screen_type);
 
     if (vfs_save_syscfg() != 0) {
         if (error && error_size) snprintf(error, error_size, "写入 syscfg 失败");

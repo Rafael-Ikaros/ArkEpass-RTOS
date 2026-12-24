@@ -273,6 +273,8 @@ static void handle_key(fb_ctx_t *ctx, hal_key_t k)
             print_serial_prompt(ctx);
         } else if (ctx->focus == 1) {
             ctx->draft_screen = (ctx->draft_screen + 1U) % 7U;
+            ctx->draft_swap_br = syscfg_default_swap_br(ctx->draft_screen);
+            bsp_disp_set_swap_br(ctx->draft_swap_br != 0U);
             refresh_ui(ctx);
             print_serial_prompt(ctx);
         } else if (ctx->focus == 2) {
@@ -498,6 +500,10 @@ int app_firstboot_hw_main(void)
             }
             if (req.set_screen >= 0 && req.set_screen <= (int)EPASS_SCREEN_LCD10_SSD2828) {
                 ctx.draft_screen = (uint32_t)req.set_screen;
+                if (req.set_swap < 0) {
+                    ctx.draft_swap_br = syscfg_default_swap_br(ctx.draft_screen);
+                    bsp_disp_set_swap_br(ctx.draft_swap_br != 0U);
+                }
             }
             if (req.set_swap >= 0 && req.set_swap <= 1) {
                 ctx.draft_swap_br = (uint32_t)req.set_swap;

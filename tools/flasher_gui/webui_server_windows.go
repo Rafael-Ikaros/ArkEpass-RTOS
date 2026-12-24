@@ -170,7 +170,6 @@ type AppState struct {
 	// Batch preconfig (standard pass boards only: v0.2..v0.6)
 	preBoardRev  uint8
 	preScreen    uint8
-	preSwapBR    bool
 	preBootMode  uint8
 	batchActive  bool
 	batchWaiting bool
@@ -217,7 +216,6 @@ func newAppState() *AppState {
 		singleBootMode:  rfjBootQuickStart,
 		preBoardRev:     3, // v0.6
 		preScreen:       0, // laowu
-		preSwapBR:       true,
 		preBootMode:     rfjBootQuickStart,
 		batchStatus:   "待机：选好出厂配置后点击「启动批量自动连刷」即可插机即刷",
 		progressStage: "就绪：等待开始操作",
@@ -685,7 +683,7 @@ func (a *AppState) currentBatchOpts() FlashOptions {
 		Preconfig:    true,
 		BoardRev:     a.preBoardRev,
 		ScreenType:   a.preScreen,
-		SwapBR:       a.preSwapBR,
+		SwapBR:       DefaultSwapBRForScreen(a.preScreen),
 		BootMode:     a.preBootMode,
 		Brightness:   6,
 	}
@@ -1167,12 +1165,13 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 				"preconfig":     a.singlePreconfig,
 				"board_rev":     a.singleBoardRev,
 				"screen_type":   a.singleScreen,
+				"swap_br":       DefaultSwapBRForScreen(a.singleScreen),
 				"boot_mode":     a.singleBootMode,
 			},
 			"batch": map[string]any{
 				"pre_board_rev": a.preBoardRev,
 				"pre_screen":    a.preScreen,
-				"pre_swap_br":   a.preSwapBR,
+				"pre_swap_br":   DefaultSwapBRForScreen(a.preScreen),
 				"pre_boot_mode": a.preBootMode,
 				"active":        a.batchActive,
 				"ok":            a.batchOK,
@@ -1800,7 +1799,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			Preconfig:    a.singlePreconfig,
 			BoardRev:     a.singleBoardRev,
 			ScreenType:   a.singleScreen,
-			SwapBR:       true,
+			SwapBR:       DefaultSwapBRForScreen(a.singleScreen),
 			BootMode:     a.singleBootMode,
 			Brightness:   6,
 		}
@@ -1809,8 +1808,8 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		a.progressStage = "准备开始烧录 SPI-NAND..."
 		a.mu.Unlock()
 		if opts.Preconfig {
-			a.appendLog(fmt.Sprintf("[单机预配置烧录] 主板=%s 屏幕=%s 开机=%s",
-				BoardRevName(opts.BoardRev), ScreenName(opts.ScreenType), BootModeName(opts.BootMode)))
+			a.appendLog(fmt.Sprintf("[单机预配置烧录] 主板=%s 屏幕=%s 红蓝反转=%v 开机=%s",
+				BoardRevName(opts.BoardRev), ScreenName(opts.ScreenType), opts.SwapBR, BootModeName(opts.BootMode)))
 		}
 		go func() {
 			err := FlashSpinandOpts(pkg, opts, a.setProgress)
@@ -1897,7 +1896,6 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		if req.Screen != nil && *req.Screen <= 5 {
 			a.preScreen = *req.Screen
 		}
-		a.preSwapBR = true
 		if req.BootMode != nil {
 			a.preBootMode = *req.BootMode
 		}

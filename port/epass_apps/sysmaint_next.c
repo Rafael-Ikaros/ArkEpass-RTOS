@@ -944,6 +944,8 @@ static void handle_key(sm_ctx_t *ctx, hal_key_t k)
                 refresh_hw_focus(ctx);
             } else if (ctx->hw_idx == 1) {
                 ctx->draft_screen = (ctx->draft_screen + 1U) % 7U;
+                ctx->draft_swap_br = syscfg_default_swap_br(ctx->draft_screen);
+                bsp_disp_set_swap_br(ctx->draft_swap_br != 0U);
                 refresh_hw_focus(ctx);
             } else if (ctx->hw_idx == 2) {
                 ctx->draft_swap_br = ctx->draft_swap_br ? 0U : 1U;

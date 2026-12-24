@@ -56,7 +56,7 @@ void syscfg_defaults(syscfg_data_t *cfg)
     cfg->seq = 0;
     cfg->board_rev = EPASS_BOARD_REV_0_6;
     cfg->screen_type = EPASS_SCREEN_LAOWU;
-    cfg->swap_br = 1;
+    cfg->swap_br = syscfg_default_swap_br(cfg->screen_type);
     cfg->cpu_mhz = 408;
     cfg->brightness = 6;
     cfg->switch_interval = 0;
@@ -211,6 +211,17 @@ const char *syscfg_screen_name(uint32_t screen)
     case EPASS_SCREEN_HG4274:        return "hg4274";
     case EPASS_SCREEN_LCD10_SSD2828: return "lcd10";
     default:                         return "unknown";
+    }
+}
+
+uint32_t syscfg_default_swap_br(uint32_t screen)
+{
+    switch (screen) {
+    case EPASS_SCREEN_HSD_NV3052:
+    case EPASS_SCREEN_HG4274:
+        return 0U;
+    default:
+        return 1U;
     }
 }
 

@@ -1289,6 +1289,7 @@ static void handle_key(bl_key_t k)
                 render_maint();
             } else if (s_maint_focus == 1) {
                 s_cfg.screen_type = (s_cfg.screen_type + 1U) % 7U;
+                s_cfg.swap_br = syscfg_default_swap_br(s_cfg.screen_type);
                 bl_persist_syscfg();
                 bl_ui_reinit_display(s_cfg.board_rev, s_cfg.screen_type, s_cfg.swap_br != 0U);
                 snprintf(s_status_line, sizeof(s_status_line), "已切换屏驱 -> %s（已保存）", syscfg_screen_name(s_cfg.screen_type));
@@ -1447,7 +1448,7 @@ static void process_cli_line(char *line)
         else if (strcasecmp(argv[1], "b0.1") == 0 || strcasecmp(argv[1], "b01") == 0) {
             s_cfg.board_rev = EPASS_BOARD_REV_B0_1;
             s_cfg.screen_type = EPASS_SCREEN_LCD10_SSD2828;
-            s_cfg.swap_br = 1U;
+            s_cfg.swap_br = syscfg_default_swap_br(s_cfg.screen_type);
         }
         else { printf("Unknown board rev: %s (use v0.2|v0.3|v0.5|v0.6|b0.1)\n", argv[1]); return; }
         bl_persist_syscfg();
@@ -1461,9 +1462,10 @@ static void process_cli_line(char *line)
         }
         if (found_s < 0) { printf("Unknown screen: %s\n", argv[1]); return; }
         s_cfg.screen_type = (uint32_t)found_s;
+        s_cfg.swap_br = syscfg_default_swap_br(s_cfg.screen_type);
         bl_persist_syscfg();
         bl_ui_reinit_display(s_cfg.board_rev, s_cfg.screen_type, s_cfg.swap_br != 0U);
-        printf("screen=%s (saved)\n", syscfg_screen_name(s_cfg.screen_type));
+        printf("screen=%s swap_br=%lu (saved)\n", syscfg_screen_name(s_cfg.screen_type), (unsigned long)s_cfg.swap_br);
         render_current();
     } else if (strcmp(argv[0], "swap") == 0 && argc >= 2) {
         s_cfg.swap_br = (atoi(argv[1]) != 0) ? 1U : 0U;

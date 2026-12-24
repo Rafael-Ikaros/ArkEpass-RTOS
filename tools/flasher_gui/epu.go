@@ -48,11 +48,22 @@ type FlashOptions struct {
 	TurboRAM     bool
 	FactoryClean bool
 	Preconfig    bool
-	BoardRev     uint8 // 0=v0.2, 1=v0.3, 2=v0.5, 3=v0.6
-	ScreenType   uint8 // 0=laowu, 1=hsd, 2=boe, 3=boe_035, 4=hsd_nv3052, 5=hg4274
+	BoardRev     uint8 // 0=v0.2, 1=v0.3, 2=v0.5, 3=v0.6, 4=B0.1
+	ScreenType   uint8 // 0=laowu, 1=hsd, 2=boe, 3=boe_035, 4=hsd_nv3052, 5=hg4274, 6=lcd10
 	SwapBR       bool
 	BootMode     uint8 // 0=hw_wizard, 1=quick_start, 2=main_screen
 	Brightness   uint8 // 1..9
+}
+
+// DefaultSwapBRForScreen returns the hardware-matched TCON0 swap_br setting for a panel.
+// hsd_nv3052 (4) and hg4274 (5) use swap_br=0; all other panels use swap_br=1.
+func DefaultSwapBRForScreen(screen uint8) bool {
+	switch screen {
+	case 4, 5:
+		return false
+	default:
+		return true
+	}
 }
 
 func BuildRamFlashJob(epuBytes []byte, opts FlashOptions) []byte {

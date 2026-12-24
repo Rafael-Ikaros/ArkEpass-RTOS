@@ -190,6 +190,26 @@ func TestBuildRamFlashJob(t *testing.T) {
 	}
 }
 
+func TestDefaultSwapBRForScreen(t *testing.T) {
+	cases := []struct {
+		scr  uint8
+		want bool
+	}{
+		{0, true},  // laowu
+		{1, true},  // hsd
+		{2, true},  // boe
+		{3, true},  // boe_035
+		{4, false}, // hsd_nv3052
+		{5, false}, // hg4274
+		{6, true},  // lcd10
+	}
+	for _, tc := range cases {
+		if got := DefaultSwapBRForScreen(tc.scr); got != tc.want {
+			t.Fatalf("DefaultSwapBRForScreen(%d) = %v, want %v", tc.scr, got, tc.want)
+		}
+	}
+}
+
 func TestLoadUnifiedBundle(t *testing.T) {
 	tmp := t.TempDir()
 	bl := buildSyntheticEPFW(socF1C200S, "BL-BUNDLE", []byte("bootloader-bytes"))
