@@ -16,7 +16,9 @@
 #endif
 
 #define EPM_CRC32_INIT        0xFFFFFFFFU
-#define EPM_RX_STALE_MS       5000ULL
+#define EPM_RX_STALE_MS       15000ULL
+#define EPM_RX_BASE_CAP       4096U
+#define EPM_RX_SHRINK_THRESH  8192U
 #define EPM_IO_CHUNK_BYTES    4096U
 #define EPM_FAST_GET_MAX      (128U * 1024U)
 #define EPM_COALESCE_TX_MAX   8192U
@@ -1144,12 +1146,27 @@ void epm_responder_init(epm_responder_t *r,
     r->now_ms_ctx = now_ms_ctx;
 }
 
+static void rx_maybe_shrink(epm_responder_t *r)
+{
+    if (!r || r->rx_size != 0U || r->rx_cap <= EPM_RX_SHRINK_THRESH) return;
+    uint8_t *nb = (uint8_t *)realloc(r->rx_buf, EPM_RX_BASE_CAP);
+    if (nb) {
+        r->rx_buf = nb;
+        r->rx_cap = EPM_RX_BASE_CAP;
+    } else {
+        free(r->rx_buf);
+        r->rx_buf = NULL;
+        r->rx_cap = 0U;
+    }
+}
+
 void epm_responder_reset(epm_responder_t *r)
 {
     if (!r) return;
     abort_all_uploads(r);
     r->rx_size = 0U;
     r->rx_last_ms = 0ULL;
+    rx_maybe_shrink(r);
 }
 
 void epm_responder_deinit(epm_responder_t *r)
@@ -1170,6 +1187,27 @@ bool epm_responder_has_active_upload(const epm_responder_t *r)
     return false;
 }
 
+uint32_t epm_responder_next_rx_size(const epm_responder_t *r, uint32_t max_buf, uint32_t ep_mps)
+{
+    if (ep_mps == 0U) ep_mps = 64U;
+    if (max_buf < ep_mps) return max_buf;
+    if (!r || !r->rx_buf || r->rx_size < EPM_HEADER_SIZE) {
+        return ep_mps;
+    }
+    uint32_t magic   = rd_le32(r->rx_buf + 0);
+    uint16_t version = rd_le16(r->rx_buf + 4);
+    uint32_t plen    = rd_le32(r->rx_buf + 16);
+    if (magic != EPM_MAGIC || version != EPM_VERSION || plen > EPM_MAX_RX_PAYLOAD) {
+        return ep_mps;
+    }
+    size_t total = EPM_HEADER_SIZE + (size_t)plen;
+    if (r->rx_size >= total) {
+        return ep_mps;
+    }
+    size_t rem = total - r->rx_size;
+    return (rem > (size_t)max_buf) ? max_buf : (uint32_t)rem;
+}
+
 void epm_responder_on_rx(epm_responder_t *r, const uint8_t *data, uint32_t len)
 {
     if (!r || !data || len == 0U) return;
@@ -1179,6 +1217,7 @@ void epm_responder_on_rx(epm_responder_t *r, const uint8_t *data, uint32_t len)
         if (r->rx_size > 0U && r->rx_last_ms > 0ULL &&
             now >= r->rx_last_ms && (now - r->rx_last_ms) > EPM_RX_STALE_MS) {
             r->rx_size = 0U;
+            rx_maybe_shrink(r);
         }
         r->rx_last_ms = now;
     }
@@ -1210,24 +1249,16 @@ void epm_responder_on_rx(epm_responder_t *r, const uint8_t *data, uint32_t len)
             continue;
         }
 
-        /* Copy payload out before consuming rx_buf so re-entrant/nested calls stay safe */
-        uint8_t *copy = NULL;
-        if (plen > 0U) {
-            copy = (uint8_t *)malloc(plen);
-            if (copy) memcpy(copy, payload, plen);
-        }
+        /* Zero-copy dispatch: avoids doubling peak heap usage on large upload chunks */
+        dispatch_frame(r, type, req_id, (plen > 0U) ? payload : NULL, plen);
 
         if (r->rx_size > total) {
             memmove(r->rx_buf, r->rx_buf + total, r->rx_size - total);
-        }
-        r->rx_size -= total;
-
-        if (plen == 0U || copy != NULL) {
-            dispatch_frame(r, type, req_id, copy, plen);
+            r->rx_size -= total;
         } else {
-            send_error(r, req_id, "oom");
+            r->rx_size = 0U;
+            rx_maybe_shrink(r);
         }
-        free(copy);
     }
 }
 

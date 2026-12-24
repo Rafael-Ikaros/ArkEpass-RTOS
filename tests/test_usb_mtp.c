@@ -24,9 +24,10 @@
 #define MTP_OP_SEND_OBJECT        0x100DU
 
 #define MTP_RC_OK                 0x2001U
+#define MTP_RC_GENERAL_ERROR      0x2002U
 
 typedef struct {
-    uint8_t  data_pkt[16384];
+    uint8_t  data_pkt[32768];
     uint32_t data_len;
     bool     data_open;
     uint16_t resp_code;
@@ -234,25 +235,77 @@ int main(void)
     assert(bus.data_len == sizeof(payload));
     assert(memcmp(bus.data_pkt, payload, sizeof(payload)) == 0);
 
-    /* 7b. Upload & readback a 10,000-byte (>4096 B multi-chunk) file */
-    uint8_t big_payload[10000];
+    /* 7b. Upload & readback a 24,564-byte file (12 + 24564 = 24576 = 64B*384 exact multiple,
+     * crossing multiple 8 KiB coalesced write flushes and testing dynamic mtp_responder_next_rx_size) */
+    uint8_t big_payload[24564];
     for (size_t i = 0; i < sizeof(big_payload); i++) {
         big_payload[i] = (uint8_t)((i * 73U + 5U) & 0xFFU);
     }
+    assert(mtp_responder_next_rx_size(&mtp, 4096U, 64U) == 64U);
     send_cmd(&mtp, &bus, MTP_OP_SEND_OBJECT_INFO, 12U, p_send, 2U);
-    oi_len = build_obj_info(oi_buf, 0x3000U, (uint32_t)sizeof(big_payload), "big10k.bin");
+    assert(mtp_responder_next_rx_size(&mtp, 4096U, 64U) == 64U);
+    oi_len = build_obj_info(oi_buf, 0x3000U, (uint32_t)sizeof(big_payload), "big24k.bin");
     send_data(&mtp, MTP_OP_SEND_OBJECT_INFO, 12U, oi_buf, oi_len);
     assert(bus.resp_code == MTP_RC_OK);
     uint32_t big_handle = bus.resp_params[2];
 
     send_cmd(&mtp, &bus, MTP_OP_SEND_OBJECT, 13U, NULL, 0U);
-    send_data(&mtp, MTP_OP_SEND_OBJECT, 13U, big_payload, (uint32_t)sizeof(big_payload));
+    {
+        uint32_t total_len = 12U + (uint32_t)sizeof(big_payload);
+        uint8_t *pkt = (uint8_t *)malloc(total_len);
+        assert(pkt != NULL);
+        wr32(pkt + 0, total_len);
+        wr16(pkt + 4, MTP_TYPE_DATA);
+        wr16(pkt + 6, MTP_OP_SEND_OBJECT);
+        wr32(pkt + 8, 13U);
+        memcpy(pkt + 12U, big_payload, sizeof(big_payload));
+
+        uint32_t off = 0;
+        uint32_t batch_reads = 0;
+        while (off < total_len) {
+            uint32_t want = mtp_responder_next_rx_size(&mtp, 4096U, 64U);
+            assert(want > 0U && want <= 4096U);
+            if (want == 4096U) batch_reads++;
+            uint32_t take = (total_len - off < want) ? (total_len - off) : want;
+            mtp_responder_on_rx(&mtp, pkt + off, take);
+            off += take;
+        }
+        assert(batch_reads >= 5U);
+        free(pkt);
+    }
     assert(bus.resp_code == MTP_RC_OK);
+    assert(mtp_responder_next_rx_size(&mtp, 4096U, 64U) == 64U);
 
     send_cmd(&mtp, &bus, MTP_OP_GET_OBJECT, 14U, &big_handle, 1U);
     assert(bus.resp_code == MTP_RC_OK);
     assert(bus.data_len == sizeof(big_payload));
     assert(memcmp(bus.data_pkt, big_payload, sizeof(big_payload)) == 0);
+
+    /* 7b-err. Write failure propagation (RAM cap is 1 MiB -> 1.5 MiB upload must return GENERAL_ERROR) */
+    send_cmd(&mtp, &bus, MTP_OP_SEND_OBJECT_INFO, 18U, p_send, 2U);
+    oi_len = build_obj_info(oi_buf, 0x3000U, 1500000U, "toobig.bin");
+    send_data(&mtp, MTP_OP_SEND_OBJECT_INFO, 18U, oi_buf, oi_len);
+    assert(bus.resp_code == MTP_RC_OK);
+    send_cmd(&mtp, &bus, MTP_OP_SEND_OBJECT, 19U, NULL, 0U);
+    {
+        uint8_t hdr_pkt[64];
+        memset(hdr_pkt, 0xA5, sizeof(hdr_pkt));
+        wr32(hdr_pkt + 0, 12U + 1500000U);
+        wr16(hdr_pkt + 4, MTP_TYPE_DATA);
+        wr16(hdr_pkt + 6, MTP_OP_SEND_OBJECT);
+        wr32(hdr_pkt + 8, 19U);
+        mtp_responder_on_rx(&mtp, hdr_pkt, sizeof(hdr_pkt));
+
+        uint8_t zeros[4096];
+        memset(zeros, 0x5A, sizeof(zeros));
+        uint32_t sent = (uint32_t)(sizeof(hdr_pkt) - 12U);
+        while (sent < 1500000U) {
+            uint32_t chunk = (1500000U - sent > sizeof(zeros)) ? (uint32_t)sizeof(zeros) : (1500000U - sent);
+            mtp_responder_on_rx(&mtp, zeros, chunk);
+            sent += chunk;
+        }
+        assert(bus.resp_code == MTP_RC_GENERAL_ERROR);
+    }
 
     /* 7c. GetObjectPropList (all 8 props incl. 0xDC03 & 0xDC41, and single prop) */
     uint32_t p_opl[5] = { big_handle, 0U, 0xFFFFFFFFUL, 0U, 0U };

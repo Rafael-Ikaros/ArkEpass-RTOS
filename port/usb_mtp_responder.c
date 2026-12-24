@@ -934,6 +934,8 @@ static void process_command(mtp_responder_t *m, const uint8_t *buf, uint32_t len
             m->rx_txid = txid;
             m->rx_expected = 0U;
             m->rx_received = 0U;
+            m->wr_used = 0U;
+            m->rx_write_err = false;
             break;
         case MTP_OP_GET_DEV_PROP_DESC:
             if (p[0] == MTP_DPROP_FRIENDLY_NAME) {
@@ -1019,6 +1021,8 @@ void mtp_responder_reset_session(mtp_responder_t *m)
     m->session_id = 0;
     m->pending_send = false;
     m->rx_phase = 0;
+    m->wr_used = 0U;
+    m->rx_write_err = false;
     m->dirty = false;
     if (was_dirty && m->dirty_cb) {
         m->dirty_cb(m->dirty_ctx);
@@ -1029,6 +1033,37 @@ bool mtp_responder_is_busy(const mtp_responder_t *m)
 {
     if (!m) return false;
     return m->pending_send || m->rx_phase != 0U || m->rx_file != NULL;
+}
+
+uint32_t mtp_responder_next_rx_size(const mtp_responder_t *m, uint32_t max_buf, uint32_t ep_mps)
+{
+    if (ep_mps == 0U) ep_mps = 64U;
+    if (max_buf < ep_mps) return max_buf;
+    if (!m || m->rx_phase == 0U || m->rx_expected == 0U) {
+        return ep_mps;
+    }
+    if (m->rx_received >= m->rx_expected) {
+        return ep_mps;
+    }
+    uint32_t rem = m->rx_expected - m->rx_received;
+    return (rem > max_buf) ? max_buf : rem;
+}
+
+static bool mtp_flush_wr_buf(mtp_responder_t *m)
+{
+    if (!m || m->wr_used == 0U) return !m || !m->rx_write_err;
+    if (m->rx_write_err || !m->rx_file || !m->stor.write_chunk) {
+        m->wr_used = 0U;
+        m->rx_write_err = true;
+        return false;
+    }
+    int written = m->stor.write_chunk(m->stor.sctx, m->rx_file, m->wr_buf, m->wr_used);
+    bool ok = (written == (int)m->wr_used);
+    m->wr_used = 0U;
+    if (!ok) {
+        m->rx_write_err = true;
+    }
+    return ok;
 }
 
 void mtp_responder_on_rx(mtp_responder_t *m, const uint8_t *buf, uint32_t len)
@@ -1110,21 +1145,55 @@ void mtp_responder_on_rx(mtp_responder_t *m, const uint8_t *buf, uint32_t len)
     if (m->rx_phase == 2U) {
         uint32_t rem = (m->rx_expected > m->rx_received) ? (m->rx_expected - m->rx_received) : 0U;
         uint32_t wlen = (dlen < rem) ? dlen : rem;
-        if (wlen > 0U && m->rx_file && m->stor.write_chunk) {
-            (void)m->stor.write_chunk(m->stor.sctx, m->rx_file, data, wlen);
+        if (wlen > 0U && !m->rx_write_err) {
+            const uint8_t *src = data;
+            uint32_t left = wlen;
+            while (left > 0U && !m->rx_write_err) {
+                uint32_t space = (uint32_t)sizeof(m->wr_buf) - m->wr_used;
+                uint32_t take = (left < space) ? left : space;
+                memcpy(m->wr_buf + m->wr_used, src, take);
+                m->wr_used += take;
+                src += take;
+                left -= take;
+                if (m->wr_used == sizeof(m->wr_buf)) {
+                    (void)mtp_flush_wr_buf(m);
+                }
+            }
         }
         m->rx_received += dlen;
         if (m->rx_received >= m->rx_expected) {
+            if (!m->rx_write_err && m->wr_used > 0U) {
+                (void)mtp_flush_wr_buf(m);
+            }
+            m->wr_used = 0U;
             if (m->rx_file && m->stor.close_write) {
                 m->stor.close_write(m->stor.sctx, m->rx_file);
                 m->rx_file = NULL;
             }
-            mtp_obj_t *o = find_obj_by_handle(m, m->pending_handle);
-            if (o) o->size = m->rx_expected;
+            bool had_err = m->rx_write_err;
+            m->rx_write_err = false;
             m->pending_send = false;
             m->rx_phase = 0U;
-            mtp_notify_dirty(m);
-            send_response(m, MTP_RESP_OK, m->rx_txid, NULL, 0);
+            if (had_err) {
+                if (m->stor.unlink_path && m->pending_path[0]) {
+                    (void)m->stor.unlink_path(m->stor.sctx, m->pending_path);
+                }
+                mtp_obj_t *o = find_obj_by_handle(m, m->pending_handle);
+                if (o) {
+                    uint32_t idx = (uint32_t)(o - m->objs);
+                    if (idx + 1U < m->obj_count) {
+                        memmove(&m->objs[idx], &m->objs[idx + 1U],
+                                (m->obj_count - idx - 1U) * sizeof(mtp_obj_t));
+                    }
+                    m->obj_count--;
+                }
+                send_response(m, MTP_RESP_GENERAL_ERROR, m->rx_txid, NULL, 0);
+            } else {
+                mtp_obj_t *o = find_obj_by_handle(m, m->pending_handle);
+                if (o) o->size = m->rx_expected;
+                mtp_notify_dirty(m);
+                send_response(m, MTP_RESP_OK, m->rx_txid, NULL, 0);
+            }
         }
     }
 }

@@ -116,6 +116,7 @@ void epm_responder_init(epm_responder_t *r,
 void epm_responder_reset(epm_responder_t *r);
 void epm_responder_deinit(epm_responder_t *r);
 bool epm_responder_has_active_upload(const epm_responder_t *r);
+uint32_t epm_responder_next_rx_size(const epm_responder_t *r, uint32_t max_buf, uint32_t ep_mps);
 
 /* Feed incoming Bulk OUT bytes; parses and responds to all complete frames. */
 void epm_responder_on_rx(epm_responder_t *r, const uint8_t *data, uint32_t len);

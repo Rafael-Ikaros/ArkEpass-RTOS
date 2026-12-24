@@ -13,6 +13,7 @@ extern "C" {
 #define MTP_MAX_OBJECTS         256U
 #define MTP_MAX_PATH_LEN        192U
 #define MTP_MAX_NAME_LEN        96U
+#define MTP_WRITE_BUF_SIZE      8192U
 
 /* Pluggable transport callback (CherryUSB bulk IN on ARM, loopback buffer on host test) */
 typedef int (*mtp_tx_fn_t)(void *ctx, const uint8_t *data, uint32_t len, bool end_of_transfer);
@@ -79,7 +80,12 @@ typedef struct {
     uint32_t          rx_expected;
     uint32_t          rx_received;
     void             *rx_file;
+    bool              rx_write_err;
     uint8_t           data_buf[2048];
+
+    /* Sector-aligned write coalescing buffer (avoids 12B MTP header misalignment RMW) */
+    uint8_t           wr_buf[MTP_WRITE_BUF_SIZE];
+    uint32_t          wr_used;
 
     /* Scratch TX buffer */
     uint8_t           tx_buf[4096];
@@ -90,6 +96,7 @@ void mtp_responder_init(mtp_responder_t *m, const mtp_storage_ops_t *stor,
                         mtp_dirty_cb_t dirty_cb, void *dirty_ctx);
 void mtp_responder_reset_session(mtp_responder_t *m);
 bool mtp_responder_is_busy(const mtp_responder_t *m);
+uint32_t mtp_responder_next_rx_size(const mtp_responder_t *m, uint32_t max_buf, uint32_t ep_mps);
 void mtp_responder_on_rx(mtp_responder_t *m, const uint8_t *buf, uint32_t len);
 
 /* Built-in RAM storage backend (for host tests & no-SD/ro-NAND mode) */

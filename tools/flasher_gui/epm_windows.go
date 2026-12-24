@@ -282,7 +282,7 @@ func OpenEPMClient() (*EPMClient, error) {
 			lastErr = fmt.Errorf("WinUsb_Initialize 失败: %v", e2)
 			continue
 		}
-		timeout := uint32(5000)
+		timeout := uint32(20000)
 		procWinUsbSetPipePolicy.Call(uh, epmPipeOut, pipeTransferTimeout, 4, uintptr(unsafe.Pointer(&timeout)))
 		procWinUsbSetPipePolicy.Call(uh, epmPipeIn, pipeTransferTimeout, 4, uintptr(unsafe.Pointer(&timeout)))
 		procWinUsbFlushPipe.Call(uh, epmPipeIn)
@@ -561,11 +561,11 @@ func (c *EPMClient) ExecCommandTimeout(cmd string, timeoutMs uint32) (string, er
 		timeoutMs = 10000
 	}
 	// Extend WinUSB pipe read timeout when running long commands like `ota flash`
-	if timeoutMs > 10000 {
+	if timeoutMs > 20000 {
 		ms := timeoutMs + 5000
 		_, _, _ = procWinUsbSetPipePolicy.Call(c.usbHandle, epmPipeIn, pipeTransferTimeout, 4, uintptr(unsafe.Pointer(&ms)))
 		defer func() {
-			defMs := uint32(8000)
+			defMs := uint32(20000)
 			_, _, _ = procWinUsbSetPipePolicy.Call(c.usbHandle, epmPipeIn, pipeTransferTimeout, 4, uintptr(unsafe.Pointer(&defMs)))
 		}()
 	}

@@ -266,7 +266,7 @@ static mtp_responder_t  *s_mtp = NULL;
 static SemaphoreHandle_t s_mtp_rx_sem = NULL;
 static SemaphoreHandle_t s_mtp_tx_sem = NULL;
 static TaskHandle_t      s_mtp_task = NULL;
-static uint8_t           s_mtp_rx_buf[2048];
+static uint8_t           s_mtp_rx_buf[4096];
 static volatile uint32_t s_mtp_rx_len = 0;
 static volatile bool     s_mtp_rx_armed = false;
 static volatile bool     s_mtp_reset_pending = false;
@@ -281,7 +281,8 @@ static void mtp_arm_rx_task(void)
     }
     taskEXIT_CRITICAL();
     if (do_arm) {
-        if (usbd_ep_start_read(0, USB_EP_OUT, s_mtp_rx_buf, sizeof(s_mtp_rx_buf)) != 0) {
+        uint32_t want = mtp_responder_next_rx_size(s_mtp, sizeof(s_mtp_rx_buf), EPASS_BULK_MPS);
+        if (usbd_ep_start_read(0, USB_EP_OUT, s_mtp_rx_buf, want) != 0) {
             taskENTER_CRITICAL();
             s_mtp_rx_armed = false;
             taskEXIT_CRITICAL();
@@ -311,7 +312,7 @@ static int mtp_usb_tx(void *ctx, const uint8_t *data, uint32_t len, bool end_of_
         if (usbd_ep_start_write(0, USB_EP_IN, data + off, chunk) != 0) {
             return -1;
         }
-        if (xSemaphoreTake(s_mtp_tx_sem, pdMS_TO_TICKS(1500)) != pdTRUE ||
+        if (xSemaphoreTake(s_mtp_tx_sem, pdMS_TO_TICKS(5000)) != pdTRUE ||
             !s_configured || s_mtp_reset_pending) {
             return -1;
         }
@@ -321,7 +322,7 @@ static int mtp_usb_tx(void *ctx, const uint8_t *data, uint32_t len, bool end_of_
         if (!s_configured || s_mtp_reset_pending) return -1;
         (void)xSemaphoreTake(s_mtp_tx_sem, 0);
         (void)usbd_ep_start_write(0, USB_EP_IN, NULL, 0);
-        (void)xSemaphoreTake(s_mtp_tx_sem, pdMS_TO_TICKS(500));
+        (void)xSemaphoreTake(s_mtp_tx_sem, pdMS_TO_TICKS(1500));
     }
     return 0;
 }
@@ -377,7 +378,7 @@ static void mtp_notify_handler(uint8_t busid, uint8_t event, void *arg)
     (void)busid; (void)arg;
     if (event == USBD_EVENT_CONFIGURED) {
         s_mtp_rx_armed = true;
-        if (usbd_ep_start_read(0, USB_EP_OUT, s_mtp_rx_buf, sizeof(s_mtp_rx_buf)) != 0) {
+        if (usbd_ep_start_read(0, USB_EP_OUT, s_mtp_rx_buf, EPASS_BULK_MPS) != 0) {
             s_mtp_rx_armed = false;
         }
     } else if (event == USBD_EVENT_RESET || event == USBD_EVENT_DISCONNECTED) {
@@ -422,8 +423,8 @@ static epm_responder_t  *s_epm = NULL;
 static SemaphoreHandle_t s_epm_rx_sem = NULL;
 static SemaphoreHandle_t s_epm_tx_sem = NULL;
 static TaskHandle_t      s_epm_task = NULL;
-/* Read exactly EPASS_BULK_MPS (64B) per URB so 64B-multiple host frames never deadlock! */
-static uint8_t           s_epm_rx_buf[EPASS_BULK_MPS];
+/* Dynamically sized per-frame Bulk OUT reads (64B header probe, up to 4 KiB payload chunks) */
+static uint8_t           s_epm_rx_buf[4096];
 static volatile uint32_t s_epm_rx_len = 0;
 static volatile bool     s_epm_rx_armed = false;
 static volatile bool     s_epm_reset_pending = false;
@@ -438,7 +439,8 @@ static void epm_arm_rx_task(void)
     }
     taskEXIT_CRITICAL();
     if (do_arm) {
-        if (usbd_ep_start_read(0, USB_EP_OUT, s_epm_rx_buf, sizeof(s_epm_rx_buf)) != 0) {
+        uint32_t want = epm_responder_next_rx_size(s_epm, sizeof(s_epm_rx_buf), EPASS_BULK_MPS);
+        if (usbd_ep_start_read(0, USB_EP_OUT, s_epm_rx_buf, want) != 0) {
             taskENTER_CRITICAL();
             s_epm_rx_armed = false;
             taskEXIT_CRITICAL();
@@ -509,7 +511,7 @@ static int epm_usb_tx(void *ctx, const uint8_t *data, uint32_t len)
         if (usbd_ep_start_write(0, USB_EP_IN, data + off, chunk) != 0) {
             return -1;
         }
-        if (xSemaphoreTake(s_epm_tx_sem, pdMS_TO_TICKS(2000)) != pdTRUE ||
+        if (xSemaphoreTake(s_epm_tx_sem, pdMS_TO_TICKS(5000)) != pdTRUE ||
             !s_configured || s_epm_reset_pending) {
             return -1;
         }
@@ -545,7 +547,7 @@ static void epm_notify_handler(uint8_t busid, uint8_t event, void *arg)
     (void)busid; (void)arg;
     if (event == USBD_EVENT_CONFIGURED) {
         s_epm_rx_armed = true;
-        if (usbd_ep_start_read(0, USB_EP_OUT, s_epm_rx_buf, sizeof(s_epm_rx_buf)) != 0) {
+        if (usbd_ep_start_read(0, USB_EP_OUT, s_epm_rx_buf, EPASS_BULK_MPS) != 0) {
             s_epm_rx_armed = false;
         }
     } else if (event == USBD_EVENT_RESET || event == USBD_EVENT_DISCONNECTED) {

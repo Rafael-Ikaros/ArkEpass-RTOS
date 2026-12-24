@@ -183,7 +183,7 @@ static void mock_unlink(void *sctx, const char *norm_rel) { (void)mock_delete_pa
  * ============================================================================ */
 
 typedef struct {
-    uint8_t buf[65536];
+    uint8_t buf[131072];
     size_t  len;
     int     dirty_count;
 } tx_cap_t;
@@ -437,6 +437,66 @@ int main(void)
     cap.len = 0;
     feed_frame_chunked(&resp, EPM_MSG_FILE_STAT, 110, kvbuf, (uint32_t)kvl, 64);
     expect_frame(&cap, EPM_MSG_ERROR, 110, &pl, &plen);
+
+    /* 9. Large 64 KiB FILE_PUT_CHUNK: dynamic next_rx_size batching + zero-copy + rx_buf shrink */
+    {
+        const char *lb_k[] = { "path", "perm" };
+        const char *lb_v[] = { "assets/ami/large64k.bin", "0644" };
+        kvl = build_kv(kvbuf, 2, lb_k, lb_v);
+        cap.len = 0;
+        feed_frame_chunked(&resp, EPM_MSG_FILE_PUT_BEGIN, 200, kvbuf, (uint32_t)kvl, 64);
+        expect_frame(&cap, EPM_MSG_STATUS, 200, &pl, &plen);
+
+        const uint32_t data_len = 65536U;
+        const uint32_t pay_len = 4U + data_len;
+        const uint32_t frame_len = EPM_HEADER_SIZE + pay_len;
+        uint8_t *big_frame = (uint8_t *)malloc(frame_len);
+        assert(big_frame != NULL);
+        wr_le32(big_frame + EPM_HEADER_SIZE, 200U);
+        for (uint32_t i = 0; i < data_len; i++) {
+            big_frame[EPM_HEADER_SIZE + 4U + i] = (uint8_t)((i * 131U + 17U) & 0xFFU);
+        }
+        wr_le32(big_frame + 0,  EPM_MAGIC);
+        wr_le16(big_frame + 4,  EPM_VERSION);
+        wr_le16(big_frame + 6,  EPM_MSG_FILE_PUT_CHUNK);
+        wr_le32(big_frame + 8,  0);
+        wr_le32(big_frame + 12, 201);
+        wr_le32(big_frame + 16, pay_len);
+        wr_le32(big_frame + 20, epm_crc32(big_frame + EPM_HEADER_SIZE, pay_len));
+
+        cap.len = 0;
+        uint32_t off = 0;
+        uint32_t batch_4k = 0;
+        assert(epm_responder_next_rx_size(&resp, 4096U, 64U) == 64U);
+        while (off < frame_len) {
+            uint32_t want = epm_responder_next_rx_size(&resp, 4096U, 64U);
+            assert(want > 0U && want <= 4096U);
+            if (want == 4096U) batch_4k++;
+            uint32_t take = (frame_len - off < want) ? (frame_len - off) : want;
+            epm_responder_on_rx(&resp, big_frame + off, take);
+            off += take;
+        }
+        assert(batch_4k >= 15U);
+        expect_frame(&cap, EPM_MSG_STATUS, 201, &pl, &plen);
+        /* rx_buf must shrink back to base capacity after large frame completes */
+        assert(resp.rx_size == 0U);
+        assert(resp.rx_cap <= 4096U);
+
+        wr_le32(endp, 200U);
+        cap.len = 0;
+        feed_frame_chunked(&resp, EPM_MSG_FILE_PUT_END, 202, endp, sizeof(endp), 64);
+        expect_frame(&cap, EPM_MSG_STATUS, 202, &pl, &plen);
+
+        const char *lg_k[] = { "path" };
+        const char *lg_v[] = { "assets/ami/large64k.bin" };
+        kvl = build_kv(kvbuf, 1, lg_k, lg_v);
+        cap.len = 0;
+        feed_frame_chunked(&resp, EPM_MSG_FILE_GET, 203, kvbuf, (uint32_t)kvl, 64);
+        expect_frame(&cap, EPM_MSG_FILE_GET, 203, &pl, &plen);
+        assert(plen == data_len);
+        assert(memcmp(pl, big_frame + EPM_HEADER_SIZE + 4U, data_len) == 0);
+        free(big_frame);
+    }
 
     epm_responder_deinit(&resp);
     for (size_t i = 0; i < 32; i++) free(fs.nodes[i].data);
