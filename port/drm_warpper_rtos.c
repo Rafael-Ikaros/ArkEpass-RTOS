@@ -73,8 +73,11 @@ static void apply_layer_fb(drm_warpper_t *w, int layer_id, drm_warpper_queue_ite
         uint32_t src_h = item->mount.arg2 ? (item->mount.arg2 >> 16) : VIDEO_HEIGHT;
         uint32_t stride = (src_w + 31U) & ~31U;
         uint32_t safe_w = DISP_SAFE_WIDTH, safe_h = DISP_SAFE_HEIGHT;
+        uint32_t panel_w = DISP_PANEL_WIDTH, panel_h = DISP_PANEL_HEIGHT;
         bsp_disp_get_safe_size(&safe_w, &safe_h);
-        uint32_t dst_w = (src_w == DISP_PANEL_WIDTH && safe_w == DISP_SAFE_WIDTH) ? DISP_PANEL_WIDTH : safe_w;
+        bsp_disp_get_panel_size(&panel_w, &panel_h);
+        uint32_t dst_w = (src_w == DISP_PANEL_WIDTH && panel_w >= DISP_PANEL_WIDTH &&
+                          safe_w == DISP_SAFE_WIDTH) ? DISP_PANEL_WIDTH : safe_w;
         uint32_t dst_x = (dst_w == DISP_PANEL_WIDTH) ? 0U : bsp_disp_get_safe_offset_x();
 
         bsp_disp_video_set_fb(src_w, src_h,
@@ -132,6 +135,7 @@ static void *display_thread_fn(void *param)
             drm_warpper_queue_item_t *pending_fb = NULL;
             drm_warpper_queue_item_t *it = NULL;
 
+            bool gate_closed = atomic_load(&l->fb_gate_closed);
             while (spsc_bq_try_pop(&l->display_queue, (void **)&it) == 0 && it != NULL) {
                 bool is_fb = (it->mount.type == DRM_SRGN_ATOMIC_COMMIT_MOUNT_FB_NORMAL ||
                               it->mount.type == DRM_SRGN_ATOMIC_COMMIT_MOUNT_FB_YUV);
@@ -140,6 +144,11 @@ static void *display_thread_fn(void *param)
                         recycle_item(l, pending_fb);
                     }
                     pending_fb = it;
+                    /* Video layer: consume at most 1 frame per VSync when gate is open
+                     * so slight decode/timer jitter never coalesces and drops frames. */
+                    if (lid == DRM_WARPPER_LAYER_VIDEO && !gate_closed) {
+                        break;
+                    }
                 } else {
                     apply_layer_fb(w, lid, it);
                     recycle_item(l, it);

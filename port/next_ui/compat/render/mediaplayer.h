@@ -95,3 +95,4 @@ void mediaplayer_end_startup_cma_quiet(mediaplayer_t *mediaplayer, const char *r
 mp_status_t mediaplayer_get_status(mediaplayer_t *mediaplayer);
 bool mediaplayer_source_lost(mediaplayer_t *mediaplayer);
 uint32_t mediaplayer_get_presented_frames(const mediaplayer_t *mediaplayer);
+bool mediaplayer_is_high_load(const mediaplayer_t *mediaplayer);

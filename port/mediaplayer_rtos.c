@@ -1,6 +1,7 @@
 #include "render/mediaplayer.h"
 #include "bsp_cedrus.h"
 #include "bsp_disp.h"
+#include "bsp_dma_pool.h"
 #include "bsp_timer.h"
 #include "config.h"
 #include "power_gov.h"
@@ -326,7 +327,7 @@ static int mp_open_and_spawn_locked(mediaplayer_t *mp)
             if (cap_count > 6) cap_count = 6;
         } else {
             if (cap_count < 6) cap_count = 6;
-            if (cap_count > 8) cap_count = 8;
+            if (cap_count > 10) cap_count = 10;
         }
     } else {
         if (cap_count < 8) cap_count = 8;
@@ -612,4 +613,23 @@ uint32_t mediaplayer_get_presented_frames(const mediaplayer_t *mp)
 {
     if (!mp) return 0U;
     return atomic_load(&mp->presented_frames);
+}
+
+bool mediaplayer_is_high_load(const mediaplayer_t *mp)
+{
+    if (!mp || !mp->priv || !atomic_load(&mp->running)) {
+        return false;
+    }
+    const mp_rtos_priv_t *p = (const mp_rtos_priv_t *)mp->priv;
+    if (atomic_load(&p->background_covered)) {
+        return false;
+    }
+    if (bsp_disp_get_yflip()) {
+        return true;
+    }
+    if (p->cedrus.active &&
+        ((uint32_t)p->cedrus.width * (uint32_t)p->cedrus.height > (512U * 512U))) {
+        return true;
+    }
+    return false;
 }

@@ -880,7 +880,9 @@ static void ui_task_entry(void *arg)
 #ifdef EPASS_BIGSCREEN_LITE
         bool ui_busy = s_usb_dirty_pending;
 #else
-        bool ui_busy = (g_prts.state != PRTS_STATE_IDLE) || s_usb_dirty_pending;
+        bool ui_busy = (g_prts.state != PRTS_STATE_IDLE) ||
+                       s_usb_dirty_pending ||
+                       mediaplayer_is_high_load(&g_mediaplayer);
 #endif
         power_gov_tick(ui_busy);
         if (wait_ms > 15U) wait_ms = 15U;

@@ -1768,8 +1768,9 @@ static void defe_init_once(void)
 
 static const void *s_defe_last_y_dma = NULL;
 static const void *s_defe_last_uv_dma = NULL;
-static uint8_t    *s_defe_yflip_buf = NULL;
+static uint8_t    *s_defe_yflip_buf[2] = { NULL, NULL };
 static size_t      s_defe_yflip_cap = 0U;
+static uint32_t    s_defe_yflip_idx = 0U;
 
 static void mb32_plane_yflip(const uint8_t *src, uint8_t *dst, uint32_t tiles_x, uint32_t rows)
 {
@@ -1794,6 +1795,16 @@ int bsp_disp_video_set_fb(uint32_t src_w, uint32_t src_h,
         return -1;
     }
 
+    /* Clamp destination rect to physical panel bounds (e.g. 384x640 video on 360x640 HG4274) */
+    if (s_panel_w > 0U) {
+        if (dst_x >= s_panel_w) dst_x = 0U;
+        if (dst_x + dst_w > s_panel_w) dst_w = s_panel_w - dst_x;
+    }
+    if (s_panel_h > 0U) {
+        if (dst_y >= s_panel_h) dst_y = 0U;
+        if (dst_y + dst_h > s_panel_h) dst_h = s_panel_h - dst_y;
+    }
+
     const void *feed_y = y_dma;
     const void *feed_uv = uv_dma;
     if (s_yflip) {
@@ -1805,21 +1816,32 @@ int bsp_disp_video_set_fb(uint32_t src_w, uint32_t src_h,
         size_t uv_sz = (size_t)tiles_x * uv_tiles_y * 1024U;
         size_t need = y_sz + uv_sz;
         if (need > s_defe_yflip_cap) {
-            if (s_defe_yflip_buf) {
-                bsp_dma_pool_free(s_defe_yflip_buf);
-                s_defe_yflip_buf = NULL;
-                s_defe_yflip_cap = 0U;
+            for (int i = 0; i < 2; i++) {
+                if (s_defe_yflip_buf[i]) {
+                    bsp_dma_pool_free(s_defe_yflip_buf[i]);
+                    s_defe_yflip_buf[i] = NULL;
+                }
             }
-            s_defe_yflip_buf = (uint8_t *)bsp_dma_pool_alloc(need, 4096U);
-            if (s_defe_yflip_buf) {
+            s_defe_yflip_cap = 0U;
+            s_defe_yflip_idx = 0U;
+            s_defe_yflip_buf[0] = (uint8_t *)bsp_dma_pool_alloc(need, 4096U);
+            if (s_defe_yflip_buf[0]) {
+                s_defe_yflip_buf[1] = (uint8_t *)bsp_dma_pool_alloc(need, 4096U);
                 s_defe_yflip_cap = need;
             }
         }
-        if (s_defe_yflip_buf) {
-            mb32_plane_yflip((const uint8_t *)y_dma, s_defe_yflip_buf, tiles_x, src_h);
-            mb32_plane_yflip((const uint8_t *)uv_dma, s_defe_yflip_buf + y_sz, tiles_x, uv_rows);
-            feed_y = s_defe_yflip_buf;
-            feed_uv = s_defe_yflip_buf + y_sz;
+        uint8_t *dst_buf = s_defe_yflip_buf[s_defe_yflip_idx];
+        if (!dst_buf) {
+            dst_buf = s_defe_yflip_buf[0];
+        }
+        if (dst_buf) {
+            mb32_plane_yflip((const uint8_t *)y_dma, dst_buf, tiles_x, src_h);
+            mb32_plane_yflip((const uint8_t *)uv_dma, dst_buf + y_sz, tiles_x, uv_rows);
+            feed_y = dst_buf;
+            feed_uv = dst_buf + y_sz;
+            if (s_defe_yflip_buf[1]) {
+                s_defe_yflip_idx ^= 1U;
+            }
         }
         if (dst_y + dst_h <= s_panel_h) {
             dst_y = s_panel_h - dst_y - dst_h;
@@ -1932,7 +1954,7 @@ void bsp_disp_video_enable(bool enable)
 
 void bsp_disp_video_release_scratch(void)
 {
-    if (s_defe_inited || s_defe_streaming || s_defe_yflip_buf) {
+    if (s_defe_inited || s_defe_streaming || s_defe_yflip_buf[0] || s_defe_yflip_buf[1]) {
         bsp_disp_layer_enable(0, false);
         bsp_disp_commit();
         (void)bsp_disp_wait_vsync(25U);
@@ -1950,11 +1972,14 @@ void bsp_disp_video_release_scratch(void)
         s_defe_last_y_dma = NULL;
         s_defe_last_uv_dma = NULL;
     }
-    if (s_defe_yflip_buf) {
-        bsp_dma_pool_free(s_defe_yflip_buf);
-        s_defe_yflip_buf = NULL;
-        s_defe_yflip_cap = 0U;
+    for (int i = 0; i < 2; i++) {
+        if (s_defe_yflip_buf[i]) {
+            bsp_dma_pool_free(s_defe_yflip_buf[i]);
+            s_defe_yflip_buf[i] = NULL;
+        }
     }
+    s_defe_yflip_cap = 0U;
+    s_defe_yflip_idx = 0U;
 }
 
 bool bsp_disp_video_get_state(uint32_t *src_w, uint32_t *src_h,
