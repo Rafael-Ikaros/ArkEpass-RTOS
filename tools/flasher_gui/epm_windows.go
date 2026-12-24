@@ -583,19 +583,7 @@ func (c *EPMClient) ExecCommandTimeout(cmd string, timeoutMs uint32) (string, er
 }
 
 // ---------- App Store Catalog & Hot-Install Manager ----------
-
-type AppPkgManifest struct {
-	Slug        string   `json:"slug"`
-	Name        string   `json:"name"`
-	Desc        string   `json:"desc"`
-	Version     string   `json:"version"`
-	Entry       string   `json:"entry"`
-	NeedsFile   bool     `json:"needs_file"`
-	Exts        []string `json:"exts"`
-	DefaultFile string   `json:"default_file"`
-	Size        int      `json:"size"`
-	CRC32       string   `json:"crc32"`
-}
+// AppPkgManifest is defined in cross-platform ota_parse.go so Linux CI tests can run.
 
 type AppCatalogEntry struct {
 	Manifest     AppPkgManifest

@@ -6,6 +6,20 @@ import (
 	"strings"
 )
 
+// AppPkgManifest describes an .epapp package manifest.json entry.
+type AppPkgManifest struct {
+	Slug        string   `json:"slug"`
+	Name        string   `json:"name"`
+	Desc        string   `json:"desc"`
+	Version     string   `json:"version"`
+	Entry       string   `json:"entry"`
+	NeedsFile   bool     `json:"needs_file"`
+	Exts        []string `json:"exts"`
+	DefaultFile string   `json:"default_file"`
+	Size        int      `json:"size"`
+	CRC32       string   `json:"crc32"`
+}
+
 // OTAStatusInfo represents parsed output of board CLI `ota status`.
 type OTAStatusInfo struct {
 	Available     bool   `json:"available"`
