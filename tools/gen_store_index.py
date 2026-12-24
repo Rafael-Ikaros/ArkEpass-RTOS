@@ -1,0 +1,520 @@
+#!/usr/bin/env python3
+"""
+Generate & validate cloud store index.json for ArkEPass RTOS orphan branches:
+  - store-apps      : third-party & optional .epapp packages under apps/<slug>/
+  - store-operators : operator asset packs under operators/<op_id>/
+
+Supports:
+  1. Generating deterministic index.json with SHA-256 / CRC32 / file sizes
+  2. Strict PR validation (--check) including zip-slip & epconfig.json checks
+  3. Dual-track operator storage: in-branch pack.zip OR external download_url
+     (e.g. a dedicated GitHub Release tag `operator-packs` to keep .git small)
+  4. Preserving generated_at when catalog entries are semantically unchanged
+     to avoid noisy CI commits
+  5. Bootstrapping skeleton directories/README for a new orphan branch (--init-skeleton)
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import posixpath
+import re
+import sys
+import zipfile
+import zlib
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+STORE_INDEX_SCHEMA = 1
+DEFAULT_REPO = "Rafael-Ikaros/ArkEpass-RTOS"
+
+RE_SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+RE_OP_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+RE_SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
+
+PREVIEW_CANDIDATES = ("preview.png", "preview.jpg", "preview.jpeg", "preview.webp")
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def crc32_file(path: Path) -> str:
+    crc = 0
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            crc = zlib.crc32(chunk, crc)
+    return f"0x{crc & 0xFFFFFFFF:08x}"
+
+
+def _clean_str_list(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        s = str(item).strip()
+        if s and s not in seen:
+            seen.add(s)
+            out.append(s)
+    return out
+
+
+def validate_operator_pack_zip(zip_path: Path) -> tuple[int, int]:
+    """
+    Validate an operator pack.zip archive:
+      - Must be a readable zip archive
+      - No path traversal (..), absolute paths, or Windows drive letters
+      - Must contain epconfig.json at root or under a single common top-level directory
+    Returns (file_count, total_uncompressed_bytes).
+    """
+    if not zip_path.is_file():
+        raise ValueError(f"pack archive not found: {zip_path}")
+
+    try:
+        zf = zipfile.ZipFile(zip_path, "r")
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f"invalid zip archive {zip_path.name}: {exc}") from exc
+
+    with zf:
+        file_entries: list[tuple[str, int]] = []
+        for info in zf.infolist():
+            raw_name = info.filename.replace("\\", "/")
+            if not raw_name or raw_name.endswith("/"):
+                continue
+            if raw_name.startswith("/") or re.match(r"^[a-zA-Z]:", raw_name):
+                raise ValueError(f"unsafe absolute path in {zip_path.name}: {info.filename!r}")
+            parts = [p for p in raw_name.split("/") if p not in ("", ".")]
+            if any(p == ".." for p in parts):
+                raise ValueError(f"unsafe path traversal in {zip_path.name}: {info.filename!r}")
+            # Skip macOS metadata noise
+            if parts and (parts[0] == "__MACOSX" or parts[-1] == ".DS_Store"):
+                continue
+            norm = posixpath.join(*parts)
+            file_entries.append((norm, info.file_size))
+
+        if not file_entries:
+            raise ValueError(f"zip archive {zip_path.name} contains no files")
+
+        # Determine whether all files sit inside one common top-level folder
+        top_dirs = {p.split("/", 1)[0] for p, _ in file_entries if "/" in p}
+        has_root_file = any("/" not in p for p, _ in file_entries)
+        strip_prefix = ""
+        if not has_root_file and len(top_dirs) == 1:
+            strip_prefix = next(iter(top_dirs)) + "/"
+
+        has_epconfig = False
+        total_uncompressed = 0
+        for rel, sz in file_entries:
+            eff = rel[len(strip_prefix):] if strip_prefix and rel.startswith(strip_prefix) else rel
+            if eff.lower() == "epconfig.json":
+                has_epconfig = True
+            total_uncompressed += sz
+
+        if not has_epconfig:
+            raise ValueError(
+                f"zip archive {zip_path.name} must contain epconfig.json "
+                f"(at archive root or inside a single top-level directory)"
+            )
+        return len(file_entries), total_uncompressed
+
+
+def build_apps_index(root: Path, repo: str, branch: str) -> tuple[dict[str, Any], list[str]]:
+    apps_dir = root / "apps"
+    errors: list[str] = []
+    items: list[dict[str, Any]] = []
+
+    if apps_dir.is_dir():
+        for entry in sorted(apps_dir.iterdir(), key=lambda p: p.name.lower()):
+            if not entry.is_dir() or entry.name.startswith("."):
+                continue
+            slug = entry.name
+            if not RE_SLUG.match(slug):
+                errors.append(
+                    f"apps/{slug}: invalid slug (must match {RE_SLUG.pattern})"
+                )
+                continue
+
+            man_path = entry / "manifest.json"
+            if not man_path.is_file():
+                errors.append(f"apps/{slug}: missing required manifest.json")
+                continue
+
+            try:
+                man = json.loads(man_path.read_text(encoding="utf-8"))
+            except Exception as exc:
+                errors.append(f"apps/{slug}/manifest.json: invalid JSON ({exc})")
+                continue
+
+            if not isinstance(man, dict):
+                errors.append(f"apps/{slug}/manifest.json: root must be a JSON object")
+                continue
+
+            man_slug = str(man.get("slug") or slug).strip()
+            if man_slug != slug:
+                errors.append(
+                    f"apps/{slug}/manifest.json: slug {man_slug!r} does not match directory name {slug!r}"
+                )
+                continue
+
+            name = str(man.get("name") or "").strip()
+            version = str(man.get("version") or "").strip()
+            if not name:
+                errors.append(f"apps/{slug}/manifest.json: missing non-empty 'name'")
+                continue
+            if not version:
+                errors.append(f"apps/{slug}/manifest.json: missing non-empty 'version'")
+                continue
+
+            epapp_file = entry / "app.epapp"
+            download_url = str(man.get("download_url") or "").strip()
+            epapp_rel = ""
+            epapp_size = 0
+            epapp_sha = ""
+            epapp_crc = str(man.get("crc32") or "").strip()
+
+            if epapp_file.is_file():
+                epapp_rel = f"apps/{slug}/app.epapp"
+                epapp_size = epapp_file.stat().st_size
+                if epapp_size <= 0:
+                    errors.append(f"apps/{slug}/app.epapp: file is empty")
+                    continue
+                epapp_sha = sha256_file(epapp_file)
+                computed_crc = crc32_file(epapp_file)
+                if epapp_crc and epapp_crc.lower() != computed_crc.lower():
+                    errors.append(
+                        f"apps/{slug}/manifest.json: crc32 {epapp_crc} != actual {computed_crc}"
+                    )
+                    continue
+                epapp_crc = computed_crc
+            elif download_url:
+                epapp_size = int(man.get("size") or 0)
+                epapp_sha = str(man.get("sha256") or "").strip().lower()
+                if epapp_sha and not RE_SHA256.match(epapp_sha):
+                    errors.append(f"apps/{slug}/manifest.json: invalid external sha256")
+                    continue
+            else:
+                errors.append(
+                    f"apps/{slug}: missing app.epapp (and manifest.json has no download_url)"
+                )
+                continue
+
+            icon_file = entry / "icon.png"
+            icon_rel = ""
+            icon_sha = ""
+            if icon_file.is_file() and icon_file.stat().st_size > 0:
+                icon_rel = f"apps/{slug}/icon.png"
+                icon_sha = sha256_file(icon_file)
+
+            items.append(
+                {
+                    "slug": slug,
+                    "name": name,
+                    "desc": str(man.get("desc") or "").strip(),
+                    "version": version,
+                    "author": str(man.get("author") or "").strip(),
+                    "category": str(man.get("category") or "").strip(),
+                    "homepage": str(man.get("homepage") or "").strip(),
+                    "min_fw_version": str(man.get("min_fw_version") or "").strip(),
+                    "tags": _clean_str_list(man.get("tags")),
+                    "entry": str(man.get("entry") or "").strip(),
+                    "needs_file": bool(man.get("needs_file", False)),
+                    "exts": _clean_str_list(man.get("exts")),
+                    "default_file": str(man.get("default_file") or "").strip(),
+                    "size": epapp_size,
+                    "crc32": epapp_crc,
+                    "sha256": epapp_sha,
+                    "manifest_path": f"apps/{slug}/manifest.json",
+                    "manifest_sha256": sha256_file(man_path),
+                    "icon_path": icon_rel,
+                    "icon_sha256": icon_sha,
+                    "epapp_path": epapp_rel,
+                    "download_url": download_url,
+                }
+            )
+
+    items.sort(key=lambda x: (x["slug"].lower(), x["name"].lower()))
+    payload: dict[str, Any] = {
+        "schema": STORE_INDEX_SCHEMA,
+        "kind": "apps",
+        "branch": branch,
+        "repo": repo,
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "total": len(items),
+        "apps": items,
+    }
+    return payload, errors
+
+
+def build_operators_index(root: Path, repo: str, branch: str) -> tuple[dict[str, Any], list[str]]:
+    ops_dir = root / "operators"
+    errors: list[str] = []
+    items: list[dict[str, Any]] = []
+
+    if ops_dir.is_dir():
+        for entry in sorted(ops_dir.iterdir(), key=lambda p: p.name.lower()):
+            if not entry.is_dir() or entry.name.startswith("."):
+                continue
+            op_id = entry.name
+            if not RE_OP_ID.match(op_id):
+                errors.append(
+                    f"operators/{op_id}: invalid directory id (must match {RE_OP_ID.pattern})"
+                )
+                continue
+
+            meta_path = entry / "meta.json"
+            if not meta_path.is_file():
+                errors.append(f"operators/{op_id}: missing required meta.json")
+                continue
+
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except Exception as exc:
+                errors.append(f"operators/{op_id}/meta.json: invalid JSON ({exc})")
+                continue
+
+            if not isinstance(meta, dict):
+                errors.append(f"operators/{op_id}/meta.json: root must be a JSON object")
+                continue
+
+            meta_id = str(meta.get("id") or op_id).strip()
+            if meta_id != op_id:
+                errors.append(
+                    f"operators/{op_id}/meta.json: id {meta_id!r} does not match directory {op_id!r}"
+                )
+                continue
+
+            name = str(meta.get("name") or "").strip()
+            if not name:
+                errors.append(f"operators/{op_id}/meta.json: missing non-empty 'name'")
+                continue
+
+            pack_name = str(meta.get("pack_file") or "pack.zip").strip()
+            pack_path = entry / pack_name
+            download_url = str(meta.get("download_url") or "").strip()
+            pack_rel = ""
+            pack_size = 0
+            pack_sha = ""
+            file_count = int(meta.get("file_count") or 0)
+            uncompressed_size = int(meta.get("uncompressed_size") or 0)
+
+            if pack_path.is_file():
+                try:
+                    file_count, uncompressed_size = validate_operator_pack_zip(pack_path)
+                except ValueError as exc:
+                    errors.append(f"operators/{op_id}: {exc}")
+                    continue
+                pack_rel = f"operators/{op_id}/{pack_name}"
+                pack_size = pack_path.stat().st_size
+                pack_sha = sha256_file(pack_path)
+            elif download_url:
+                pack_size = int(meta.get("size") or 0)
+                pack_sha = str(meta.get("sha256") or "").strip().lower()
+                if pack_sha and not RE_SHA256.match(pack_sha):
+                    errors.append(f"operators/{op_id}/meta.json: invalid external sha256")
+                    continue
+            else:
+                errors.append(
+                    f"operators/{op_id}: missing {pack_name} (and meta.json has no download_url)"
+                )
+                continue
+
+            preview_rel = ""
+            preview_sha = ""
+            preview_url = str(meta.get("preview_url") or "").strip()
+            explicit_preview = str(meta.get("preview_file") or "").strip()
+            cand_list = ([explicit_preview] if explicit_preview else []) + list(PREVIEW_CANDIDATES)
+            for cand in cand_list:
+                if not cand:
+                    continue
+                pf = entry / cand
+                if pf.is_file() and pf.stat().st_size > 0:
+                    preview_rel = f"operators/{op_id}/{cand}"
+                    preview_sha = sha256_file(pf)
+                    break
+
+            items.append(
+                {
+                    "id": op_id,
+                    "name": name,
+                    "code_name": str(meta.get("code_name") or "").strip(),
+                    "faction": str(meta.get("faction") or "").strip(),
+                    "author": str(meta.get("author") or "").strip(),
+                    "desc": str(meta.get("desc") or "").strip(),
+                    "version": str(meta.get("version") or "1.0.0").strip(),
+                    "resolution": str(meta.get("resolution") or "").strip(),
+                    "storage_hint": str(meta.get("storage_hint") or "").strip(),
+                    "tags": _clean_str_list(meta.get("tags")),
+                    "size": pack_size,
+                    "uncompressed_size": uncompressed_size,
+                    "file_count": file_count,
+                    "sha256": pack_sha,
+                    "preview_path": preview_rel,
+                    "preview_sha256": preview_sha,
+                    "preview_url": preview_url,
+                    "pack_path": pack_rel,
+                    "download_url": download_url,
+                }
+            )
+
+    items.sort(key=lambda x: (x["id"].lower(), x["name"].lower()))
+    payload: dict[str, Any] = {
+        "schema": STORE_INDEX_SCHEMA,
+        "kind": "operators",
+        "branch": branch,
+        "repo": repo,
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "total": len(items),
+        "operators": items,
+    }
+    return payload, errors
+
+
+def semantic_payload(data: dict[str, Any]) -> dict[str, Any]:
+    out = dict(data)
+    out.pop("generated_at", None)
+    return out
+
+
+def init_skeleton(root: Path, kind: str, repo: str, branch: str) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    if kind == "apps":
+        (root / "apps").mkdir(parents=True, exist_ok=True)
+        keep = root / "apps" / ".gitkeep"
+        if not any(root.joinpath("apps").iterdir()):
+            keep.write_text("", encoding="utf-8")
+        readme = root / "README.md"
+        if not readme.exists():
+            readme.write_text(
+                f"# ArkEPass RTOS 云端第三方应用商店 (`{branch}`)\n\n"
+                f"本分支是 `{repo}` 的独立内容孤儿支线，与 `main` 主线代码历史完全隔离。\n"
+                f"ArkEPass 桌面工具箱会自动拉取本分支根目录的 `index.json`，实时同步应用数量并支持一键下载与 EPM 热安装。\n\n"
+                f"## 如何上架一个 `.epapp` 应用\n\n"
+                f"在 `apps/<slug>/` 目录下放置以下文件并提交（或发起 PR 到 `{branch}` 分支）：\n\n"
+                f"```text\n"
+                f"apps/<slug>/\n"
+                f"├── manifest.json   # 必填：slug/name/version/desc/author/category/entry 等\n"
+                f"├── icon.png        # 推荐：应用图标 PNG\n"
+                f"└── app.epapp       # 必填：编译后的动态应用包（大文件也可留空并在 manifest.json 填写 download_url + sha256）\n"
+                f"```\n\n"
+                f"合并后 GitHub Actions 会自动校验并更新 `index.json`，无需手动修改 `index.json`。\n",
+                encoding="utf-8",
+            )
+    else:
+        (root / "operators").mkdir(parents=True, exist_ok=True)
+        keep = root / "operators" / ".gitkeep"
+        if not any(root.joinpath("operators").iterdir()):
+            keep.write_text("", encoding="utf-8")
+        readme = root / "README.md"
+        if not readme.exists():
+            readme.write_text(
+                f"# ArkEPass RTOS 云端干员素材库 (`{branch}`)\n\n"
+                f"本分支是 `{repo}` 的独立内容孤儿支线，与 `main` 主线代码历史完全隔离。\n"
+                f"ArkEPass 桌面工具箱会自动拉取本分支根目录的 `index.json`，展示干员预览图并支持一键下载、SHA-256 校验、通过 EPM WinUSB 推送至 `assets/<op_id>/` 并热刷新 `prts reload`。\n\n"
+                f"## 如何上架一位干员素材\n\n"
+                f"在 `operators/<op_id>/` 目录下放置以下文件并提交（或发起 PR 到 `{branch}` 分支）：\n\n"
+                f"```text\n"
+                f"operators/<op_id>/\n"
+                f"├── meta.json       # 必填：id/name/code_name/faction/author/version/resolution/tags\n"
+                f"├── preview.png     # 推荐：干员卡片预览图（支持 png/jpg/webp）\n"
+                f"└── pack.zip        # 压缩包内含 epconfig.json 与视频/静态资源（若体积较大，可上传至同仓 `operator-packs` Release 并在 meta.json 中填写 download_url + size + sha256）\n"
+                f"```\n\n"
+                f"合并后 GitHub Actions 会自动校验 `epconfig.json` 与压缩包安全性并更新 `index.json`，无需手动修改 `index.json`。\n",
+                encoding="utf-8",
+            )
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument(
+        "--kind",
+        choices=("apps", "operators"),
+        required=True,
+        help="Store catalog type to scan",
+    )
+    ap.add_argument(
+        "--root",
+        type=Path,
+        default=Path("."),
+        help="Branch working tree root directory",
+    )
+    ap.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="Output index.json path (defaults to <root>/index.json)",
+    )
+    ap.add_argument(
+        "--repo",
+        default=DEFAULT_REPO,
+        help="GitHub owner/repo recorded in index.json",
+    )
+    ap.add_argument(
+        "--branch",
+        default="",
+        help="Branch name recorded in index.json (defaults to store-<kind>)",
+    )
+    ap.add_argument(
+        "--check",
+        action="store_true",
+        help="Validate directories only without writing index.json",
+    )
+    ap.add_argument(
+        "--init-skeleton",
+        action="store_true",
+        help="Create skeleton README.md and apps/ or operators/ directory before indexing",
+    )
+    args = ap.parse_args(argv)
+
+    root = args.root.resolve()
+    branch = args.branch.strip() or f"store-{args.kind}"
+    repo = args.repo.strip().strip("/") or DEFAULT_REPO
+    out_path = args.output.resolve() if args.output else (root / "index.json")
+
+    if args.init_skeleton and not args.check:
+        init_skeleton(root, args.kind, repo, branch)
+
+    if args.kind == "apps":
+        payload, errors = build_apps_index(root, repo, branch)
+    else:
+        payload, errors = build_operators_index(root, repo, branch)
+
+    if errors:
+        for err in errors:
+            print(f"ERROR: {err}", file=sys.stderr)
+        return 1
+
+    if args.check:
+        print(f"OK: validated {payload['total']} {args.kind} entries in {root}")
+        return 0
+
+    # Keep previous generated_at if semantic content is identical to prevent noisy CI commits
+    if out_path.is_file():
+        try:
+            prev = json.loads(out_path.read_text(encoding="utf-8"))
+            if isinstance(prev, dict) and semantic_payload(prev) == semantic_payload(payload):
+                if prev.get("generated_at"):
+                    payload["generated_at"] = prev["generated_at"]
+        except Exception:
+            pass
+
+    rendered = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    if not out_path.is_file() or out_path.read_text(encoding="utf-8") != rendered:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(rendered, encoding="utf-8")
+        print(f"Updated {out_path} ({args.kind}: {payload['total']} entries)")
+    else:
+        print(f"Unchanged {out_path} ({args.kind}: {payload['total']} entries)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

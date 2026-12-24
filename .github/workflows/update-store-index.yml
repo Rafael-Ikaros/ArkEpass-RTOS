@@ -1,0 +1,188 @@
+name: Update Cloud Store Index (store-apps / store-operators)
+
+on:
+  push:
+    branches:
+      - store-apps
+      - store-operators
+    paths-ignore:
+      - "index.json"
+  pull_request:
+    branches:
+      - store-apps
+      - store-operators
+  workflow_dispatch:
+    inputs:
+      target_branch:
+        description: "Target store orphan branch to index or initialize"
+        type: choice
+        required: true
+        default: "store-apps"
+        options:
+          - store-apps
+          - store-operators
+          - both
+      init_if_missing:
+        description: "Initialize orphan branch(es) automatically if they do not exist yet"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: store-index-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  update-index:
+    name: Validate & Regenerate Store Index
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch latest indexer script from main
+        shell: bash
+        run: |
+          git fetch origin main --depth=1
+          git show origin/main:tools/gen_store_index.py > /tmp/gen_store_index.py
+          git show origin/main:.github/workflows/update-store-index.yml > /tmp/update-store-index.yml
+          chmod +x /tmp/gen_store_index.py
+
+      - name: Validate Pull Request store entries (read-only)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          TARGET="${{ github.base_ref }}"
+          if [[ "$TARGET" == "store-apps" ]]; then
+            KIND="apps"
+          elif [[ "$TARGET" == "store-operators" ]]; then
+            KIND="operators"
+          else
+            echo "Unsupported store branch: $TARGET"
+            exit 1
+          fi
+          python3 /tmp/gen_store_index.py \
+            --kind "$KIND" \
+            --root . \
+            --repo "${{ github.repository }}" \
+            --branch "$TARGET" \
+            --check
+
+      - name: Regenerate & commit index.json on branch push
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          BRANCH="${{ github.ref_name }}"
+          if [[ "$BRANCH" == "store-apps" ]]; then
+            KIND="apps"
+          elif [[ "$BRANCH" == "store-operators" ]]; then
+            KIND="operators"
+          else
+            echo "Skipping non-store branch: $BRANCH"
+            exit 0
+          fi
+          python3 /tmp/gen_store_index.py \
+            --kind "$KIND" \
+            --root . \
+            --repo "${{ github.repository }}" \
+            --branch "$BRANCH"
+
+          if ! git diff --quiet index.json || [[ -n "$(git status --porcelain index.json)" ]]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add index.json
+            git commit -m "chore(${BRANCH}): regenerate index.json [skip ci]"
+            git push origin "HEAD:${BRANCH}"
+          else
+            echo "index.json is already up to date."
+          fi
+
+      - name: Manual dispatch — initialize or refresh store branch(es)
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          PUSH_TOKEN: ${{ secrets.STORE_BOT_TOKEN || secrets.GITHUB_TOKEN }}
+          HAS_WORKFLOW_TOKEN: ${{ secrets.STORE_BOT_TOKEN != '' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          REMOTE_URL="https://x-access-token:${PUSH_TOKEN}@github.com/${{ github.repository }}.git"
+
+          TARGETS="${{ inputs.target_branch }}"
+          if [[ "$TARGETS" == "both" ]]; then
+            LIST=(store-apps store-operators)
+          else
+            LIST=("$TARGETS")
+          fi
+
+          for BRANCH in "${LIST[@]}"; do
+            if [[ "$BRANCH" == "store-apps" ]]; then
+              KIND="apps"
+            else
+              KIND="operators"
+            fi
+
+            WORK="/tmp/wt-${BRANCH}"
+            rm -rf "$WORK"
+
+            if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+              git fetch origin "$BRANCH" --depth=1
+              git worktree add --detach "$WORK" FETCH_HEAD
+              pushd "$WORK" >/dev/null
+              if [[ "$HAS_WORKFLOW_TOKEN" == "true" ]]; then
+                mkdir -p .github/workflows
+                cp /tmp/update-store-index.yml .github/workflows/update-store-index.yml
+              fi
+              python3 /tmp/gen_store_index.py \
+                --kind "$KIND" \
+                --root . \
+                --repo "${{ github.repository }}" \
+                --branch "$BRANCH"
+              if [[ -n "$(git status --porcelain)" ]]; then
+                git add index.json
+                if [[ "$HAS_WORKFLOW_TOKEN" == "true" ]]; then
+                  git add .github/workflows/update-store-index.yml
+                  git commit -m "chore(${BRANCH}): refresh store index & workflow [skip ci]"
+                else
+                  git commit -m "chore(${BRANCH}): refresh store index [skip ci]"
+                fi
+                git push "$REMOTE_URL" "HEAD:refs/heads/${BRANCH}"
+              else
+                echo "${BRANCH}: already up to date."
+              fi
+              popd >/dev/null
+              git worktree remove --force "$WORK"
+            elif [[ "${{ inputs.init_if_missing }}" == "true" ]]; then
+              mkdir -p "$WORK"
+              pushd "$WORK" >/dev/null
+              git init -b "$BRANCH"
+              git config user.name "github-actions[bot]"
+              git config user.email "github-actions[bot]@users.noreply.github.com"
+              if [[ "$HAS_WORKFLOW_TOKEN" == "true" ]]; then
+                mkdir -p .github/workflows
+                cp /tmp/update-store-index.yml .github/workflows/update-store-index.yml
+              fi
+              python3 /tmp/gen_store_index.py \
+                --kind "$KIND" \
+                --root . \
+                --repo "${{ github.repository }}" \
+                --branch "$BRANCH" \
+                --init-skeleton
+              git add -A
+              git commit -m "chore(${BRANCH}): initialize orphan cloud store branch"
+              git remote add origin "$REMOTE_URL"
+              git push origin "HEAD:refs/heads/${BRANCH}"
+              popd >/dev/null
+              rm -rf "$WORK"
+              echo "Initialized orphan branch ${BRANCH}."
+            else
+              echo "Branch ${BRANCH} does not exist and init_if_missing=false."
+              exit 1
+            fi
+          done
