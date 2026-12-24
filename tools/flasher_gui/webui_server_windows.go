@@ -141,6 +141,8 @@ type AppState struct {
 	// Device discovery & dynamic target IP (default 192.168.7.1 RNDIS, or wl0 LAN IP)
 	targetIP  string
 	felStatus FelDeviceStatus
+	adbStatus ADBDeviceStatus
+	adbBusy   bool
 	rndis     rndisStatus
 
 	// On-device XR819 Wi-Fi state
@@ -152,12 +154,20 @@ type AppState struct {
 	wifiProbeRaw string
 
 	// Firmware & NAND flash
-	fwPkg        *FirmwarePackage
-	fwErr        string
-	factoryClean bool
-	turboRAM     bool
+	variants        []*FirmwareVariant
+	activeVariant   string
+	customBundle    bool
+	bundlePath      string
+	fwPkg           *FirmwarePackage
+	fwErr           string
+	factoryClean    bool
+	turboRAM        bool
+	singlePreconfig bool
+	singleBoardRev  uint8
+	singleScreen    uint8
+	singleBootMode  uint8
 
-	// Batch preconfig
+	// Batch preconfig (standard pass boards only: v0.2..v0.6)
 	preBoardRev  uint8
 	preScreen    uint8
 	preSwapBR    bool
@@ -175,11 +185,13 @@ type AppState struct {
 	sdErr        string
 
 	// Bambu Cloud state (inline in App Store tab)
-	bambuClient  *BambuCloudClient
-	bambuSess    *BambuSession
-	bambuDevices []BambuDevice
-	bambuStatus  string
-	bambuBusy    bool
+	bambuClient    *BambuCloudClient
+	bambuSess      *BambuSession
+	bambuDevices   []BambuDevice
+	bambuDeviceCfg ParsedBambuConfig
+	bambuStatus    string
+	bambuBusy      bool
+	bambuBridge    *BambuLANBridge
 
 	// Incremental logs
 	logSeq int
@@ -197,16 +209,21 @@ func newAppState() *AppState {
 		biliTunnel:    &BiliTunnel{},
 		appStore:      NewAppStoreService(),
 		vddMgr:        NewVDDManager(),
-		factoryClean:  true,
-		turboRAM:      true,
-		preBoardRev:   3, // v0.6
-		preScreen:     0, // laowu
-		preSwapBR:     true,
-		preBootMode:   rfjBootQuickStart,
+		factoryClean:    true,
+		turboRAM:        true,
+		singlePreconfig: false,
+		singleBoardRev:  3, // v0.6
+		singleScreen:    0, // laowu
+		singleBootMode:  rfjBootQuickStart,
+		preBoardRev:     3, // v0.6
+		preScreen:       0, // laowu
+		preSwapBR:       true,
+		preBootMode:     rfjBootQuickStart,
 		batchStatus:   "待机：选好出厂配置后点击「启动批量自动连刷」即可插机即刷",
 		progressStage: "就绪：等待开始操作",
 		bambuClient:   NewBambuCloudClient(),
 		bambuStatus:   "输入拓竹邮箱或手机号 → 发验证码 → 登录，自动拉取名下打印机并探测局域网 IP。",
+		bambuBridge:   NewBambuLANBridge(),
 		targetIP:      DefaultDeviceIP,
 		rndis:         rndisStatus{IP: DefaultDeviceIP},
 	}
@@ -243,13 +260,88 @@ func (a *AppState) setProgress(pct int, stage, logLine string) {
 	}
 }
 
+func (a *AppState) applyUnifiedBundle(res *UnifiedBundleResult) string {
+	var parts []string
+	a.mu.Lock()
+	if res.FW != nil {
+		a.fwPkg = res.FW
+		a.fwErr = ""
+		parts = append(parts, "板载固件 (.epu)")
+	}
+	if res.SD != nil {
+		a.sdImg = res.SD
+		a.sdErr = ""
+		parts = append(parts, "TF 卡镜像 (.img)")
+	}
+	if res.SourcePath != "" {
+		a.bundlePath = res.SourcePath
+	}
+	a.customBundle = true
+	a.activeVariant = "custom"
+	a.mu.Unlock()
+	if len(parts) == 2 {
+		return "融合包就绪（板载固件 + TF 卡镜像）"
+	}
+	if len(parts) == 1 {
+		return "已加载 " + parts[0]
+	}
+	return ""
+}
+
+func (a *AppState) selectFirmwareVariant(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, v := range a.variants {
+		if v.ID == id {
+			a.activeVariant = v.ID
+			a.customBundle = false
+			a.fwPkg = v.FW
+			a.fwErr = ""
+			a.sdImg = v.SD
+			a.sdErr = ""
+			if v.Embedded {
+				a.bundlePath = "内置 · " + v.Label
+			} else {
+				a.bundlePath = "本地 · " + v.Label
+			}
+			return true
+		}
+	}
+	return false
+}
+
 func (a *AppState) autoDiscoverFiles() {
 	base := exeDir()
+	variants := LoadBuiltinFirmwareVariants(base)
+	if len(variants) > 0 {
+		a.mu.Lock()
+		a.variants = variants
+		a.mu.Unlock()
+		if !a.selectFirmwareVariant("standard") {
+			a.selectFirmwareVariant(variants[0].ID)
+		}
+		var names []string
+		for _, v := range variants {
+			tag := ""
+			if v.FW != nil {
+				tag = v.FW.ReleaseTag
+			}
+			src := "本地"
+			if v.Embedded {
+				src = "内置"
+			}
+			names = append(names, fmt.Sprintf("%s[%s %s]", v.Label, src, tag))
+		}
+		a.appendLog("已就绪内置固件版本: " + strings.Join(names, " | "))
+		return
+	}
+
 	searchDirs := []string{
 		base,
 		filepath.Join(base, "Firmware"),
 		filepath.Join(base, "images"),
 		filepath.Join(base, "..", "..", "build-arm", "images"),
+		filepath.Join(base, "..", "..", "dist"),
 	}
 	for _, dir := range searchDirs {
 		entries, err := os.ReadDir(dir)
@@ -267,6 +359,9 @@ func (a *AppState) autoDiscoverFiles() {
 					a.mu.Lock()
 					a.fwPkg = pkg
 					a.fwErr = ""
+					if a.bundlePath == "" {
+						a.bundlePath = full
+					}
 					a.mu.Unlock()
 					a.appendLog("自动加载固件: " + full + " (" + pkg.Summary() + ")")
 				}
@@ -276,12 +371,73 @@ func (a *AppState) autoDiscoverFiles() {
 					a.mu.Lock()
 					a.sdImg = info
 					a.sdErr = ""
+					if a.bundlePath == "" {
+						a.bundlePath = full
+					}
 					a.mu.Unlock()
 					a.appendLog("自动加载 TF 卡镜像: " + full + " (" + info.Summary() + ")")
 				}
 			}
+			if (a.fwPkg == nil || a.sdImg == nil) && strings.HasSuffix(low, ".zip") &&
+				(strings.Contains(low, "bundle") || strings.Contains(low, "firmware")) {
+				if res, err := LoadUnifiedBundle(full); err == nil {
+					needFW := a.fwPkg == nil && res.FW != nil
+					needSD := a.sdImg == nil && res.SD != nil
+					if needFW || needSD {
+						a.mu.Lock()
+						if needFW {
+							a.fwPkg = res.FW
+							a.fwErr = ""
+						}
+						if needSD {
+							a.sdImg = res.SD
+							a.sdErr = ""
+						}
+						a.bundlePath = full
+						a.mu.Unlock()
+						a.appendLog("自动加载融合固件包: " + full)
+					}
+				}
+			}
 		}
 	}
+}
+
+func (a *AppState) refreshAdbAsync(verbose bool) {
+	go func() {
+		a.mu.Lock()
+		busy := a.busy || a.adbBusy
+		prev := a.adbStatus
+		a.mu.Unlock()
+		if busy {
+			return
+		}
+		var st ADBDeviceStatus
+		if verbose {
+			st = ProbeADBDevice()
+		} else {
+			st = ProbeADBPresence()
+			if st.Connected && prev.Connected && prev.Path == st.Path && prev.Banner != "" {
+				st.Banner = prev.Banner
+			}
+		}
+		a.mu.Lock()
+		a.adbStatus = st
+		a.mu.Unlock()
+		if verbose {
+			if st.Connected {
+				if st.Banner != "" {
+					a.appendLog(fmt.Sprintf("[ADB] 检测到原厂 Android ADB 设备: %s（可一键踢入 FEL 免拆机刷机）", st.Banner))
+				} else if st.Error != "" {
+					a.appendLog("[ADB] 检测到 ADB 接口，但握手异常: " + st.Error)
+				} else {
+					a.appendLog("[ADB] 检测到 Android ADB 设备（可一键踢入 FEL）")
+				}
+			} else {
+				a.appendLog("[ADB] 未检测到 Android ADB 设备")
+			}
+		}
+	}()
 }
 
 func (a *AppState) refreshFelAsync(verbose bool) {
@@ -317,7 +473,48 @@ func (a *AppState) probeEpmAsync(verbose bool) {
 					dev.Model, dev.Kernel, float64(dev.NANDFreeBytes)/(1024*1024)))
 			}
 		}
+		if err == nil && dev != nil && dev.Connected {
+			a.mu.Lock()
+			needRead := !a.bambuDeviceCfg.Found
+			a.mu.Unlock()
+			if needRead {
+				_, _ = a.syncBambuFromDevice(false)
+			}
+		}
 	}()
+}
+
+func (a *AppState) syncBambuFromDevice(verbose bool) (ParsedBambuConfig, error) {
+	cfg, err := a.appStore.ReadBambuConfig()
+	if err != nil {
+		if verbose {
+			a.appendLog("[拓竹配置] 读取设备配置失败: " + err.Error())
+		}
+		return ParsedBambuConfig{}, err
+	}
+	a.mu.Lock()
+	a.bambuDeviceCfg = cfg
+	a.mu.Unlock()
+
+	if verbose {
+		a.appendLog(fmt.Sprintf("[拓竹配置] 已读取设备 %s: IP=%s camera_host=%s:%d cloud_only=%v",
+			cfg.SourcePath, cfg.IP, cfg.CameraHost, cfg.CameraPort, cfg.CloudOnly))
+	}
+
+	if cfg.IP != "" && !cfg.CloudOnly && a.bambuBridge != nil {
+		a.bambuBridge.SetDefaultPrinterIP(cfg.IP)
+		snap := a.bambuBridge.Snapshot(a.getTargetIP())
+		port := cfg.CameraPort
+		if port <= 0 {
+			port = 6000
+		}
+		if !snap.Running {
+			if serr := a.bambuBridge.Start(cfg.IP, port, false, a.appendLog); serr == nil {
+				a.appendLog(fmt.Sprintf("[拓竹局域网桥] 已根据设备配置自动启动 :%d → %s", port, cfg.IP))
+			}
+		}
+	}
+	return cfg, nil
 }
 
 func (a *AppState) getTargetIP() string {
@@ -644,6 +841,13 @@ func (a *AppState) refreshBambuDevices() {
 		} else if ip, _ := FetchPrinterLANInfoViaCloud(sess, devs[i].Serial); ip != "" {
 			devs[i].LANIP = ip
 		}
+		if devs[i].LANIP != "" && a.bambuBridge != nil {
+			a.bambuBridge.SetDefaultPrinterIP(devs[i].LANIP)
+			snap := a.bambuBridge.Snapshot(a.getTargetIP())
+			if !snap.Running {
+				_ = a.bambuBridge.Start(devs[i].LANIP, 6000, false, a.appendLog)
+			}
+		}
 	}
 
 	a.mu.Lock()
@@ -710,6 +914,7 @@ func (a *AppState) execRemoteCommandTimeout(cmd string, timeout time.Duration) (
 func (a *AppState) startBackgroundMonitors(stopCh <-chan struct{}) {
 	a.autoDiscoverFiles()
 	a.refreshFelAsync(false)
+	a.refreshAdbAsync(false)
 	a.probeEpmAsync(false)
 	a.probeRndisAsync(false)
 	a.refreshDisksAsync(false)
@@ -721,6 +926,11 @@ func (a *AppState) startBackgroundMonitors(stopCh <-chan struct{}) {
 		time.Sleep(1200 * time.Millisecond)
 		if !a.biliTunnel.IsRunning() {
 			_ = a.biliTunnel.Start(fmt.Sprintf("%s:%d", a.getTargetIP(), TunnelTCPPort), a.appendLog)
+		}
+		if a.bambuBridge != nil {
+			if enabled, pip, port := a.bambuBridge.AutoStartConfig(); enabled && pip != "" {
+				_ = a.bambuBridge.Start(pip, port, false, a.appendLog)
+			}
 		}
 	}()
 
@@ -737,6 +947,7 @@ func (a *AppState) startBackgroundMonitors(stopCh <-chan struct{}) {
 				a.mu.Unlock()
 				if !busy {
 					a.refreshFelAsync(false)
+					a.refreshAdbAsync(false)
 					a.probeRndisAsync(false)
 				}
 			}
@@ -756,6 +967,9 @@ func (a *AppState) shutdown() {
 	}
 	if a.biliTunnel != nil {
 		a.biliTunnel.Stop()
+	}
+	if a.bambuBridge != nil {
+		a.bambuBridge.Stop(false, nil)
 	}
 }
 
@@ -828,12 +1042,21 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			}
 		}
 		fwSum := ""
+		fwTag := ""
 		if a.fwPkg != nil {
 			fwSum = a.fwPkg.Summary()
+			fwTag = a.fwPkg.ReleaseTag
 		}
 		sdSum := ""
 		if a.sdImg != nil {
 			sdSum = a.sdImg.Summary()
+			if fwTag == "" {
+				fwTag = a.sdImg.FWTag
+			}
+		}
+		bundleName := ""
+		if a.bundlePath != "" {
+			bundleName = filepath.Base(a.bundlePath)
 		}
 		disks := make([]map[string]any, 0, len(a.usbDisks))
 		for _, d := range a.usbDisks {
@@ -858,6 +1081,28 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			bReg = a.bambuSess.Region
 		}
 
+		varOut := make([]map[string]any, 0, len(a.variants))
+		for _, v := range a.variants {
+			vtag := ""
+			if v.FW != nil {
+				vtag = v.FW.ReleaseTag
+			} else if v.SD != nil {
+				vtag = v.SD.FWTag
+			}
+			varOut = append(varOut, map[string]any{
+				"id":       v.ID,
+				"label":    v.Label,
+				"desc":     v.Desc,
+				"embedded": v.Embedded,
+				"has_fw":   v.FW != nil,
+				"has_sd":   v.SD != nil,
+				"tag":      vtag,
+			})
+		}
+		brSnap := a.bambuBridge.Snapshot(a.targetIP)
+		camHostStale := a.bambuDeviceCfg.Found && !a.bambuDeviceCfg.CloudOnly && a.bambuDeviceCfg.IP != "" &&
+			brSnap.HostIP != "" && a.bambuDeviceCfg.CameraHost != "" && a.bambuDeviceCfg.CameraHost != brSnap.HostIP
+
 		resp := map[string]any{
 			"busy":     a.busy,
 			"is_admin": a.isAdmin,
@@ -869,6 +1114,24 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 				"nand":        a.felStatus.NandInfo,
 				"err":         a.felStatus.RawError,
 			},
+			"adb": map[string]any{
+				"connected": a.adbStatus.Connected,
+				"count":     a.adbStatus.Count,
+				"banner":    a.adbStatus.Banner,
+				"err":       a.adbStatus.Error,
+				"busy":      a.adbBusy,
+			},
+			"bundle": map[string]any{
+				"source_name":    bundleName,
+				"tag":            fwTag,
+				"has_fw":         a.fwPkg != nil,
+				"has_sd":         a.sdImg != nil,
+				"fw_summary":     fwSum,
+				"sd_summary":     sdSum,
+				"active_variant": a.activeVariant,
+				"custom":         a.customBundle,
+				"variants":       varOut,
+			},
 			"epm": map[string]any{
 				"connected":  epmDev.Connected,
 				"model":      epmDev.Model,
@@ -878,6 +1141,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 				"nand_total": epmDev.NANDTotalBytes,
 				"nand_free":  epmDev.NANDFreeBytes,
 			},
+			"ota": epmDev.OTAStatus,
 			"rndis": map[string]any{
 				"online":     a.rndis.Online,
 				"ip":         a.rndis.IP,
@@ -900,6 +1164,10 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 				"fw_err":        a.fwErr,
 				"factory_clean": a.factoryClean,
 				"turbo_ram":     a.turboRAM,
+				"preconfig":     a.singlePreconfig,
+				"board_rev":     a.singleBoardRev,
+				"screen_type":   a.singleScreen,
+				"boot_mode":     a.singleBootMode,
 			},
 			"batch": map[string]any{
 				"pre_board_rev": a.preBoardRev,
@@ -919,12 +1187,15 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 				"selected": a.selectedDisk,
 			},
 			"bambu": map[string]any{
-				"logged_in": bLogged,
-				"uid":       bUID,
-				"region":    bReg,
-				"status":    a.bambuStatus,
-				"busy":      a.bambuBusy,
-				"devices":   bDevs,
+				"logged_in":         bLogged,
+				"uid":               bUID,
+				"region":            bReg,
+				"status":            a.bambuStatus,
+				"busy":              a.bambuBusy,
+				"devices":           bDevs,
+				"device_cfg":        a.bambuDeviceCfg,
+				"camera_host_stale": camHostStale,
+				"bridge":            brSnap,
 			},
 			"env": map[string]any{
 				"xfel_ok":  xfelPath != "" && libusbOK,
@@ -939,19 +1210,41 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		a.mu.Unlock()
 
 		catOut := make([]map[string]any, 0, len(cat))
+		outdatedCount := 0
 		for _, c := range cat {
+			var isInst bool
+			var meta *AppPkgManifest
+			if toSD {
+				isInst = epmDev.InstalledSD[c.Manifest.Slug]
+				if m, ok := epmDev.InstalledSDMeta[c.Manifest.Slug]; ok {
+					mc := m
+					meta = &mc
+				}
+			} else {
+				isInst = epmDev.InstalledFlash[c.Manifest.Slug]
+				if m, ok := epmDev.InstalledFlashMeta[c.Manifest.Slug]; ok {
+					mc := m
+					meta = &mc
+				}
+			}
+			updSt, instVer := EvaluateAppUpdate(c.Manifest, meta, isInst)
+			if updSt == "update_available" {
+				outdatedCount++
+			}
 			catOut = append(catOut, map[string]any{
-				"slug":            c.Manifest.Slug,
-				"name":            c.Manifest.Name,
-				"desc":            c.Manifest.Desc,
-				"version":         c.Manifest.Version,
-				"size":            len(c.EpappBin),
-				"selected":        c.Selected,
-				"installed_flash": epmDev.InstalledFlash[c.Manifest.Slug],
-				"installed_sd":    epmDev.InstalledSD[c.Manifest.Slug],
+				"slug":              c.Manifest.Slug,
+				"name":              c.Manifest.Name,
+				"desc":              c.Manifest.Desc,
+				"version":           c.Manifest.Version,
+				"size":              len(c.EpappBin),
+				"selected":          c.Selected,
+				"installed_flash":   epmDev.InstalledFlash[c.Manifest.Slug],
+				"installed_sd":      epmDev.InstalledSD[c.Manifest.Slug],
+				"installed_version": instVer,
+				"update_status":     updSt,
 			})
 		}
-		resp["apps"] = map[string]any{"to_sd": toSD, "catalog": catOut}
+		resp["apps"] = map[string]any{"to_sd": toSD, "outdated_count": outdatedCount, "catalog": catOut}
 
 		srcOut := make([]map[string]any, 0, len(cSrcs))
 		for _, s := range cSrcs {
@@ -998,9 +1291,68 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 	// Probe all interfaces
 	mux.HandleFunc("/api/probe-all", func(w http.ResponseWriter, r *http.Request) {
 		a.refreshFelAsync(true)
+		a.refreshAdbAsync(true)
 		a.probeEpmAsync(true)
 		a.probeRndisAsync(true)
-		writeJSON(w, map[string]any{"message": "正在探测 FEL / EPM / RNDIS 设备..."})
+		writeJSON(w, map[string]any{"message": "正在探测 FEL / ADB / EPM / RNDIS 设备..."})
+	})
+
+	// One-click ADB -> Allwinner FEL reboot (zero-disassembly)
+	mux.HandleFunc("/api/adb/kick-fel", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		if a.busy || a.adbBusy {
+			a.mu.Unlock()
+			writeJSON(w, map[string]any{"error": "正在执行其他烧录或 ADB 操作，请稍候"})
+			return
+		}
+		a.adbBusy = true
+		a.mu.Unlock()
+
+		go func() {
+			defer func() {
+				a.mu.Lock()
+				a.adbBusy = false
+				a.mu.Unlock()
+			}()
+			a.appendLog("[ADB] 正在通过原生 WinUSB 发送 reboot:efex 踢入全志 FEL 模式...")
+			msg, err := KickADBToFEL()
+			if err != nil {
+				a.appendLog("[ADB] 踢入 FEL 失败: " + err.Error())
+				a.refreshAdbAsync(false)
+				return
+			}
+			a.appendLog("[ADB] " + msg + "，等待 2~4 秒自动识别 FEL 设备...")
+			a.mu.Lock()
+			a.adbStatus = ADBDeviceStatus{}
+			a.mu.Unlock()
+			time.Sleep(2000 * time.Millisecond)
+			a.refreshFelAsync(true)
+			time.Sleep(2500 * time.Millisecond)
+			a.refreshFelAsync(false)
+			a.refreshAdbAsync(false)
+		}()
+		writeJSON(w, map[string]any{"message": "已发送 ADB reboot:efex，正在等待板子进入 FEL 模式..."})
+	})
+
+	// Unified firmware/bundle picker (.zip bundle, .epu/.epfw, or .img/.img.zip)
+	mux.HandleFunc("/api/pkg/pick", func(w http.ResponseWriter, r *http.Request) {
+		p := openFileDialog(
+			"选择 ArkEPass 融合固件包 / 更新包 / TF卡镜像",
+			"ArkEPass 全部固件与镜像 (*.zip;*.epu;*.epfw;*.img)|*.zip;*.epu;*.epfw;*.img|融合包/压缩镜像 (*.zip)|*.zip|板载固件 (*.epu;*.epfw)|*.epu;*.epfw|TF卡镜像 (*.img)|*.img|所有文件 (*.*)|*.*",
+		)
+		if p == "" {
+			writeJSON(w, map[string]any{"ok": true})
+			return
+		}
+		res, err := LoadUnifiedBundle(p)
+		if err != nil {
+			a.appendLog("固件包校验失败: " + err.Error())
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		summary := a.applyUnifiedBundle(res)
+		a.appendLog("已导入: " + p + " -> " + summary)
+		writeJSON(w, map[string]any{"message": summary + "：" + filepath.Base(p)})
 	})
 
 	// Virtual Remote Control (B0.1 / v0.6)
@@ -1381,10 +1733,26 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		a.appendLog("已加载固件: " + p + " (" + pkg.Summary() + ")")
 		writeJSON(w, map[string]any{"message": "已加载固件: " + filepath.Base(p)})
 	})
+	mux.HandleFunc("/api/fw/select-variant", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID string `json:"id"`
+		}
+		readJSON(r, &req)
+		if !a.selectFirmwareVariant(req.ID) {
+			writeJSON(w, map[string]any{"error": "未找到对应的内置固件版本: " + req.ID})
+			return
+		}
+		a.appendLog("[固件切换] 已切换到内置固件版本: " + req.ID)
+		writeJSON(w, map[string]any{"ok": true, "message": "已切换固件版本"})
+	})
 	mux.HandleFunc("/api/flash/config", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			FactoryClean *bool `json:"factory_clean"`
-			TurboRAM     *bool `json:"turbo_ram"`
+			FactoryClean *bool  `json:"factory_clean"`
+			TurboRAM     *bool  `json:"turbo_ram"`
+			Preconfig    *bool  `json:"preconfig"`
+			BoardRev     *uint8 `json:"board_rev"`
+			ScreenType   *uint8 `json:"screen_type"`
+			BootMode     *uint8 `json:"boot_mode"`
 		}
 		readJSON(r, &req)
 		a.mu.Lock()
@@ -1393,6 +1761,27 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		}
 		if req.TurboRAM != nil {
 			a.turboRAM = *req.TurboRAM
+		}
+		if req.Preconfig != nil {
+			a.singlePreconfig = *req.Preconfig
+		}
+		if req.BoardRev != nil {
+			a.singleBoardRev = *req.BoardRev
+			if *req.BoardRev == 4 {
+				a.singleScreen = 6 // B0.1 auto-pairs with LCD10
+			} else if a.singleScreen == 6 {
+				a.singleScreen = 0
+			}
+		}
+		if req.ScreenType != nil {
+			if a.singleBoardRev == 4 {
+				a.singleScreen = 6
+			} else {
+				a.singleScreen = *req.ScreenType
+			}
+		}
+		if req.BootMode != nil {
+			a.singleBootMode = *req.BootMode
 		}
 		a.mu.Unlock()
 		writeJSON(w, map[string]any{"ok": true})
@@ -1405,14 +1794,26 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			return
 		}
 		pkg := a.fwPkg
-		clean := a.factoryClean
-		turbo := a.turboRAM
+		opts := FlashOptions{
+			TurboRAM:     a.turboRAM,
+			FactoryClean: a.factoryClean,
+			Preconfig:    a.singlePreconfig,
+			BoardRev:     a.singleBoardRev,
+			ScreenType:   a.singleScreen,
+			SwapBR:       true,
+			BootMode:     a.singleBootMode,
+			Brightness:   6,
+		}
 		a.busy = true
 		a.progressPct = 1
 		a.progressStage = "准备开始烧录 SPI-NAND..."
 		a.mu.Unlock()
+		if opts.Preconfig {
+			a.appendLog(fmt.Sprintf("[单机预配置烧录] 主板=%s 屏幕=%s 开机=%s",
+				BoardRevName(opts.BoardRev), ScreenName(opts.ScreenType), BootModeName(opts.BootMode)))
+		}
 		go func() {
-			err := FlashSpinandOpts(pkg, FlashOptions{TurboRAM: turbo, FactoryClean: clean}, a.setProgress)
+			err := FlashSpinandOpts(pkg, opts, a.setProgress)
 			a.mu.Lock()
 			a.busy = false
 			if err != nil {
@@ -1427,29 +1828,76 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		writeJSON(w, map[string]any{"message": "已开始烧录 SPI-NAND..."})
 	})
 
-	// Batch preconfig
+	// Zero-FEL A/B OTA upgrade over WinUSB EPM
+	mux.HandleFunc("/api/ota/upgrade", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			AutoReboot *bool `json:"auto_reboot"`
+		}
+		readJSON(r, &req)
+		autoReboot := true
+		if req.AutoReboot != nil {
+			autoReboot = *req.AutoReboot
+		}
+		a.mu.Lock()
+		if a.busy || a.fwPkg == nil {
+			a.mu.Unlock()
+			writeJSON(w, map[string]any{"error": "请先选择固件或等待当前任务完成"})
+			return
+		}
+		pkg := a.fwPkg
+		a.busy = true
+		a.progressPct = 1
+		a.progressStage = "准备启动 A/B OTA 升级..."
+		a.mu.Unlock()
+
+		a.appStore.StartOTAUpgrade(pkg, autoReboot, a.setProgress, func(err error) {
+			a.mu.Lock()
+			a.busy = false
+			a.mu.Unlock()
+			if err == nil {
+				time.Sleep(1500 * time.Millisecond)
+				a.probeEpmAsync(false)
+			}
+		})
+		writeJSON(w, map[string]any{"message": "已开始免拆机 A/B OTA 升级..."})
+	})
+	mux.HandleFunc("/api/ota/confirm", func(w http.ResponseWriter, r *http.Request) {
+		out, via, err := a.execRemoteCommandTimeout("ota confirm", 5000*time.Millisecond)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		a.appendLog(fmt.Sprintf("[OTA:%s] %s", via, strings.TrimSpace(out)))
+		a.probeEpmAsync(false)
+		writeJSON(w, map[string]any{"message": "已确认当前 A/B 槽位稳定", "output": out})
+	})
+	mux.HandleFunc("/api/ota/rollback", func(w http.ResponseWriter, r *http.Request) {
+		out, via, err := a.execRemoteCommandTimeout("ota rollback", 5000*time.Millisecond)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		a.appendLog(fmt.Sprintf("[OTA:%s] %s", via, strings.TrimSpace(out)))
+		a.probeEpmAsync(false)
+		writeJSON(w, map[string]any{"message": "已标记回滚上一槽位，重启后生效", "output": out})
+	})
+
+	// Batch preconfig (standard boards v0.2..v0.6 only; B0.1 excluded)
 	mux.HandleFunc("/api/batch/config", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Rev      *uint8 `json:"pre_board_rev"`
 			Screen   *uint8 `json:"pre_screen"`
-			SwapBR   *bool  `json:"pre_swap_br"`
 			BootMode *uint8 `json:"pre_boot_mode"`
 		}
 		readJSON(r, &req)
 		a.mu.Lock()
-		if req.Rev != nil {
+		if req.Rev != nil && *req.Rev <= 3 {
 			a.preBoardRev = *req.Rev
-			if *req.Rev == 4 {
-				a.preScreen = 6 // B0.1 auto-pairs with LCD10
-				a.preSwapBR = true
-			}
 		}
-		if req.Screen != nil {
+		if req.Screen != nil && *req.Screen <= 5 {
 			a.preScreen = *req.Screen
 		}
-		if req.SwapBR != nil {
-			a.preSwapBR = *req.SwapBR
-		}
+		a.preSwapBR = true
 		if req.BootMode != nil {
 			a.preBootMode = *req.BootMode
 		}
@@ -1515,7 +1963,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			writeJSON(w, map[string]any{"error": err.Error()})
 			return
 		}
-		if err := ShellExecuteRunAs(exe, "--tab=sd"); err != nil {
+		if err := ShellExecuteRunAs(exe, "--tab=flash"); err != nil {
 			writeJSON(w, map[string]any{"error": err.Error()})
 			return
 		}
@@ -1587,6 +2035,14 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 	mux.HandleFunc("/api/apps/uninstall", func(w http.ResponseWriter, r *http.Request) {
 		a.appStore.UninstallSelected(a.setProgress, func() {})
 		writeJSON(w, map[string]any{"message": "已开始卸载选中应用..."})
+	})
+	mux.HandleFunc("/api/apps/update-all", func(w http.ResponseWriter, r *http.Request) {
+		n := a.appStore.UpdateOutdated(a.setProgress, func() {})
+		if n == 0 {
+			writeJSON(w, map[string]any{"message": "当前所有已安装应用均已是最新版本"})
+			return
+		}
+		writeJSON(w, map[string]any{"message": fmt.Sprintf("开始增量更新 %d 个应用...", n)})
 	})
 
 	// Bambu Cloud inline endpoints
@@ -1662,6 +2118,8 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			LANIP      string `json:"lan_ip"`
 			AccessCode string `json:"access_code"`
 			CloudOnly  bool   `json:"cloud_only"`
+			CameraHost string `json:"camera_host"`
+			CameraPort int    `json:"camera_port"`
 		}
 		readJSON(r, &req)
 		a.mu.Lock()
@@ -1676,7 +2134,19 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		if strings.TrimSpace(req.AccessCode) != "" {
 			dev.AccessCode = strings.TrimSpace(req.AccessCode)
 		}
-		cfgTxt := BuildBambuConfigText(sess, dev, strings.TrimSpace(req.LANIP), req.CloudOnly)
+		lanIP := strings.TrimSpace(req.LANIP)
+		camHost := strings.TrimSpace(req.CameraHost)
+		camPort := req.CameraPort
+		if camHost != "" && camPort <= 0 {
+			camPort = 6000
+		}
+		cfgTxt := BuildBambuConfigTextWithCamera(sess, dev, lanIP, req.CloudOnly, camHost, camPort)
+		if camHost != "" && lanIP != "" && !req.CloudOnly && a.bambuBridge != nil {
+			snap := a.bambuBridge.Snapshot(a.getTargetIP())
+			if !snap.Running || snap.PrinterIP != lanIP || snap.ListenPort != camPort {
+				_ = a.bambuBridge.Start(lanIP, camPort, true, a.appendLog)
+			}
+		}
 		go func() {
 			if err := a.appStore.UploadBambuConfig([]byte(cfgTxt), a.appendLog); err != nil {
 				a.appendLog("[拓竹绑定] 写入失败: " + err.Error())
@@ -1690,6 +2160,74 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			a.mu.Unlock()
 		}()
 		writeJSON(w, map[string]any{"message": "正在写入拓竹配置到设备..."})
+	})
+	mux.HandleFunc("/api/bambu/bridge/start", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			PrinterIP  string `json:"printer_ip"`
+			ListenPort int    `json:"listen_port"`
+		}
+		readJSON(r, &req)
+		if req.ListenPort <= 0 {
+			req.ListenPort = 6000
+		}
+		if err := a.bambuBridge.Start(req.PrinterIP, req.ListenPort, true, a.appendLog); err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		snap := a.bambuBridge.Snapshot(a.getTargetIP())
+		writeJSON(w, map[string]any{
+			"message": fmt.Sprintf("局域网相机桥已启动 :%d → %s", snap.ListenPort, snap.PrinterIP),
+			"bridge":  snap,
+		})
+	})
+	mux.HandleFunc("/api/bambu/bridge/stop", func(w http.ResponseWriter, r *http.Request) {
+		a.bambuBridge.Stop(true, a.appendLog)
+		writeJSON(w, map[string]any{"message": "已停止局域网相机桥"})
+	})
+	mux.HandleFunc("/api/bambu/read-device", func(w http.ResponseWriter, r *http.Request) {
+		cfg, err := a.syncBambuFromDevice(true)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"message": fmt.Sprintf("已读取设备配置（打印机 %s）", cfg.IP), "device_cfg": cfg})
+	})
+	mux.HandleFunc("/api/bambu/sync-bridge", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		cfg := a.bambuDeviceCfg
+		sess := a.bambuSess
+		a.mu.Unlock()
+		if !cfg.Found || cfg.IP == "" {
+			writeJSON(w, map[string]any{"error": "请先读取设备配置或绑定打印机"})
+			return
+		}
+		snap := a.bambuBridge.Snapshot(a.getTargetIP())
+		if snap.HostIP == "" {
+			writeJSON(w, map[string]any{"error": "未能检测本机局域网 IP"})
+			return
+		}
+		port := snap.ListenPort
+		if port <= 0 {
+			port = 6000
+		}
+		dev := BambuDevice{
+			Serial:     cfg.Serial,
+			Name:       cfg.PrinterName,
+			AccessCode: cfg.AccessCode,
+			LANIP:      cfg.IP,
+		}
+		txt := BuildBambuConfigTextWithCamera(sess, dev, cfg.IP, false, snap.HostIP, port)
+		if !snap.Running || snap.PrinterIP != cfg.IP {
+			_ = a.bambuBridge.Start(cfg.IP, port, true, a.appendLog)
+		}
+		go func() {
+			if err := a.appStore.UploadBambuConfig([]byte(txt), a.appendLog); err != nil {
+				a.appendLog("[拓竹同步] 写入失败: " + err.Error())
+				return
+			}
+			_, _ = a.syncBambuFromDevice(false)
+		}()
+		writeJSON(w, map[string]any{"message": fmt.Sprintf("正在同步最新桥接地址 %s:%d 到设备...", snap.HostIP, port)})
 	})
 	mux.HandleFunc("/api/bambu/import-txt", func(w http.ResponseWriter, r *http.Request) {
 		p := openFileDialog("选择本地 bambulab.txt", "拓竹配置 (*.txt)|*.txt|所有文件 (*.*)|*.*")
@@ -1759,18 +2297,30 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		run, cfg, _, _, _, _, _, _, _ := a.castSvc.Snapshot()
 		if run {
 			a.castSvc.Stop(a.appendLog)
-			if cfg.AutoVDD && IsRunningAsAdmin() {
-				go func() { _ = a.vddMgr.SetEnabled(false, a.appendLog) }()
+			if cfg.AutoVDD {
+				go func() {
+					vst, _ := a.vddMgr.Snapshot()
+					if vst.Installed && vst.Enabled && (vst.PnpOK || IsRunningAsAdmin()) {
+						_ = a.vddMgr.SetEnabled(false, a.appendLog)
+					}
+				}()
 			}
 			writeJSON(w, map[string]any{"message": "已停止 USB 副屏投屏"})
 		} else {
 			go func() {
 				if cfg.AutoVDD {
 					vst, _ := a.vddMgr.Snapshot()
-					if vst.Installed && !vst.Enabled && IsRunningAsAdmin() {
+					if vst.Installed && !vst.Enabled && (vst.PnpOK || IsRunningAsAdmin()) {
 						if err := a.vddMgr.SetEnabled(true, a.appendLog); err == nil {
-							time.Sleep(1500 * time.Millisecond)
-							a.castSvc.RefreshSources()
+							for i := 0; i < 6; i++ {
+								time.Sleep(200 * time.Millisecond)
+								a.castSvc.RefreshSources()
+								_, _, srcs, _, _, _, _, _, _ := a.castSvc.Snapshot()
+								if len(srcs) > 0 && srcs[0].Is1to1 {
+									a.castSvc.UpdateCfg(func(c *CastConfig) { c.SourceIdx = 0 })
+									break
+								}
+							}
 						}
 					}
 				}

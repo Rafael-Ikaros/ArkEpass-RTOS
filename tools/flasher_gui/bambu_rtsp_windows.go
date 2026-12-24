@@ -15,6 +15,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -708,4 +709,406 @@ func streamRTSPSToBambu6000(devConn net.Conn, host, accessCode string, stopCh ch
 			bridgeLog(onLog, fmt.Sprintf("[拓竹相机桥] 首帧解码成功 (%dx%d → JPEG %d B) 并已推至副屏！", w, h, len(jpg)))
 		}
 	}
+}
+
+// ---------- Standalone LAN :6000 Camera Bridge (USB-Independent Wi-Fi Direct) ----------
+
+type BambuBridgeConfig struct {
+	Enabled    bool   `json:"enabled"`
+	ListenPort int    `json:"listen_port"`
+	PrinterIP  string `json:"printer_ip"`
+}
+
+type BambuBridgeSnapshot struct {
+	Running     bool   `json:"running"`
+	ListenPort  int    `json:"listen_port"`
+	ListenAddr  string `json:"listen_addr"`
+	PrinterIP   string `json:"printer_ip"`
+	HostIP      string `json:"host_ip"`
+	Status      string `json:"status"`
+	ActiveConns int    `json:"active_conns"`
+	LastClient  string `json:"last_client"`
+	LastErr     string `json:"last_err"`
+}
+
+type BambuLANBridge struct {
+	mu          sync.Mutex
+	running     bool
+	autoStart   bool
+	listenPort  int
+	listenAddr  string
+	printerIP   string
+	status      string
+	activeConns int
+	lastClient  string
+	lastErr     string
+	ln          net.Listener
+	stopCh      chan struct{}
+	// Optional hook used by unit tests to intercept authenticated sessions without a real printer.
+	testHandler func(devConn net.Conn, printerIP, accessCode string) error
+}
+
+func bambuBridgeConfigPath() string {
+	dir, err := os.UserConfigDir()
+	if err != nil || dir == "" {
+		dir = exeDir()
+	}
+	return filepath.Join(dir, "ArkEPass", "bambu_bridge.json")
+}
+
+func loadBambuBridgeConfig() BambuBridgeConfig {
+	cfg := BambuBridgeConfig{ListenPort: 6000}
+	raw, err := os.ReadFile(bambuBridgeConfigPath())
+	if err != nil {
+		return cfg
+	}
+	_ = json.Unmarshal(raw, &cfg)
+	if cfg.ListenPort <= 0 || cfg.ListenPort > 65535 {
+		cfg.ListenPort = 6000
+	}
+	cfg.PrinterIP = strings.TrimSpace(cfg.PrinterIP)
+	return cfg
+}
+
+func saveBambuBridgeConfig(cfg BambuBridgeConfig) {
+	if cfg.ListenPort <= 0 || cfg.ListenPort > 65535 {
+		cfg.ListenPort = 6000
+	}
+	p := bambuBridgeConfigPath()
+	_ = os.MkdirAll(filepath.Dir(p), 0700)
+	if raw, err := json.MarshalIndent(cfg, "", "  "); err == nil {
+		_ = os.WriteFile(p, raw, 0600)
+	}
+}
+
+func NewBambuLANBridge() *BambuLANBridge {
+	cfg := loadBambuBridgeConfig()
+	return &BambuLANBridge{
+		autoStart:  cfg.Enabled && cfg.PrinterIP != "",
+		listenPort: cfg.ListenPort,
+		printerIP:  cfg.PrinterIP,
+		status:     "未启动（开启后通行证脱离 USB 走板载 Wi-Fi 也可看 X2D 画面）",
+	}
+}
+
+func (b *BambuLANBridge) AutoStartConfig() (bool, string, int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.autoStart, b.printerIP, b.listenPort
+}
+
+func (b *BambuLANBridge) SetDefaultPrinterIP(ip string) {
+	ip = strings.TrimSpace(ip)
+	if ip == "" {
+		return
+	}
+	b.mu.Lock()
+	if b.printerIP == "" {
+		b.printerIP = ip
+	}
+	b.mu.Unlock()
+}
+
+// detectHostLANIP picks the PC's physical LAN IPv4 reachable by the Wi-Fi device.
+func detectHostLANIP(preferPeerIP string) string {
+	preferPeerIP = strings.TrimSpace(preferPeerIP)
+	if preferPeerIP != "" && !strings.HasPrefix(preferPeerIP, "192.168.7.") {
+		if ip := net.ParseIP(preferPeerIP); ip != nil {
+			if local := findLocalLANIP(ip); local != nil {
+				return local.String()
+			}
+		}
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	var fallback string
+	for _, iface := range ifaces {
+		if (iface.Flags&net.FlagUp) == 0 || (iface.Flags&net.FlagLoopback) != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			v4 := ipNet.IP.To4()
+			if v4 == nil || !isPrivateLANIPv4(v4) {
+				continue
+			}
+			// Skip proxy TUN (198.18.0.0/15), link-local (169.254.x.x), and USB RNDIS (192.168.7.x)
+			if v4[0] == 198 && (v4[1] == 18 || v4[1] == 19) {
+				continue
+			}
+			if v4[0] == 169 && v4[1] == 254 {
+				continue
+			}
+			if v4[0] == 192 && v4[1] == 168 && v4[2] == 7 {
+				continue
+			}
+			if v4[0] == 192 && v4[1] == 168 {
+				return v4.String()
+			}
+			if fallback == "" {
+				fallback = v4.String()
+			}
+		}
+	}
+	return fallback
+}
+
+func (b *BambuLANBridge) Start(printerIP string, listenPort int, persist bool, onLog func(string)) error {
+	if listenPort <= 0 || listenPort > 65535 {
+		listenPort = 6000
+	}
+	return b.StartOnAddr(fmt.Sprintf("0.0.0.0:%d", listenPort), printerIP, persist, onLog)
+}
+
+func (b *BambuLANBridge) StartOnAddr(bindAddr, printerIP string, persist bool, onLog func(string)) error {
+	printerIP = strings.TrimSpace(printerIP)
+	if printerIP == "" {
+		return errors.New("请先填写目标打印机局域网 IP（例如 192.168.1.20）")
+	}
+
+	b.Stop(false, nil)
+
+	if _, err := getBridgeTLSCert(); err != nil {
+		return fmt.Errorf("生成桥接 TLS 证书失败: %w", err)
+	}
+
+	ln, err := net.Listen("tcp", bindAddr)
+	if err != nil {
+		b.mu.Lock()
+		b.lastErr = err.Error()
+		b.status = "监听失败: " + err.Error()
+		b.mu.Unlock()
+		return err
+	}
+
+	actualPort := 6000
+	if ta, ok := ln.Addr().(*net.TCPAddr); ok && ta.Port > 0 {
+		actualPort = ta.Port
+	}
+	stopCh := make(chan struct{})
+
+	b.mu.Lock()
+	b.running = true
+	b.listenPort = actualPort
+	b.listenAddr = ln.Addr().String()
+	b.printerIP = printerIP
+	b.lastErr = ""
+	b.activeConns = 0
+	b.status = fmt.Sprintf("监听 :%d → 等待副屏 Wi-Fi 连接（目标 %s:322）", actualPort, printerIP)
+	b.ln = ln
+	b.stopCh = stopCh
+	b.mu.Unlock()
+
+	if persist {
+		saveBambuBridgeConfig(BambuBridgeConfig{
+			Enabled:    true,
+			ListenPort: actualPort,
+			PrinterIP:  printerIP,
+		})
+	}
+
+	hostIP := detectHostLANIP(printerIP)
+	hint := fmt.Sprintf("camera_host=%s", hostIP)
+	if actualPort != 6000 {
+		hint = fmt.Sprintf("camera_host=%s:%d", hostIP, actualPort)
+	}
+	bridgeLog(onLog, fmt.Sprintf("[拓竹局域网桥] 已监听 %s → 目标打印机 %s（bambulab.txt 可填 %s；若副屏连不上请放行 Windows 防火墙 TCP %d 入站）",
+		ln.Addr().String(), printerIP, hint, actualPort))
+
+	go b.acceptLoop(ln, stopCh, onLog)
+	return nil
+}
+
+func (b *BambuLANBridge) Stop(persist bool, onLog func(string)) {
+	b.mu.Lock()
+	ln := b.ln
+	stopCh := b.stopCh
+	wasRunning := b.running
+	port := b.listenPort
+	printerIP := b.printerIP
+	b.running = false
+	b.ln = nil
+	b.stopCh = nil
+	b.activeConns = 0
+	b.status = "已停止"
+	b.mu.Unlock()
+
+	if stopCh != nil {
+		close(stopCh)
+	}
+	if ln != nil {
+		_ = ln.Close()
+	}
+	if persist {
+		saveBambuBridgeConfig(BambuBridgeConfig{
+			Enabled:    false,
+			ListenPort: port,
+			PrinterIP:  printerIP,
+		})
+	}
+	if wasRunning && onLog != nil {
+		bridgeLog(onLog, fmt.Sprintf("[拓竹局域网桥] 已停止监听 :%d", port))
+	}
+}
+
+func (b *BambuLANBridge) Snapshot(deviceIP string) BambuBridgeSnapshot {
+	b.mu.Lock()
+	snap := BambuBridgeSnapshot{
+		Running:     b.running,
+		ListenPort:  b.listenPort,
+		ListenAddr:  b.listenAddr,
+		PrinterIP:   b.printerIP,
+		Status:      b.status,
+		ActiveConns: b.activeConns,
+		LastClient:  b.lastClient,
+		LastErr:     b.lastErr,
+	}
+	b.mu.Unlock()
+	if snap.ListenPort <= 0 {
+		snap.ListenPort = 6000
+	}
+	peer := deviceIP
+	if peer == "" || strings.HasPrefix(peer, "192.168.7.") {
+		peer = snap.PrinterIP
+	}
+	snap.HostIP = detectHostLANIP(peer)
+	return snap
+}
+
+func (b *BambuLANBridge) acceptLoop(ln net.Listener, stopCh chan struct{}, onLog func(string)) {
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			select {
+			case <-stopCh:
+				return
+			default:
+			}
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		go b.serveLANClient(conn, stopCh, onLog)
+	}
+}
+
+func (b *BambuLANBridge) serveLANClient(rawConn net.Conn, stopCh chan struct{}, onLog func(string)) {
+	defer rawConn.Close()
+	if tc, ok := rawConn.(*net.TCPConn); ok {
+		_ = tc.SetNoDelay(true)
+	}
+	remote := rawConn.RemoteAddr().String()
+	if h, _, err := net.SplitHostPort(remote); err == nil {
+		remote = h
+	}
+
+	cert, err := getBridgeTLSCert()
+	if err != nil {
+		bridgeLog(onLog, "[拓竹局域网桥] 获取证书失败: "+err.Error())
+		return
+	}
+	tlsDev := tls.Server(rawConn, &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		MinVersion:   tls.VersionTLS12,
+	})
+	_ = tlsDev.SetDeadline(time.Now().Add(10 * time.Second))
+	if err := tlsDev.Handshake(); err != nil {
+		bridgeLog(onLog, fmt.Sprintf("[拓竹局域网桥] 来自 %s 的 TLS 握手失败: %v", remote, err))
+		return
+	}
+
+	authPkt := make([]byte, 80)
+	if _, err := io.ReadFull(tlsDev, authPkt); err != nil {
+		bridgeLog(onLog, fmt.Sprintf("[拓竹局域网桥] 读取 %s 80B 认证包失败: %v", remote, err))
+		return
+	}
+	_ = tlsDev.SetDeadline(time.Time{})
+
+	accessCode := strings.TrimRight(string(authPkt[48:80]), "\x00")
+	if accessCode == "" {
+		bridgeLog(onLog, fmt.Sprintf("[拓竹局域网桥] %s 认证包缺少 access_code", remote))
+		return
+	}
+
+	b.mu.Lock()
+	printerIP := b.printerIP
+	port := b.listenPort
+	handler := b.testHandler
+	b.activeConns++
+	b.lastClient = remote
+	b.status = fmt.Sprintf("推流中：%s ← %s", remote, printerIP)
+	b.mu.Unlock()
+
+	defer func() {
+		b.mu.Lock()
+		if b.activeConns > 0 {
+			b.activeConns--
+		}
+		if b.running && b.activeConns == 0 {
+			b.status = fmt.Sprintf("监听 :%d → 等待副屏 Wi-Fi 连接（目标 %s:322）", port, printerIP)
+		}
+		b.mu.Unlock()
+	}()
+
+	if handler != nil {
+		_ = handler(tlsDev, printerIP, accessCode)
+		return
+	}
+
+	bridgeLog(onLog, fmt.Sprintf("[拓竹局域网桥] 副屏 %s 已接入 (code_len=%d) → 桥接目标 %s", remote, len(accessCode), printerIP))
+
+	if isRTSPSPrinter(printerIP) {
+		if err := streamRTSPSToBambu6000(tlsDev, printerIP, accessCode, stopCh, onLog); err != nil {
+			b.mu.Lock()
+			b.lastErr = err.Error()
+			b.mu.Unlock()
+			bridgeLog(onLog, fmt.Sprintf("[拓竹局域网桥] %s 会话结束: %v", remote, err))
+		}
+		return
+	}
+
+	// Fallback for A1/P1 models that natively serve JPEG on TLS :6000
+	if err := passthroughBambu6000(tlsDev, printerIP, authPkt, stopCh); err != nil {
+		bridgeLog(onLog, fmt.Sprintf("[拓竹局域网桥] 直通 %s:6000 结束: %v", printerIP, err))
+	}
+}
+
+func passthroughBambu6000(devConn net.Conn, printerIP string, authPkt []byte, stopCh chan struct{}) error {
+	rawUp, err := dialDirectLAN("tcp", net.JoinHostPort(printerIP, "6000"), 5*time.Second)
+	if err != nil {
+		return err
+	}
+	up := tls.Client(rawUp, &tls.Config{InsecureSkipVerify: true})
+	_ = up.SetDeadline(time.Now().Add(6 * time.Second))
+	if err := up.Handshake(); err != nil {
+		_ = up.Close()
+		return err
+	}
+	if _, err := up.Write(authPkt); err != nil {
+		_ = up.Close()
+		return err
+	}
+	_ = up.SetDeadline(time.Time{})
+
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-stopCh:
+			_ = up.Close()
+			_ = devConn.Close()
+		case <-done:
+		}
+	}()
+	defer up.Close()
+	_, err = io.Copy(devConn, up)
+	return err
 }

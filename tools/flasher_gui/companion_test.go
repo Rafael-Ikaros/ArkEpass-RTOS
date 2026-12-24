@@ -3,9 +3,10 @@
 package main
 
 import (
+	"crypto/tls"
 	"encoding/binary"
-	"io"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -453,6 +454,73 @@ func TestBambuCloudLoginSSDPAndConfigBuild(t *testing.T) {
 	if !strings.Contains(cfgCloud, "mode=cloud") || !strings.Contains(cfgCloud, "camera=0") {
 		t.Fatalf("unexpected cfgCloud:\n%s", cfgCloud)
 	}
+
+	// Verify LAN camera_host / camera_port generation for USB-independent Wi-Fi bridge
+	cfgBr := BuildBambuConfigTextWithCamera(sess, devs[0], ip, false, "192.168.0.254", 6000)
+	if !strings.Contains(cfgBr, "camera_host=192.168.0.254") || !strings.Contains(cfgBr, "camera_port=6000") {
+		t.Fatalf("unexpected cfgBr:\n%s", cfgBr)
+	}
+}
+
+func TestBambuLANBridgeTLSAuthAndFrame(t *testing.T) {
+	br := NewBambuLANBridge()
+	var gotPrinter, gotCode string
+	done := make(chan struct{})
+	br.testHandler = func(devConn net.Conn, printerIP, accessCode string) error {
+		gotPrinter = printerIP
+		gotCode = accessCode
+		var hdr [16]byte
+		binary.LittleEndian.PutUint32(hdr[0:4], 4)
+		_, _ = devConn.Write(hdr[:])
+		_, _ = devConn.Write([]byte{0xFF, 0xD8, 0xFF, 0xD9})
+		close(done)
+		return nil
+	}
+	if err := br.StartOnAddr("127.0.0.1:0", "192.168.1.20", false, nil); err != nil {
+		t.Fatalf("StartOnAddr failed: %v", err)
+	}
+	defer br.Stop(false, nil)
+
+	snap := br.Snapshot("")
+	if !snap.Running || snap.ListenPort <= 0 || snap.PrinterIP != "192.168.1.20" {
+		t.Fatalf("unexpected bridge snapshot: %+v", snap)
+	}
+
+	conn, err := tls.Dial("tcp", snap.ListenAddr, &tls.Config{InsecureSkipVerify: true})
+	if err != nil {
+		t.Fatalf("tls.Dial to bridge failed: %v", err)
+	}
+	defer conn.Close()
+
+	// Send standard 80-byte Bambu :6000 auth packet
+	var auth [80]byte
+	binary.LittleEndian.PutUint32(auth[0:4], 0x40)
+	binary.LittleEndian.PutUint32(auth[4:8], 0x3000)
+	copy(auth[16:48], "bblp")
+	copy(auth[48:80], "87654321")
+	if _, err := conn.Write(auth[:]); err != nil {
+		t.Fatalf("write auth failed: %v", err)
+	}
+
+	var hdr [16]byte
+	if _, err := io.ReadFull(conn, hdr[:]); err != nil {
+		t.Fatalf("read frame hdr failed: %v", err)
+	}
+	flen := binary.LittleEndian.Uint32(hdr[0:4])
+	if flen != 4 {
+		t.Fatalf("expected 4B dummy JPEG, got %d", flen)
+	}
+	payload := make([]byte, flen)
+	if _, err := io.ReadFull(conn, payload); err != nil {
+		t.Fatalf("read payload failed: %v", err)
+	}
+	if payload[0] != 0xFF || payload[1] != 0xD8 {
+		t.Fatalf("unexpected JPEG header: %x", payload)
+	}
+	<-done
+	if gotPrinter != "192.168.1.20" || gotCode != "87654321" {
+		t.Fatalf("handler got printer=%q code=%q", gotPrinter, gotCode)
+	}
 }
 
 func TestMFH264DecodeAndRTSPSDepack(t *testing.T) {
@@ -590,5 +658,27 @@ func TestMFH264DecodeAndRTSPSDepack(t *testing.T) {
 	}
 	if len(gotJPEG) < 1000 || gotJPEG[0] != 0xFF || gotJPEG[1] != 0xD8 {
 		t.Fatalf("did not produce valid JPEG from MF H.264 decoder (len=%d)", len(gotJPEG))
+	}
+}
+
+func TestEPMParseCommandResult(t *testing.T) {
+	const want = "OTA A/B Status: Slot A confirmed\n"
+	body := make([]byte, 20+len(want))
+	binary.LittleEndian.PutUint32(body[0:4], 0)             // exit_code
+	body[4] = 0                                             // timed_out
+	binary.LittleEndian.PutUint32(body[8:12], 42)           // duration_ms
+	binary.LittleEndian.PutUint32(body[12:16], uint32(len(want))) // stdout_len
+	binary.LittleEndian.PutUint32(body[16:20], 0)           // stderr_len
+	copy(body[20:], want)
+
+	if got := epmParseCommandResult(body); got != want {
+		t.Fatalf("epmParseCommandResult mismatch: got %q want %q", got, want)
+	}
+	// Short or truncated payloads must return empty string safely without panicking.
+	if got := epmParseCommandResult(body[:19]); got != "" {
+		t.Fatalf("expected empty for short header, got %q", got)
+	}
+	if got := epmParseCommandResult(body[:20+len(want)-1]); got != "" {
+		t.Fatalf("expected empty for truncated stdout, got %q", got)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -230,19 +231,37 @@ func BitrateForPreset(preset int) int {
 }
 
 type CastService struct {
-	mu       sync.Mutex
-	running  bool
-	stopCh   chan struct{}
-	cfg      CastConfig
-	sources  []CastSource
-	ffmpeg   string
-	targetIP string
+	mu           sync.Mutex
+	running      bool
+	stopCh       chan struct{}
+	cfg          CastConfig
+	sources      []CastSource
+	ffmpeg       string
+	targetIP     string
+	lastDecode   time.Time
+	decodeFailed bool
 
 	status  string
 	modeStr string
 	fps     float64
 	kbps    uint32
 	frames  uint64
+}
+
+var errCastDeviceDecodeFailed = errors.New("device H.264 decode unconfirmed")
+
+func checkH264DecodeHealth(started, lastAck time.Time, decodeFailed bool, now time.Time, timeout time.Duration) error {
+	if decodeFailed {
+		return fmt.Errorf("%w: 设备端回报硬解失败 (CK 65=0)", errCastDeviceDecodeFailed)
+	}
+	ref := lastAck
+	if ref.IsZero() {
+		ref = started
+	}
+	if now.Sub(ref) > timeout {
+		return fmt.Errorf("%w: %.1fs 未收到设备端硬解出画回执 (CK 65)", errCastDeviceDecodeFailed, timeout.Seconds())
+	}
+	return nil
 }
 
 func NewCastService() *CastService {
@@ -557,6 +576,15 @@ func (c *CastService) Start(onUpdate func(), onLog func(string)) {
 				if rbuf[0] == 'C' && rbuf[1] == 'K' {
 					act := rbuf[2]
 					switch act {
+					case CastActDecodeAck:
+						c.mu.Lock()
+						if rbuf[3] == 1 {
+							c.lastDecode = time.Now()
+							c.decodeFailed = false
+						} else {
+							c.decodeFailed = true
+						}
+						c.mu.Unlock()
 					case CastActNextSource:
 						c.mu.Lock()
 						if len(c.sources) > 1 {
@@ -585,11 +613,25 @@ func (c *CastService) Start(onUpdate func(), onLog func(string)) {
 		ff := c.ffmpeg
 		c.mu.Unlock()
 
+		winmm := syscall.NewLazyDLL("winmm.dll")
+		if res, _, _ := winmm.NewProc("timeBeginPeriod").Call(1); res == 0 {
+			defer winmm.NewProc("timeEndPeriod").Call(1)
+		}
+
 		if cfg.UseH264 {
 			// Priority 1: Built-in zero-dependency Windows Media Foundation H.264 60FPS encoder!
-			if err := c.runMFH264Loop(conn, stopCh, onUpdate, onLog); err == nil {
+			err := c.runMFH264Loop(conn, stopCh, onUpdate, onLog)
+			if err == nil {
 				return
-			} else if onLog != nil {
+			}
+			if errors.Is(err, errCastDeviceDecodeFailed) {
+				if onLog != nil {
+					onLog("[投屏] " + err.Error() + " -> 自动降级至 RLE565 兼容引擎")
+				}
+				c.runTileLoop(conn, stopCh, onUpdate, onLog)
+				return
+			}
+			if onLog != nil {
 				onLog("[投屏] Windows 内置 MF H.264 回退: " + err.Error())
 			}
 			// Priority 2: External ffmpeg H.264 if installed
@@ -811,8 +853,16 @@ func (c *CastService) runMFH264Loop(conn net.Conn, stopCh chan struct{}, onUpdat
 	var seq uint16
 	var statFrames uint32
 	var statBytes uint64
+	var sentTotal uint64
+	packet := make([]byte, 0, 64*1024)
 	statT0 := time.Now()
+	started := statT0
 	nextTick := time.Now()
+
+	c.mu.Lock()
+	c.lastDecode = time.Time{}
+	c.decodeFailed = false
+	c.mu.Unlock()
 
 	for {
 		select {
@@ -827,7 +877,15 @@ func (c *CastService) runMFH264Loop(conn net.Conn, stopCh chan struct{}, onUpdat
 			src = c.sources[c.cfg.SourceIdx]
 		}
 		showCur := c.cfg.ShowCursor
+		lastAck := c.lastDecode
+		decFail := c.decodeFailed
 		c.mu.Unlock()
+
+		if sentTotal > 0 {
+			if err := checkH264DecodeHealth(started, lastAck, decFail, time.Now(), 1500*time.Millisecond); err != nil {
+				return err
+			}
+		}
 
 		capObj.Grab(src, showCur)
 		au, err := enc.EncodeBGRA(capObj.bits)
@@ -841,14 +899,14 @@ func (c *CastService) runMFH264Loop(conn net.Conn, stopCh chan struct{}, onUpdat
 			}
 			hdr := EncodeCastHeader(CastFmtH264, flags, uint16(capW), uint16(capH), seq, uint32(len(au)))
 			seq++
-			if _, err := conn.Write(hdr[:]); err != nil {
+			packet = append(packet[:0], hdr[:]...)
+			packet = append(packet, au...)
+			if _, err := conn.Write(packet); err != nil {
 				return nil // peer closed cleanly
 			}
-			if _, err := conn.Write(au); err != nil {
-				return nil
-			}
+			sentTotal++
 			statFrames++
-			statBytes += uint64(CastHdrSize + len(au))
+			statBytes += uint64(len(packet))
 			c.mu.Lock()
 			c.frames++
 			c.mu.Unlock()

@@ -9,6 +9,7 @@ out/
 *.img
 *.epfw
 *.epu
+tools/flasher_gui/bundled_fw/*/*.img.zip
 port/mpy_embed/build-embed/
 
 # Python / OS / IDE
@@ -25,3 +26,6 @@ AGENTS.md
 
 # Local promo video workspace & renders
 promo_video/
+
+# Local reference checkout
+/GunmuOS/

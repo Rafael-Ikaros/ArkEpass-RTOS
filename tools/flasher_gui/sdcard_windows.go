@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -185,7 +186,28 @@ func WriteSDImageToDisk(img *SDImageInfo, disk USBDisk, cb ProgressFn) error {
 		}
 	}()
 
-	if img.IsZip {
+	if len(img.EmbeddedZip) > 0 {
+		zr, err := zip.NewReader(bytes.NewReader(img.EmbeddedZip), int64(len(img.EmbeddedZip)))
+		if err != nil {
+			return err
+		}
+		var tf *zip.File
+		for _, f := range zr.File {
+			if f.Name == img.ZipEntry {
+				tf = f
+				break
+			}
+		}
+		if tf == nil {
+			return errors.New("内置 ZIP 镜像包内找不到对应镜像条目")
+		}
+		rc, err := tf.Open()
+		if err != nil {
+			return err
+		}
+		closers = append(closers, rc)
+		src = rc
+	} else if img.IsZip {
 		zr, err := zip.OpenReader(img.Path)
 		if err != nil {
 			return err

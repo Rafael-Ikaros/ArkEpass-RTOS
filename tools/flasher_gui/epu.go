@@ -134,6 +134,10 @@ func LoadFirmwarePackage(path string) (*FirmwarePackage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("无法读取固件文件: %w", err)
 	}
+	return ParseFirmwareBytes(path, raw)
+}
+
+func ParseFirmwareBytes(path string, raw []byte) (*FirmwarePackage, error) {
 	if len(raw) < epfwHeaderSize {
 		return nil, errors.New("文件体积过小，不是有效的 .epu 或 .epfw 固件")
 	}
@@ -281,13 +285,57 @@ func (p *FirmwarePackage) ExtractForSoc(socID uint32) (spl, bl, epfw []byte, err
 }
 
 type SDImageInfo struct {
-	Path      string
-	IsZip     bool
-	ZipEntry  string
-	SizeBytes int64
-	FWTag     string
-	HasBL     bool
-	Clusters  uint32
+	Path        string
+	IsZip       bool
+	ZipEntry    string
+	EmbeddedZip []byte
+	SizeBytes   int64
+	FWTag       string
+	HasBL       bool
+	Clusters    uint32
+}
+
+// InspectSDImageZipBytes validates an embedded/in-memory .img.zip SD card image
+// without writing any temporary file to disk.
+func InspectSDImageZipBytes(virtualPath string, zipBytes []byte) (*SDImageInfo, error) {
+	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
+	if err != nil {
+		return nil, fmt.Errorf("无法解析内置 ZIP 镜像: %w", err)
+	}
+	var target *zip.File
+	for _, f := range zr.File {
+		if strings.HasSuffix(strings.ToLower(f.Name), ".img") {
+			target = f
+			break
+		}
+	}
+	if target == nil {
+		return nil, errors.New("内置 ZIP 压缩包内未找到 .img 镜像文件")
+	}
+	info := &SDImageInfo{
+		Path:        virtualPath,
+		IsZip:       true,
+		ZipEntry:    target.Name,
+		EmbeddedZip: zipBytes,
+		SizeBytes:   int64(target.UncompressedSize64),
+	}
+	headLen := int64(sdFatStartLba+1) * 512
+	if info.SizeBytes < headLen {
+		return nil, errors.New("内置 SD 镜像体积过小，不是有效的冷启镜像")
+	}
+	rc, err := target.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	buf := make([]byte, headLen)
+	if _, err := io.ReadFull(rc, buf); err != nil {
+		return nil, fmt.Errorf("读取内置 ZIP 镜像头部失败: %w", err)
+	}
+	if err := validateSDImageHead(buf, info); err != nil {
+		return nil, err
+	}
+	return info, nil
 }
 
 func InspectSDImage(path string) (*SDImageInfo, error) {
@@ -397,8 +445,112 @@ func (s *SDImageInfo) Summary() string {
 		bl = "含中文 Bootloader"
 	}
 	src := "IMG"
-	if s.IsZip {
+	if len(s.EmbeddedZip) > 0 {
+		src = "内置直写"
+	} else if s.IsZip {
 		src = "ZIP 直写"
 	}
 	return fmt.Sprintf("[%s] %s · %.1f MB · %s", src, s.FWTag, float64(s.SizeBytes)/(1024*1024), bl)
+}
+
+// UnifiedBundleResult holds whatever valid firmware (.epu/.epfw) and/or SD card
+// image (.img) were discovered inside a single file or unified ZIP bundle.
+type UnifiedBundleResult struct {
+	SourcePath string
+	FW         *FirmwarePackage
+	SD         *SDImageInfo
+}
+
+// LoadUnifiedBundle accepts a unified .zip bundle (containing .epu and/or .img),
+// a standalone .epu/.epfw firmware package, or a standalone .img/.img.zip SD image.
+func LoadUnifiedBundle(path string) (*UnifiedBundleResult, error) {
+	ext := strings.ToLower(filepath.Ext(path))
+	res := &UnifiedBundleResult{SourcePath: path}
+
+	switch ext {
+	case ".epu", ".epfw":
+		pkg, err := LoadFirmwarePackage(path)
+		if err != nil {
+			return nil, err
+		}
+		res.FW = pkg
+		return res, nil
+	case ".img":
+		sd, err := InspectSDImage(path)
+		if err != nil {
+			return nil, err
+		}
+		res.SD = sd
+		return res, nil
+	case ".zip":
+		zr, err := zip.OpenReader(path)
+		if err != nil {
+			return nil, fmt.Errorf("无法打开 ZIP 固件包: %w", err)
+		}
+		defer zr.Close()
+
+		var epuEntry, epfwEntry, imgEntry *zip.File
+		for _, f := range zr.File {
+			if f.FileInfo().IsDir() {
+				continue
+			}
+			low := strings.ToLower(f.Name)
+			switch {
+			case strings.HasSuffix(low, ".epu") && epuEntry == nil:
+				epuEntry = f
+			case strings.HasSuffix(low, ".epfw") && !strings.Contains(low, "bootloader") && epfwEntry == nil:
+				epfwEntry = f
+			case strings.HasSuffix(low, ".img") && imgEntry == nil:
+				imgEntry = f
+			}
+		}
+
+		fwTarget := epuEntry
+		if fwTarget == nil {
+			fwTarget = epfwEntry
+		}
+		var firstErr error
+		if fwTarget != nil {
+			rc, err := fwTarget.Open()
+			if err != nil {
+				firstErr = fmt.Errorf("读取 ZIP 内固件 %s 失败: %w", fwTarget.Name, err)
+			} else {
+				raw, rerr := io.ReadAll(io.LimitReader(rc, 64*1024*1024))
+				_ = rc.Close()
+				if rerr != nil {
+					firstErr = fmt.Errorf("解压 ZIP 内固件 %s 失败: %w", fwTarget.Name, rerr)
+				} else if pkg, perr := ParseFirmwareBytes(path+"::"+fwTarget.Name, raw); perr != nil {
+					firstErr = perr
+				} else {
+					res.FW = pkg
+				}
+			}
+		}
+		if imgEntry != nil {
+			sd, serr := InspectSDImage(path)
+			if serr != nil && firstErr == nil {
+				firstErr = serr
+			} else if serr == nil {
+				res.SD = sd
+			}
+		}
+		if res.FW == nil && res.SD == nil {
+			if firstErr != nil {
+				return nil, firstErr
+			}
+			return nil, errors.New("ZIP 包内未找到有效的 .epu/.epfw 固件或 .img TF 卡镜像")
+		}
+		return res, nil
+	default:
+		// Try firmware first, then SD image
+		if pkg, err := LoadFirmwarePackage(path); err == nil {
+			res.FW = pkg
+			return res, nil
+		}
+		if sd, err := InspectSDImage(path); err == nil {
+			res.SD = sd
+			return res, nil
+		}
+		return nil, fmt.Errorf("不支持的文件格式: %s（请选择 .zip 融合包、.epu/.epfw 或 .img）", filepath.Base(path))
+	}
 }

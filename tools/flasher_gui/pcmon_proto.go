@@ -41,6 +41,7 @@ const (
 	CastActNextSource    = 2
 	CastActTogglePause   = 3
 	CastActExit          = 4
+	CastActDecodeAck     = 65
 )
 
 type PCMonPacket struct {

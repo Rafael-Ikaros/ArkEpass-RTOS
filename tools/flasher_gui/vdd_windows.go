@@ -54,6 +54,7 @@ var vddExpectedSHA256 = map[string]string{
 type VDDStatus struct {
 	Installed  bool
 	Enabled    bool
+	PnpOK      bool
 	InstanceID string
 	DriverDir  string
 	Summary    string
@@ -164,16 +165,25 @@ if ($d) { Write-Output ($d.Status + '|' + $d.InstanceId) } else { Write-Output '
 			if statusStr != "" && statusStr != "NONE" && instID != "" {
 				st.Installed = true
 				st.InstanceID = instID
-				st.Enabled = strings.EqualFold(statusStr, "OK")
+				st.PnpOK = strings.EqualFold(statusStr, "OK")
+				if st.PnpOK {
+					if attached, found := vddIsDesktopAttached(instID); found {
+						st.Enabled = attached
+					} else {
+						st.Enabled = true
+					}
+				}
 			}
 			break
 		}
 	}
 	if st.Installed {
 		if st.Enabled {
-			st.Summary = "● 虚拟扩展副屏已启用（可在 Windows 显示设置设为「扩展桌面」+ 640×360 1:1 点对点）"
+			st.Summary = "● 虚拟扩展副屏已启用（支持免 UAC CCD 秒级启停 · 640×360 1:1 点对点）"
+		} else if st.PnpOK {
+			st.Summary = "○ 虚拟扩展副屏已就绪（当前免 UAC 休眠无幽灵屏；开启投屏自动附加）"
 		} else {
-			st.Summary = "○ 虚拟扩展副屏已安装（当前休眠，无幽灵屏；开启投屏或点右侧按钮启用）"
+			st.Summary = "○ 虚拟扩展副屏已安装（驱动已停用，点右侧按钮启用后即可免 UAC 启停）"
 		}
 	} else if drvDir != "" {
 		st.Summary = "未安装虚拟扩展屏驱动（已就绪签名 MttVDD 包，点右侧一键安装获得 1:1 高清扩展屏）"
@@ -270,7 +280,8 @@ if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 1) { exit $LASTEXITCODE }
 	return nil
 }
 
-// SetEnabled enables or disables the verified Root\MttVDD virtual monitor cleanly.
+// SetEnabled attaches or detaches the verified Root\MttVDD virtual monitor cleanly.
+// Uses zero-UAC Windows CCD / ChangeDisplaySettingsExW whenever PnP driver is active.
 func (v *VDDManager) SetEnabled(enable bool, onLog func(string)) error {
 	st := v.Probe()
 	if !st.Installed || st.InstanceID == "" {
@@ -279,11 +290,34 @@ func (v *VDDManager) SetEnabled(enable bool, onLog func(string)) error {
 	if st.Enabled == enable {
 		return nil
 	}
+	verb := "休眠分离"
+	if enable {
+		verb = "附加启用"
+	}
+
+	// Fast zero-UAC path: PnP device is already enabled, attach/detach desktop path via CCD!
+	if st.PnpOK {
+		if err := vddSwitchScreenCCD(st.InstanceID, enable); err == nil {
+			v.Probe()
+			if onLog != nil {
+				onLog(fmt.Sprintf("[虚拟屏] 已免 UAC %s Windows 虚拟扩展副屏 (%s)。", verb, st.InstanceID))
+			}
+			return nil
+		} else if !enable {
+			// If CCD detach failed for any reason while running as admin, allow PnP fallback below;
+			// otherwise surface the CCD error cleanly without popping UAC.
+			if !IsRunningAsAdmin() {
+				return fmt.Errorf("免 UAC 分离虚拟屏失败: %w", err)
+			}
+		} else if !IsRunningAsAdmin() {
+			return fmt.Errorf("免 UAC 附加虚拟屏失败: %w", err)
+		}
+	}
+
+	// One-time PnP fallback (e.g. device was previously disabled in Device Manager)
 	action := "Disable-PnpDevice"
-	verb := "停用"
 	if enable {
 		action = "Enable-PnpDevice"
-		verb = "启用"
 	}
 	// Always re-verify hardware ID before mutating device state!
 	ps := fmt.Sprintf(`$id = '%s'
@@ -293,6 +327,10 @@ if (($hw -notcontains 'Root\MttVDD') -and ($hw -notcontains 'MttVDD')) { throw '
 
 	if IsRunningAsAdmin() {
 		_, err := runHiddenPowerShell(ps, 10*time.Second)
+		if err == nil && enable {
+			time.Sleep(600 * time.Millisecond)
+			_ = vddSwitchScreenCCD(st.InstanceID, true)
+		}
 		v.Probe()
 		if err == nil && onLog != nil {
 			onLog(fmt.Sprintf("[虚拟屏] 已%s Windows 虚拟扩展副屏 (%s)。", verb, st.InstanceID))
@@ -309,7 +347,12 @@ if (($hw -notcontains 'Root\MttVDD') -and ($hw -notcontains 'MttVDD')) { throw '
 	}
 	for i := 0; i < 10; i++ {
 		time.Sleep(400 * time.Millisecond)
-		if v.Probe().Enabled == enable {
+		cur := v.Probe()
+		if cur.PnpOK && enable {
+			_ = vddSwitchScreenCCD(cur.InstanceID, true)
+			cur = v.Probe()
+		}
+		if cur.Enabled == enable {
 			if onLog != nil {
 				onLog(fmt.Sprintf("[虚拟屏] 已%s Windows 虚拟扩展副屏。", verb))
 			}

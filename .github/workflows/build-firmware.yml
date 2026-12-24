@@ -72,19 +72,23 @@ jobs:
             --write-notes build-changelog-notes.md \
             --github-output "$GITHUB_OUTPUT"
 
-      - name: Compute firmware embedded tag
+      - name: Compute firmware embedded tags
         id: fwtag
         shell: bash
         run: |
           REL_TAG="${{ steps.ver.outputs.tag }}"
           if [[ -n "${{ inputs.fw_tag }}" ]]; then
             FW_TAG="${{ inputs.fw_tag }}"
+            FW_TAG_LITE="${{ inputs.fw_tag }}-Lite"
           else
-            FW_TAG="ArkEPass-Next-${REL_TAG}"
+            FW_TAG="ArkEPass-RTOS-${REL_TAG}"
+            FW_TAG_LITE="ArkEPass-Lite-${REL_TAG}"
           fi
           FW_TAG="${FW_TAG:0:31}"
+          FW_TAG_LITE="${FW_TAG_LITE:0:31}"
           echo "fw_tag=${FW_TAG}" >> "$GITHUB_OUTPUT"
-          echo "Resolved RELEASE_TAG=${REL_TAG}, FW_TAG=${FW_TAG}"
+          echo "fw_tag_lite=${FW_TAG_LITE}" >> "$GITHUB_OUTPUT"
+          echo "Resolved RELEASE_TAG=${REL_TAG}, FW_TAG=${FW_TAG}, FW_TAG_LITE=${FW_TAG_LITE}"
 
       - name: Setup Go 1.24 for Windows Chinese GUI Flasher
         uses: actions/setup-go@v5
@@ -92,18 +96,30 @@ jobs:
           go-version: "1.24"
           cache: false
 
-      - name: Configure & build ARM SPL + FreeRTOS Next
+      - name: Configure & build ARM SPL + ArkEPass RTOS (Full)
         run: |
           cmake -S . -B build-arm -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE=toolchain-arm-suniv.cmake \
+            -DEPASS_BIGSCREEN_LITE=OFF \
             -DEPASS_FW_TAG="${{ steps.fwtag.outputs.fw_tag }}"
           cmake --build build-arm -j"$(nproc)"
           arm-none-eabi-size build-arm/epass-spl.elf build-arm/epass-bootloader.elf build-arm/epass-rtos.elf
           ls -lh build-arm/images/
 
+      - name: Configure & build ARM SPL + ArkEPass RTOS (BigScreen Lite)
+        run: |
+          cmake -S . -B build-arm-lite -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=toolchain-arm-suniv.cmake \
+            -DEPASS_BIGSCREEN_LITE=ON \
+            -DEPASS_FW_TAG="${{ steps.fwtag.outputs.fw_tag_lite }}"
+          cmake --build build-arm-lite -j"$(nproc)"
+          arm-none-eabi-size build-arm-lite/epass-spl.elf build-arm-lite/epass-bootloader.elf build-arm-lite/epass-rtos.elf
+          ls -lh build-arm-lite/images/
+
       - name: Build & test ArkEPass-Flasher.exe (Windows Chinese GUI)
         working-directory: tools/flasher_gui
         run: |
+          python3 ../../tools/sync_bundled_fw.py
           go test -v ./...
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
             go build -ldflags="-H=windowsgui -s -w" \
@@ -121,7 +137,7 @@ jobs:
           find build-arm/xfel-win -iname 'xfel.exe' | grep -q .
           find build-arm/xfel-win -iname 'libusb-1.0.dll' | grep -q .
 
-      - name: Package Flash Toolkit, SD Card Image, and OTA EPU
+      - name: Package Flash Toolkit, SD Card Image, and OTA EPU (Full + BigScreen Lite)
         run: |
           python3 tools/package_release.py \
             --images-dir build-arm/images \
@@ -130,14 +146,32 @@ jobs:
             --version "${{ steps.ver.outputs.tag }}" \
             --xfel-dir build-arm/xfel-win \
             --gui-exe build-arm/ArkEPass-Flasher.exe
+          python3 tools/package_release.py \
+            --images-dir build-arm-lite/images \
+            --tools-dir tools \
+            --out-dir dist \
+            --version "${{ steps.ver.outputs.tag }}" \
+            --variant Lite \
+            --append-sha256sums \
+            --xfel-dir build-arm/xfel-win \
+            --gui-exe build-arm/ArkEPass-Flasher.exe
           python3 -c '
           import glob, zipfile
-          zpath = glob.glob("dist/ArkEPass-RTOS-Flash-Toolkit-*.zip")[0]
-          with zipfile.ZipFile(zpath) as zf:
-              names = zf.namelist()
-              print("Toolkit ZIP contents:", names)
-              for req in ("ArkEPass-Flasher.exe", "xfel.exe", "libusb-1.0.dll"):
-                  assert req in names, f"Missing {req} in {zpath}"
+          zpaths = sorted(glob.glob("dist/ArkEPass-RTOS-*Flash-Toolkit-*.zip"))
+          assert len(zpaths) == 2, f"Expected 2 toolkit zips, got {zpaths}"
+          for zpath in zpaths:
+              with zipfile.ZipFile(zpath) as zf:
+                  names = zf.namelist()
+                  print(f"Toolkit ZIP contents ({zpath}):", names)
+                  for req in ("ArkEPass-Flasher.exe", "xfel.exe", "libusb-1.0.dll", "epass-universal.epu", "Firmware/epass-sdcard.img.zip"):
+                      assert req in names, f"Missing {req} in {zpath}"
+          bpaths = sorted(glob.glob("dist/ArkEPass-RTOS-*Firmware-Bundle-*.zip"))
+          assert len(bpaths) == 2, f"Expected 2 firmware bundle zips, got {bpaths}"
+          for bpath in bpaths:
+              with zipfile.ZipFile(bpath) as zf:
+                  names = zf.namelist()
+                  for req in ("epass-universal.epu", "epass-sdcard.img"):
+                      assert req in names, f"Missing {req} in {bpath}"
           '
           cat dist/SHA256SUMS
 
@@ -146,9 +180,8 @@ jobs:
         with:
           name: arkepass-rtos-firmware-${{ steps.ver.outputs.tag }}
           path: |
-            dist/ArkEPass-RTOS-Flash-Toolkit-*.zip
-            dist/ArkEPass-RTOS-SDCard-*.img.zip
-            dist/ArkEPass-RTOS-OTA-*.epu
+            dist/ArkEPass-RTOS-*.zip
+            dist/ArkEPass-RTOS-*.epu
             dist/SHA256SUMS
           if-no-files-found: error
 
@@ -158,14 +191,22 @@ jobs:
         run: |
           REL_TAG="${{ steps.ver.outputs.tag }}"
           {
-            echo "## ArkEPass FreeRTOS Next ${REL_TAG}"
+            echo "## ArkEPass RTOS ${REL_TAG}"
             echo ""
             cat build-changelog-notes.md
             echo ""
             echo "### 固件产物说明"
-            echo "- **SPI-NAND 图形化首次烧录工具包**：\`ArkEPass-RTOS-Flash-Toolkit-${REL_TAG}.zip\`（内置 Windows 中文图形化烧录软件 \`ArkEPass-Flasher.exe\`、\`xfel.exe\` + \`libusb-1.0.dll\` + \`Drivers/zadig-2.9.exe\`、中文备用脚本、烧录指南、SPL + 中文 Bootloader + EPFW + EPU）"
-            echo "- **TF/SD 卡冷启镜像**：\`ArkEPass-RTOS-SDCard-${REL_TAG}.img.zip\`（\`epass-sdcard.img\`）"
+            echo "#### 1. 标准通用版（电子通行证完整生态：含 PRTS / MicroPython / 动态 \`.epapp\` 商店）"
+            echo "- **一体化全能工具包（推荐）**：\`ArkEPass-RTOS-Flash-Toolkit-${REL_TAG}.zip\`（内置 \`ArkEPass-Flasher.exe\`、\`xfel.exe\` + \`libusb-1.0.dll\` + \`Drivers/zadig\`、**板载固件 \`.epu\` 与 TF 卡冷启镜像 \`.img.zip\` 已合一内置**，解压打开即刷，支持 ADB 免拆机一键进 FEL）"
+            echo "- **纯固件融合包（工具箱单文件导入）**：\`ArkEPass-RTOS-Firmware-Bundle-${REL_TAG}.zip\`（同包内含 \`.epu\` + \`epass-sdcard.img\`，在工具箱点一次「导入固件/融合包」即可同时就绪板载刷写与 TF 卡写卡）"
+            echo "- **TF/SD 卡冷启镜像（独立包）**：\`ArkEPass-RTOS-SDCard-${REL_TAG}.img.zip\`（\`epass-sdcard.img\`）"
             echo "- **免 FEL A/B OTA 通用更新包**：\`ArkEPass-RTOS-OTA-${REL_TAG}.epu\`"
+            echo ""
+            echo "#### 2. 大屏精简版（BigScreen Lite：专为 B0.1 10 寸价签 / 拓竹副屏与 USB 投屏优化，释放更大 DMA 池）"
+            echo "- **一体化全能工具包（推荐）**：\`ArkEPass-RTOS-Lite-Flash-Toolkit-${REL_TAG}.zip\`"
+            echo "- **纯固件融合包**：\`ArkEPass-RTOS-Lite-Firmware-Bundle-${REL_TAG}.zip\`"
+            echo "- **TF/SD 卡冷启镜像（独立包）**：\`ArkEPass-RTOS-Lite-SDCard-${REL_TAG}.img.zip\`"
+            echo "- **免 FEL A/B OTA 通用更新包**：\`ArkEPass-RTOS-Lite-OTA-${REL_TAG}.epu\`"
             echo ""
             echo "### SHA-256 校验"
             echo '```text'
@@ -188,12 +229,11 @@ jobs:
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: ArkEPass FreeRTOS Next ${{ steps.ver.outputs.tag }}
+          name: ArkEPass RTOS ${{ steps.ver.outputs.tag }}
           prerelease: false
           make_latest: true
           body_path: dist/RELEASE_NOTES.md
           files: |
-            dist/ArkEPass-RTOS-Flash-Toolkit-*.zip
-            dist/ArkEPass-RTOS-SDCard-*.img.zip
-            dist/ArkEPass-RTOS-OTA-*.epu
+            dist/ArkEPass-RTOS-*.zip
+            dist/ArkEPass-RTOS-*.epu
             dist/SHA256SUMS

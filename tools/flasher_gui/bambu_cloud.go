@@ -484,7 +484,14 @@ func FetchPrinterLANInfoViaCloud(sess *BambuSession, serial string) (lanIP, rtsp
 // BuildBambuConfigText generates a bambulab.txt compatible with both ArkEPass FreeRTOS
 // (bambu_panel.epapp) and buildroot-epass-b01 Linux firmware.
 func BuildBambuConfigText(sess *BambuSession, dev BambuDevice, lanIP string, cloudOnly bool) string {
+	return BuildBambuConfigTextWithCamera(sess, dev, lanIP, cloudOnly, "", 0)
+}
+
+// BuildBambuConfigTextWithCamera optionally writes camera_host/camera_port for the
+// USB-independent LAN :6000 camera bridge (X2D/H2D/X1C over onboard Wi-Fi).
+func BuildBambuConfigTextWithCamera(sess *BambuSession, dev BambuDevice, lanIP string, cloudOnly bool, camHost string, camPort int) string {
 	lanIP = strings.TrimSpace(lanIP)
+	camHost = strings.TrimSpace(camHost)
 	useLAN := !cloudOnly && lanIP != "" && len(dev.AccessCode) == 8
 
 	var sb strings.Builder
@@ -494,6 +501,14 @@ func BuildBambuConfigText(sess *BambuSession, dev BambuDevice, lanIP string, clo
 		sb.WriteString("printer_ip=" + lanIP + "\n")
 		sb.WriteString("access_code=" + dev.AccessCode + "\n")
 		sb.WriteString("camera=1\n")
+		if camHost != "" {
+			sb.WriteString("camera_host=" + camHost + "\n")
+			if camPort > 0 && camPort != 6000 {
+				sb.WriteString(fmt.Sprintf("camera_port=%d\n", camPort))
+			} else {
+				sb.WriteString("camera_port=6000\n")
+			}
+		}
 	} else {
 		sb.WriteString("mode=cloud\n")
 		sb.WriteString("camera=0\n")

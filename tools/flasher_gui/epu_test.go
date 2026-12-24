@@ -67,17 +67,17 @@ func TestLoadFirmwarePackageEPUAndEPFW(t *testing.T) {
 	tmp := t.TempDir()
 	bl := buildSyntheticEPFW(socF1C200S, "BL-TEST", []byte("bootloader-bytes"))
 	spl := []byte("eGON.BT0-spl-nand-bytes")
-	fw := buildSyntheticEPFW(socF1C200S, "ArkEPass-Next-v1.0.1", []byte("freertos-app-payload"))
+	fw := buildSyntheticEPFW(socF1C200S, "ArkEPass-RTOS-v1.0.1", []byte("freertos-app-payload"))
 
 	epuPath := filepath.Join(tmp, "epass-universal.epu")
-	if err := os.WriteFile(epuPath, buildSyntheticEPU("ArkEPass-Next-v1.0.1", bl, spl, fw), 0o644); err != nil {
+	if err := os.WriteFile(epuPath, buildSyntheticEPU("ArkEPass-RTOS-v1.0.1", bl, spl, fw), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	pkg, err := LoadFirmwarePackage(epuPath)
 	if err != nil {
 		t.Fatalf("LoadFirmwarePackage(.epu) failed: %v", err)
 	}
-	if !pkg.IsEPU || pkg.ReleaseTag != "ArkEPass-Next-v1.0.1" || len(pkg.Entries) != 1 {
+	if !pkg.IsEPU || pkg.ReleaseTag != "ArkEPass-RTOS-v1.0.1" || len(pkg.Entries) != 1 {
 		t.Fatalf("unexpected EPU metadata: %+v", pkg)
 	}
 	gotSpl, gotBl, gotFw, err := pkg.ExtractForSoc(socF1C200S)
@@ -114,7 +114,7 @@ func TestInspectSDImageAndZip(t *testing.T) {
 	// eGON.BT0 at offset 8 KiB + 4
 	copy(img[sdSplOffset+4:sdSplOffset+12], []byte("eGON.BT0"))
 	// EPFW at sector 128
-	fw := buildSyntheticEPFW(socF1C200S, "ArkEPass-Next-v1.0.1", []byte("sd-rtos"))
+	fw := buildSyntheticEPFW(socF1C200S, "ArkEPass-RTOS-v1.0.1", []byte("sd-rtos"))
 	copy(img[sdFwOffset:], fw)
 	// Bootloader at sector 20480
 	bl := buildSyntheticEPFW(socF1C200S, "BL-SD", []byte("sd-bl"))
@@ -128,7 +128,7 @@ func TestInspectSDImageAndZip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("InspectSDImage(.img) failed: %v", err)
 	}
-	if !info.HasBL || info.FWTag != "ArkEPass-Next-v1.0.1" {
+	if !info.HasBL || info.FWTag != "ArkEPass-RTOS-v1.0.1" {
 		t.Fatalf("unexpected SDImageInfo: %+v", info)
 	}
 
@@ -156,7 +156,7 @@ func TestInspectSDImageAndZip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("InspectSDImage(.img.zip) failed: %v", err)
 	}
-	if !zinfo.IsZip || !zinfo.HasBL || zinfo.FWTag != "ArkEPass-Next-v1.0.1" {
+	if !zinfo.IsZip || !zinfo.HasBL || zinfo.FWTag != "ArkEPass-RTOS-v1.0.1" {
 		t.Fatalf("unexpected zipped SDImageInfo: %+v", zinfo)
 	}
 }
@@ -187,5 +187,59 @@ func TestBuildRamFlashJob(t *testing.T) {
 	}
 	if crc32.ChecksumIEEE(job[0:60]) != binary.LittleEndian.Uint32(job[60:64]) {
 		t.Fatalf("RFJ1 CRC32 mismatch")
+	}
+}
+
+func TestLoadUnifiedBundle(t *testing.T) {
+	tmp := t.TempDir()
+	bl := buildSyntheticEPFW(socF1C200S, "BL-BUNDLE", []byte("bootloader-bytes"))
+	spl := []byte("eGON.BT0-spl-nand-bytes")
+	fw := buildSyntheticEPFW(socF1C200S, "ArkEPass-RTOS-v1.1.0", []byte("freertos-app-payload"))
+	epuBytes := buildSyntheticEPU("ArkEPass-RTOS-v1.1.0", bl, spl, fw)
+
+	imgSize := (sdFatStartLba + 16) * 512
+	img := make([]byte, imgSize)
+	img[510] = 0x55
+	img[511] = 0xAA
+	copy(img[sdSplOffset+4:sdSplOffset+12], []byte("eGON.BT0"))
+	copy(img[sdFwOffset:], fw)
+	copy(img[sdBlOffset:], bl)
+
+	bundleZip := filepath.Join(tmp, "ArkEPass-RTOS-Firmware-Bundle-v1.1.0.zip")
+	zf, err := os.Create(bundleZip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(zf)
+	w1, err := zw.Create("epass-universal.epu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w1.Write(epuBytes); err != nil {
+		t.Fatal(err)
+	}
+	w2, err := zw.Create("epass-sdcard.img")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w2.Write(img); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := zf.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := LoadUnifiedBundle(bundleZip)
+	if err != nil {
+		t.Fatalf("LoadUnifiedBundle failed: %v", err)
+	}
+	if res.FW == nil || !res.FW.IsEPU || res.FW.ReleaseTag != "ArkEPass-RTOS-v1.1.0" {
+		t.Fatalf("expected EPU in unified bundle, got: %+v", res.FW)
+	}
+	if res.SD == nil || !res.SD.IsZip || res.SD.FWTag != "ArkEPass-RTOS-v1.1.0" {
+		t.Fatalf("expected SD image in unified bundle, got: %+v", res.SD)
 	}
 }

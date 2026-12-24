@@ -394,7 +394,7 @@ func FlashSpinandOpts(pkg *FirmwarePackage, opts FlashOptions, cb ProgressFn) er
 	if err := os.WriteFile(fwFile, epfw, 0600); err != nil {
 		return err
 	}
-	report(62, "正在写入系统主固件 Slot A (0x100000)...", fmt.Sprintf("写入 FreeRTOS Next 主固件至 Slot A (0x100000)，共 %.2f MB，请勿断电...", float64(len(epfw))/(1024*1024)))
+	report(62, "正在写入系统主固件 Slot A (0x100000)...", fmt.Sprintf("写入 ArkEPass RTOS 主固件至 Slot A (0x100000)，共 %.2f MB，请勿断电...", float64(len(epfw))/(1024*1024)))
 	if _, err := runXfelHidden(st.XfelPath, "spinand", "write", fmt.Sprintf("0x%x", slotAOffset), fwFile); err != nil {
 		return err
 	}
@@ -420,6 +420,6 @@ func FlashSpinandOpts(pkg *FirmwarePackage, opts FlashOptions, cb ProgressFn) er
 		report(100, "烧录完成（请手动重启设备）", "固件校验已通过，但自动复位失败，请手动断电重开。")
 		return nil
 	}
-	report(100, "烧录完成！设备正在启动 ArkEPass FreeRTOS Next", fmt.Sprintf("兼容模式烧录并校验完成（用时 %.1f 秒），设备正在重启。", time.Since(tStart).Seconds()))
+	report(100, "烧录完成！设备正在启动 ArkEPass RTOS", fmt.Sprintf("兼容模式烧录并校验完成（用时 %.1f 秒），设备正在重启。", time.Since(tStart).Seconds()))
 	return nil
 }

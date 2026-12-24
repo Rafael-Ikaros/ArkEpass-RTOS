@@ -5,8 +5,9 @@
   "version": "1.1.0",
   "entry": "app_bambu_panel_main",
   "needs_file": false,
+  "needs_dma": true,
   "exts": [],
   "default_file": "",
-  "size": 369132,
-  "crc32": "0xde3b6cb2"
+  "size": 403228,
+  "crc32": "0x900615a8"
 }

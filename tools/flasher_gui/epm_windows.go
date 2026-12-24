@@ -401,18 +401,21 @@ func (c *EPMClient) roundtrip(msgType uint16, payload []byte) (uint16, []byte, e
 }
 
 type EPMDeviceInfo struct {
-	Connected      bool
-	Model          string
-	Kernel         string
-	Platform       string
-	Arch           string
-	SDMounted      bool
-	NANDTotalBytes uint64
-	NANDFreeBytes  uint64
-	SDTotalBytes   uint64
-	SDFreeBytes    uint64
-	InstalledFlash map[string]bool
-	InstalledSD    map[string]bool
+	Connected          bool
+	Model              string
+	Kernel             string
+	Platform           string
+	Arch               string
+	SDMounted          bool
+	NANDTotalBytes     uint64
+	NANDFreeBytes      uint64
+	SDTotalBytes       uint64
+	SDFreeBytes        uint64
+	InstalledFlash     map[string]bool
+	InstalledSD        map[string]bool
+	InstalledFlashMeta map[string]AppPkgManifest
+	InstalledSDMeta    map[string]AppPkgManifest
+	OTAStatus          OTAStatusInfo
 }
 
 func (c *EPMClient) Hello() error {
@@ -430,14 +433,16 @@ func (c *EPMClient) DevInfo() (*EPMDeviceInfo, error) {
 		return nil, err
 	}
 	info := &EPMDeviceInfo{
-		Connected:      true,
-		Model:          kv["model"],
-		Kernel:         kv["kernel"],
-		Platform:       kv["platform"],
-		Arch:           kv["arch"],
-		SDMounted:      kv["sd_mounted"] == "1",
-		InstalledFlash: map[string]bool{},
-		InstalledSD:    map[string]bool{},
+		Connected:          true,
+		Model:              kv["model"],
+		Kernel:             kv["kernel"],
+		Platform:           kv["platform"],
+		Arch:               kv["arch"],
+		SDMounted:          kv["sd_mounted"] == "1",
+		InstalledFlash:     map[string]bool{},
+		InstalledSD:        map[string]bool{},
+		InstalledFlashMeta: map[string]AppPkgManifest{},
+		InstalledSDMeta:    map[string]AppPkgManifest{},
 	}
 	info.NANDTotalBytes, _ = strconv.ParseUint(kv["nand_total_bytes"], 10, 64)
 	info.NANDFreeBytes, _ = strconv.ParseUint(kv["nand_free_bytes"], 10, 64)
@@ -484,7 +489,21 @@ func (c *EPMClient) DeletePath(path string) error {
 	return err
 }
 
+func (c *EPMClient) GetFile(relPath string) ([]byte, error) {
+	_, body, err := c.roundtrip(epmMsgFileGet, epmEncodeKV([]epmKV{
+		{Key: "path", Val: relPath},
+	}))
+	if err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
 func (c *EPMClient) PutFile(relPath string, data []byte) error {
+	return c.PutFileProgress(relPath, data, nil)
+}
+
+func (c *EPMClient) PutFileProgress(relPath string, data []byte, onChunk func(done, total int)) error {
 	tid := c.reqSeq
 	_, _, err := c.roundtrip(epmMsgFilePutBegin, epmEncodeKV([]epmKV{
 		{Key: "path", Val: relPath},
@@ -495,16 +514,20 @@ func (c *EPMClient) PutFile(relPath string, data []byte) error {
 	}
 
 	const chunkSz = 16384
-	for off := 0; off < len(data); off += chunkSz {
+	total := len(data)
+	for off := 0; off < total; off += chunkSz {
 		end := off + chunkSz
-		if end > len(data) {
-			end = len(data)
+		if end > total {
+			end = total
 		}
 		payload := make([]byte, 4+(end-off))
 		binary.LittleEndian.PutUint32(payload[0:4], tid)
 		copy(payload[4:], data[off:end])
 		if _, _, err := c.roundtrip(epmMsgFilePutChunk, payload); err != nil {
 			return err
+		}
+		if onChunk != nil {
+			onChunk(end, total)
 		}
 	}
 
@@ -514,10 +537,41 @@ func (c *EPMClient) PutFile(relPath string, data []byte) error {
 	return err
 }
 
+// epmParseCommandResult parses an EPM_MSG_COMMAND_RESULT payload:
+// [0:4]=exit_code, [4]=timed_out, [5:8]=reserved, [8:12]=duration_ms,
+// [12:16]=stdout_len, [16:20]=stderr_len, [20:20+stdout_len]=stdout.
+func epmParseCommandResult(body []byte) string {
+	const hdrLen = 20
+	if len(body) < hdrLen {
+		return ""
+	}
+	outLen := binary.LittleEndian.Uint32(body[12:16])
+	if uint64(outLen) > uint64(len(body)-hdrLen) {
+		return ""
+	}
+	return string(body[hdrLen : hdrLen+int(outLen)])
+}
+
 func (c *EPMClient) ExecCommand(cmd string) (string, error) {
+	return c.ExecCommandTimeout(cmd, 10000)
+}
+
+func (c *EPMClient) ExecCommandTimeout(cmd string, timeoutMs uint32) (string, error) {
+	if timeoutMs < 1000 {
+		timeoutMs = 10000
+	}
+	// Extend WinUSB pipe read timeout when running long commands like `ota flash`
+	if timeoutMs > 10000 {
+		ms := timeoutMs + 5000
+		_, _, _ = procWinUsbSetPipePolicy.Call(c.usbHandle, epmPipeIn, pipeTransferTimeout, 4, uintptr(unsafe.Pointer(&ms)))
+		defer func() {
+			defMs := uint32(8000)
+			_, _, _ = procWinUsbSetPipePolicy.Call(c.usbHandle, epmPipeIn, pipeTransferTimeout, 4, uintptr(unsafe.Pointer(&defMs)))
+		}()
+	}
 	payload := make([]byte, 16+len(cmd))
-	binary.LittleEndian.PutUint32(payload[0:4], 10000) // timeout_ms
-	binary.LittleEndian.PutUint32(payload[4:8], 4096)  // max_stdout
+	binary.LittleEndian.PutUint32(payload[0:4], timeoutMs) // timeout_ms
+	binary.LittleEndian.PutUint32(payload[4:8], 8192)      // max_stdout
 	binary.LittleEndian.PutUint32(payload[8:12], 0)
 	binary.LittleEndian.PutUint32(payload[12:16], uint32(len(cmd)))
 	copy(payload[16:], cmd)
@@ -525,13 +579,7 @@ func (c *EPMClient) ExecCommand(cmd string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(body) >= 12 {
-		outLen := int(binary.LittleEndian.Uint32(body[8:12]))
-		if 12+outLen <= len(body) {
-			return string(body[12 : 12+outLen]), nil
-		}
-	}
-	return "", nil
+	return epmParseCommandResult(body), nil
 }
 
 // ---------- App Store Catalog & Hot-Install Manager ----------
@@ -683,6 +731,14 @@ func (s *AppStoreService) Snapshot() (catalog []AppCatalogEntry, dev EPMDeviceIn
 	for k, v := range s.devInfo.InstalledSD {
 		d.InstalledSD[k] = v
 	}
+	d.InstalledFlashMeta = map[string]AppPkgManifest{}
+	for k, v := range s.devInfo.InstalledFlashMeta {
+		d.InstalledFlashMeta[k] = v
+	}
+	d.InstalledSDMeta = map[string]AppPkgManifest{}
+	for k, v := range s.devInfo.InstalledSDMeta {
+		d.InstalledSDMeta[k] = v
+	}
 	return cp, d, s.toSD, s.busy, s.status
 }
 
@@ -731,14 +787,29 @@ func (s *AppStoreService) Probe() (*EPMDeviceInfo, error) {
 	if dirs, err := c.ListDirs("apps"); err == nil {
 		for _, d := range dirs {
 			info.InstalledFlash[d] = true
+			if mb, err := c.GetFile("apps/" + d + "/manifest.json"); err == nil && len(mb) > 0 {
+				var man AppPkgManifest
+				if json.Unmarshal(mb, &man) == nil {
+					info.InstalledFlashMeta[d] = man
+				}
+			}
 		}
 	}
 	if info.SDMounted {
 		if dirs, err := c.ListDirs("sd/apps"); err == nil {
 			for _, d := range dirs {
 				info.InstalledSD[d] = true
+				if mb, err := c.GetFile("sd/apps/" + d + "/manifest.json"); err == nil && len(mb) > 0 {
+					var man AppPkgManifest
+					if json.Unmarshal(mb, &man) == nil {
+						info.InstalledSDMeta[d] = man
+					}
+				}
 			}
 		}
+	}
+	if otaRaw, err := c.ExecCommandTimeout("ota status", 4000); err == nil {
+		info.OTAStatus = ParseOTAStatusOutput(otaRaw)
 	}
 
 	s.mu.Lock()
@@ -925,4 +996,241 @@ func (s *AppStoreService) UploadBambuConfig(data []byte, onLog func(string)) err
 		onLog(fmt.Sprintf("[拓竹配置] 已通过 WinUSB 写入 1:/assets/bambulab.txt (%d B)，打开「拓竹副屏」即刻生效。", len(data)))
 	}
 	return nil
+}
+
+// ReadBambuConfig tries to read bambulab.txt from the connected device over EPM.
+func (s *AppStoreService) ReadBambuConfig() (ParsedBambuConfig, error) {
+	s.ioMu.Lock()
+	defer s.ioMu.Unlock()
+	c, err := OpenEPMClient()
+	if err != nil {
+		return ParsedBambuConfig{}, err
+	}
+	defer c.Close()
+	if err := c.Hello(); err != nil {
+		return ParsedBambuConfig{}, err
+	}
+	candidates := []string{
+		"assets/bambulab.txt",
+		"bambulab.txt",
+		"sd/assets/bambulab.txt",
+		"sd/bambulab.txt",
+	}
+	for _, p := range candidates {
+		if raw, err := c.GetFile(p); err == nil && len(raw) > 0 {
+			return ParseBambuConfigText(raw, p), nil
+		}
+	}
+	return ParsedBambuConfig{}, fmt.Errorf("设备上未找到 bambulab.txt 配置文件")
+}
+
+// UpdateOutdated installs only apps that are already installed on the target storage
+// (Flash or SD) and have a newer version/CRC32/size in the toolbox catalog.
+func (s *AppStoreService) UpdateOutdated(onProgress func(int, string, string), onDone func()) int {
+	s.mu.Lock()
+	if s.busy {
+		s.mu.Unlock()
+		return 0
+	}
+	toSD := s.toSD
+	var todo []AppCatalogEntry
+	for _, e := range s.catalog {
+		var isInst bool
+		var meta *AppPkgManifest
+		if toSD {
+			isInst = s.devInfo.InstalledSD[e.Manifest.Slug]
+			if m, ok := s.devInfo.InstalledSDMeta[e.Manifest.Slug]; ok {
+				mc := m
+				meta = &mc
+			}
+		} else {
+			isInst = s.devInfo.InstalledFlash[e.Manifest.Slug]
+			if m, ok := s.devInfo.InstalledFlashMeta[e.Manifest.Slug]; ok {
+				mc := m
+				meta = &mc
+			}
+		}
+		if st, _ := EvaluateAppUpdate(e.Manifest, meta, isInst); st == "update_available" {
+			todo = append(todo, e)
+		}
+	}
+	if len(todo) == 0 {
+		s.mu.Unlock()
+		return 0
+	}
+	s.busy = true
+	s.mu.Unlock()
+
+	go func() {
+		defer func() {
+			s.mu.Lock()
+			s.busy = false
+			s.mu.Unlock()
+			_, _ = s.Probe()
+			if onDone != nil {
+				onDone()
+			}
+		}()
+
+		c, err := OpenEPMClient()
+		if err != nil {
+			if onProgress != nil {
+				onProgress(0, "连接 ePass WebUSB 失败", "[应用更新] "+err.Error())
+			}
+			return
+		}
+		defer c.Close()
+		if err := c.Hello(); err != nil {
+			if onProgress != nil {
+				onProgress(0, "EPM 握手失败", "[应用更新] "+err.Error())
+			}
+			return
+		}
+
+		prefix := "apps"
+		if toSD {
+			prefix = "sd/apps"
+		}
+		_ = c.Mkdir(prefix)
+
+		for idx, app := range todo {
+			pctBase := (idx * 90) / len(todo)
+			dir := prefix + "/" + app.Manifest.Slug
+			if onProgress != nil {
+				onProgress(pctBase+5, fmt.Sprintf("正在更新 %s → v%s (%d/%d)...", app.Manifest.Name, app.Manifest.Version, idx+1, len(todo)),
+					fmt.Sprintf("[应用更新] 覆盖更新 %s (v%s, %d KB) -> %s", app.Manifest.Name, app.Manifest.Version, len(app.EpappBin)/1024, dir))
+			}
+			if err := c.Mkdir(dir); err != nil {
+				if onProgress != nil {
+					onProgress(pctBase, "创建目录失败", "[应用更新] mkdir "+dir+" 失败: "+err.Error())
+				}
+				return
+			}
+			if err := c.PutFile(dir+"/manifest.json", app.ManifestJSON); err != nil {
+				if onProgress != nil {
+					onProgress(pctBase, "写入 manifest 失败", "[应用更新] "+err.Error())
+				}
+				return
+			}
+			if err := c.PutFile(dir+"/icon.png", app.IconPNG); err != nil {
+				if onProgress != nil {
+					onProgress(pctBase, "写入图标失败", "[应用更新] "+err.Error())
+				}
+				return
+			}
+			if err := c.PutFile(dir+"/app.epapp", app.EpappBin); err != nil {
+				if onProgress != nil {
+					onProgress(pctBase, "写入 .epapp 失败", "[应用更新] "+err.Error())
+				}
+				return
+			}
+		}
+
+		out, err := c.ExecCommand("app reload")
+		if err != nil {
+			if onProgress != nil {
+				onProgress(98, "已更新，热刷新提示", "[应用更新] app reload: "+err.Error())
+			}
+		} else if onProgress != nil {
+			onProgress(100, fmt.Sprintf("已完成 %d 个应用增量更新（立即可用）", len(todo)),
+				"[应用更新] 热刷新完成: "+strings.TrimSpace(out))
+		}
+	}()
+	return len(todo)
+}
+
+// StartOTAUpgrade uploads an .epu firmware package to the device via WinUSB EPM
+// (`update/epass-universal.epu`), triggers on-device A/B `ota flash` with readback CRC32,
+// and optionally reboots into the newly flashed slot.
+func (s *AppStoreService) StartOTAUpgrade(pkg *FirmwarePackage, autoReboot bool, onProgress func(int, string, string), onDone func(error)) {
+	if pkg == nil || len(pkg.Raw) == 0 {
+		if onDone != nil {
+			onDone(fmt.Errorf("未加载有效的 .epu 固件包"))
+		}
+		return
+	}
+	go func() {
+		s.ioMu.Lock()
+		defer s.ioMu.Unlock()
+
+		report := func(pct int, stage, line string) {
+			if onProgress != nil {
+				onProgress(pct, stage, line)
+			}
+		}
+		report(3, "正在通过 WinUSB EPM 连接设备...", "[OTA 升级] 建立 EPM 会话...")
+		c, err := OpenEPMClient()
+		if err != nil {
+			report(0, "OTA 失败: "+err.Error(), "[OTA 升级] 连接 EPM 失败: "+err.Error())
+			if onDone != nil {
+				onDone(err)
+			}
+			return
+		}
+		defer c.Close()
+
+		if err := c.Hello(); err != nil {
+			report(0, "EPM 握手失败", "[OTA 升级] "+err.Error())
+			if onDone != nil {
+				onDone(err)
+			}
+			return
+		}
+
+		_ = c.Mkdir("update")
+		remotePath := "update/epass-universal.epu"
+		report(8, fmt.Sprintf("正在上传固件包 (%.2f MB) 到设备...", float64(len(pkg.Raw))/(1024*1024)),
+			fmt.Sprintf("[OTA 升级] 上传 %s (%d B) -> %s", pkg.ReleaseTag, len(pkg.Raw), remotePath))
+
+		lastPct := 8
+		if err := c.PutFileProgress(remotePath, pkg.Raw, func(done, total int) {
+			if total <= 0 {
+				return
+			}
+			pct := 8 + (done*48)/total
+			if pct >= lastPct+3 || done == total {
+				lastPct = pct
+				report(pct, fmt.Sprintf("正在上传 OTA 固件包... %.2f / %.2f MB",
+					float64(done)/(1024*1024), float64(total)/(1024*1024)), "")
+			}
+		}); err != nil {
+			report(0, "上传 OTA 固件包失败", "[OTA 升级] 上传失败: "+err.Error())
+			if onDone != nil {
+				onDone(err)
+			}
+			return
+		}
+
+		report(60, "板端正在擦写非活动 A/B 槽并校验 CRC32（约 15~30 秒）...",
+			"[OTA 升级] 上传完成，执行板端 `ota flash update/epass-universal.epu`...")
+		out, err := c.ExecCommandTimeout("ota flash "+remotePath, 90000)
+		if err != nil {
+			report(0, "板端 OTA 写入失败", "[OTA 升级] 执行失败: "+err.Error())
+			if onDone != nil {
+				onDone(err)
+			}
+			return
+		}
+		report(90, "板端写入返回结果，检查校验状态...", "[OTA 升级] 板端输出:\n"+strings.TrimSpace(out))
+		if !strings.Contains(strings.ToUpper(out), "PASS") {
+			err := fmt.Errorf("板端 OTA 校验未通过: %s", strings.TrimSpace(out))
+			report(0, "OTA 写入失败", "[OTA 升级] "+err.Error())
+			if onDone != nil {
+				onDone(err)
+			}
+			return
+		}
+
+		_ = c.DeletePath(remotePath)
+		if autoReboot {
+			report(96, "OTA 校验通过！正在重启进入新系统槽位...", "[OTA 升级] 校验通过，发送 reboot 试启动新槽位。")
+			_, _ = c.ExecCommandTimeout("reboot", 3000)
+			report(100, "OTA 升级完成！设备正在重启进入新版本（异常将自动回滚）", "[OTA 升级] 已重启设备。")
+		} else {
+			report(100, "OTA 写入并校验通过！重启设备即可进入新版本", "[OTA 升级] 写入完成，等待手动重启。")
+		}
+		if onDone != nil {
+			onDone(nil)
+		}
+	}()
 }

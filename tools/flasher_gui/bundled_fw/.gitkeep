@@ -1,0 +1,6 @@
+# Populated by tools/sync_bundled_fw.py before building ArkEPass-Flasher.exe
+# Subdirectories:
+#   standard/epass-universal.epu
+#   standard/epass-sdcard.img.zip
+#   lite/epass-universal.epu
+#   lite/epass-sdcard.img.zip
