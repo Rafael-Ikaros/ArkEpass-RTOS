@@ -12,6 +12,7 @@
 
 static diskio_sd_ops_t s_sd_ops;
 static nand_dhara_dev_t *s_nand_dev = NULL;
+static diskio_nand_stats_t s_nand_stats;
 #ifndef EPASS_HOST_TEST
 static SemaphoreHandle_t s_nand_dhara_mtx = NULL;
 
@@ -57,6 +58,23 @@ void diskio_rtos_bind_nand(nand_dhara_dev_t *nand_dev)
     s_nand_dev = nand_dev;
 }
 
+void diskio_rtos_get_nand_stats(diskio_nand_stats_t *out)
+{
+    if (!out) {
+        return;
+    }
+    nand_dhara_lock();
+    *out = s_nand_stats;
+    nand_dhara_unlock();
+}
+
+void diskio_rtos_reset_nand_stats(void)
+{
+    nand_dhara_lock();
+    memset(&s_nand_stats, 0, sizeof(s_nand_stats));
+    nand_dhara_unlock();
+}
+
 DSTATUS disk_status(BYTE pdrv)
 {
     if (pdrv == DISK_PDRV_SD) {
@@ -97,6 +115,10 @@ DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count)
         for (UINT i = 0; i < count; i++) {
             dhara_error_t err = DHARA_E_NONE;
             if (nand_dhara_read_sector(s_nand_dev, (uint32_t)sector + i, buff + i * psize, &err) != 0) {
+                s_nand_stats.read_err++;
+                s_nand_stats.last_dhara_err = (int32_t)err;
+                s_nand_stats.last_op = 1U;
+                s_nand_stats.last_sector = (uint32_t)sector + i;
                 res = RES_ERROR;
                 break;
             }
@@ -128,6 +150,10 @@ DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count)
         for (UINT i = 0; i < count; i++) {
             dhara_error_t err = DHARA_E_NONE;
             if (nand_dhara_write_sector(s_nand_dev, (uint32_t)sector + i, buff + i * psize, &err) != 0) {
+                s_nand_stats.write_err++;
+                s_nand_stats.last_dhara_err = (int32_t)err;
+                s_nand_stats.last_op = 2U;
+                s_nand_stats.last_sector = (uint32_t)sector + i;
                 res = RES_ERROR;
                 break;
             }
@@ -171,6 +197,12 @@ DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff)
             dhara_error_t err = DHARA_E_NONE;
             nand_dhara_lock();
             int rc = nand_dhara_sync(s_nand_dev, &err);
+            if (rc != 0) {
+                s_nand_stats.sync_err++;
+                s_nand_stats.last_dhara_err = (int32_t)err;
+                s_nand_stats.last_op = 3U;
+                s_nand_stats.last_sector = 0U;
+            }
             nand_dhara_unlock();
             return (rc == 0) ? RES_OK : RES_ERROR;
         }
@@ -193,6 +225,10 @@ DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff)
             for (LBA_t s = range[0]; s <= range[1]; s++) {
                 dhara_error_t err = DHARA_E_NONE;
                 if (nand_dhara_trim_sector(s_nand_dev, (uint32_t)s, &err) != 0) {
+                    s_nand_stats.trim_err++;
+                    s_nand_stats.last_dhara_err = (int32_t)err;
+                    s_nand_stats.last_op = 4U;
+                    s_nand_stats.last_sector = (uint32_t)s;
                     res = RES_ERROR;
                     break;
                 }

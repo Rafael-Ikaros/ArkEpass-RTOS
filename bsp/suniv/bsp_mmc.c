@@ -6,6 +6,11 @@
 #include "bsp_ccu.h"
 #include "bsp_timer.h"
 #include "suniv_regs.h"
+#if !defined(EPASS_SPL_BUILD) && !defined(EPASS_HOST_TEST)
+#include "FreeRTOS.h"
+#include "semphr.h"
+#include "task.h"
+#endif
 
 #define CCU_BUS_CLK_GATING0     (SUNIV_CCU_BASE + 0x060)
 #define CCU_MMC0_CLK_REG        (SUNIV_CCU_BASE + 0x088)
@@ -91,6 +96,37 @@
 #define MMC_RSP_R7              (MMC_RSP_PRESENT | MMC_RSP_CRC)
 
 static mmc_card_info_t s_card;
+
+#if !defined(EPASS_SPL_BUILD) && !defined(EPASS_HOST_TEST)
+static SemaphoreHandle_t s_mmc_mtx = NULL;
+
+static void mmc_lock(void)
+{
+    if (xTaskGetSchedulerState() != taskSCHEDULER_RUNNING) {
+        return;
+    }
+    if (s_mmc_mtx == NULL) {
+        taskENTER_CRITICAL();
+        if (s_mmc_mtx == NULL) {
+            s_mmc_mtx = xSemaphoreCreateMutex();
+        }
+        taskEXIT_CRITICAL();
+    }
+    if (s_mmc_mtx != NULL) {
+        (void)xSemaphoreTake(s_mmc_mtx, portMAX_DELAY);
+    }
+}
+
+static void mmc_unlock(void)
+{
+    if (s_mmc_mtx != NULL && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
+        (void)xSemaphoreGive(s_mmc_mtx);
+    }
+}
+#else
+static inline void mmc_lock(void) {}
+static inline void mmc_unlock(void) {}
+#endif
 
 static int mmc_set_mod_clk(uint32_t hz)
 {
@@ -337,7 +373,7 @@ static uint32_t csd_extract_bits(const uint32_t csd[4], int start_bit, int width
     return val;
 }
 
-int bsp_mmc_init(void)
+static int bsp_mmc_init_locked(void)
 {
     uint32_t val;
     uint32_t resp[4] = {0};
@@ -498,6 +534,14 @@ int bsp_mmc_init(void)
     return 0;
 }
 
+int bsp_mmc_init(void)
+{
+    mmc_lock();
+    int rc = bsp_mmc_init_locked();
+    mmc_unlock();
+    return rc;
+}
+
 bool bsp_mmc_is_present(void)
 {
     return s_card.present;
@@ -518,15 +562,18 @@ int bsp_mmc_read_blocks(uint32_t lba, uint32_t count, void *dst)
         return -1;
     }
 
+    mmc_lock();
     if (((uintptr_t)out & 3U) != 0U) {
         for (uint32_t i = 0; i < count; i++) {
             uint32_t addr = s_card.high_capacity ? (lba + i) : ((lba + i) * 512U);
             int rc = mmc_send_cmd(17U, addr, MMC_RSP_R1, resp, bounce, 1U, false);
             if (rc != 0) {
+                mmc_unlock();
                 return rc;
             }
             memcpy(out + i * 512U, bounce, 512U);
         }
+        mmc_unlock();
         return 0;
     }
 
@@ -536,12 +583,14 @@ int bsp_mmc_read_blocks(uint32_t lba, uint32_t count, void *dst)
         uint32_t cmd = (chunk == 1U) ? 17U : 18U;
         int rc = mmc_send_cmd(cmd, addr, MMC_RSP_R1, resp, out, chunk, false);
         if (rc != 0) {
+            mmc_unlock();
             return rc;
         }
         lba += chunk;
         count -= chunk;
         out += chunk * 512U;
     }
+    mmc_unlock();
     return 0;
 }
 
@@ -555,15 +604,18 @@ int bsp_mmc_write_blocks(uint32_t lba, uint32_t count, const void *src)
         return -1;
     }
 
+    mmc_lock();
     if (((uintptr_t)in & 3U) != 0U) {
         for (uint32_t i = 0; i < count; i++) {
             uint32_t addr = s_card.high_capacity ? (lba + i) : ((lba + i) * 512U);
             memcpy(bounce, in + i * 512U, 512U);
             int rc = mmc_send_cmd(24U, addr, MMC_RSP_R1, resp, bounce, 1U, true);
             if (rc != 0) {
+                mmc_unlock();
                 return rc;
             }
         }
+        mmc_unlock();
         return 0;
     }
 
@@ -573,6 +625,7 @@ int bsp_mmc_write_blocks(uint32_t lba, uint32_t count, const void *src)
         uint32_t cmd = (chunk == 1U) ? 24U : 25U;
         int rc = mmc_send_cmd(cmd, addr, MMC_RSP_R1, resp, (void *)in, chunk, true);
         if (rc != 0) {
+            mmc_unlock();
             return rc;
         }
         /* Wait until card finishes programming before returning */
@@ -583,6 +636,7 @@ int bsp_mmc_write_blocks(uint32_t lba, uint32_t count, const void *src)
                 break; /* READY_FOR_DATA and TRAN state */
             }
             if (bsp_timer_get_us64() > deadline) {
+                mmc_unlock();
                 return -11;
             }
         }
@@ -590,5 +644,6 @@ int bsp_mmc_write_blocks(uint32_t lba, uint32_t count, const void *src)
         count -= chunk;
         in += chunk * 512U;
     }
+    mmc_unlock();
     return 0;
 }

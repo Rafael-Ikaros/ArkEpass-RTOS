@@ -24,6 +24,7 @@
 #include "config.h"
 #include "suniv_regs.h"
 #include "vfs_storage.h"
+#include "diskio_rtos.h"
 #include "ff.h"
 #include "ui_host.h"
 #include "ui_screens/ui_services.h"
@@ -44,6 +45,7 @@
 #include "screenshot_rtos.h"
 #include "soft_clock.h"
 #include "ota_updater.h"
+#include "epass_fw_header.h"
 #include "plat_soc.h"
 #include "power_gov.h"
 #include "epass_apps/epass_apps_rtos.h"
@@ -159,6 +161,35 @@ static void cmd_cache_bench(cli_write_fn_t out, void *ctx)
                (unsigned long long)(t3 - t2), (unsigned long)sum2);
 }
 
+static bool spinand_is_zero_oob_fake_bad(const spinand_info_t *ni, uint32_t blk)
+{
+    uint8_t oob0[64];
+    uint8_t oob1[64];
+
+    if (!ni || blk < EPASS_NAND_DATA_START_BLOCK || blk >= ni->num_blocks ||
+        ni->oob_size < 64U || ni->pages_per_block < 2U) {
+        return false;
+    }
+    uint32_t p0 = blk * ni->pages_per_block;
+    if (bsp_spinand_read_oob(p0, 0U, oob0, 64U) != 0) {
+        return false;
+    }
+    if (bsp_spinand_read_oob(p0 + 1U, 0U, oob1, 64U) != 0) {
+        return false;
+    }
+    /* W25M02GV / W25N01GV 2K+64B layout: 4 sectors x (8B user OOB + 8B HW ECC).
+     * Require all 8 user OOB slices across page 0 & page 1 to be 0x00 with valid ECC. */
+    for (size_t sec = 0U; sec < 4U; sec++) {
+        size_t base = sec * 16U;
+        for (size_t i = 0U; i < 8U; i++) {
+            if (oob0[base + i] != 0x00U || oob1[base + i] != 0x00U) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 static void cmd_ps(cli_write_fn_t out, void *ctx)
 {
     char *stats_buf = (char *)malloc(2048);
@@ -199,7 +230,7 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             "  bench         - Compare Cacheable DDR1 vs Non-Cacheable DMA pool speed\n"
             "  dbg           - Dump Timer0/INTC/CPSR diagnostic registers\n"
             "  sd [test]     - Probe/mount TF card and run non-destructive R/W test\n"
-            "  nand [read p|format YES] - Probe SPI-NAND, dump page p, or explicitly format data partition\n"
+            "  nand [read p|oob p|scan [s [e]]|scrub_fake_bb [YES]|speed mhz|stats reset|format YES] - SPI-NAND diag & maintenance\n"
             "  ls [path]     - List FatFs directory (e.g. ls 0:/ or ls /assets)\n"
             "  df            - Show mounted storage volume sizes & syscfg\n"
             "  syscfg [set k v|save] - View/update persistent config\n"
@@ -392,6 +423,120 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                    (unsigned long)ni->page_size, (unsigned long)ni->oob_size,
                    (unsigned long)ni->pages_per_block, (unsigned long)ni->num_blocks,
                    bsp_spinand_is_read_only() ? 1 : 0);
+        if (argc >= 2 && strcmp(argv[1], "stats") == 0 && argc >= 3 && strcmp(argv[2], "reset") == 0) {
+            bsp_spinand_reset_stats();
+            diskio_rtos_reset_nand_stats();
+            cli_printf(out, ctx, "SPI-NAND & DHARA stats reset\n");
+            return;
+        }
+        if (argc >= 3 && strcmp(argv[1], "speed") == 0) {
+            uint32_t mhz = (uint32_t)strtoul(argv[2], NULL, 0);
+            if (mhz < 5U) mhz = 5U;
+            if (mhz > 60U) mhz = 60U;
+            bsp_spinand_set_speed(mhz * 1000000UL);
+            cli_printf(out, ctx, "SPI-NAND SPI0 speed set to %lu MHz\n", (unsigned long)mhz);
+            return;
+        }
+        {
+            spinand_stats_t ns;
+            diskio_nand_stats_t ds;
+            bsp_spinand_get_stats(&ns);
+            diskio_rtos_get_nand_stats(&ds);
+            cli_printf(out, ctx,
+                       "  SPI0=%lu MHz  ok(rd=%lu pg=%lu er=%lu late=%lu ecc_corr=%lu)\n"
+                       "  SPI-err(xfer=%lu tmo=%lu ecc=%lu ef=%lu pf=%lu last: rc=%ld op=%lu page=%lu st=0x%02x)\n"
+                       "  DHARA-err(rd=%lu wr=%lu sync=%lu trim=%lu last: err=%ld op=%lu sec=%lu)\n",
+                       (unsigned long)(ns.spi_hz / 1000000UL),
+                       (unsigned long)ns.read_ok, (unsigned long)ns.prog_ok,
+                       (unsigned long)ns.erase_ok, (unsigned long)ns.wait_late_ok,
+                       (unsigned long)ns.ecc_corrected,
+                       (unsigned long)ns.err_spi_xfer, (unsigned long)ns.err_wait_tmo,
+                       (unsigned long)ns.err_ecc_uncor, (unsigned long)ns.err_erase_fail,
+                       (unsigned long)ns.err_prog_fail, (long)ns.last_err_rc,
+                       (unsigned long)ns.last_err_op, (unsigned long)ns.last_err_page,
+                       (unsigned)ns.last_err_st,
+                       (unsigned long)ds.read_err, (unsigned long)ds.write_err,
+                       (unsigned long)ds.sync_err, (unsigned long)ds.trim_err,
+                       (long)ds.last_dhara_err, (unsigned long)ds.last_op,
+                       (unsigned long)ds.last_sector);
+        }
+        if (argc >= 2 && strcmp(argv[1], "scrub_fake_bb") == 0) {
+            bool do_erase = (argc >= 3 && strcmp(argv[2], "YES") == 0);
+            if (do_erase && bsp_spinand_is_read_only()) {
+                cli_printf(out, ctx, "Refusing scrub_fake_bb while SPI-NAND is read-only.\n");
+                return;
+            }
+            uint32_t s_blk = EPASS_NAND_DATA_START_BLOCK;
+            uint32_t e_blk = (ni->num_blocks > 0U) ? (ni->num_blocks - 1U) : 0U;
+            if (s_blk > e_blk) {
+                cli_printf(out, ctx, "Invalid NAND data range [%lu..%lu]\n",
+                           (unsigned long)s_blk, (unsigned long)e_blk);
+                return;
+            }
+            uint32_t bad_total = 0U, matched = 0U, skipped = 0U;
+            uint32_t erased = 0U, erase_err = 0U, verify_fail = 0U;
+            uint32_t skipped_printed = 0U, err_printed = 0U;
+
+            for (uint32_t blk = s_blk; blk <= e_blk; blk++) {
+                uint8_t bbm[2] = {0xFFU, 0xFFU};
+                int rc = bsp_spinand_read_oob(blk * ni->pages_per_block, 0U, bbm, 2U);
+                bool is_bad = (rc != 0 && rc != -5) || (bbm[0] != 0xFFU);
+                if (!is_bad) {
+                    continue;
+                }
+                bad_total++;
+                if (!spinand_is_zero_oob_fake_bad(ni, blk)) {
+                    skipped++;
+                    if (skipped_printed < 16U) {
+                        cli_printf(out, ctx, "  skip non-fake bad blk=%lu (rc=%d bbm=%02x:%02x)\n",
+                                   (unsigned long)blk, rc, (unsigned)bbm[0], (unsigned)bbm[1]);
+                        skipped_printed++;
+                    }
+                    continue;
+                }
+                matched++;
+                if (!do_erase) {
+                    continue;
+                }
+                if ((matched & 15U) == 0U) {
+                    bsp_wdt_kick();
+                }
+                int erc = bsp_spinand_erase_block(blk);
+                if (erc != 0) {
+                    erase_err++;
+                    if (err_printed < 16U) {
+                        cli_printf(out, ctx, "  erase FAIL blk=%lu rc=%d\n",
+                                   (unsigned long)blk, erc);
+                        err_printed++;
+                    }
+                    continue;
+                }
+                uint8_t vbbm[2] = {0x00U, 0x00U};
+                int vrc = bsp_spinand_read_oob(blk * ni->pages_per_block, 0U, vbbm, 2U);
+                if (vrc == 0 && vbbm[0] == 0xFFU) {
+                    erased++;
+                } else {
+                    verify_fail++;
+                    if (err_printed < 16U) {
+                        cli_printf(out, ctx, "  verify FAIL blk=%lu rc=%d bbm=%02x:%02x\n",
+                                   (unsigned long)blk, vrc, (unsigned)vbbm[0], (unsigned)vbbm[1]);
+                        err_printed++;
+                    }
+                }
+            }
+            cli_printf(out, ctx,
+                       "Scrub%s [%lu..%lu]: bad=%lu fake_matched=%lu skipped=%lu erased=%lu erase_err=%lu verify_fail=%lu\n",
+                       do_erase ? "" : " (DRY-RUN)",
+                       (unsigned long)s_blk, (unsigned long)e_blk,
+                       (unsigned long)bad_total, (unsigned long)matched, (unsigned long)skipped,
+                       (unsigned long)erased, (unsigned long)erase_err, (unsigned long)verify_fail);
+            if (!do_erase) {
+                cli_printf(out, ctx, "Dry-run only. To erase matched fake bad blocks, run: nand scrub_fake_bb YES\n");
+            } else {
+                cli_printf(out, ctx, "Scrub complete. Run 'nand format YES' next to rebuild DHARA & FATFS.\n");
+            }
+            return;
+        }
         if (argc >= 2 && strcmp(argv[1], "format") == 0) {
             if (argc < 3 || strcmp(argv[2], "YES") != 0) {
                 cli_printf(out, ctx,
@@ -402,6 +547,132 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             int frc = vfs_storage_format_nand_force();
             cli_printf(out, ctx, "SPI-NAND explicit format rc=%d (%s)\n",
                        frc, frc == 0 ? "OK" : "FAIL");
+            return;
+        }
+        if (argc >= 2 && strcmp(argv[1], "scan") == 0) {
+            uint32_t s_blk = (argc >= 3) ? (uint32_t)strtoul(argv[2], NULL, 0) : 0U;
+            uint32_t e_blk = (argc >= 4) ? (uint32_t)strtoul(argv[3], NULL, 0) : (ni->num_blocks - 1U);
+            if (s_blk >= ni->num_blocks) s_blk = ni->num_blocks - 1U;
+            if (e_blk >= ni->num_blocks) e_blk = ni->num_blocks - 1U;
+            if (e_blk < s_blk) e_blk = s_blk;
+
+            nand_dhara_dev_t *nd = vfs_get_nand_dhara();
+            if (nd && nd->initialized) {
+                const struct dhara_journal *j = &nd->map.journal;
+                uint32_t ppb = nd->ops.pages_per_block ? nd->ops.pages_per_block : 64U;
+                cli_printf(out, ctx,
+                           "DHARA: resumed=%d start=%lu num=%lu cap=%lu used=%lu epoch=%u flags=0x%02x\n"
+                           "  head=%lu(phys_blk=%lu) tail=%lu(phys_blk=%lu) tail_sync=%lu root=%lu bb_cur=%lu bb_last=%lu\n",
+                           nd->resumed ? 1 : 0,
+                           (unsigned long)nd->ops.start_block,
+                           (unsigned long)nd->ops.num_blocks,
+                           (unsigned long)dhara_map_capacity(&nd->map),
+                           (unsigned long)dhara_map_size(&nd->map),
+                           (unsigned)j->epoch, (unsigned)j->flags,
+                           (unsigned long)j->head,
+                           (unsigned long)(nd->ops.start_block + (j->head / ppb)),
+                           (unsigned long)j->tail,
+                           (unsigned long)(nd->ops.start_block + (j->tail / ppb)),
+                           (unsigned long)j->tail_sync,
+                           (unsigned long)j->root,
+                           (unsigned long)j->bb_current,
+                           (unsigned long)j->bb_last);
+            }
+
+            uint32_t bad_total = 0U, bad_die0 = 0U, bad_die1 = 0U, bad_data = 0U;
+            uint32_t bad_rc = 0U, bad_ecc = 0U;
+            uint32_t run_start = 0U, run_len = 0U, max_run = 0U, max_run_start = 0U;
+            uint32_t runs_printed = 0U, runs_total = 0U;
+            int run_rc = 0;
+            uint8_t run_bbm[2] = {0xFFU, 0xFFU};
+
+            for (uint32_t blk = s_blk; blk <= e_blk; blk++) {
+                uint8_t bbm[2] = {0xFFU, 0xFFU};
+                int rc = bsp_spinand_read_oob(blk * ni->pages_per_block, 0U, bbm, 2U);
+                bool is_bad = (rc != 0 && rc != -5) || (bbm[0] != 0xFFU);
+                if (is_bad) {
+                    bad_total++;
+                    if (blk < ni->blocks_per_die) bad_die0++;
+                    else bad_die1++;
+                    if (blk >= EPASS_NAND_DATA_START_BLOCK) bad_data++;
+                    if (rc != 0 && rc != -5) bad_rc++;
+                    if (rc == -5) bad_ecc++;
+
+                    if (run_len == 0U) {
+                        run_start = blk;
+                        run_rc = rc;
+                        run_bbm[0] = bbm[0];
+                        run_bbm[1] = bbm[1];
+                    }
+                    run_len++;
+                    if (run_len > max_run) {
+                        max_run = run_len;
+                        max_run_start = run_start;
+                    }
+                } else if (run_len > 0U) {
+                    runs_total++;
+                    if (runs_printed < 40U) {
+                        cli_printf(out, ctx, "  bad %lu..%lu (n=%lu rc=%d bbm=%02x:%02x)\n",
+                                   (unsigned long)run_start,
+                                   (unsigned long)(run_start + run_len - 1U),
+                                   (unsigned long)run_len, run_rc,
+                                   (unsigned)run_bbm[0], (unsigned)run_bbm[1]);
+                        runs_printed++;
+                    }
+                    run_len = 0U;
+                }
+            }
+            if (run_len > 0U) {
+                runs_total++;
+                if (runs_printed < 40U) {
+                    cli_printf(out, ctx, "  bad %lu..%lu (n=%lu rc=%d bbm=%02x:%02x)\n",
+                               (unsigned long)run_start,
+                               (unsigned long)(run_start + run_len - 1U),
+                               (unsigned long)run_len, run_rc,
+                               (unsigned)run_bbm[0], (unsigned)run_bbm[1]);
+                    runs_printed++;
+                }
+            }
+            cli_printf(out, ctx,
+                       "Scan [%lu..%lu]: bad=%lu (die0=%lu die1=%lu data=%lu rc_err=%lu ecc=%lu) runs=%lu max_run=%lu@%lu\n",
+                       (unsigned long)s_blk, (unsigned long)e_blk,
+                       (unsigned long)bad_total, (unsigned long)bad_die0,
+                       (unsigned long)bad_die1, (unsigned long)bad_data,
+                       (unsigned long)bad_rc, (unsigned long)bad_ecc,
+                       (unsigned long)runs_total, (unsigned long)max_run,
+                       (unsigned long)max_run_start);
+            return;
+        }
+        if (argc >= 3 && strcmp(argv[1], "oob") == 0) {
+            uint32_t page = (uint32_t)strtoul(argv[2], NULL, 0);
+            uint32_t blk = page / ni->pages_per_block;
+            uint32_t die = ni->has_die_select ? (blk / ni->blocks_per_die) : 0U;
+            uint8_t bbm2[2] = {0};
+            uint8_t oob[64] = {0};
+            uint8_t head[16] = {0};
+            uint8_t ecc = 0;
+            size_t oob_len = (ni->oob_size <= sizeof(oob)) ? ni->oob_size : sizeof(oob);
+            int rc2 = bsp_spinand_read_oob(page, 0U, bbm2, 2U);
+            int rc64 = bsp_spinand_read_oob(page, 0U, oob, oob_len);
+            int rcp = bsp_spinand_read_page(page, 0U, head, sizeof(head), &ecc);
+            cli_printf(out, ctx,
+                       "page %lu (blk=%lu die=%lu) bad=%d rc2=%d bbm2=%02x:%02x rc64=%d rcp=%d ecc=0x%02x\n",
+                       (unsigned long)page, (unsigned long)blk, (unsigned long)die,
+                       bsp_spinand_is_bad_block(blk),
+                       rc2, (unsigned)bbm2[0], (unsigned)bbm2[1], rc64, rcp, (unsigned)ecc);
+            cli_printf(out, ctx, "  data[0..15]:");
+            for (int i = 0; i < 16; i++) {
+                cli_printf(out, ctx, " %02x", head[i]);
+            }
+            cli_printf(out, ctx, "\n  oob[0..31]: ");
+            for (size_t i = 0; i < 32U && i < oob_len; i++) {
+                cli_printf(out, ctx, " %02x", oob[i]);
+            }
+            cli_printf(out, ctx, "\n  oob[32..63]:");
+            for (size_t i = 32U; i < 64U && i < oob_len; i++) {
+                cli_printf(out, ctx, " %02x", oob[i]);
+            }
+            cli_printf(out, ctx, "\n");
             return;
         }
         if (argc >= 3 && strcmp(argv[1], "read") == 0) {
@@ -464,6 +735,7 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                 else if (strcmp(argv[3], "hg4274") == 0 || strcmp(argv[3], "hg4274_fix") == 0) c->screen_type = EPASS_SCREEN_HG4274;
                 else if (strcmp(argv[3], "lcd10") == 0 || strcmp(argv[3], "ssd2828") == 0) c->screen_type = EPASS_SCREEN_LCD10_SSD2828;
                 else c->screen_type = (uint32_t)strtoul(argv[3], NULL, 10);
+                c->swap_br = syscfg_default_swap_br(c->screen_type);
             } else if (strcmp(argv[2], "rev") == 0) {
                 if (strcmp(argv[3], "b0.1") == 0 || strcmp(argv[3], "B0.1") == 0) c->board_rev = EPASS_BOARD_REV_B0_1;
                 else c->board_rev = (uint32_t)strtoul(argv[3], NULL, 10);
@@ -513,18 +785,25 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             bool swap = (c->swap_br != 0U);
             if (argc >= 3 && strcmp(argv[2], "boe") == 0) {
                 scr = EPASS_SCREEN_BOE;
-                swap = false;
+                swap = (syscfg_default_swap_br(scr) != 0U);
             } else if (argc >= 3 && strcmp(argv[2], "hsd") == 0) {
                 scr = EPASS_SCREEN_HSD;
-                swap = false;
+                swap = (syscfg_default_swap_br(scr) != 0U);
             } else if (argc >= 3 && strcmp(argv[2], "laowu") == 0) {
                 scr = EPASS_SCREEN_LAOWU;
-                swap = true;
+                swap = (syscfg_default_swap_br(scr) != 0U);
+            } else if (argc >= 3 && strcmp(argv[2], "boe_035") == 0) {
+                scr = EPASS_SCREEN_BOE_035;
+                swap = (syscfg_default_swap_br(scr) != 0U);
+            } else if (argc >= 3 && strcmp(argv[2], "hsd_nv3052") == 0) {
+                scr = EPASS_SCREEN_HSD_NV3052;
+                swap = (syscfg_default_swap_br(scr) != 0U);
             } else if (argc >= 3 && (strcmp(argv[2], "hg4274") == 0 || strcmp(argv[2], "hg4274_fix") == 0)) {
                 scr = EPASS_SCREEN_HG4274;
+                swap = (syscfg_default_swap_br(scr) != 0U);
             } else if (argc >= 3 && (strcmp(argv[2], "lcd10") == 0 || strcmp(argv[2], "ssd2828") == 0)) {
                 scr = EPASS_SCREEN_LCD10_SSD2828;
-                swap = true;
+                swap = (syscfg_default_swap_br(scr) != 0U);
             }
             bsp_disp_init(rev, scr, swap);
             bsp_disp_layer_config(2, 2, DISP_FMT_RGB565,

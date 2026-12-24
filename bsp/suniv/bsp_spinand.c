@@ -38,9 +38,29 @@
 #define STATUS_ECC_UNCOR        0x20U
 
 static spinand_info_t s_info;
+static spinand_stats_t s_stats;
 static bool s_present = false;
 static bool s_read_only = true;
 static uint32_t s_active_die = 0xFFFFFFFFUL;
+
+static void spinand_record_err(uint32_t op, uint32_t page, int rc, uint8_t st)
+{
+    s_stats.last_err_op = op;
+    s_stats.last_err_page = page;
+    s_stats.last_err_rc = rc;
+    s_stats.last_err_st = st;
+    if (rc == -3) {
+        s_stats.err_wait_tmo++;
+    } else if (rc == -5) {
+        s_stats.err_ecc_uncor++;
+    } else if (rc == -6) {
+        s_stats.err_erase_fail++;
+    } else if (rc == -7) {
+        s_stats.err_prog_fail++;
+    } else if (rc < 0) {
+        s_stats.err_spi_xfer++;
+    }
+}
 #if !defined(EPASS_SPL_BUILD) && !defined(EPASS_HOST_TEST)
 static SemaphoreHandle_t s_spinand_mtx = NULL;
 
@@ -119,6 +139,22 @@ static int spinand_wait_ready(uint8_t *out_status, uint32_t timeout_us)
             return 0;
         }
         if (bsp_timer_get_us64() > deadline) {
+            /* Re-read REG_STATUS once after deadline: if this task was preempted
+             * by another FreeRTOS thread while OIP cleared, do not misreport timeout. */
+            rc = spinand_get_feature(REG_STATUS, &st);
+            if (rc != 0) {
+                return rc;
+            }
+            if (!(st & STATUS_OIP)) {
+                s_stats.wait_late_ok++;
+                if (out_status) {
+                    *out_status = st;
+                }
+                return 0;
+            }
+            if (out_status) {
+                *out_status = st;
+            }
             return -3;
         }
     }
@@ -169,6 +205,7 @@ int bsp_spinand_init(bool read_only)
     s_read_only = read_only;
     s_active_die = 0xFFFFFFFFUL;
     memset(&s_info, 0, sizeof(s_info));
+    memset(&s_stats, 0, sizeof(s_stats));
 
     /* Probe at 20 MHz (eff_hz <= 24 MHz -> SDM=1 rising-edge sample) for wide timing margin,
      * with 3-attempt retry so warm SPL->RTOS handoff never trips on a busy or glitching bus. */
@@ -264,6 +301,7 @@ int bsp_spinand_init(bool read_only)
 
     /* Raise SPI0 bus clock to 50 MHz (AHB 200 / 4, mid-window zero-adjustment) after ID probe */
     bsp_spi0_set_speed(50000000UL);
+    s_stats.spi_hz = 50000000UL;
 
     /* Ensure on-die ECC is enabled; keep BUF=1 for Winbond standard cache read */
     if (!read_only) {
@@ -293,9 +331,39 @@ void bsp_spinand_set_read_only(bool ro)
     }
 }
 
+void bsp_spinand_set_speed(uint32_t speed_hz)
+{
+    if (!s_present || speed_hz == 0U) {
+        return;
+    }
+    spinand_lock();
+    bsp_spi0_set_speed(speed_hz);
+    s_stats.spi_hz = speed_hz;
+    spinand_unlock();
+}
+
 const spinand_info_t *bsp_spinand_get_info(void)
 {
     return s_present ? &s_info : NULL;
+}
+
+void bsp_spinand_get_stats(spinand_stats_t *out)
+{
+    if (!out) {
+        return;
+    }
+    spinand_lock();
+    *out = s_stats;
+    spinand_unlock();
+}
+
+void bsp_spinand_reset_stats(void)
+{
+    spinand_lock();
+    uint32_t hz = s_stats.spi_hz;
+    memset(&s_stats, 0, sizeof(s_stats));
+    s_stats.spi_hz = hz;
+    spinand_unlock();
 }
 
 static int spinand_read_page_locked(uint32_t page, uint32_t col, void *buf, size_t len, uint8_t *ecc_status)
@@ -310,6 +378,7 @@ static int spinand_read_page_locked(uint32_t page, uint32_t col, void *buf, size
         return -1;
     }
     if (spinand_select_die_for_page(page) != 0) {
+        spinand_record_err(1U, page, -1, 0U);
         return -1;
     }
 
@@ -320,15 +389,20 @@ static int spinand_read_page_locked(uint32_t page, uint32_t col, void *buf, size
     read_cmd[3] = (uint8_t)(lpage & 0xFFU);
     rc = bsp_spi0_cmd_write(read_cmd, 4, NULL, 0);
     if (rc != 0) {
+        spinand_record_err(1U, page, rc, 0U);
         return rc;
     }
 
-    rc = spinand_wait_ready(&st, 20000U);
+    rc = spinand_wait_ready(&st, 100000U);
     if (rc != 0) {
+        spinand_record_err(1U, page, rc, st);
         return rc;
     }
     if (ecc_status) {
         *ecc_status = st & STATUS_ECC_MASK;
+    }
+    if ((st & STATUS_ECC_MASK) == STATUS_ECC_CORR) {
+        s_stats.ecc_corrected++;
     }
 
     if (len >= 16U) {
@@ -345,12 +419,15 @@ static int spinand_read_page_locked(uint32_t page, uint32_t col, void *buf, size
         rc = bsp_spi0_cmd_read(cache_cmd, 4, (uint8_t *)buf, len);
     }
     if (rc != 0) {
+        spinand_record_err(1U, page, rc, st);
         return rc;
     }
 
     if ((st & STATUS_ECC_MASK) == STATUS_ECC_UNCOR) {
+        spinand_record_err(1U, page, -5, st);
         return -5; /* uncorrectable ECC */
     }
+    s_stats.read_ok++;
     return 0;
 }
 
@@ -411,14 +488,19 @@ int bsp_spinand_erase_block(uint32_t block)
     cmd[3] = (uint8_t)(lpage & 0xFFU);
     rc = bsp_spi0_cmd_write(cmd, 4, NULL, 0);
     if (rc != 0) {
+        spinand_record_err(3U, page, rc, 0U);
         spinand_unlock();
         return rc;
     }
-    rc = spinand_wait_ready(&st, 50000U);
-    spinand_unlock();
+    rc = spinand_wait_ready(&st, 200000U);
     if (rc != 0 || (st & STATUS_E_FAIL)) {
+        int err_rc = (rc != 0) ? rc : -6;
+        spinand_record_err(3U, page, err_rc, st);
+        spinand_unlock();
         return -6;
     }
+    s_stats.erase_ok++;
+    spinand_unlock();
     return 0;
 }
 
@@ -448,6 +530,7 @@ int bsp_spinand_program_page(uint32_t page, uint32_t col, const void *buf, size_
     load_cmd[2] = (uint8_t)(col & 0xFFU);
     rc = bsp_spi0_cmd_write(load_cmd, 3, (const uint8_t *)buf, len);
     if (rc != 0) {
+        spinand_record_err(2U, page, rc, 0U);
         spinand_unlock();
         return rc;
     }
@@ -459,15 +542,20 @@ int bsp_spinand_program_page(uint32_t page, uint32_t col, const void *buf, size_
     exec_cmd[3] = (uint8_t)(lpage & 0xFFU);
     rc = bsp_spi0_cmd_write(exec_cmd, 4, NULL, 0);
     if (rc != 0) {
+        spinand_record_err(2U, page, rc, 0U);
         spinand_unlock();
         return rc;
     }
 
-    rc = spinand_wait_ready(&st, 20000U);
-    spinand_unlock();
+    rc = spinand_wait_ready(&st, 100000U);
     if (rc != 0 || (st & STATUS_P_FAIL)) {
+        int err_rc = (rc != 0) ? rc : -7;
+        spinand_record_err(2U, page, err_rc, st);
+        spinand_unlock();
         return -7;
     }
+    s_stats.prog_ok++;
+    spinand_unlock();
     return 0;
 }
 

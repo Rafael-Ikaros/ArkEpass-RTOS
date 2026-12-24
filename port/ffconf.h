@@ -53,4 +53,4 @@
 #else
 #define FF_FS_REENTRANT 1
 #endif
-#define FF_FS_TIMEOUT   5000
+#define FF_FS_TIMEOUT   15000

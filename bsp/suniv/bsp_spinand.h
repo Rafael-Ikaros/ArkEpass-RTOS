@@ -17,11 +17,32 @@ typedef struct {
     bool     is_macronix;
 } spinand_info_t;
 
+typedef struct {
+    uint32_t read_ok;
+    uint32_t prog_ok;
+    uint32_t erase_ok;
+    uint32_t wait_late_ok;
+    uint32_t err_spi_xfer;
+    uint32_t err_wait_tmo;
+    uint32_t err_ecc_uncor;
+    uint32_t err_erase_fail;
+    uint32_t err_prog_fail;
+    uint32_t ecc_corrected;
+    int32_t  last_err_rc;
+    uint32_t last_err_op;
+    uint32_t last_err_page;
+    uint8_t  last_err_st;
+    uint32_t spi_hz;
+} spinand_stats_t;
+
 int bsp_spinand_init(bool read_only);
 bool bsp_spinand_is_present(void);
 bool bsp_spinand_is_read_only(void);
 void bsp_spinand_set_read_only(bool ro);
+void bsp_spinand_set_speed(uint32_t speed_hz);
 const spinand_info_t *bsp_spinand_get_info(void);
+void bsp_spinand_get_stats(spinand_stats_t *out);
+void bsp_spinand_reset_stats(void);
 
 int bsp_spinand_read_page(uint32_t page, uint32_t col, void *buf, size_t len, uint8_t *ecc_status);
 int bsp_spinand_read_oob(uint32_t page, uint32_t col, void *buf, size_t len);

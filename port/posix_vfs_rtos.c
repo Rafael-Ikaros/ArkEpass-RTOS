@@ -452,7 +452,13 @@ int usleep(useconds_t usec)
     uint32_t rem = (uint32_t)(usec % 1000U);
     if (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING && ms > 0U) {
         vTaskDelay(pdMS_TO_TICKS(ms));
-    } else if (ms > 0U) {
+        /* Avoid busy-waiting sub-ms remainder after a multi-ms RTOS sleep */
+        if (ms == 1U && rem > 0U) {
+            bsp_udelay(rem);
+        }
+        return 0;
+    }
+    if (ms > 0U) {
         bsp_udelay(ms * 1000U);
     }
     if (rem > 0U) {
