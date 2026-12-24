@@ -243,6 +243,11 @@ void screens_touch_feedback(bool down, int position_raw, unsigned progress)
 
 void screen_show(screen_id_t id)
 {
+#ifdef EPASS_BIGSCREEN_LITE
+    if (id == SCREEN_SPINNER) {
+        id = SCREEN_MAINMENU;
+    }
+#endif
     if (ui_plane_fade_active() || (unsigned)id >= SCREEN_COUNT || !pages[id].create || current == id) {
         return;
     }
@@ -332,6 +337,11 @@ void screens_restore_after_app(screen_id_t target)
     if (fb) {
         memset(fb, 0, ui_host_get_fb_bytes());
     }
+#ifdef EPASS_BIGSCREEN_LITE
+    if (target == SCREEN_SPINNER) {
+        target = SCREEN_MAINMENU;
+    }
+#endif
     if (target == SCREEN_SPINNER || (unsigned)target >= SCREEN_COUNT || !pages[target].create) {
         current = SCREEN_SPINNER;
         owned = false;
@@ -368,11 +378,17 @@ void screens_power_short(void)
         screen_confirm_shutdown_cancel();
         return;
     }
+#ifdef EPASS_BIGSCREEN_LITE
+    if (current != SCREEN_MAINMENU) {
+        screen_show(SCREEN_MAINMENU);
+    }
+#else
     /* Do NOT open Main Menu on power short-press from playback screen;
      * only collapse open UI overlays/menus back to the pass playback screen. */
     if (current != SCREEN_SPINNER) {
         screen_show(SCREEN_SPINNER);
     }
+#endif
 }
 
 void screens_power_double(void)

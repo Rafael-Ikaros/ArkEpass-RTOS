@@ -63,3 +63,16 @@ bool     boot_handoff_is_valid(const epass_boot_handoff_t *h);
 /* RAM-assisted high-speed FEL flash job descriptor helpers ("RFJ1" @ 0x80F00000). */
 void     ramflash_job_seal(epass_ramflash_job_t *j);
 bool     ramflash_job_is_valid(const epass_ramflash_job_t *j);
+
+/* Strict A/B OTA trial confirmation health gate (host-testable). */
+typedef struct {
+    uint32_t uptime_ms;
+    bool     display_handoff_ready;
+    bool     storage_mounted;
+    bool     nand_format_blocked;
+    bool     video_fatal_error;
+    bool     video_paused_or_app_active;
+    uint32_t video_presented_frames;
+} bootctrl_trial_health_t;
+
+bool     bootctrl_trial_health_ready(const bootctrl_trial_health_t *h);

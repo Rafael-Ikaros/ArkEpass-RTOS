@@ -23,7 +23,7 @@
 #define EPASS_GIT_TAG "FreeRTOS"
 #endif
 #ifndef EPASS_GIT_VERSION
-#define EPASS_GIT_VERSION "Next"
+#define EPASS_GIT_VERSION "RTOS"
 #endif
 #define APP_VERSION EPASS_GIT_TAG
 #define APP_VERSION_STRING (APP_VERSION "_" EPASS_GIT_VERSION)
@@ -49,7 +49,7 @@
 
 // ========== PRTS Configuration ==========
 #define PRTS_OPERATORS_MAX 256
-#define PRTS_TIMER_MAX 1024
+#define PRTS_TIMER_MAX 64
 #define PRTS_OPERATOR_PARSE_LOG "/root/.epass/asset.log"
 #define PRTS_ORDER_FILE "/root/.epass/epass_oporder.txt"
 #define PRTS_ASSET_VERSION_NUMBER 3

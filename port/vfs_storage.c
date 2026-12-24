@@ -24,6 +24,7 @@ static nand_dhara_dev_t s_nand_dhara;
 static bool s_sd_mounted = false;
 static bool s_nand_mounted = false;
 static bool s_nand_ro = true;
+static bool s_nand_format_blocked = false;
 static syscfg_data_t s_syscfg;
 
 static bool     s_free_cache_valid = false;
@@ -35,9 +36,17 @@ static uint32_t s_nand_total_kib_cached = 0U;
 static uint32_t s_nand_free_kib_cached = 0U;
 #endif
 
-bool vfs_storage_is_sd_mounted(void)     { return s_sd_mounted; }
-bool vfs_storage_is_nand_mounted(void)   { return s_nand_mounted; }
-bool vfs_storage_is_nand_read_only(void) { return s_nand_ro; }
+bool vfs_storage_is_sd_mounted(void)        { return s_sd_mounted; }
+bool vfs_storage_is_nand_mounted(void)      { return s_nand_mounted; }
+bool vfs_storage_is_nand_read_only(void)    { return s_nand_ro; }
+bool vfs_storage_is_nand_format_blocked(void) { return s_nand_format_blocked; }
+
+bool vfs_nand_should_auto_mkfs(bool dhara_resumed, bool data_blank)
+{
+    /* Only auto-format truly virgin/erased NAND. Any existing DHARA metadata or
+     * non-0xFF user/UBIFS payload blocks automatic formatting to prevent data loss. */
+    return !dhara_resumed && data_blank;
+}
 
 void vfs_storage_invalidate_free_cache(void)
 {
@@ -431,8 +440,52 @@ int vfs_storage_mount_sd(void)
     return -2;
 }
 
+static bool nand_region_is_blank(const nand_raw_ops_t *ops)
+{
+    if (!ops || !ops->read || ops->page_size == 0U || ops->pages_per_block == 0U || ops->num_blocks == 0U) {
+        return false;
+    }
+    uint8_t sample[256];
+    uint32_t sample_len = (ops->page_size < sizeof(sample)) ? ops->page_size : (uint32_t)sizeof(sample);
+    uint32_t checked = 0U;
+
+    for (uint32_t rel = 0U; rel < ops->num_blocks && checked < 8U; rel++) {
+        uint32_t blk = ops->start_block + rel;
+        if (ops->is_bad && ops->is_bad(ops->ctx, blk)) {
+            continue;
+        }
+        uint32_t page0 = blk * ops->pages_per_block;
+        if (ops->read(ops->ctx, page0, 0U, sample_len, sample) != 0) {
+            /* Fail-safe: unreadable NAND must never be treated as blank. */
+            return false;
+        }
+        for (uint32_t i = 0U; i < sample_len; i++) {
+            if (sample[i] != 0xFFU) {
+                return false;
+            }
+        }
+        checked++;
+    }
+    return checked > 0U;
+}
+
+static void vfs_nand_ensure_dirs(void)
+{
+    (void)f_mkdir("1:/assets");
+    (void)f_mkdir("1:/apps");
+    (void)f_mkdir("1:/dispimg");
+    (void)f_mkdir("1:/import-log");
+    (void)f_mkdir("1:/boot-animation");
+    (void)f_mkdir("1:/themes");
+    (void)f_mkdir("1:/update");
+#ifndef EPASS_HOST_TEST
+    boot_splash_ensure_readme("1:");
+#endif
+}
+
 int vfs_storage_mount_nand(bool mkfs_if_empty)
 {
+    s_nand_format_blocked = false;
 #ifndef EPASS_HOST_TEST
     const spinand_info_t *info;
     int nand_rc = bsp_spinand_init(s_nand_ro);
@@ -463,64 +516,41 @@ int vfs_storage_mount_nand(bool mkfs_if_empty)
     }
     diskio_rtos_bind_nand(&s_nand_dhara);
 #endif
-    if (f_mount(&s_fs_nand, "1:", 1) == FR_OK) {
+    FRESULT mount_fr = f_mount(&s_fs_nand, "1:", 1);
+    if (mount_fr == FR_OK) {
         s_nand_mounted = true;
+        s_nand_format_blocked = false;
         s_free_cache_valid = false;
         if (!s_nand_ro) {
-            (void)f_mkdir("1:/assets");
-            (void)f_mkdir("1:/apps");
-            (void)f_mkdir("1:/dispimg");
-            (void)f_mkdir("1:/import-log");
-            (void)f_mkdir("1:/boot-animation");
-            (void)f_mkdir("1:/themes");
-            (void)f_mkdir("1:/update");
-#ifndef EPASS_HOST_TEST
-            boot_splash_ensure_readme("1:");
-#endif
+            vfs_nand_ensure_dirs();
             dhara_error_t derr = DHARA_E_NONE;
             (void)nand_dhara_sync(&s_nand_dhara, &derr);
         }
         return 0;
     }
     if (mkfs_if_empty && !s_nand_ro) {
+        bool data_blank = !s_nand_dhara.resumed &&
+                          s_nand_dhara.initialized &&
+                          nand_region_is_blank(&s_nand_dhara.ops);
+        if (!vfs_nand_should_auto_mkfs(s_nand_dhara.resumed, data_blank)) {
+            s_nand_mounted = false;
+            s_nand_format_blocked = true;
+            printf("[vfs] NAND mount failed (fr=%d, resumed=%d, blank=%d) -> REFUSING auto-format to protect user data! Run 'nand format YES' if intentional.\n",
+                   (int)mount_fr, s_nand_dhara.resumed ? 1 : 0, data_blank ? 1 : 0);
+            return -5;
+        }
         static uint8_t s_mkfs_work[4096];
-        printf("[vfs] Formatting SPI-NAND DHARA volume (start_block=%u) as FAT...\n",
-               (unsigned)EPASS_NAND_DATA_START_BLOCK);
+        printf("[vfs] Virgin SPI-NAND detected -> formatting DHARA volume as FAT...\n");
         MKFS_PARM opt = { FM_ANY | FM_SFD, 0, 0, 0, 0 };
         FRESULT fr = f_mkfs("1:", &opt, s_mkfs_work, sizeof(s_mkfs_work));
-#ifndef EPASS_HOST_TEST
-        if (fr != FR_OK) {
-            /* Stale UBIFS or shifted-partition DHARA journal pages can cause FR_DISK_ERR:
-             * cleanly erase all non-bad blocks in the data partition and re-init DHARA once. */
-            printf("[vfs] f_mkfs failed (fr=%d) -> wiping stale data blocks %u..%u & retrying...\n",
-                   (int)fr, (unsigned)EPASS_NAND_DATA_START_BLOCK, (unsigned)(info->num_blocks - 1U));
-            for (uint32_t blk = EPASS_NAND_DATA_START_BLOCK; blk < info->num_blocks; blk++) {
-                if (!bsp_spinand_is_bad_block(blk)) {
-                    (void)bsp_spinand_erase_block(blk);
-                }
-            }
-            nand_dhara_deinit(&s_nand_dhara);
-            if (nand_dhara_init(&s_nand_dhara, &ops, 4U) == 0) {
-                diskio_rtos_bind_nand(&s_nand_dhara);
-                fr = f_mkfs("1:", &opt, s_mkfs_work, sizeof(s_mkfs_work));
-            }
-        }
-#endif
         if (fr == FR_OK && f_mount(&s_fs_nand, "1:", 1) == FR_OK) {
             (void)f_setlabel("1:EPASS-NAND");
-            (void)f_mkdir("1:/assets");
-            (void)f_mkdir("1:/apps");
-            (void)f_mkdir("1:/dispimg");
-            (void)f_mkdir("1:/import-log");
-            (void)f_mkdir("1:/boot-animation");
-            (void)f_mkdir("1:/themes");
-            (void)f_mkdir("1:/update");
-#ifndef EPASS_HOST_TEST
-            boot_splash_ensure_readme("1:");
-#endif
+            vfs_nand_ensure_dirs();
             dhara_error_t derr = DHARA_E_NONE;
             (void)nand_dhara_sync(&s_nand_dhara, &derr);
             s_nand_mounted = true;
+            s_nand_format_blocked = false;
+            s_free_cache_valid = false;
             printf("[vfs] SPI-NAND FAT formatted and mounted cleanly!\n");
             return 0;
         }
@@ -528,6 +558,80 @@ int vfs_storage_mount_nand(bool mkfs_if_empty)
     }
     s_nand_mounted = false;
     return -4;
+}
+
+int vfs_storage_format_nand_force(void)
+{
+    if (s_nand_ro) {
+        printf("[vfs] Refusing forced NAND format while read-only\n");
+        return -1;
+    }
+    (void)f_mount(NULL, "1:", 0);
+    s_nand_mounted = false;
+    s_free_cache_valid = false;
+
+#ifndef EPASS_HOST_TEST
+    const spinand_info_t *info = bsp_spinand_get_info();
+    if (!info) {
+        if (bsp_spinand_init(false) != 0) {
+            return -2;
+        }
+        info = bsp_spinand_get_info();
+    }
+    if (!info || info->num_blocks <= EPASS_NAND_DATA_START_BLOCK) {
+        return -2;
+    }
+    nand_raw_ops_t ops = {
+        .page_size = info->page_size,
+        .pages_per_block = info->pages_per_block,
+        .start_block = EPASS_NAND_DATA_START_BLOCK,
+        .num_blocks = info->num_blocks - EPASS_NAND_DATA_START_BLOCK,
+        .read_only = false,
+        .is_bad = spinand_is_bad_cb,
+        .mark_bad = spinand_mark_bad_cb,
+        .erase = spinand_erase_cb,
+        .prog = spinand_prog_cb,
+        .read = spinand_read_cb,
+        .ctx = NULL,
+    };
+#else
+    if (!s_nand_dhara.initialized || !s_nand_dhara.ops.erase) {
+        return -2;
+    }
+    nand_raw_ops_t ops = s_nand_dhara.ops;
+    ops.read_only = false;
+#endif
+
+    printf("[vfs] Explicit NAND format: erasing data blocks %u..%u...\n",
+           (unsigned)ops.start_block, (unsigned)(ops.start_block + ops.num_blocks - 1U));
+    for (uint32_t rel = 0U; rel < ops.num_blocks; rel++) {
+        uint32_t blk = ops.start_block + rel;
+        if (!ops.is_bad || !ops.is_bad(ops.ctx, blk)) {
+            (void)ops.erase(ops.ctx, blk);
+        }
+    }
+    nand_dhara_deinit(&s_nand_dhara);
+    if (nand_dhara_init(&s_nand_dhara, &ops, 4U) != 0) {
+        return -3;
+    }
+    diskio_rtos_bind_nand(&s_nand_dhara);
+
+    static uint8_t s_mkfs_work[4096];
+    MKFS_PARM opt = { FM_ANY | FM_SFD, 0, 0, 0, 0 };
+    FRESULT fr = f_mkfs("1:", &opt, s_mkfs_work, sizeof(s_mkfs_work));
+    if (fr != FR_OK || f_mount(&s_fs_nand, "1:", 1) != FR_OK) {
+        printf("[vfs] Explicit NAND format failed (fr=%d)\n", (int)fr);
+        return -4;
+    }
+    (void)f_setlabel("1:EPASS-NAND");
+    vfs_nand_ensure_dirs();
+    dhara_error_t derr = DHARA_E_NONE;
+    (void)nand_dhara_sync(&s_nand_dhara, &derr);
+    s_nand_mounted = true;
+    s_nand_format_blocked = false;
+    s_free_cache_valid = false;
+    printf("[vfs] Explicit SPI-NAND format complete & mounted.\n");
+    return 0;
 }
 
 int vfs_storage_init(bool nand_read_only)

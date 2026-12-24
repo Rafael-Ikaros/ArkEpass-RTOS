@@ -19,6 +19,7 @@
 #include "bsp_disp.h"
 #include "bsp_dma_pool.h"
 #include "bsp_timer.h"
+#include "vdec/f1base.h"
 #include "vdec/h264_dpb.h"
 #include "vdec/h264_parser.h"
 #include "vdec/mp4_demux.h"
@@ -156,7 +157,8 @@ static void vp_decode_task(void *arg)
     vp_mp_priv_t *p = (vp_mp_priv_t *)mp->priv;
     unsigned int sample_idx = 0;
     bool pending_flush = false;
-    uint64_t next_us = 0;
+    f1_pacer pacer;
+    f1_init(&pacer, mp->frame_duration_us, p->demux.fraction, p->demux.denominator);
 
     while (!atomic_load(&p->stop_req)) {
         if (atomic_exchange(&mp->seek_pending, 0)) {
@@ -165,7 +167,8 @@ static void vp_decode_task(void *arg)
             h264_dpb_init(&p->dpb, p->cap_count, p->max_ref, p->max_fnum, p->reorder);
             p->last_shown_slot = -1;
             pending_flush = false;
-            next_us = 0;
+            pacer.next = 0ULL;
+            pacer.carry = 0U;
             atomic_store(&mp->pos_ms, sample_to_ms(mp->frame_duration_us, sample_idx));
         }
 
@@ -178,7 +181,8 @@ static void vp_decode_task(void *arg)
                 atomic_load(&mp->rot_request) != atomic_load(&mp->rot_angle)) {
                 vp_present_slot(mp, p, p->last_shown_slot);
             }
-            next_us = 0;
+            pacer.next = 0ULL;
+            pacer.carry = 0U;
             vTaskDelay(pdMS_TO_TICKS(15));
             continue;
         }
@@ -252,16 +256,19 @@ static void vp_decode_task(void *arg)
         }
 
         if (out >= 0) {
-            uint64_t now = bsp_timer_get_us64();
             if (!paused) {
-                if (next_us == 0ULL) {
-                    next_us = now;
-                } else if (now < next_us) {
-                    usleep((useconds_t)(next_us - now));
-                } else if (now > next_us + 2000000ULL) {
-                    next_us = now;
+                uint32_t wait_us = f1_wait(&pacer, bsp_timer_get_us64());
+                while (wait_us > 0U &&
+                       !atomic_load(&p->stop_req) &&
+                       !atomic_load(&mp->seek_pending) &&
+                       !atomic_load(&mp->paused)) {
+                    uint32_t slice = (wait_us > 20000U) ? 20000U : wait_us;
+                    usleep((useconds_t)slice);
+                    wait_us -= slice;
                 }
-                next_us += mp->frame_duration_us;
+                if (atomic_load(&p->stop_req)) {
+                    break;
+                }
             }
             vp_present_slot(mp, p, out);
             atomic_store(&mp->pos_ms, sample_to_ms(mp->frame_duration_us, sample_idx));

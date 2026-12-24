@@ -167,6 +167,44 @@ static void test_epfw_and_epu_soc_isolation(void)
     assert(ramflash_job_is_valid(&rfj));
     rfj.boot_mode = 2U;
     assert(!ramflash_job_is_valid(&rfj));
+
+    /* Strict A/B OTA trial confirmation health gate */
+    bootctrl_trial_health_t th = {
+        .uptime_ms = 5000U,
+        .display_handoff_ready = true,
+        .storage_mounted = true,
+        .nand_format_blocked = false,
+        .video_fatal_error = false,
+        .video_paused_or_app_active = false,
+        .video_presented_frames = 3U,
+    };
+    assert(bootctrl_trial_health_ready(&th));
+
+    bootctrl_trial_health_t bad = th;
+    bad.uptime_ms = 4999U;
+    assert(!bootctrl_trial_health_ready(&bad));
+
+    bad = th;
+    bad.display_handoff_ready = false;
+    assert(!bootctrl_trial_health_ready(&bad));
+
+    bad = th;
+    bad.storage_mounted = false;
+    assert(!bootctrl_trial_health_ready(&bad));
+
+    bad = th;
+    bad.nand_format_blocked = true;
+    assert(!bootctrl_trial_health_ready(&bad));
+
+    bad = th;
+    bad.video_fatal_error = true;
+    assert(!bootctrl_trial_health_ready(&bad));
+
+    bad = th;
+    bad.video_presented_frames = 2U;
+    assert(!bootctrl_trial_health_ready(&bad));
+    bad.video_paused_or_app_active = true;
+    assert(bootctrl_trial_health_ready(&bad));
 }
 
 int main(void)

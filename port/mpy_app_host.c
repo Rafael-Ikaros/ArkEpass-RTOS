@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef EPASS_ENABLE_MICROPYTHON
+
 #include "FreeRTOS.h"
 #include "semphr.h"
 #include "task.h"
@@ -391,3 +393,27 @@ const mpy_app_entry_t *mpy_app_host_get(int idx)
     if (idx < 0 || idx >= s_app_count) return NULL;
     return &s_apps[idx];
 }
+
+#else /* !EPASS_ENABLE_MICROPYTHON */
+
+void mpy_app_host_init(void) {}
+void mpy_app_host_rescan(void) {}
+int  mpy_app_host_count(void) { return 0; }
+const mpy_app_entry_t *mpy_app_host_get(int idx) { (void)idx; return NULL; }
+int  mpy_app_host_launch(int idx) { (void)idx; return -1; }
+
+int mpy_app_host_eval(const char *code, char *out_buf, size_t out_sz)
+{
+    (void)code;
+    if (out_buf && out_sz) snprintf(out_buf, out_sz, "MicroPython disabled in this build\n");
+    return -1;
+}
+
+int mpy_app_host_run_file(const char *path, char *out_buf, size_t out_sz)
+{
+    (void)path;
+    if (out_buf && out_sz) snprintf(out_buf, out_sz, "MicroPython disabled in this build\n");
+    return -1;
+}
+
+#endif /* EPASS_ENABLE_MICROPYTHON */

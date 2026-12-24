@@ -123,6 +123,21 @@ static void test_screenshot_compositor(void)
     /* x=3: HWC opaque green pixel sits above UI -> G=255, R=0, B=0 */
     assert(row[3 * 3 + 1] == 255 && row[3 * 3 + 2] == 0 && row[3 * 3 + 0] == 0);
 
+    /* Layer 1 RGB565 (portrait split UI bottom pane): pure green 0x07E0 */
+    uint16_t ov565[4] = { 0x07E0U, 0x07E0U, 0x07E0U, 0x07E0U };
+    screenshot_scene_t sc2;
+    memset(&sc2, 0, sizeof(sc2));
+    sc2.has_overlay = true;
+    sc2.ov_is_argb8888 = false;
+    sc2.ov_x = 1; sc2.ov_y = 0; sc2.ov_w = 4; sc2.ov_h = 1; sc2.ov_pitch = 8;
+    sc2.ov_alpha = 255; sc2.ov_rgb565 = ov565;
+    memset(row, 0, sizeof(row));
+    screenshot_composite_row_bgr(&sc2, 0, row, 16);
+    assert(row[0 * 3 + 0] == 0 && row[0 * 3 + 1] == 0 && row[0 * 3 + 2] == 0);
+    assert(row[1 * 3 + 0] == 0 && row[1 * 3 + 1] == 255 && row[1 * 3 + 2] == 0);
+    assert(row[4 * 3 + 0] == 0 && row[4 * 3 + 1] == 255 && row[4 * 3 + 2] == 0);
+    assert(row[5 * 3 + 0] == 0 && row[5 * 3 + 1] == 0 && row[5 * 3 + 2] == 0);
+
     printf("[PASS] test_screenshot_compositor\n");
 }
 

@@ -34,7 +34,9 @@
 #include "usbd_rndis.h"
 #include "vfs_storage.h"
 
+#ifndef EPASS_BIGSCREEN_LITE
 extern prts_t g_prts;
+#endif
 
 /* LwIP sys_now() millisecond timer */
 uint32_t sys_now(void)
@@ -54,8 +56,9 @@ static uint8_t s_wifi_mac[6] = { 0x02, 0xE5, 0x50, 0xB0, 0x01, 0x01 };
 static net_wifi_tx_fn_t s_wifi_tx_fn = NULL;
 static void *s_wifi_tx_ctx = NULL;
 
-/* Thread-safe raw Ethernet RX ring from xr819_bh_task -> lwip_net task */
-#define NET_WIFI_RX_SLOTS 16U
+/* Thread-safe raw Ethernet RX ring from xr819_bh_task -> lwip_net task.
+ * 64 slots (~96 KiB) absorbs 1080p H.264 IDR bursts without dropping packets. */
+#define NET_WIFI_RX_SLOTS 64U
 #define NET_WIFI_RX_MTU   1536U
 typedef struct {
     uint16_t len;
@@ -80,6 +83,7 @@ static uint32_t s_dhcp_rx = 0;
 static uint32_t s_dhcp_tx = 0;
 static uint32_t s_telnet_clients = 0;
 static uint32_t s_http_requests = 0;
+static volatile uint64_t s_last_http_us = 0ULL;
 
 /* ---------- Alignment-safe embedded DHCPv4 server (ARM926 safe) ---------- */
 
@@ -561,19 +565,24 @@ static const char s_webui_html[] =
     "<button onclick=\"rc('ui key 3')\">KEY3 OK</button>"
     "<button onclick=\"rc('ui key 4')\">KEY4 Back</button>"
     "<button onclick=\"rc('ui scr main')\">Menu</button>"
-    "<button onclick=\"rc('app run bambu_panel')\">Bambu Panel</button>"
+    "<button onclick=\"rc('app switch bambu_panel')\">Bambu Panel</button>"
+    "<button onclick=\"rc('app switch usb_cast')\">USB Cast</button>"
     "<button class=del onclick=\"rc('app stop')\">Stop App</button></div>"
+    "<div class=card><b>Boot Auto-Launch</b><br>"
+    "<button onclick=\"setBootApp('bambu_panel')\">Boot: Bambu Panel</button>"
+    "<button onclick=\"setBootApp('usb_cast')\">Boot: USB Cast</button>"
+    "<button onclick=\"setBootApp('none')\">Boot: Main Menu</button></div>"
     "<div class=card><b>Controls</b><br>"
     "<button onclick='syncTime()'>Sync PC Time</button>"
-    "<button onclick='setBoot(0)'>Boot: Clean Logo</button>"
-    "<button onclick='setBoot(1)'>Boot: srgnboot BIOS</button>"
+    "<button onclick='setBoot(0)'>Splash: Clean Logo</button>"
+    "<button onclick='setBoot(1)'>Splash: srgnboot BIOS</button>"
     "<button onclick='reloadShot()'>Refresh Screen</button>"
     "<img id=shot src='/api/screenshot'></div>"
     "<div class=card><b>Operators</b><table id=ops></table></div>"
     "<script>"
     "async function rc(c){await fetch('/api/cmd?c='+encodeURIComponent(c));setTimeout(reloadShot,450);}"
     "async function load(){let s=await(await fetch('/api/status')).json();"
-    "st.textContent=`CPU ${s.cpu_mhz}MHz | Bat ${s.bat_mv}mV (${s.bat_pct}%) | Time ${s.time} | BootStyle ${s.boot_style} | Op #${s.op_idx}`;"
+    "st.textContent=`CPU ${s.cpu_mhz}MHz | Bat ${s.bat_mv}mV (${s.bat_pct}%) | Time ${s.time} | BootApp ${s.boot_app||'none'} | BootStyle ${s.boot_style}`;"
     "let o=await(await fetch('/api/operators')).json();ops.innerHTML='';"
     "o.operators.forEach(x=>{let tr=document.createElement('tr');"
     "tr.innerHTML=`<td>${x.idx==o.current?'<b>* ':''}${x.name}${x.idx==o.current?'</b>':''} <small>(${x.source})</small></td>"
@@ -584,6 +593,7 @@ static const char s_webui_html[] =
     "async function syncTime(){let e=Math.floor(Date.now()/1000),tz=-Math.round(new Date().getTimezoneOffset()/60);"
     "await fetch(`/api/time?epoch=${e}&tz=${tz}`);load();}"
     "async function setBoot(b){await fetch('/api/boot_style?style='+b);load();}"
+    "async function setBootApp(a){await fetch('/api/boot_app?app='+encodeURIComponent(a));load();}"
     "function reloadShot(){shot.src='/api/screenshot?t='+Date.now();}"
     "load();</script></body></html>";
 
@@ -604,6 +614,7 @@ static err_t http_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t
     pbuf_free(p);
 
     s_http_requests++;
+    s_last_http_us = bsp_timer_get_us64();
 
     if (strncmp(req, "GET /api/screenshot", 19) == 0) {
         if (http_start_screenshot_stream(tpcb)) {
@@ -642,6 +653,9 @@ static err_t http_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t
         str_acc_t acc = { body, 3072, 0 };
         cli_shell_process_line(cmd, http_cli_out, &acc);
     } else if (strncmp(req, "GET /api/operators/select?idx=", 30) == 0) {
+#ifdef EPASS_BIGSCREEN_LITE
+        snprintf(body, 3072, "{\"ok\":false,\"error\":\"lite mode\"}\n");
+#else
         int idx = atoi(req + 30);
         if (idx >= 0 && idx < g_prts.operator_count) {
             prts_request_set_operator(&g_prts, idx);
@@ -649,12 +663,40 @@ static err_t http_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t
         } else {
             snprintf(body, 3072, "{\"ok\":false,\"error\":\"bad idx\"}\n");
         }
+#endif
     } else if (strncmp(req, "GET /api/operators/delete?idx=", 30) == 0) {
+#ifdef EPASS_BIGSCREEN_LITE
+        snprintf(body, 3072, "{\"ok\":false,\"error\":\"lite mode\"}\n");
+#else
         int idx = atoi(req + 30);
         int rc = operator_catalog_delete_index(idx);
         snprintf(body, 3072, "{\"ok\":%s,\"rc\":%d}\n", rc == 0 ? "true" : "false", rc);
+#endif
     } else if (strncmp(req, "GET /api/operators", 18) == 0) {
+#ifdef EPASS_BIGSCREEN_LITE
+        snprintf(body, 3072, "{\"current\":0,\"count\":0,\"operators\":[]}\n");
+#else
         (void)operator_catalog_build_json(body, 3072);
+#endif
+    } else if (strncmp(req, "GET /api/boot_app", 17) == 0) {
+        syscfg_data_t *cfg = vfs_get_syscfg();
+        const char *ap = strstr(req, "app=");
+        if (ap) {
+            char val[32];
+            url_decode(ap + 4, val, sizeof(val));
+            uint8_t ba = EPASS_BOOT_APP_NONE;
+            if (cfg && syscfg_parse_boot_app(val, &ba)) {
+                cfg->boot_app = ba;
+                int rc = vfs_save_syscfg();
+                snprintf(body, 3072, "{\"ok\":true,\"boot_app\":\"%s\",\"rc\":%d}\n",
+                         syscfg_boot_app_name(cfg->boot_app), rc);
+            } else {
+                snprintf(body, 3072, "{\"ok\":false,\"error\":\"bad boot_app\"}\n");
+            }
+        } else {
+            snprintf(body, 3072, "{\"ok\":true,\"boot_app\":\"%s\"}\n",
+                     syscfg_boot_app_name(cfg ? cfg->boot_app : EPASS_BOOT_APP_NONE));
+        }
     } else if (strncmp(req, "GET /api/time?epoch=", 20) == 0 ||
                strncmp(req, "POST /api/time?epoch=", 21) == 0) {
         const char *ep = strstr(req, "epoch=");
@@ -690,15 +732,23 @@ static err_t http_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t
                  "{\"device\":\"ArkEPass FreeRTOS\",\"ip\":\"192.168.7.1\","
                  "\"cpu_mhz\":%lu,\"uptime_ms\":%llu,"
                  "\"bat_mv\":%lu,\"bat_pct\":%d,\"charging\":%s,"
-                 "\"boot_style\":%u,\"time\":\"%s\","
+                 "\"boot_style\":%u,\"boot_app\":\"%s\",\"lite\":%s,\"time\":\"%s\","
                  "\"op_idx\":%d,\"op_count\":%d,\"rx\":%lu,\"tx\":%lu}\n",
                  (unsigned long)(bsp_ccu_get_cpu_hz() / 1000000UL),
                  (unsigned long long)(bsp_timer_get_us64() / 1000ULL),
                  (unsigned long)bi.voltage_mv, bi.percent,
                  bi.charging ? "true" : "false",
                  cfg ? (unsigned)cfg->boot_style : 0U,
+                 syscfg_boot_app_name(cfg ? cfg->boot_app : EPASS_BOOT_APP_NONE),
+#ifdef EPASS_BIGSCREEN_LITE
+                 "true",
+                 tbuf,
+                 0, 0,
+#else
+                 "false",
                  tbuf,
                  g_prts.operator_index, g_prts.operator_count,
+#endif
                  (unsigned long)s_rx_pkts, (unsigned long)s_tx_pkts);
     }
 
@@ -1020,7 +1070,7 @@ int net_cast_send_ctrl(const uint8_t *data, size_t len)
 
 /* ---------- Outbound blocking TCP client (for mbedTLS / HTTP(S)) ---------- */
 
-#define NETC_RX_RING_SIZE  (32U * 1024U)
+#define NETC_RX_RING_SIZE  (64U * 1024U)
 #define NETC_TX_BUF_SIZE   (4096U)
 
 typedef enum {
@@ -1249,7 +1299,7 @@ static err_t netc_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t
     }
     taskENTER_CRITICAL();
     c->rx_head += len;
-    if (free_sz - len >= 8192U) {
+    if (free_sz - len >= 1460U) {
         taskEXIT_CRITICAL();
         tcp_recved(tpcb, (u16_t)len);
     } else {
@@ -1304,6 +1354,7 @@ static void netc_start_tcp_connect_ip(netc_t *c, const ip_addr_t *ip)
         return;
     }
     c->pcb = pcb;
+    tcp_nagle_disable(pcb);
     tcp_arg(pcb, c);
     tcp_recv(pcb, netc_recv_cb);
     tcp_err(pcb, netc_err_cb);
@@ -1372,13 +1423,15 @@ static void netc_pump_in_net_task(void)
             uint32_t free_sz, pr = 0U;
             taskENTER_CRITICAL();
             free_sz = NETC_RX_RING_SIZE - (c->rx_head - c->rx_tail);
-            if (free_sz >= 8192U) {
-                pr = c->rx_pending_recved;
-                c->rx_pending_recved = 0U;
+            if (free_sz >= 1460U) {
+                pr = (c->rx_pending_recved <= free_sz) ? c->rx_pending_recved : free_sz;
+                c->rx_pending_recved -= pr;
             }
             taskEXIT_CRITICAL();
-            if (pr > 0U) {
-                tcp_recved(c->pcb, (u16_t)pr);
+            while (pr > 0U) {
+                u16_t chunk = (pr > 32768U) ? 32768U : (u16_t)pr;
+                tcp_recved(c->pcb, chunk);
+                pr -= chunk;
             }
         }
 
@@ -1590,6 +1643,18 @@ int net_tcp_recv_ch(int ch, uint8_t *buf, size_t max_len, uint32_t timeout_ms)
         if (rem > 20U) rem = 20U;
         (void)xSemaphoreTake(c->rx_sem, pdMS_TO_TICKS(rem));
     }
+}
+
+size_t net_tcp_rx_avail_ch(int ch)
+{
+    if (ch < 0 || ch >= NET_TCP_MAX_CH) return 0U;
+    netc_t *c = &s_netc[ch];
+    if (!c->rx_ring) return 0U;
+    uint32_t avail;
+    taskENTER_CRITICAL();
+    avail = c->rx_head - c->rx_tail;
+    taskEXIT_CRITICAL();
+    return (size_t)avail;
 }
 
 void net_tcp_close_ch(int ch)
@@ -1907,6 +1972,25 @@ void net_service_get_status(net_status_t *out)
     out->tx_packets = s_tx_pkts + s_wifi_tx_pkts;
     out->telnet_clients = s_telnet_clients;
     out->http_requests = s_http_requests;
+}
+
+bool net_service_is_busy(void)
+{
+    if (s_cast.active || s_cast.client_pcb != NULL || s_telnet_clients > 0U) {
+        return true;
+    }
+    for (int i = 0; i < NET_TCP_MAX_CH; i++) {
+        if (s_netc[i].connected || s_netc[i].cmd != NETC_CMD_NONE) {
+            return true;
+        }
+    }
+    if (s_last_http_us != 0ULL) {
+        uint64_t now = bsp_timer_get_us64();
+        if (now >= s_last_http_us && (now - s_last_http_us) < 2000000ULL) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void net_service_format_summary(char *buf, size_t sz)

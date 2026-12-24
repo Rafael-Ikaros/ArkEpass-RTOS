@@ -17,7 +17,7 @@ fi
 MODE="${1:-}"
 if [[ -z "$MODE" ]]; then
     echo "============================================================"
-    echo "  ArkEPass FreeRTOS Next - SPI-NAND 首次烧录脚本"
+    echo "  ArkEPass RTOS - SPI-NAND 首次烧录脚本"
     echo "============================================================"
     echo "  1) 首次全新烧录（清空旧配置与数据区，开机进入硬件校准向导）"
     echo "  2) 保留数据升级（仅更新 SPL A/B + 中文 Bootloader + Slot A）"

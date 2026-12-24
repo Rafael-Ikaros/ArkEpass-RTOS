@@ -279,3 +279,16 @@ bool ramflash_job_is_valid(const epass_ramflash_job_t *j)
     }
     return bootctrl_crc32(j, offsetof(epass_ramflash_job_t, crc32)) == j->crc32;
 }
+
+bool bootctrl_trial_health_ready(const bootctrl_trial_health_t *h)
+{
+    if (!h) return false;
+    if (h->uptime_ms < 5000U) return false;
+    if (!h->display_handoff_ready) return false;
+    if (!h->storage_mounted || h->nand_format_blocked) return false;
+    if (h->video_fatal_error) return false;
+    if (!h->video_paused_or_app_active && h->video_presented_frames < 3U) {
+        return false;
+    }
+    return true;
+}

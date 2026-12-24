@@ -2,6 +2,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "vdec/bitreader.h"
+#include "vdec/f1base.h"
 #include "vdec/h264_dpb.h"
 #include "vdec/h264_parser.h"
 #include "vdec/mp4_demux.h"
@@ -42,12 +44,17 @@ int main(int argc, char **argv)
 
     unsigned int vcl_frames = 0;
     unsigned int out_frames = 0;
+    unsigned int window_hits = 0;
 
     for (unsigned int i = 0; i < m.samples_count; i++) {
         const uint8_t *au = NULL;
         uint32_t au_sz = 0;
+        bool was_in_win = (f1_window_hit(&m.window, m.samples[i].offset, m.samples[i].size) != UINT32_MAX);
         rc = mp4_read_sample(&m, i, &au, &au_sz);
         assert(rc == MP4_OK && au != NULL);
+        if (was_in_win) {
+            window_hits++;
+        }
 
         unsigned int cursor = 0;
         struct nalu n, vcl = {0};
@@ -97,6 +104,47 @@ int main(int argc, char **argv)
 
     assert(vcl_frames == m.samples_count);
     assert(out_frames == vcl_frames);
+    if (m.samples_count >= 8U) {
+        assert(window_hits > 0U);
+    }
+
+    /* F1Base pacer exact fractional cadence & stall rebase test (29.97fps = 1001/30000) */
+    {
+        f1_pacer p;
+        f1_init(&p, 33366U, 20000U, 30000U); /* 33366 + 2/3 us */
+        uint64_t t = 1000000ULL;
+        uint32_t w0 = f1_wait(&p, t);
+        assert(w0 == 0U);
+        assert(p.next == t + 33366ULL);
+        uint32_t w1 = f1_wait(&p, t + 33366ULL);
+        assert(w1 == 0U);
+        assert(p.next == t + 66733ULL); /* carry triggered +1us */
+        uint32_t w2 = f1_wait(&p, t + 66733ULL);
+        assert(w2 == 0U);
+        assert(p.next == t + 100100ULL); /* exact 100100us for 3 frames */
+        /* Stall >= 1 period must rebase to now instead of bursting */
+        uint32_t w3 = f1_wait(&p, p.next + 50000ULL);
+        assert(w3 == 0U);
+        assert(f1_slot_delay(0) == 1000U && f1_slot_delay(1) == 2000U &&
+               f1_slot_delay(2) == 4000U && f1_slot_delay(3) == 5000U);
+    }
+
+    /* Bitreader 32-bit CLZ & tail-EPB br_more_rbsp_data regression */
+    {
+        static const uint8_t rbsp_epb_tail[] = { 0x00, 0x00, 0x03 };
+        struct bitreader br;
+        br_init(&br, rbsp_epb_tail, sizeof(rbsp_epb_tail));
+        assert(br_u(&br, 16) == 0U);
+        /* Only remaining raw byte is EPB 0x03 after 00 00 -> must NOT report more RBSP data */
+        assert(!br_more_rbsp_data(&br));
+
+        static const uint8_t ue_buf[] = { 0x9A, 0x24 }; /* 1|00110|10 00100100 -> ue: 0, 5, 0, ... */
+        br_init(&br, ue_buf, sizeof(ue_buf));
+        uint32_t v = 99U;
+        assert(br_ue(&br, &v) && v == 0U);
+        assert(br_ue(&br, &v) && v == 5U);
+        assert(br_ue(&br, &v) && v == 0U);
+    }
 
     /* Regression test: Annex-B 4-byte & 3-byte start codes must preserve NAL header byte */
     {

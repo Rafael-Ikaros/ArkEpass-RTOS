@@ -25,6 +25,7 @@ void net_service_set_active(bool active);
 void net_service_notify_rx_from_isr(void);
 void net_service_notify_tx_done_from_isr(void);
 void net_service_get_status(net_status_t *out);
+bool net_service_is_busy(void);
 void net_service_format_summary(char *buf, size_t sz);
 
 /* Dual-netif Wi-Fi (wl0 + LwIP DHCP Client) integration */
@@ -57,6 +58,7 @@ int  net_tcp_connect_ch(int ch, const char *host_or_ip, uint16_t port, uint32_t 
 int  net_tunnel_acquire_ch(int ch, uint32_t timeout_ms);
 int  net_tcp_send_ch(int ch, const uint8_t *data, size_t len, uint32_t timeout_ms);
 int  net_tcp_recv_ch(int ch, uint8_t *buf, size_t max_len, uint32_t timeout_ms);
+size_t net_tcp_rx_avail_ch(int ch);
 void net_tcp_close_ch(int ch);
 
 int  net_tcp_connect(const char *host_or_ip, uint16_t port, uint32_t timeout_ms);

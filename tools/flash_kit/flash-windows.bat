@@ -5,7 +5,7 @@ setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 
 echo ============================================================
-echo   ArkEPass FreeRTOS Next - SPI-NAND 命令行备用烧录脚本
+echo   ArkEPass RTOS - SPI-NAND 命令行备用烧录脚本
 echo   (全志 F1C100s / F1C200s A/B 通用固件工具包)
 echo ============================================================
 echo.
@@ -165,6 +165,6 @@ if /I not "!H_SRC!"=="!H_RB!" (
 echo [完成] SHA-256 校验 100%% 一致！正在重启设备...
 "%XFEL%" reset
 echo.
-echo [成功] 烧录已完成，设备正在启动进入 ArkEPass FreeRTOS Next。
+echo [成功] 烧录已完成，设备正在启动进入 ArkEPass RTOS。
 pause
 exit /b 0

@@ -28,6 +28,7 @@ def main() -> int:
     ap.add_argument("--entry", required=True)
     ap.add_argument("--icon", required=True)
     ap.add_argument("--argv", action="store_true", help="Entry expects (int argc, char **argv)")
+    ap.add_argument("--needs-dma", action="store_true", help="App uses Cedrus/DEFE DMA pool (release background mediaplayer DMA)")
     ap.add_argument("--exts", default="", help="Comma-separated file extensions (e.g. .mp4)")
     ap.add_argument("--default-file", default="", help="Default file when launched without arg")
     ap.add_argument("--out-dir", required=True)
@@ -77,6 +78,7 @@ def main() -> int:
         "version": args.version,
         "entry": args.entry,
         "needs_file": bool(args.argv),
+        "needs_dma": bool(args.needs_dma),
         "exts": exts,
         "default_file": args.default_file,
         "size": len(hdr) + len(elf_bytes),

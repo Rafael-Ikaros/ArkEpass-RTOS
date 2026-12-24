@@ -30,7 +30,11 @@
 #define configAPPLICATION_ALLOCATED_HEAP        0
 
 /* Hooks & debug */
+#ifdef EPASS_BOOTLOADER_BUILD
 #define configUSE_IDLE_HOOK                     0
+#else
+#define configUSE_IDLE_HOOK                     1
+#endif
 #define configUSE_TICK_HOOK                     0
 #define configCHECK_FOR_STACK_OVERFLOW          2
 #define configUSE_MALLOC_FAILED_HOOK            1

@@ -29,7 +29,7 @@ ARCH_ARM926 = 0
 ARCH_RV64_C906 = 1
 
 
-def build_epu(entries_spec: list, release_tag: str = "ArkEPass-Next-Universal", bl_epfw: bytes = b"") -> bytes:
+def build_epu(entries_spec: list, release_tag: str = "ArkEPass-RTOS-Universal", bl_epfw: bytes = b"") -> bytes:
     """
     entries_spec: list of dicts:
       {
@@ -158,7 +158,7 @@ def main():
     ap.add_argument("--f1c200s-spl", type=Path)
     ap.add_argument("--d1s-epfw", type=Path)
     ap.add_argument("--d1s-spl", type=Path)
-    ap.add_argument("--tag", default="ArkEPass-Next-Universal")
+    ap.add_argument("--tag", default="ArkEPass-RTOS-Universal")
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
 

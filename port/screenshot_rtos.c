@@ -82,21 +82,38 @@ void screenshot_composite_row_bgr(const screenshot_scene_t *sc, uint32_t y,
             sample_mb32_nv12(sc->vid_y, sc->vid_uv, sc->vid_stride, sx, sy, &r, &g, &b);
         }
 
-        /* Layer 1: ARGB8888 overlay (LE memory: B, G, R, A) */
-        if (sc->has_overlay && sc->ov_argb &&
+        /* Layer 1: Overlay (ARGB8888/XRGB8888 or RGB565 portrait split UI) */
+        if (sc->has_overlay &&
             (int32_t)x >= sc->ov_x && (int32_t)x < sc->ov_x + (int32_t)sc->ov_w &&
             (int32_t)y >= sc->ov_y && (int32_t)y < sc->ov_y + (int32_t)sc->ov_h) {
             uint32_t lx = (uint32_t)((int32_t)x - sc->ov_x);
             uint32_t ly = (uint32_t)((int32_t)y - sc->ov_y);
-            const uint8_t *px = sc->ov_argb + ly * sc->ov_pitch + lx * 4U;
-            uint32_t a = ((uint32_t)px[3] * (uint32_t)sc->ov_alpha) / 255U;
-            if (a == 255U) {
-                b = px[0]; g = px[1]; r = px[2];
-            } else if (a > 0U) {
-                uint32_t inv = 255U - a;
-                b = (uint8_t)((px[0] * a + b * inv) / 255U);
-                g = (uint8_t)((px[1] * a + g * inv) / 255U);
-                r = (uint8_t)((px[2] * a + r * inv) / 255U);
+            if ((sc->ov_is_argb8888 || !sc->ov_rgb565) && sc->ov_argb) {
+                const uint8_t *px = sc->ov_argb + ly * sc->ov_pitch + lx * 4U;
+                uint32_t a = ((uint32_t)px[3] * (uint32_t)sc->ov_alpha) / 255U;
+                if (a == 255U) {
+                    b = px[0]; g = px[1]; r = px[2];
+                } else if (a > 0U) {
+                    uint32_t inv = 255U - a;
+                    b = (uint8_t)((px[0] * a + b * inv) / 255U);
+                    g = (uint8_t)((px[1] * a + g * inv) / 255U);
+                    r = (uint8_t)((px[2] * a + r * inv) / 255U);
+                }
+            } else if (sc->ov_rgb565) {
+                const uint16_t *row = (const uint16_t *)((const uint8_t *)sc->ov_rgb565 + ly * sc->ov_pitch);
+                uint16_t c565 = row[lx];
+                uint8_t or_ = (uint8_t)(((c565 >> 11) & 0x1FU) << 3);
+                uint8_t og_ = (uint8_t)(((c565 >> 5) & 0x3FU) << 2);
+                uint8_t ob_ = (uint8_t)((c565 & 0x1FU) << 3);
+                or_ |= or_ >> 5; og_ |= og_ >> 6; ob_ |= ob_ >> 5;
+                if (sc->ov_alpha == 255U) {
+                    r = or_; g = og_; b = ob_;
+                } else if (sc->ov_alpha > 0U) {
+                    uint32_t a = sc->ov_alpha, inv = 255U - a;
+                    r = (uint8_t)((or_ * a + r * inv) / 255U);
+                    g = (uint8_t)((og_ * a + g * inv) / 255U);
+                    b = (uint8_t)((ob_ * a + b * inv) / 255U);
+                }
             }
         }
 
@@ -184,14 +201,24 @@ static void snapshot_live_scene(screenshot_scene_t *sc)
     }
 
     disp_layer_snapshot_t l1;
-    if (bsp_disp_layer_get_snapshot(1, &l1) && l1.enabled && l1.dma_buf &&
-        (l1.fmt == DISP_FMT_ARGB8888 || l1.fmt == DISP_FMT_XRGB8888)) {
-        sc->has_overlay = true;
-        sc->ov_x = l1.x; sc->ov_y = l1.y;
-        sc->ov_w = l1.w; sc->ov_h = l1.h;
-        sc->ov_pitch = l1.pitch_bytes;
-        sc->ov_alpha = l1.use_global_alpha ? l1.global_alpha : 255U;
-        sc->ov_argb = (const uint8_t *)l1.dma_buf;
+    if (bsp_disp_layer_get_snapshot(1, &l1) && l1.enabled && l1.dma_buf) {
+        if (l1.fmt == DISP_FMT_ARGB8888 || l1.fmt == DISP_FMT_XRGB8888) {
+            sc->has_overlay = true;
+            sc->ov_is_argb8888 = true;
+            sc->ov_x = l1.x; sc->ov_y = l1.y;
+            sc->ov_w = l1.w; sc->ov_h = l1.h;
+            sc->ov_pitch = l1.pitch_bytes;
+            sc->ov_alpha = l1.use_global_alpha ? l1.global_alpha : 255U;
+            sc->ov_argb = (const uint8_t *)l1.dma_buf;
+        } else if (l1.fmt == DISP_FMT_RGB565) {
+            sc->has_overlay = true;
+            sc->ov_is_argb8888 = false;
+            sc->ov_x = l1.x; sc->ov_y = l1.y;
+            sc->ov_w = l1.w; sc->ov_h = l1.h;
+            sc->ov_pitch = l1.pitch_bytes;
+            sc->ov_alpha = l1.use_global_alpha ? l1.global_alpha : 255U;
+            sc->ov_rgb565 = (const uint16_t *)l1.dma_buf;
+        }
     }
 
     disp_layer_snapshot_t l2;

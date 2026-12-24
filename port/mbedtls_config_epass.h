@@ -12,6 +12,7 @@
 /* Crypto primitives for modern HTTPS (ECDHE-RSA/ECDSA + AES-GCM / ChaCha20) */
 #define MBEDTLS_AES_C
 #define MBEDTLS_AES_ROM_TABLES
+#define MBEDTLS_AES_FEWER_TABLES
 #define MBEDTLS_GCM_C
 #define MBEDTLS_CIPHER_C
 #define MBEDTLS_CIPHER_MODE_CBC
@@ -29,8 +30,7 @@
 #define MBEDTLS_OID_C
 #define MBEDTLS_ASN1_PARSE_C
 #define MBEDTLS_ASN1_WRITE_C
-#define MBEDTLS_BASE64_C
-#define MBEDTLS_PEM_PARSE_C
+/* PEM/Base64 disabled: on-device TLS clients use MBEDTLS_SSL_VERIFY_NONE (no PEM CA parsing) */
 
 #define MBEDTLS_RSA_C
 #define MBEDTLS_PKCS1_V15
@@ -58,8 +58,6 @@
 #define MBEDTLS_SSL_PROTO_TLS1_2
 #define MBEDTLS_SSL_SERVER_NAME_INDICATION
 #define MBEDTLS_SSL_EXTENDED_MASTER_SECRET
-#define MBEDTLS_SSL_ENCRYPT_THEN_MAC
-#define MBEDTLS_SSL_RENEGOTIATION
 
 #define MBEDTLS_KEY_EXCHANGE_ECDHE_RSA_ENABLED
 #define MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED
@@ -69,7 +67,7 @@
 #define MBEDTLS_SSL_IN_CONTENT_LEN   16384
 #define MBEDTLS_SSL_OUT_CONTENT_LEN  4096
 
-#define MBEDTLS_ERROR_C
+/* MBEDTLS_ERROR_C omitted: mbedtls_strerror() is unused (~15-20 KiB table savings per .epapp) */
 
 #include "mbedtls/check_config.h"
 

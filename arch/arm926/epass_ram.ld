@@ -2,10 +2,10 @@ ENTRY(_start)
 
 MEMORY
 {
-    /* 48 MiB Cacheable main DDR1 (starting at 0x80008000 after vectors + MMU L1 table) */
-    RAM (rwx) : ORIGIN = 0x80008000, LENGTH = 0x02FF8000
-    /* 16 MiB Non-Cacheable DMA / Display / Cedrus pool */
-    DMA (rw)  : ORIGIN = 0x83000000, LENGTH = 0x01000000
+    /* 36 MiB Cacheable main DDR1 (starting at 0x80008000 after vectors + MMU L1 table) */
+    RAM (rwx) : ORIGIN = 0x80008000, LENGTH = 0x023F8000
+    /* 28 MiB Non-Cacheable DMA / Display / Cedrus 1080p+SDROT pool */
+    DMA (rw)  : ORIGIN = 0x82400000, LENGTH = 0x01C00000
 }
 
 /* Stack sizes for privileged modes (allocated at top of Cacheable RAM or dedicated BSS) */

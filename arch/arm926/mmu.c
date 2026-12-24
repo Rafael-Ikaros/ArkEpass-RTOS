@@ -81,12 +81,12 @@ void arm926_mmu_init(void)
         wb_end_mb          = 0x812U;
     } else {
         /* Allwinner F1C200s (64 MiB DDR1: 0x80000000 .. 0x83FFFFFF):
-         * 0x80000000 .. 0x82FFFFFF (48 MiB): Cacheable WB
-         * 0x83000000 .. 0x83FFFFFF (16 MiB): Non-Cacheable DMA / Display / Cedrus pool */
-        g_arm926_heap_end  = 0x83000000UL;
-        g_arm926_dma_start = 0x83000000UL;
+         * 0x80000000 .. 0x823FFFFF (36 MiB): Cacheable WB
+         * 0x82400000 .. 0x83FFFFFF (28 MiB): Non-Cacheable DMA / Display / Cedrus 1080p+SDROT pool */
+        g_arm926_heap_end  = 0x82400000UL;
+        g_arm926_dma_start = 0x82400000UL;
         g_arm926_dma_end   = 0x84000000UL;
-        wb_end_mb          = 0x830U;
+        wb_end_mb          = 0x824U;
     }
 #endif
 

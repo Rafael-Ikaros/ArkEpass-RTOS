@@ -341,6 +341,21 @@ static void test_bambu_proto_and_b01(void)
     assert(cfg.rotation == 90 && cfg.hud_corner == 3);
     assert(bambu_cfg_has_lan(&cfg) && bambu_cfg_has_cloud(&cfg));
     assert(strcmp(bambu_cfg_effective_serial(&cfg, true), "0309CA0001") == 0);
+    assert(strcmp(bambu_cfg_effective_cam_host(&cfg), "192.168.1.88") == 0);
+    assert(bambu_cfg_effective_cam_port(&cfg) == BAMBU_CAM_PORT);
+
+    /* 2b. Optional LAN camera_host / camera_port override (Wi-Fi X2D bridge) */
+    bambu_cfg_t cfg_br;
+    bambu_cfg_parse_text(&cfg_br,
+        "mode=lan\nprinter_ip=192.168.1.20\nprinter_serial=20P5BJ0001\n"
+        "access_code=87654321\ncamera_host=192.168.0.254:6001\n");
+    assert(strcmp(bambu_cfg_effective_cam_host(&cfg_br), "192.168.0.254") == 0);
+    assert(bambu_cfg_effective_cam_port(&cfg_br) == 6001U);
+    bambu_cfg_parse_text(&cfg_br,
+        "mode=lan\nprinter_ip=192.168.1.20\nprinter_serial=20P5BJ0001\n"
+        "access_code=87654321\ncamera_ip=192.168.0.254\ncamera_port=6002\n");
+    assert(strcmp(bambu_cfg_effective_cam_host(&cfg_br), "192.168.0.254") == 0);
+    assert(bambu_cfg_effective_cam_port(&cfg_br) == 6002U);
 
     /* 3. MQTT 3.1.1 varint, CONNECT, SUBSCRIBE, PUBLISH (QoS0 & QoS1), PINGREQ */
     uint8_t vb[4];
@@ -400,6 +415,85 @@ static void test_bambu_proto_and_b01(void)
     assert(bambu_cam_parse_hdr(chdr, &flen) && flen == 45678U);
     w32(chdr, 9999999U);
     assert(!bambu_cam_parse_hdr(chdr, &flen));
+
+    /* 6. X2D / H2D / X1C RTSPS (:322) config routing, MD5, Digest Auth, SDP & RTP FU-A */
+    bambu_cfg_t cfg_x2d;
+    bambu_cfg_parse_text(&cfg_x2d,
+        "mode=lan\nprinter_model=X2D\nprinter_ip=192.168.1.50\n"
+        "printer_serial=00M09A0001\naccess_code=87654321\n");
+    assert(bambu_cfg_prefers_rtsps(&cfg_x2d));
+    assert(bambu_cfg_effective_rtsp_port(&cfg_x2d) == BAMBU_RTSPS_PORT);
+    assert(strcmp(bambu_cfg_effective_rtsp_path(&cfg_x2d), "/streaming/live/1") == 0);
+    assert(!bambu_cfg_prefers_rtsps(&cfg));     /* A1MINI -> JPEG :6000 */
+    assert(!bambu_cfg_prefers_rtsps(&cfg_br));  /* External camera_host bridge -> JPEG */
+
+    char hex[33];
+    bambu_md5_hex((const uint8_t *)"", 0U, hex);
+    assert(strcmp(hex, "d41d8cd98f00b204e9800998ecf8427e") == 0);
+    bambu_md5_hex((const uint8_t *)"abc", 3U, hex);
+    assert(strcmp(hex, "900150983cd24fb0d6963f7d28e17f72") == 0);
+    bambu_md5_hex((const uint8_t *)"message digest", 14U, hex);
+    assert(strcmp(hex, "f96b697d7cb7938d525a2f31aaf161d0") == 0);
+
+    bambu_rtsp_auth_t rauth;
+    bambu_rtsp_auth_init(&rauth, "bblp", "87654321");
+    char ahdr[384];
+    size_t alen = bambu_rtsp_auth_build_header(&rauth, "DESCRIBE",
+                                               "rtsps://192.168.1.50:322/streaming/live/1",
+                                               ahdr, sizeof(ahdr));
+    assert(alen > 0U && strstr(ahdr, "Authorization: Basic ") == ahdr);
+    const char *chal =
+        "RTSP/1.0 401 Unauthorized\r\n"
+        "CSeq: 2\r\n"
+        "WWW-Authenticate: Digest realm=\"bambu\", nonce=\"deadbeef1234\"\r\n\r\n";
+    assert(bambu_rtsp_auth_parse_challenge(&rauth, chal));
+    assert(rauth.is_digest && strcmp(rauth.realm, "bambu") == 0 && strcmp(rauth.nonce, "deadbeef1234") == 0);
+    alen = bambu_rtsp_auth_build_header(&rauth, "DESCRIBE",
+                                        "rtsps://192.168.1.50:322/streaming/live/1",
+                                        ahdr, sizeof(ahdr));
+    assert(alen > 0U && strstr(ahdr, "Authorization: Digest username=\"bblp\"") == ahdr);
+    assert(strstr(ahdr, "response=\"") != NULL);
+
+    char sid[64]; uint32_t stmo = 0;
+    assert(bambu_rtsp_parse_session("Session: 12AB34CD;timeout=45\r\n", sid, sizeof(sid), &stmo));
+    assert(strcmp(sid, "12AB34CD") == 0 && stmo == 45U);
+    uint8_t rtp_ch = 9, rtcp_ch = 9;
+    assert(bambu_rtsp_parse_interleaved("Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n", &rtp_ch, &rtcp_ch));
+    assert(rtp_ch == 0U && rtcp_ch == 1U);
+
+    const char *sdp =
+        "v=0\r\n"
+        "m=video 0 RTP/AVP 96\r\n"
+        "a=rtpmap:96 H264/90000\r\n"
+        "a=fmtp:96 packetization-mode=1;sprop-parameter-sets=Z00AKpWoLASa,aO48gA==\r\n"
+        "a=control:trackID=0\r\n";
+    bambu_sdp_info_t sdp_info;
+    assert(bambu_rtsp_parse_sdp(sdp, "rtsps://192.168.1.50:322/streaming/live/1", &sdp_info));
+    assert(sdp_info.has_video && sdp_info.video_pt == 96);
+    assert(strcmp(sdp_info.track_url, "rtsps://192.168.1.50:322/streaming/live/1/trackID=0") == 0);
+    assert(sdp_info.sps_pps_len > 12U && sdp_info.sps_pps_annexb[3] == 0x01U &&
+           (sdp_info.sps_pps_annexb[4] & 0x1FU) == 7U);
+
+    /* RTP FU-A reassembly + seq gap drop verification */
+    uint8_t au_buf[512];
+    bambu_rtp_h264_t dep;
+    bambu_rtp_h264_init(&dep, au_buf, sizeof(au_buf), 96);
+
+    /* Packet 1: FU-A Start of IDR (NAL hdr 0x65 -> FU ind 0x7C, FU hdr 0x85) */
+    uint8_t p1[17] = { 0x80, 96, 0x00, 0x01, 0,0,0x10,0x00, 0,0,0,1, 0x7C, 0x85, 0xAA, 0xBB, 0xCC };
+    /* Packet 2: FU-A End of IDR (M=1, seq=2, same TS, FU hdr 0x45) */
+    uint8_t p2[16] = { 0x80, (uint8_t)(0x80 | 96), 0x00, 0x02, 0,0,0x10,0x00, 0,0,0,1, 0x7C, 0x45, 0xDD, 0xEE };
+    bambu_rtp_h264_push(&dep, p1, sizeof(p1), NULL, NULL);
+    assert(dep.au_emitted == 0U && dep.fu_active);
+    bambu_rtp_h264_push(&dep, p2, sizeof(p2), NULL, NULL);
+    assert(dep.au_emitted == 1U && dep.au_dropped == 0U && !dep.fu_active);
+
+    /* Packet 3 + gap + Packet 5 (corrupted FU-A must be dropped) */
+    uint8_t p3[16] = { 0x80, 96, 0x00, 0x03, 0,0,0x20,0x00, 0,0,0,1, 0x7C, 0x81, 0x11, 0x22 };
+    uint8_t p5[16] = { 0x80, (uint8_t)(0x80 | 96), 0x00, 0x05, 0,0,0x20,0x00, 0,0,0,1, 0x7C, 0x41, 0x33, 0x44 };
+    bambu_rtp_h264_push(&dep, p3, sizeof(p3), NULL, NULL);
+    bambu_rtp_h264_push(&dep, p5, sizeof(p5), NULL, NULL);
+    assert(dep.seq_gaps == 1U && dep.au_emitted == 1U && dep.au_dropped == 1U);
 }
 
 int main(void)

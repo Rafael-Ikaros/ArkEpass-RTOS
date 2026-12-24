@@ -627,7 +627,7 @@ void spl_main(void)
     spl_uart0_init();
     crc32_init_table();
 
-    spl_puts("\n[SPL] ArkEPass suniv A/B eGON.BT0 (FreeRTOS Next)\n");
+    spl_puts("\n[SPL] ArkEPass suniv A/B eGON.BT0 (ArkEPass RTOS)\n");
 
     uint32_t dram_mb = spl_dram_init();
     if (dram_mb == 0U) {

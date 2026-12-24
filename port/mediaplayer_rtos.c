@@ -3,7 +3,9 @@
 #include "bsp_disp.h"
 #include "bsp_timer.h"
 #include "config.h"
+#include "power_gov.h"
 #include "utils/log.h"
+#include "vdec/f1base.h"
 #include "vdec/h264_dpb.h"
 #include "vdec/h264_parser.h"
 #include "vdec/mp4_demux.h"
@@ -71,26 +73,43 @@ static drm_warpper_queue_item_t *mp_make_frame_item(mediaplayer_t *mp, int slot)
     return item;
 }
 
-static void mp_pace_wait(mediaplayer_t *mp, uint64_t *next_us)
+static bool mp_pace_wait(mediaplayer_t *mp, f1_pacer *pacer)
 {
-    uint64_t now = bsp_timer_get_us64();
-    if (*next_us == 0ULL) {
-        *next_us = now;
-    } else if (now < *next_us) {
-        usleep((useconds_t)(*next_us - now));
-    } else if (now > *next_us + 2000000ULL) {
-        *next_us = now;
+    uint32_t wait_us = f1_wait(pacer, bsp_timer_get_us64());
+    while (wait_us > 0U) {
+        pthread_rwlock_rdlock(&mp->thread.rwlock);
+        int stop = mp->thread.requested_stop;
+        pthread_rwlock_unlock(&mp->thread.rwlock);
+        if (stop) {
+            return false;
+        }
+        uint32_t slice = (wait_us > 20000U) ? 20000U : wait_us;
+        usleep((useconds_t)slice);
+        wait_us -= slice;
     }
-    *next_us += mp->frame_duration_us;
+    return true;
 }
 
-static void mp_emit_frame(mediaplayer_t *mp, int slot, uint64_t *next_us)
+static void mp_emit_frame(mediaplayer_t *mp, int slot, f1_pacer *pacer, uint64_t *last_present_us)
 {
+    if (!mp_pace_wait(mp, pacer)) {
+        return;
+    }
+
+    uint64_t now = bsp_timer_get_us64();
+    if (power_gov_is_video_eco_active() &&
+        *last_present_us != 0ULL &&
+        (now - *last_present_us) < 66667ULL) {
+        /* Eco 15 Hz presentation throttle: keep decoding refs, skip DEBE scanout commit */
+        mp_rtos_priv_t *p = (mp_rtos_priv_t *)mp->priv;
+        h264_dpb_mark_displayed(&p->dpb, slot);
+        return;
+    }
+
     drm_warpper_queue_item_t *item = mp_make_frame_item(mp, slot);
     if (!item) {
         return;
     }
-    mp_pace_wait(mp, next_us);
 
     if (drm_warpper_enqueue_display_item(mp->drm_warpper,
                                          DRM_WARPPER_LAYER_VIDEO, item) != 0) {
@@ -100,6 +119,8 @@ static void mp_emit_frame(mediaplayer_t *mp, int slot, uint64_t *next_us)
         free(item);
         return;
     }
+    *last_present_us = now;
+    atomic_fetch_add(&mp->presented_frames, 1U);
 
     if (!atomic_exchange(&mp->startup_first_frame_notified, 1)) {
         drm_warpper_note_startup_fallback_video_ready(mp->drm_warpper);
@@ -114,11 +135,14 @@ static void *mp_decode_thread(void *param)
     mp_rtos_priv_t *p = (mp_rtos_priv_t *)mp->priv;
     unsigned int sample_idx = 0;
     bool pending_flush = false;
-    uint64_t next_frame_us = 0;
+    f1_pacer pacer;
+    uint64_t last_present_us = 0ULL;
+    f1_init(&pacer, mp->frame_duration_us, p->demux.fraction, p->demux.denominator);
 
-    log_info("mediaplayer: decode start path=%s (%ux%u samples=%u dur=%luus)",
+    log_info("mediaplayer: decode start path=%s (%ux%u samples=%u dur=%luus frac=%lu/%lu)",
              mp->input_path, p->demux.width, p->demux.height,
-             p->demux.samples_count, (unsigned long)mp->frame_duration_us);
+             p->demux.samples_count, (unsigned long)mp->frame_duration_us,
+             (unsigned long)p->demux.fraction, (unsigned long)p->demux.denominator);
 
     for (;;) {
         pthread_rwlock_rdlock(&mp->thread.rwlock);
@@ -131,7 +155,9 @@ static void *mp_decode_thread(void *param)
         if (atomic_load(&p->background_covered)) {
             usleep(20000);
             mp_reclaim_free_items(mp);
-            next_frame_us = 0;
+            pacer.next = 0ULL;
+            pacer.carry = 0U;
+            last_present_us = 0ULL;
             continue;
         }
 
@@ -224,7 +250,7 @@ static void *mp_decode_thread(void *param)
                 }
                 slot = h264_dpb_begin_frame(&p->dpb, &hdr, &poc, &ts, &ctrls);
                 if (slot >= 0) break;
-                usleep(5000);
+                usleep((useconds_t)f1_slot_delay((unsigned int)retry));
                 mp_reclaim_free_items(mp);
                 if (!atomic_load(&p->background_covered)) {
                     retry++;
@@ -248,7 +274,7 @@ static void *mp_decode_thread(void *param)
         }
 
         if (out >= 0) {
-            mp_emit_frame(mp, out, &next_frame_us);
+            mp_emit_frame(mp, out, &pacer, &last_present_us);
         }
     }
 
@@ -438,6 +464,7 @@ int mediaplayer_set_video(mediaplayer_t *mp, const char *path)
 int mediaplayer_start(mediaplayer_t *mp)
 {
     if (!mp || !mp->input_path[0]) return -1;
+    if (atomic_load(&mp->held)) return MP_PLAY_BUSY;
     pthread_mutex_lock(&mp->state_mutex);
     mp_stop_locked(mp);
     mediaplayer_clear_error(mp);
@@ -579,4 +606,10 @@ bool mediaplayer_source_lost(mediaplayer_t *mp)
 {
     if (!mp) return false;
     return (mp->thread.state & MEDIAPLAYER_SOURCE_LOST) != 0;
+}
+
+uint32_t mediaplayer_get_presented_frames(const mediaplayer_t *mp)
+{
+    if (!mp) return 0U;
+    return atomic_load(&mp->presented_frames);
 }

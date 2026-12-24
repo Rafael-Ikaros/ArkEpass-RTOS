@@ -141,6 +141,7 @@ typedef void (*xr819_event_cb_t)(uint32_t event_id, uint32_t event_data, void *c
 int  xr819_hif_init(const uint8_t mac_addr[6]);
 void xr819_hif_deinit(void);
 bool xr819_hif_is_ready(void);
+bool xr819_hif_is_busy(void);
 void xr819_hif_get_caps(xr819_caps_t *out);
 
 void xr819_hif_set_callbacks(xr819_rx_cb_t rx_cb,

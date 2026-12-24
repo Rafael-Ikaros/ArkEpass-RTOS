@@ -1689,6 +1689,7 @@ static const uint32_t s_defe_bt601_coef[12] = {
 };
 
 static bool s_defe_inited = false;
+static bool s_defe_streaming = false;
 static uint32_t s_defe_last_sw = 0, s_defe_last_sh = 0;
 static uint32_t s_defe_last_dx = 0xFFFFFFFFU, s_defe_last_dy = 0xFFFFFFFFU;
 static uint32_t s_defe_last_dw = 0, s_defe_last_dh = 0;
@@ -1839,6 +1840,7 @@ int bsp_disp_video_set_fb(uint32_t src_w, uint32_t src_h,
         REG32(DEFE_FRM_CTRL_REG) = 0U;
         REG32(DEFE_EN_REG) = 0U;
         s_defe_inited = false;
+        s_defe_streaming = false;
         s_defe_last_sw = 0U;
         s_defe_last_sh = 0U;
         s_defe_last_dw = 0U;
@@ -1892,22 +1894,33 @@ int bsp_disp_video_set_fb(uint32_t src_w, uint32_t src_h,
         s_defe_last_dh = dst_h;
     }
 
-    if (dst_x != s_defe_last_dx || dst_y != s_defe_last_dy) {
+    bool pos_changed = (dst_x != s_defe_last_dx || dst_y != s_defe_last_dy);
+    if (pos_changed) {
         REG32(DEBE_LAYCOOR(0)) = ((dst_y & 0xFFFFU) << 16) | (dst_x & 0xFFFFU);
         s_defe_last_dx = dst_x;
         s_defe_last_dy = dst_y;
     }
 
-    /* Latch DEFE registers + start frame */
-    REG32(DEFE_FRM_CTRL_REG) |= BIT(0) | BIT(16);
+    /* Hot frame flip: only assert REG_RDY_EN (BIT0) so DEFE latches new Y/UV
+     * addresses cleanly at the next VBlank without re-triggering FRM_START or
+     * colliding with LVGL's DEBE_REGBUFFCTL commits. */
+    if (!s_defe_streaming) {
+        REG32(DEFE_FRM_CTRL_REG) |= BIT(0) | BIT(16);
+        s_defe_streaming = true;
+    } else {
+        REG32(DEFE_FRM_CTRL_REG) |= BIT(0);
+    }
 
-    /* Bind DEBE Layer 0 to DEFE output: zpos=0, LAY_VDOEN=BIT(1), XRGB8888 (9<<8) */
-    REG32(DEBE_ATTCTL0(0)) = (0UL << 10) | BIT(1);
-    REG32(DEBE_ATTCTL1(0)) = (9UL << 8);
-    taskENTER_CRITICAL();
-    REG32(DEBE_MODCTL) |= BIT(8);
-    taskEXIT_CRITICAL();
-    REG32(DEBE_REGBUFFCTL) = BIT(1) | BIT(0);
+    bool debe_l0_active = ((REG32(DEBE_MODCTL) & BIT(8)) != 0U);
+    if (geom_changed || pos_changed || !debe_l0_active) {
+        /* Bind DEBE Layer 0 to DEFE output: zpos=0, LAY_VDOEN=BIT(1), XRGB8888 (9<<8) */
+        REG32(DEBE_ATTCTL0(0)) = (0UL << 10) | BIT(1);
+        REG32(DEBE_ATTCTL1(0)) = (9UL << 8);
+        taskENTER_CRITICAL();
+        REG32(DEBE_MODCTL) |= BIT(8);
+        taskEXIT_CRITICAL();
+        REG32(DEBE_REGBUFFCTL) = BIT(1) | BIT(0);
+    }
     return 0;
 }
 
@@ -1915,6 +1928,33 @@ void bsp_disp_video_enable(bool enable)
 {
     bsp_disp_layer_enable(0, enable);
     bsp_disp_commit();
+}
+
+void bsp_disp_video_release_scratch(void)
+{
+    if (s_defe_inited || s_defe_streaming || s_defe_yflip_buf) {
+        bsp_disp_layer_enable(0, false);
+        bsp_disp_commit();
+        (void)bsp_disp_wait_vsync(25U);
+        REG32(DEFE_FRM_CTRL_REG) = 0U;
+        REG32(DEFE_EN_REG) = 0U;
+        s_defe_inited = false;
+        s_defe_streaming = false;
+        s_defe_last_sw = 0U;
+        s_defe_last_sh = 0U;
+        s_defe_last_dw = 0U;
+        s_defe_last_dh = 0U;
+        s_defe_last_dx = 0xFFFFFFFFU;
+        s_defe_last_dy = 0xFFFFFFFFU;
+        s_defe_last_stride = 0U;
+        s_defe_last_y_dma = NULL;
+        s_defe_last_uv_dma = NULL;
+    }
+    if (s_defe_yflip_buf) {
+        bsp_dma_pool_free(s_defe_yflip_buf);
+        s_defe_yflip_buf = NULL;
+        s_defe_yflip_cap = 0U;
+    }
 }
 
 bool bsp_disp_video_get_state(uint32_t *src_w, uint32_t *src_h,

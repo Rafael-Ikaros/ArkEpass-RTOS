@@ -103,3 +103,22 @@ int apps_try_launch_by_file(apps_t *apps, const char *working_dir, const char *b
 
 void ui_runtime_state_init(void) {}
 void ui_runtime_state_shutdown(void) {}
+
+#ifdef EPASS_BIGSCREEN_LITE
+/* In full builds, transitions.c provides stb_image; in big-screen lite builds
+ * overlay/transitions.c is omitted, so compile JPEG+PNG+GIF memory decoders here
+ * for boot_splash (GIF/PNG/JPG) and bambu_panel (MJPEG/JPEG camera frames). */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#pragma GCC diagnostic ignored "-Wunused-but-set-variable"
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_NO_STDIO
+#define STBI_NO_HDR
+#define STBI_NO_LINEAR
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_PNG
+#define STBI_ONLY_GIF
+#include "utils/stb_image.h"
+#pragma GCC diagnostic pop
+#endif

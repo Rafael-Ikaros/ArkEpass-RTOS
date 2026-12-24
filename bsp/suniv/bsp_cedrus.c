@@ -163,6 +163,8 @@ void bsp_cedrus_st12_layout(uint32_t width, uint32_t height,
 #define VE_H264_VLD_LEN             0x238
 #define VE_H264_VLD_END             0x23C
 #define VE_H264_SDROT_CTRL          0x240
+#define VE_H264_SDROT_LUMA          0x244
+#define VE_H264_SDROT_CHROMA        0x248
 #define VE_H264_OUTPUT_FRAME_IDX    0x24C
 #define VE_H264_EXTRA_BUFFER1       0x250
 #define VE_H264_EXTRA_BUFFER2       0x254
@@ -606,7 +608,14 @@ static int h264_decode_slice_locked(bsp_cedrus_session_t *sess,
     ve_write(VE_PRIMARY_OUT_FMT, VE_PRIMARY_OUT_FMT_TILED_32_NV12);
     ve_write(VE_CHROMA_BUF_LEN, VE_SECONDARY_OUT_FMT_TILED_32_NV12);
 
-    ve_write(VE_H264_SDROT_CTRL, 0U);
+    if (sess->sd_ctrl != 0U && sess->sd_dst_buf != NULL) {
+        uint32_t sd_luma = ve_dma_addr(sess->sd_dst_buf);
+        ve_write(VE_H264_SDROT_LUMA, sd_luma);
+        ve_write(VE_H264_SDROT_CHROMA, sd_luma + sess->sd_dst_uv_off);
+        ve_write(VE_H264_SDROT_CTRL, sess->sd_ctrl);
+    } else {
+        ve_write(VE_H264_SDROT_CTRL, 0U);
+    }
     ve_write(VE_H264_EXTRA_BUFFER1, ve_dma_addr(sess->pic_info_buf));
     ve_write(VE_H264_EXTRA_BUFFER2, ve_dma_addr(sess->neighbor_info_buf));
 
@@ -809,16 +818,27 @@ int bsp_cedrus_h264_decode_slice(bsp_cedrus_session_t *sess,
     return rc;
 }
 
-int bsp_cedrus_sdrot(const void *src_dma, void *dst_dma,
-                     uint32_t src_w, uint32_t src_h,
-                     uint32_t angle_deg, bool hflip, bool vflip)
+void bsp_cedrus_h264_set_secondary_out(bsp_cedrus_session_t *sess,
+                                       void *dst_dma, uint32_t dst_uv_off,
+                                       uint32_t sdrot_ctrl)
 {
-    if (!src_dma || !dst_dma || src_w < 16U || src_h < 16U) {
+    if (!sess) return;
+    sess->sd_dst_buf = dst_dma;
+    sess->sd_dst_uv_off = dst_uv_off;
+    sess->sd_ctrl = sdrot_ctrl;
+}
+
+int bsp_cedrus_sdrot_ex(const void *src_dma, void *dst_dma,
+                        uint32_t src_w, uint32_t src_h,
+                        uint32_t dst_w, uint32_t dst_h,
+                        uint32_t sdrot_ctrl_raw)
+{
+    if (!src_dma || !dst_dma || src_w < 16U || src_h < 16U || dst_w < 16U || dst_h < 16U) {
         return -1;
     }
-    uint32_t op = 0U;
-    if (bsp_cedrus_sdrot_normalize_op(angle_deg, hflip, vflip, &op) != 0) {
-        return -1;
+    /* NEVER touch bit4 on VE 0x1663 (hangs F1C200s bus!) */
+    if (sdrot_ctrl_raw & BIT(4)) {
+        return -2;
     }
     if (!s_ve_inited && bsp_cedrus_init() != 0) {
         return -1;
@@ -826,8 +846,8 @@ int bsp_cedrus_sdrot(const void *src_dma, void *dst_dma,
 
     uint32_t sw = ALIGN_UP(src_w, 16U);
     uint32_t sh = ALIGN_UP(src_h, 16U);
-    uint32_t dw = (angle_deg == 90U || angle_deg == 270U) ? sh : sw;
-    uint32_t dh = (angle_deg == 90U || angle_deg == 270U) ? sw : sh;
+    uint32_t dw = ALIGN_UP(dst_w, 16U);
+    uint32_t dh = ALIGN_UP(dst_h, 16U);
 
     uint32_t src_uv_off = 0U, dst_uv_off = 0U;
     bsp_cedrus_st12_layout(sw, sh, NULL, &src_uv_off, NULL);
@@ -851,8 +871,7 @@ int bsp_cedrus_sdrot(const void *src_dma, void *dst_dma,
     ve_write(VE_DEC_MPEG_ROT_LUMA, dst_luma);
     ve_write(VE_DEC_MPEG_ROT_CHROMA, dst_luma + dst_uv_off);
 
-    /* op in [0..5] strictly; NEVER touch bit4 (hangs F1C200s bus!) */
-    ve_write(VE_DEC_MPEG_SDROT_CTRL, op & 0x7U);
+    ve_write(VE_DEC_MPEG_SDROT_CTRL, sdrot_ctrl_raw);
 
     ve_write(VE_DEC_MPEG_STATUS, VE_DEC_MPEG_STATUS_ROTATE_CLEAR_MASK);
     s_ve_irq_status = 0U;
@@ -869,14 +888,14 @@ int bsp_cedrus_sdrot(const void *src_dma, void *dst_dma,
 
     int rc = 0;
     if (xSemaphoreTake(s_ve_sem, pdMS_TO_TICKS(250)) != pdTRUE) {
-        printf("[cedrus] SDROT timeout (st=0x%08lX op=%lu)\n",
-               (unsigned long)ve_read(VE_DEC_MPEG_STATUS), (unsigned long)op);
+        printf("[cedrus] SDROT timeout (st=0x%08lX ctrl=0x%08lX)\n",
+               (unsigned long)ve_read(VE_DEC_MPEG_STATUS), (unsigned long)sdrot_ctrl_raw);
         ve_write(VE_DEC_MPEG_CTRL, 0U);
         ve_reset_pulse();
         rc = -1;
     } else if (s_ve_irq_status & VE_DEC_MPEG_STATUS_ERROR) {
-        printf("[cedrus] SDROT error irq st=0x%08lX op=%lu\n",
-               (unsigned long)s_ve_irq_status, (unsigned long)op);
+        printf("[cedrus] SDROT error irq st=0x%08lX ctrl=0x%08lX\n",
+               (unsigned long)s_ve_irq_status, (unsigned long)sdrot_ctrl_raw);
         rc = -1;
     }
 
@@ -886,6 +905,21 @@ int bsp_cedrus_sdrot(const void *src_dma, void *dst_dma,
         xSemaphoreGive(s_ve_mutex);
     }
     return rc;
+}
+
+int bsp_cedrus_sdrot(const void *src_dma, void *dst_dma,
+                     uint32_t src_w, uint32_t src_h,
+                     uint32_t angle_deg, bool hflip, bool vflip)
+{
+    uint32_t op = 0U;
+    if (bsp_cedrus_sdrot_normalize_op(angle_deg, hflip, vflip, &op) != 0) {
+        return -1;
+    }
+    uint32_t sw = ALIGN_UP(src_w, 16U);
+    uint32_t sh = ALIGN_UP(src_h, 16U);
+    uint32_t dw = (angle_deg == 90U || angle_deg == 270U) ? sh : sw;
+    uint32_t dh = (angle_deg == 90U || angle_deg == 270U) ? sw : sh;
+    return bsp_cedrus_sdrot_ex(src_dma, dst_dma, src_w, src_h, dw, dh, op & 0x7U);
 }
 
 #endif /* !EPASS_HOST_TEST */

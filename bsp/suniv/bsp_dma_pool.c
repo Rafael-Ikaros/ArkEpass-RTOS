@@ -93,6 +93,10 @@ void *bsp_dma_pool_alloc(size_t size, size_t align)
             uintptr_t min_pay  = blk_addr + sizeof(dma_block_t);
             uintptr_t aligned_pay = (min_pay + (align - 1U)) & ~(uintptr_t)(align - 1U);
             size_t front_gap = (size_t)(aligned_pay - min_pay);
+            if (front_gap > 0U && front_gap < sizeof(dma_block_t) + 64U) {
+                aligned_pay += align;
+                front_gap += align;
+            }
             size_t need = sizeof(dma_block_t) + front_gap + req_payload;
 
             if (cur->total_size >= need) {

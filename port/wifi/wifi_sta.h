@@ -68,6 +68,7 @@ int  wifi_sta_disconnect(void);
 void wifi_sta_start_auto_connect_task(void);
 
 void wifi_sta_get_status(wifi_sta_status_t *out);
+bool wifi_sta_is_active(void);
 const char *wifi_sec_name(wifi_sec_t sec);
 const char *wifi_state_name(wifi_state_t st);
 

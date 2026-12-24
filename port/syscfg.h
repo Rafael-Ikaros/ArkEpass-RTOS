@@ -28,6 +28,12 @@ typedef enum {
     EPASS_SCREEN_LCD10_SSD2828 = 6, /* 10" 800x1280 MIPI via SSD2828 bridge (B0.1) */
 } epass_screen_type_t;
 
+typedef enum {
+    EPASS_BOOT_APP_NONE        = 0, /* Boot into normal UI / main menu */
+    EPASS_BOOT_APP_BAMBU_PANEL = 1, /* Auto-launch bambu_panel (拓竹副屏) */
+    EPASS_BOOT_APP_USB_CAST    = 2, /* Auto-launch usb_cast (USB 副屏投屏) */
+} epass_boot_app_t;
+
 typedef struct {
     uint64_t magic;
     uint32_t version;
@@ -47,7 +53,8 @@ typedef struct {
     uint8_t  ui_theme;         /* Next UI theme: 0 = Sable Ops, 1 = Lone Trail */
     uint8_t  onboarding_done;  /* 0 = launch quick_start tutorial on boot; 1 = completed/skipped */
     uint8_t  hw_configured;    /* 0 = factory universal boot (run HW/screen wizard); 1 = confirmed */
-    uint8_t  reserved[10];
+    uint8_t  boot_app;         /* 0 = none (menu), 1 = bambu_panel, 2 = usb_cast */
+    uint8_t  reserved[9];
     uint32_t crc32;
 
     /* Appended v1.1 Wi-Fi auto-connect extension (offset 72..183, independent CRC32 so
@@ -78,3 +85,5 @@ void syscfg_clear_wifi(syscfg_data_t *cfg);
 bool syscfg_has_wifi(const syscfg_data_t *cfg);
 const char *syscfg_board_rev_name(uint32_t rev);
 const char *syscfg_screen_name(uint32_t screen);
+const char *syscfg_boot_app_name(uint8_t boot_app);
+bool syscfg_parse_boot_app(const char *str, uint8_t *out_boot_app);

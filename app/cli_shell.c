@@ -45,13 +45,16 @@
 #include "soft_clock.h"
 #include "ota_updater.h"
 #include "plat_soc.h"
+#include "power_gov.h"
 #include "epass_apps/epass_apps_rtos.h"
 
 extern bool firstboot_wizard_is_active(void);
 extern void firstboot_wizard_remote_set(int rev, int screen, int swap_br, bool preview, bool confirm);
 
+#ifndef EPASS_BIGSCREEN_LITE
 extern prts_t g_prts;
 extern mediaplayer_t g_mediaplayer;
+#endif
 
 extern size_t bsp_heap_total_bytes(void);
 extern size_t bsp_heap_used_bytes(void);
@@ -107,15 +110,22 @@ static void cli_printf(cli_write_fn_t out, void *ctx, const char *fmt, ...)
 #ifndef EPASS_HOST_TEST
 static void cmd_cache_bench(cli_write_fn_t out, void *ctx)
 {
+    uintptr_t dma_base = bsp_dma_pool_base();
     volatile uint32_t *cached = (volatile uint32_t *)malloc(256U * 1024U);
-    volatile uint32_t *uncached = (volatile uint32_t *)__dma_pool_start__;
+    volatile uint32_t *uncached = (volatile uint32_t *)bsp_dma_pool_alloc(256U * 1024U, 64U);
     uint64_t t0, t1, t2, t3;
     uint32_t sum1 = 0, sum2 = 0;
 
-    if (!cached) {
-        cli_printf(out, ctx, "malloc(256K) failed\n");
+    if (!cached || !uncached) {
+        if (cached) free((void *)cached);
+        if (uncached) bsp_dma_pool_free((void *)uncached);
+        cli_printf(out, ctx, "bench alloc(256K) failed (heap=%p dma=%p)\n",
+                   (const void *)cached, (const void *)uncached);
         return;
     }
+    uintptr_t cached_addr = (uintptr_t)cached;
+    uintptr_t uncached_addr = (uintptr_t)uncached;
+
     for (uint32_t i = 0; i < 65536U; i++) {
         cached[i] = i;
         uncached[i] = i;
@@ -138,11 +148,14 @@ static void cmd_cache_bench(cli_write_fn_t out, void *ctx)
     t3 = bsp_timer_get_us64();
 
     free((void *)cached);
+    bsp_dma_pool_free((void *)uncached);
     cli_printf(out, ctx,
                "4 MiB read bench:\n"
-               "  Cacheable DDR1   (0x80400000+): %llu us (sum=0x%08lx)\n"
-               "  Non-Cacheable DMA(0x83000000) : %llu us (sum=0x%08lx)\n",
+               "  Cacheable DDR1   (0x%08lx) : %llu us (sum=0x%08lx)\n"
+               "  Non-Cacheable DMA(0x%08lx, pool=0x%08lx): %llu us (sum=0x%08lx)\n",
+               (unsigned long)cached_addr,
                (unsigned long long)(t1 - t0), (unsigned long)sum1,
+               (unsigned long)uncached_addr, (unsigned long)dma_base,
                (unsigned long long)(t3 - t2), (unsigned long)sum2);
 }
 
@@ -181,11 +194,12 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             "  help          - Show this help\n"
             "  info          - SoC clocks, uptime, MMU/DMA & heap summary\n"
             "  ps            - List FreeRTOS tasks and stack watermarks\n"
-            "  oc <mhz>      - Set CPU PLL frequency (48..600 MHz)\n"
+            "  oc <mhz>      - Lock CPU PLL frequency (48..600 MHz, disables governor)\n"
+            "  power [status|auto|eco|video_eco <on|off>|lock <mhz>] - Dynamic CPU governor & WFI stats\n"
             "  bench         - Compare Cacheable DDR1 vs Non-Cacheable DMA pool speed\n"
             "  dbg           - Dump Timer0/INTC/CPSR diagnostic registers\n"
             "  sd [test]     - Probe/mount TF card and run non-destructive R/W test\n"
-            "  nand [read p] - Probe SPI-NAND (read-only) or dump page p\n"
+            "  nand [read p|format YES] - Probe SPI-NAND, dump page p, or explicitly format data partition\n"
             "  ls [path]     - List FatFs directory (e.g. ls 0:/ or ls /assets)\n"
             "  df            - Show mounted storage volume sizes & syscfg\n"
             "  syscfg [set k v|save] - View/update persistent config\n"
@@ -202,7 +216,8 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             "  usb [status|mode <epm|mtp|cdc|rndis|msc|none>] - Control CherryUSB gadget\n"
             "  net           - Show RNDIS + LwIP IP/DHCP/Telnet/HTTP status\n"
             "  mpy [list|demo|eval <code>|run <path>] - Run MicroPython v1.24 + epass API\n"
-            "  app [list|run <slug> [path]|stop] - Launch/stop native C apps\n"
+            "  app [list|run|switch <slug> [path]|stop] - Launch/switch/stop native C apps\n"
+            "  bootapp [none|bambu_panel|usb_cast]      - Get/set default boot auto-launch app\n"
             "  splash [0|1|preview <0|1>] - Switch/preview boot style (0=clean, 1=BIOS)\n"
             "  screenshot [path]          - Capture full-layer DEBE composite BMP\n"
             "  time [set <epoch> [tz]]    - Show or set soft wall-clock\n"
@@ -218,14 +233,18 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
     if (strcmp(argv[0], "info") == 0) {
         uint64_t up_ms = bsp_timer_get_us64() / 1000ULL;
         const plat_soc_info_t *soc = plat_soc_get_info();
+        power_gov_status_t pgs;
+        power_gov_get_status(&pgs);
         cli_printf(out, ctx,
-                   "ArkEPass FreeRTOS Next (%s %u MiB / ARM926EJ-S)\n"
-                   "  CPU=%lu MHz  PLL_PERIPH=%lu MHz  AHB=%lu MHz  APB=%lu MHz\n"
+                   "ArkEPass RTOS (%s %u MiB / ARM926EJ-S)\n"
+                   "  CPU=%lu MHz (gov=%s idle=%lu%%)  PLL_PERIPH=%lu MHz  AHB=%lu MHz  APB=%lu MHz\n"
                    "  Uptime=%llu ms  Tick=%lu Hz (%lu ticks)\n"
                    "  Heap=%u / %u KiB used   DMA Pool=%u MiB @ 0x%08lx\n",
                    soc ? soc->soc_name : "F1C",
                    soc ? (unsigned)soc->dram_mib : 64U,
                    (unsigned long)(bsp_ccu_get_cpu_hz() / 1000000UL),
+                   power_gov_mode_name(pgs.mode),
+                   (unsigned long)pgs.idle_pct,
                    (unsigned long)(bsp_ccu_get_periph_hz() / 1000000UL),
                    (unsigned long)(bsp_ccu_get_ahb_hz() / 1000000UL),
                    (unsigned long)(bsp_ccu_get_apb_hz() / 1000000UL),
@@ -240,11 +259,57 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
         cmd_ps(out, ctx);
     } else if (strcmp(argv[0], "oc") == 0) {
         if (argc < 2) {
-            cli_printf(out, ctx, "Usage: oc <mhz> (e.g. oc 408 / oc 528 / oc 600)\n");
+            cli_printf(out, ctx, "Usage: oc <mhz> (e.g. oc 336 / oc 480 / oc 600)\n");
         } else {
             uint32_t mhz = (uint32_t)strtoul(argv[1], NULL, 10);
-            uint32_t actual = bsp_ccu_set_cpu_mhz(mhz);
-            cli_printf(out, ctx, "CPU clock updated: %lu Hz\n", (unsigned long)actual);
+            uint32_t actual = power_gov_lock_mhz(mhz);
+            cli_printf(out, ctx, "CPU clock locked: %lu Hz (use 'power eco' or 'power auto' to resume scaling)\n",
+                       (unsigned long)actual);
+        }
+    } else if (strcmp(argv[0], "power") == 0) {
+        if (argc >= 2 && strcmp(argv[1], "auto") == 0) {
+            power_gov_set_mode(POWER_GOV_MODE_AUTO);
+            cli_printf(out, ctx, "Power governor -> auto (600 <-> 480 MHz)\n");
+        } else if (argc >= 2 && strcmp(argv[1], "eco") == 0) {
+            power_gov_set_mode(POWER_GOV_MODE_ECO);
+            cli_printf(out, ctx, "Power governor -> eco (600 <-> 336 MHz)\n");
+        } else if (argc >= 3 && strcmp(argv[1], "video_eco") == 0) {
+            bool en = (strcmp(argv[2], "on") == 0 || strcmp(argv[2], "1") == 0);
+            power_gov_set_video_eco(en);
+            cli_printf(out, ctx, "Power video_eco (15Hz scanout throttle @ 336MHz ECO) -> %s\n",
+                       en ? "ON" : "OFF");
+        } else if (argc >= 3 && strcmp(argv[1], "lock") == 0) {
+            uint32_t mhz = (uint32_t)strtoul(argv[2], NULL, 10);
+            uint32_t actual = power_gov_lock_mhz(mhz);
+            cli_printf(out, ctx, "Power governor -> locked @ %lu MHz\n",
+                       (unsigned long)(actual / 1000000UL));
+        } else if (argc >= 2 && strcmp(argv[1], "status") != 0) {
+            cli_printf(out, ctx, "Usage: power [status|auto|eco|video_eco <on|off>|lock <mhz>]\n");
+        } else {
+            power_gov_status_t st;
+            power_gov_get_status(&st);
+            char busy_str[64];
+            size_t bp = 0U;
+            busy_str[0] = '\0';
+            if (st.busy_mask & POWER_BUSY_UI)    bp += (size_t)snprintf(busy_str + bp, sizeof(busy_str) - bp, "%sUI",   bp ? "," : "");
+            if (st.busy_mask & POWER_BUSY_USB)   bp += (size_t)snprintf(busy_str + bp, sizeof(busy_str) - bp, "%sUSB",  bp ? "," : "");
+            if (st.busy_mask & POWER_BUSY_WIFI)  bp += (size_t)snprintf(busy_str + bp, sizeof(busy_str) - bp, "%sWIFI", bp ? "," : "");
+            if (st.busy_mask & POWER_BUSY_NET)   bp += (size_t)snprintf(busy_str + bp, sizeof(busy_str) - bp, "%sNET",  bp ? "," : "");
+            if (st.busy_mask & POWER_BUSY_APP)   bp += (size_t)snprintf(busy_str + bp, sizeof(busy_str) - bp, "%sAPP",  bp ? "," : "");
+            if (st.busy_mask & POWER_BUSY_EVENT) bp += (size_t)snprintf(busy_str + bp, sizeof(busy_str) - bp, "%sEVT",  bp ? "," : "");
+            if (bp == 0U) snprintf(busy_str, sizeof(busy_str), "none");
+            cli_printf(out, ctx,
+                       "Power Governor: mode=%s  cur=%lu MHz  target=%lu MHz  switches=%lu  video_eco=%s\n"
+                       "  Idle: %lu%%  idle_ticks=%lu  wfi=%lu  busy=[%s]\n",
+                       power_gov_mode_name(st.mode),
+                       (unsigned long)st.current_mhz,
+                       (unsigned long)st.target_mhz,
+                       (unsigned long)st.switch_count,
+                       st.video_eco ? "on" : "off",
+                       (unsigned long)st.idle_pct,
+                       (unsigned long)st.idle_ticks,
+                       (unsigned long)st.wfi_count,
+                       busy_str);
         }
     } else if (strcmp(argv[0], "bench") == 0) {
         cmd_cache_bench(out, ctx);
@@ -327,6 +392,18 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                    (unsigned long)ni->page_size, (unsigned long)ni->oob_size,
                    (unsigned long)ni->pages_per_block, (unsigned long)ni->num_blocks,
                    bsp_spinand_is_read_only() ? 1 : 0);
+        if (argc >= 2 && strcmp(argv[1], "format") == 0) {
+            if (argc < 3 || strcmp(argv[2], "YES") != 0) {
+                cli_printf(out, ctx,
+                           "Refusing to erase SPI-NAND data partition without explicit confirmation.\n"
+                           "All user assets on 1: will be erased. Run: nand format YES\n");
+                return;
+            }
+            int frc = vfs_storage_format_nand_force();
+            cli_printf(out, ctx, "SPI-NAND explicit format rc=%d (%s)\n",
+                       frc, frc == 0 ? "OK" : "FAIL");
+            return;
+        }
         if (argc >= 3 && strcmp(argv[1], "read") == 0) {
             uint32_t page = (uint32_t)strtoul(argv[2], NULL, 0);
             uint8_t head[32];
@@ -400,6 +477,13 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                 else if (strcmp(argv[3], "msc") == 0) c->usb_mode = 4U;
                 else if (strcmp(argv[3], "epm") == 0 || strcmp(argv[3], "epass") == 0) c->usb_mode = 5U;
                 else c->usb_mode = (uint32_t)strtoul(argv[3], NULL, 10);
+            } else if (strcmp(argv[2], "boot_app") == 0 || strcmp(argv[2], "bootapp") == 0) {
+                uint8_t ba = EPASS_BOOT_APP_NONE;
+                if (syscfg_parse_boot_app(argv[3], &ba)) {
+                    c->boot_app = ba;
+                } else {
+                    cli_printf(out, ctx, "Invalid boot_app '%s' (use: none|bambu_panel|usb_cast)\n", argv[3]);
+                }
             }
         } else if (argc >= 2 && strcmp(argv[1], "save") == 0) {
             int rc = vfs_save_syscfg();
@@ -407,11 +491,11 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             return;
         }
         cli_printf(out, ctx,
-                   "SysCfg seq=%lu rev=%s screen=%s swap_br=%lu cpu=%luMHz bright=%ld usb=%lu onboard=%u\n",
+                   "SysCfg seq=%lu rev=%s screen=%s swap_br=%lu cpu=%luMHz bright=%ld usb=%lu onboard=%u boot_app=%s\n",
                    (unsigned long)c->seq, syscfg_board_rev_name(c->board_rev),
                    syscfg_screen_name(c->screen_type), (unsigned long)c->swap_br,
                    (unsigned long)c->cpu_mhz, (long)c->brightness, (unsigned long)c->usb_mode,
-                   (unsigned)c->onboarding_done);
+                   (unsigned)c->onboarding_done, syscfg_boot_app_name(c->boot_app));
     } else if (strcmp(argv[0], "disp") == 0) {
         static uint16_t *s_test_fb = NULL;
         syscfg_data_t *c = vfs_get_syscfg();
@@ -589,6 +673,9 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             cli_printf(out, ctx, "Usage: ui [start|status|scr <main|op|sys|sys2|set|app|file|img|shell|hide>|key <left|right|enter|esc|end>|warn]\n");
         }
     } else if (strcmp(argv[0], "prts") == 0) {
+#ifdef EPASS_BIGSCREEN_LITE
+        cli_printf(out, ctx, "PRTS disabled in EPASS_BIGSCREEN_LITE build\n");
+#else
         if (argc < 2 || strcmp(argv[1], "status") == 0) {
             const char *op_name = (g_prts.operator_index >= 0 && g_prts.operator_index < g_prts.operator_count &&
                                    g_prts.operators[g_prts.operator_index])
@@ -633,11 +720,15 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
         } else {
             cli_printf(out, ctx, "Usage: prts [status|op <idx>|reload]\n");
         }
+#endif
     } else if (strcmp(argv[0], "vdec") == 0) {
         if (argc >= 2 && strcmp(argv[1], "park") == 0) {
             bsp_disp_video_enable(false);
             cli_printf(out, ctx, "DEFE video layer parked/disabled\n");
         } else {
+#ifdef EPASS_BIGSCREEN_LITE
+            cli_printf(out, ctx, "vdec MP4 file playback disabled in EPASS_BIGSCREEN_LITE build\n");
+#else
             const char *path = (argc >= 3) ? argv[2] : "A:/root/res/fallback/loop_1.mp4";
             uint32_t loops = (argc >= 4) ? (uint32_t)strtoul(argv[3], NULL, 10) : 2U;
             if (loops == 0U) loops = 1U;
@@ -812,6 +903,7 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             free(dpb);
             free(parser);
             mp4_close(&m);
+#endif
         }
     } else if (strcmp(argv[0], "usb") == 0) {
         if (argc >= 3 && strcmp(argv[1], "mode") == 0) {
@@ -1061,34 +1153,105 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                        (unsigned long)col, bsp_disp_get_yflip() ? 1 : 0);
         }
     } else if (strcmp(argv[0], "sdrot") == 0) {
-        uint32_t deg = (argc >= 2) ? (uint32_t)strtoul(argv[1], NULL, 10) : 90U;
-        uint32_t sz_src = 0, sz_dst = 0, uv_src = 0;
-        bsp_cedrus_st12_layout(360U, 640U, NULL, &uv_src, &sz_src);
-        bsp_cedrus_st12_layout((deg == 90U || deg == 270U) ? 640U : 360U,
-                               (deg == 90U || deg == 270U) ? 360U : 640U,
-                               NULL, NULL, &sz_dst);
-        void *src = bsp_dma_pool_alloc(sz_src, 4096U);
-        void *dst = bsp_dma_pool_alloc(sz_dst, 4096U);
-        if (!src || !dst) {
-            cli_printf(out, ctx, "sdrot DMA alloc failed (%lu + %lu B)\n",
-                       (unsigned long)sz_src, (unsigned long)sz_dst);
-        } else {
-            memset(src, 0x5A, uv_src);
-            memset((uint8_t *)src + uv_src, 0x80, sz_src - uv_src);
-            memset(dst, 0x00, sz_dst);
-            uint64_t t0 = bsp_timer_get_us64();
-            int rc = bsp_cedrus_sdrot(src, dst, 360U, 640U, deg, false, false);
-            uint64_t dt = bsp_timer_get_us64() - t0;
-            uint32_t non_zero = 0;
-            const uint8_t *dp = (const uint8_t *)dst;
-            for (uint32_t i = 0; i < sz_dst; i += 64U) {
-                if (dp[i] != 0U) non_zero++;
+        if (argc >= 2 && strcmp(argv[1], "scale") == 0) {
+            uint32_t sw = (argc >= 3) ? (uint32_t)strtoul(argv[2], NULL, 10) : 1920U;
+            uint32_t sh = (argc >= 4) ? (uint32_t)strtoul(argv[3], NULL, 10) : 1080U;
+            uint32_t ctrl = (argc >= 5) ? (uint32_t)strtoul(argv[4], NULL, 0) : 0x500U;
+            uint32_t dw = (sw >> 1) & ~1U;
+            uint32_t dh = (sh >> 1) & ~1U;
+            uint32_t s_st = 0U, s_uv = 0U, s_sz = 0U;
+            uint32_t d_st = 0U, d_uv = 0U, d_sz = 0U;
+            bsp_cedrus_st12_layout(sw, sh, &s_st, &s_uv, &s_sz);
+            bsp_cedrus_st12_layout(dw, dh, &d_st, &d_uv, &d_sz);
+            uint8_t *src = (uint8_t *)bsp_dma_pool_alloc(s_sz, 4096U);
+            uint8_t *dst = (uint8_t *)bsp_dma_pool_alloc(d_sz, 4096U);
+            if (!src || !dst) {
+                cli_printf(out, ctx, "sdrot scale DMA alloc failed (%lu + %lu B)\n",
+                           (unsigned long)s_sz, (unsigned long)d_sz);
+            } else {
+                memset(src, 0x5A, s_uv);
+                memset(src + s_uv, 0x80, s_sz - s_uv);
+                uint32_t stx = s_st >> 5;
+                uint32_t sty = (sh + 31U) >> 5;
+                if (stx > 0U && sty > 0U) {
+                    memset(src + ((0U * stx + 0U) << 10), 0x30, 1024U);
+                    memset(src + ((0U * stx + (stx - 1U)) << 10), 0x70, 1024U);
+                    memset(src + (((sty - 1U) * stx + 0U) << 10), 0xB0, 1024U);
+                    memset(src + (((sty - 1U) * stx + (stx - 1U)) << 10), 0xE0, 1024U);
+                }
+                memset(dst, 0x00, d_sz);
+                uint64_t t0 = bsp_timer_get_us64();
+                int rc = bsp_cedrus_sdrot_ex(src, dst, sw, sh, dw, dh, ctrl);
+                uint64_t dt = bsp_timer_get_us64() - t0;
+                uint32_t dtx = d_st >> 5;
+                uint32_t dty = (dh + 31U) >> 5;
+                uint8_t tl = dst[((0U * dtx + 0U) << 10) + 0U];
+                uint8_t tr = (dtx > 0U) ? dst[((0U * dtx + (dtx - 1U)) << 10) + 31U] : 0U;
+                uint8_t bl = (dty > 0U) ? dst[(((dty - 1U) * dtx + 0U) << 10) + 0U] : 0U;
+                uint8_t br = (dtx > 0U && dty > 0U) ? dst[(((dty - 1U) * dtx + (dtx - 1U)) << 10) + 31U] : 0U;
+                uint32_t y_nz = 0U, uv_nz = 0U;
+                for (uint32_t i = 0; i < d_uv; i += 64U) if (dst[i] != 0U) y_nz++;
+                for (uint32_t i = d_uv; i < d_sz; i += 64U) if (dst[i] != 0U) uv_nz++;
+                cli_printf(out, ctx,
+                           "SDROT_SCALE %lux%lu->%lux%lu ctrl=0x%08lx: rc=%d time=%llu us "
+                           "corners(TL=%02x TR=%02x BL=%02x BR=%02x) nz(Y=%lu/%lu UV=%lu/%lu)\n",
+                           (unsigned long)sw, (unsigned long)sh,
+                           (unsigned long)dw, (unsigned long)dh,
+                           (unsigned long)ctrl, rc, (unsigned long long)dt,
+                           (unsigned)tl, (unsigned)tr, (unsigned)bl, (unsigned)br,
+                           (unsigned long)y_nz, (unsigned long)(d_uv / 64U),
+                           (unsigned long)uv_nz, (unsigned long)((d_sz - d_uv) / 64U));
             }
-            cli_printf(out, ctx, "SDROT 360x640 deg=%lu: rc=%d time=%llu us sampled_nonzero=%lu\n",
-                       (unsigned long)deg, rc, (unsigned long long)dt, (unsigned long)non_zero);
+            bsp_dma_pool_free(dst);
+            bsp_dma_pool_free(src);
+        } else {
+            uint32_t deg = (argc >= 2) ? (uint32_t)strtoul(argv[1], NULL, 10) : 90U;
+            uint32_t sz_src = 0, sz_dst = 0, uv_src = 0;
+            bsp_cedrus_st12_layout(360U, 640U, NULL, &uv_src, &sz_src);
+            bsp_cedrus_st12_layout((deg == 90U || deg == 270U) ? 640U : 360U,
+                                   (deg == 90U || deg == 270U) ? 360U : 640U,
+                                   NULL, NULL, &sz_dst);
+            void *src = bsp_dma_pool_alloc(sz_src, 4096U);
+            void *dst = bsp_dma_pool_alloc(sz_dst, 4096U);
+            if (!src || !dst) {
+                cli_printf(out, ctx, "sdrot DMA alloc failed (%lu + %lu B)\n",
+                           (unsigned long)sz_src, (unsigned long)sz_dst);
+            } else {
+                memset(src, 0x5A, uv_src);
+                memset((uint8_t *)src + uv_src, 0x80, sz_src - uv_src);
+                memset(dst, 0x00, sz_dst);
+                uint64_t t0 = bsp_timer_get_us64();
+                int rc = bsp_cedrus_sdrot(src, dst, 360U, 640U, deg, false, false);
+                uint64_t dt = bsp_timer_get_us64() - t0;
+                uint32_t non_zero = 0;
+                const uint8_t *dp = (const uint8_t *)dst;
+                for (uint32_t i = 0; i < sz_dst; i += 64U) {
+                    if (dp[i] != 0U) non_zero++;
+                }
+                cli_printf(out, ctx, "SDROT 360x640 deg=%lu: rc=%d time=%llu us sampled_nonzero=%lu\n",
+                           (unsigned long)deg, rc, (unsigned long long)dt, (unsigned long)non_zero);
+            }
+            bsp_dma_pool_free(dst);
+            bsp_dma_pool_free(src);
         }
-        bsp_dma_pool_free(dst);
-        bsp_dma_pool_free(src);
+    } else if (strcmp(argv[0], "bambu") == 0) {
+#ifdef EPASS_BIGSCREEN_LITE
+        if (argc < 2 || strcmp(argv[1], "stat") == 0) {
+            char st[320];
+            (void)bambu_panel_get_live_stats(st, sizeof(st));
+            cli_printf(out, ctx, "BAMBU: %s\n", st);
+        } else if (strcmp(argv[1], "scale") == 0 && argc >= 3) {
+            uint32_t mode = (uint32_t)strtoul(argv[2], NULL, 0);
+            uint32_t ctrl = (argc >= 4) ? (uint32_t)strtoul(argv[3], NULL, 0) : 0U;
+            bambu_panel_set_vscale_ctrl(mode, ctrl);
+            cli_printf(out, ctx, "BAMBU vscale set: mode=%lu ctrl=0x%08lx\n",
+                       (unsigned long)mode, (unsigned long)ctrl);
+        } else {
+            cli_printf(out, ctx, "Usage: bambu [stat | scale <0|1|2|3> [ctrl_hex]]\n");
+        }
+#else
+        cli_printf(out, ctx, "bambu CLI only available in EPASS_BIGSCREEN_LITE build\n");
+#endif
     } else if (strcmp(argv[0], "panic") == 0) {
         if (argc >= 2 && strcmp(argv[1], "hard") == 0) {
             extern void bsp_panic(const char *msg);
@@ -1111,14 +1274,17 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                                i, m.slug, m.name, m.needs_file ? "fg_ext" : "fg");
                 }
             }
-        } else if (strcmp(argv[1], "run") == 0 && argc >= 3) {
+        } else if ((strcmp(argv[1], "run") == 0 || strcmp(argv[1], "switch") == 0) && argc >= 3) {
             epass_app_id_t id = epass_apps_find_by_slug(argv[2]);
             if (id == EPASS_APP_NONE) {
                 cli_printf(out, ctx, "Unknown app '%s'. Try: app list\n", argv[2]);
             } else {
                 const char *arg = (argc >= 4) ? argv[3] : NULL;
-                bool ok = epass_apps_request_launch(id, arg);
-                cli_printf(out, ctx, "Launch '%s' arg='%s': %s\n",
+                bool is_sw = (strcmp(argv[1], "switch") == 0);
+                bool ok = is_sw ? epass_apps_request_switch(id, arg)
+                                : epass_apps_request_launch(id, arg);
+                cli_printf(out, ctx, "%s '%s' arg='%s': %s\n",
+                           is_sw ? "Switch" : "Launch",
                            argv[2], arg ? arg : "", ok ? "QUEUED" : "BUSY");
             }
         } else if (strcmp(argv[1], "reload") == 0) {
@@ -1131,7 +1297,24 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             epass_apps_request_stop();
             cli_printf(out, ctx, "Stop requested for running native app\n");
         } else {
-            cli_printf(out, ctx, "Usage: app [list|reload|run <slug> [path]|stop]\n");
+            cli_printf(out, ctx, "Usage: app [list|reload|run|switch <slug> [path]|stop]\n");
+        }
+    } else if (strcmp(argv[0], "bootapp") == 0) {
+        syscfg_data_t *c = vfs_get_syscfg();
+        if (!c) {
+            cli_printf(out, ctx, "syscfg unavailable\n");
+        } else if (argc >= 2) {
+            uint8_t ba = EPASS_BOOT_APP_NONE;
+            if (!syscfg_parse_boot_app(argv[1], &ba)) {
+                cli_printf(out, ctx, "Unknown bootapp '%s'. Usage: bootapp [none|bambu_panel|usb_cast]\n", argv[1]);
+            } else {
+                c->boot_app = ba;
+                int rc = vfs_save_syscfg();
+                cli_printf(out, ctx, "boot_app=%s saved (rc=%d)\n", syscfg_boot_app_name(c->boot_app), rc);
+            }
+        } else {
+            cli_printf(out, ctx, "boot_app=%s (usage: bootapp [none|bambu_panel|usb_cast])\n",
+                       syscfg_boot_app_name(c->boot_app));
         }
     } else if (strcmp(argv[0], "splash") == 0) {
         syscfg_data_t *cfg = vfs_get_syscfg();
@@ -1200,6 +1383,9 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
         cli_printf(out, ctx, "SoftClock: %s (HM=%s, set=%d)\n",
                    iso, hm, soft_clock_is_set() ? 1 : 0);
     } else if (strcmp(argv[0], "catalog") == 0) {
+#ifdef EPASS_BIGSCREEN_LITE
+        cli_printf(out, ctx, "{\"current\":0,\"count\":0,\"operators\":[]}\n");
+#else
         if (argc >= 2 && strcmp(argv[1], "save") == 0) {
             bool ok = operator_catalog_save_cache();
             cli_printf(out, ctx, "catalog cache 1:/assets/.catalog.json: %s\n", ok ? "SAVED" : "FAIL");
@@ -1211,6 +1397,7 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                 free(j);
             }
         }
+#endif
     } else if (strcmp(argv[0], "ota") == 0) {
         if (argc < 2 || strcmp(argv[1], "status") == 0) {
             ota_status_t st;
@@ -1338,10 +1525,14 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             int rc = vfs_save_syscfg();
             cli_printf(out, ctx, "onboarding_done=1 saved (rc=%d)\n", rc);
         } else if (argc >= 2 && strcmp(argv[1], "run") == 0) {
+#ifdef EPASS_BIGSCREEN_LITE
+            cli_printf(out, ctx, "quick_start disabled in EPASS_BIGSCREEN_LITE build\n");
+#else
             extern void quick_start_set_first_boot_mode(bool is_first_boot);
             quick_start_set_first_boot_mode(true);
             bool ok = epass_apps_request_launch(EPASS_APP_QUICK_START, NULL);
             cli_printf(out, ctx, "onboarding launch: %s\n", ok ? "QUEUED" : "BUSY");
+#endif
         } else {
             cli_printf(out, ctx, "onboarding_done=%u (use: onboarding reset|done|run)\n",
                        (unsigned)c->onboarding_done);

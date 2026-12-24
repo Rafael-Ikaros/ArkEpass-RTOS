@@ -308,8 +308,29 @@ static void test_syscfg_ab_recovery(void)
     syscfg_clear_wifi(&loaded_wifi);
     assert(!syscfg_has_wifi(&loaded_wifi));
 
+    /* Verify boot_app ABI compatibility (still 72B base), parser, and persistence */
+    assert(SYSCFG_V1_BASE_SIZE == 72U);
+    assert(loaded_wifi.boot_app == EPASS_BOOT_APP_NONE);
+    assert(strcmp(syscfg_boot_app_name(EPASS_BOOT_APP_NONE), "none") == 0);
+    assert(strcmp(syscfg_boot_app_name(EPASS_BOOT_APP_BAMBU_PANEL), "bambu_panel") == 0);
+    assert(strcmp(syscfg_boot_app_name(EPASS_BOOT_APP_USB_CAST), "usb_cast") == 0);
+    uint8_t parsed_app = 0xFFU;
+    assert(syscfg_parse_boot_app("bambu_panel", &parsed_app) && parsed_app == EPASS_BOOT_APP_BAMBU_PANEL);
+    assert(syscfg_parse_boot_app("BAMBU", &parsed_app) && parsed_app == EPASS_BOOT_APP_BAMBU_PANEL);
+    assert(syscfg_parse_boot_app("usb_cast", &parsed_app) && parsed_app == EPASS_BOOT_APP_USB_CAST);
+    assert(syscfg_parse_boot_app("cast", &parsed_app) && parsed_app == EPASS_BOOT_APP_USB_CAST);
+    assert(syscfg_parse_boot_app("menu", &parsed_app) && parsed_app == EPASS_BOOT_APP_NONE);
+    assert(!syscfg_parse_boot_app("invalid_app", &parsed_app));
+
+    loaded_wifi.boot_app = EPASS_BOOT_APP_BAMBU_PANEL;
+    assert(syscfg_save(&be, &loaded_wifi) == 0);
+    syscfg_data_t loaded_ba;
+    assert(syscfg_load(&be, &loaded_ba) == 0);
+    assert(loaded_ba.boot_app == EPASS_BOOT_APP_BAMBU_PANEL);
+
     syscfg_defaults(&loaded);
     assert(loaded.onboarding_done == 0U);
+    assert(loaded.boot_app == EPASS_BOOT_APP_NONE);
 }
 
 static void test_vfs_path_mapping(void)
@@ -509,6 +530,75 @@ static void test_sd_auto_expand(void)
     s_sd_secs = 0U;
 }
 
+static void test_nand_anti_accidental_format_gate(void)
+{
+    /* 1. Pure decision matrix: ONLY virgin (!resumed && blank) allows auto-mkfs */
+    assert(vfs_nand_should_auto_mkfs(false, true));
+    assert(!vfs_nand_should_auto_mkfs(false, false));
+    assert(!vfs_nand_should_auto_mkfs(true, true));
+    assert(!vfs_nand_should_auto_mkfs(true, false));
+
+    /* 2. Stale non-blank data (e.g. Linux UBIFS superblock) with !resumed must NOT auto-format */
+    sim_init(&s_sim);
+    nand_raw_ops_t ops = {
+        .page_size = SIM_PAGE_SIZE,
+        .pages_per_block = SIM_PPB,
+        .start_block = 4U,
+        .num_blocks = SIM_BLOCKS - 4U,
+        .read_only = false,
+        .is_bad = sim_is_bad,
+        .mark_bad = sim_mark_bad,
+        .erase = sim_erase,
+        .prog = sim_prog,
+        .read = sim_read,
+        .ctx = &s_sim,
+    };
+    uint8_t ubifs_page[SIM_PAGE_SIZE];
+    memset(ubifs_page, 0xFF, sizeof(ubifs_page));
+    memcpy(ubifs_page, "UBI#", 4);
+    assert(sim_prog(&s_sim, 4U * SIM_PPB, ubifs_page) == 0);
+
+    vfs_storage_init(false);
+    nand_dhara_dev_t *nd = vfs_get_nand_dhara();
+    assert(nand_dhara_init(nd, &ops, 4U) == 0);
+    assert(!nd->resumed);
+    diskio_rtos_bind_nand(nd);
+
+    assert(vfs_storage_mount_nand(true) == -5);
+    assert(!vfs_storage_is_nand_mounted());
+    assert(vfs_storage_is_nand_format_blocked());
+    /* Confirm UBI# marker was NOT wiped */
+    uint8_t check[4] = {0};
+    assert(sim_read(&s_sim, 4U * SIM_PPB, 0, 4, check) == 0);
+    assert(memcmp(check, "UBI#", 4) == 0);
+
+    /* 3. Explicit forced format succeeds and mounts a clean FAT volume */
+    assert(vfs_storage_format_nand_force() == 0);
+    assert(vfs_storage_is_nand_mounted());
+    assert(!vfs_storage_is_nand_format_blocked());
+
+    /* 4. Corrupt FAT boot sector while DHARA FTL is valid (resumed == true):
+     *    next boot mount MUST refuse auto-format to protect remaining sectors! */
+    uint8_t zeros[SIM_PAGE_SIZE];
+    memset(zeros, 0, sizeof(zeros));
+    dhara_error_t derr = DHARA_E_NONE;
+    assert(nand_dhara_write_sector(nd, 0U, zeros, &derr) == 0);
+    assert(nand_dhara_sync(nd, &derr) == 0);
+    (void)f_mount(NULL, "1:", 0);
+    nand_dhara_deinit(nd);
+
+    assert(nand_dhara_init(nd, &ops, 4U) == 0);
+    assert(nd->resumed);
+    diskio_rtos_bind_nand(nd);
+    assert(vfs_storage_mount_nand(true) == -5);
+    assert(!vfs_storage_is_nand_mounted());
+    assert(vfs_storage_is_nand_format_blocked());
+
+    nand_dhara_deinit(nd);
+    diskio_rtos_bind_nand(NULL);
+    sim_free(&s_sim);
+}
+
 int main(void)
 {
     test_dhara_fatfs_powerloss();
@@ -516,6 +606,7 @@ int main(void)
     test_sd_auto_expand();
     test_syscfg_ab_recovery();
     test_vfs_path_mapping();
+    test_nand_anti_accidental_format_gate();
     printf("test_storage: ALL PASSED\n");
     return 0;
 }

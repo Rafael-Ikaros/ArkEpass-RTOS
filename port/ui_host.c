@@ -22,6 +22,7 @@
 #include "operator_catalog.h"
 #include "ota_updater.h"
 #include "overlay/overlay.h"
+#include "power_gov.h"
 #include "prts/operators.h"
 #include "prts/prts.h"
 #include "render/layer_animation.h"
@@ -64,11 +65,13 @@ static uint8_t  *s_draw_buf_2 = NULL;     /* Cacheable DDR1 draw buffer 2 */
 static uint32_t  s_flush_count = 0;
 static volatile bool s_boot_splash_active = false;
 static volatile bool s_ui_landscape = false;
+static bool          s_ui_portrait_split = false;
 
 extern settings_t g_settings;
 extern apps_t     g_apps;
 
 /* Global media / overlay / PRTS singletons (referenced by prts.c) */
+#ifndef EPASS_BIGSCREEN_LITE
 drm_warpper_t      g_drm_warpper;
 prts_timer_t       g_prts_timer;
 layer_animation_t  g_layer_animation;
@@ -78,24 +81,34 @@ overlay_t          g_overlay;
 prts_t             g_prts;
 buffer_object_t    g_video_buf;
 static uint8_t    *s_cache_assets_buf = NULL;
+#endif
 
 static volatile bool     s_usb_dirty_pending = false;
 static volatile uint32_t s_usb_dirty_seq = 0U;
 static volatile uint64_t s_usb_dirty_us = 0ULL;
+#ifndef EPASS_BIGSCREEN_LITE
 static int               s_deferred_op_switch = -1;
+#endif
 
 void epass_safe_reboot_quiesce(void)
 {
+#ifndef EPASS_BIGSCREEN_LITE
     mediaplayer_stop(&g_mediaplayer);
+#endif
 }
 
 void ui_host_defer_operator_switch(int idx)
 {
+#ifndef EPASS_BIGSCREEN_LITE
     s_deferred_op_switch = idx;
+#else
+    (void)idx;
+#endif
 }
 
 void epass_storage_will_modify_path(const char *fatfs_path)
 {
+#ifndef EPASS_BIGSCREEN_LITE
     if (!fatfs_path || !fatfs_path[0] || !g_mediaplayer.input_path[0]) {
         return;
     }
@@ -113,6 +126,9 @@ void epass_storage_will_modify_path(const char *fatfs_path)
         printf("[vfs] stopping live playback before modifying %s\n", fatfs_path);
         mediaplayer_stop(&g_mediaplayer);
     }
+#else
+    (void)fatfs_path;
+#endif
 }
 
 uint32_t *ui_host_get_scanout_fb(void)
@@ -140,6 +156,10 @@ void ui_host_bind_ui_layer(void)
     if (!s_ui_scanout_fb) {
         return;
     }
+    if (s_ui_portrait_split) {
+        bsp_disp_layer_enable(DRM_WARPPER_LAYER_OVERLAY, false);
+        s_ui_portrait_split = false;
+    }
     uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
     bsp_disp_get_safe_size(&sw, &sh);
     disp_pixfmt_t fmt = s_ui_rgb565 ? DISP_FMT_RGB565 : DISP_FMT_ARGB8888;
@@ -147,6 +167,114 @@ void ui_host_bind_ui_layer(void)
     bsp_disp_layer_config(DRM_WARPPER_LAYER_UI, 2, fmt,
                           bsp_disp_get_safe_offset_x(), 0U, sw, sh, pitch,
                           s_ui_scanout_fb, 255U, false);
+}
+
+void ui_host_set_landscape_ui_strip(uint32_t x_start, uint32_t width)
+{
+    if (!s_ui_scanout_fb) {
+        return;
+    }
+    uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
+    bsp_disp_get_safe_size(&sw, &sh);
+    if (!s_ui_landscape || width == 0U || x_start >= sh || (x_start + width) > sh) {
+        ui_host_bind_ui_layer();
+        bsp_disp_layer_enable(DRM_WARPPER_LAYER_UI, true);
+        bsp_disp_commit();
+        return;
+    }
+    if (s_ui_portrait_split) {
+        bsp_disp_layer_enable(DRM_WARPPER_LAYER_OVERLAY, false);
+        s_ui_portrait_split = false;
+    }
+    disp_pixfmt_t fmt = s_ui_rgb565 ? DISP_FMT_RGB565 : DISP_FMT_ARGB8888;
+    uint32_t pitch = sw * (s_ui_rgb565 ? 2U : 4U);
+    const uint8_t *base = (const uint8_t *)s_ui_scanout_fb + (size_t)x_start * (size_t)pitch;
+    bsp_disp_layer_config(DRM_WARPPER_LAYER_UI, 2, fmt,
+                          bsp_disp_get_safe_offset_x(), x_start, sw, width, pitch,
+                          base, 255U, false);
+    bsp_disp_layer_enable(DRM_WARPPER_LAYER_UI, true);
+    bsp_disp_commit();
+}
+
+void ui_host_set_landscape_top_overlay(uint32_t bar_h, uint8_t alpha)
+{
+    if (!s_ui_scanout_fb) {
+        return;
+    }
+    uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
+    bsp_disp_get_safe_size(&sw, &sh);
+    if (!s_ui_landscape || bar_h == 0U || bar_h >= sw) {
+        ui_host_bind_ui_layer();
+        bsp_disp_layer_enable(DRM_WARPPER_LAYER_UI, true);
+        bsp_disp_commit();
+        return;
+    }
+    if (s_ui_portrait_split) {
+        bsp_disp_layer_enable(DRM_WARPPER_LAYER_OVERLAY, false);
+        s_ui_portrait_split = false;
+    }
+    /* 90 deg CW landscape mapping: logical top strip y in [0..bar_h-1], x in [0..sh-1]
+     * maps to physical columns px in [sw-bar_h..sw-1], rows py in [0..sh-1].
+     * DEBE Layer 2 scans only bar_h pixels per line (~10% DDR1 bandwidth vs full screen). */
+    disp_pixfmt_t fmt = s_ui_rgb565 ? DISP_FMT_RGB565 : DISP_FMT_ARGB8888;
+    uint32_t bpp = s_ui_rgb565 ? 2U : 4U;
+    uint32_t pitch = sw * bpp;
+    uint32_t px_start = sw - bar_h;
+    const uint8_t *base = (const uint8_t *)s_ui_scanout_fb + (size_t)px_start * (size_t)bpp;
+    bool use_ga = s_ui_rgb565 && (alpha < 255U);
+    bsp_disp_layer_config(DRM_WARPPER_LAYER_UI, 2, fmt,
+                          bsp_disp_get_safe_offset_x() + px_start, 0U, bar_h, sh, pitch,
+                          base, use_ga ? alpha : 255U, use_ga);
+    bsp_disp_layer_enable(DRM_WARPPER_LAYER_UI, true);
+    bsp_disp_commit();
+}
+
+void ui_host_set_portrait_video_cutout(uint32_t y_start, uint32_t height)
+{
+    if (!s_ui_scanout_fb) {
+        return;
+    }
+    uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
+    bsp_disp_get_safe_size(&sw, &sh);
+    if (s_ui_landscape || height == 0U || y_start >= sh || (y_start + height) > sh) {
+        ui_host_bind_ui_layer();
+        bsp_disp_layer_enable(DRM_WARPPER_LAYER_UI, true);
+        bsp_disp_commit();
+        return;
+    }
+    /* Split portrait UI across DEBE Layer 2 (top: y=[0..y_start-1]) and
+     * DEBE Layer 1 (bottom: y=[y_start+height..sh-1]) reading from the same
+     * s_ui_scanout_fb, leaving y=[y_start..y_start+height-1] exclusively for
+     * DEFE Layer 0 with zero pixel overlap and zero extra framebuffer DMA. */
+    disp_pixfmt_t fmt = s_ui_rgb565 ? DISP_FMT_RGB565 : DISP_FMT_ARGB8888;
+    uint32_t bpp = s_ui_rgb565 ? 2U : 4U;
+    uint32_t pitch = sw * bpp;
+    uint32_t safe_x = bsp_disp_get_safe_offset_x();
+    uint32_t top_h = y_start;
+    uint32_t bot_y = y_start + height;
+    uint32_t bot_h = sh - bot_y;
+
+    if (top_h > 0U) {
+        bsp_disp_layer_config(DRM_WARPPER_LAYER_UI, 2, fmt,
+                              safe_x, 0U, sw, top_h, pitch,
+                              s_ui_scanout_fb, 255U, false);
+        bsp_disp_layer_enable(DRM_WARPPER_LAYER_UI, true);
+    } else {
+        bsp_disp_layer_enable(DRM_WARPPER_LAYER_UI, false);
+    }
+
+    if (bot_h > 0U) {
+        const uint8_t *bot_base = (const uint8_t *)s_ui_scanout_fb + (size_t)bot_y * (size_t)pitch;
+        bsp_disp_layer_config(DRM_WARPPER_LAYER_OVERLAY, 1, fmt,
+                              safe_x, bot_y, sw, bot_h, pitch,
+                              bot_base, 255U, false);
+        bsp_disp_layer_enable(DRM_WARPPER_LAYER_OVERLAY, true);
+        s_ui_portrait_split = true;
+    } else {
+        bsp_disp_layer_enable(DRM_WARPPER_LAYER_OVERLAY, false);
+        s_ui_portrait_split = false;
+    }
+    bsp_disp_commit();
 }
 
 int ui_host_get_scale(void)
@@ -167,6 +295,11 @@ void ui_host_set_landscape(bool landscape)
     s_ui_landscape = landscape;
     if (s_ui_scanout_fb) {
         memset(s_ui_scanout_fb, 0, s_ui_fb_bytes);
+        if (!landscape || s_ui_portrait_split) {
+            ui_host_bind_ui_layer();
+            bsp_disp_layer_enable(DRM_WARPPER_LAYER_UI, true);
+            bsp_disp_commit();
+        }
     }
     lv_display_t *disp = lv_display_get_default();
     if (disp) {
@@ -189,7 +322,9 @@ static void on_usb_storage_dirty(void)
 int ui_host_reload_catalog(bool use_sd)
 {
     (void)use_sd;
+#ifndef EPASS_BIGSCREEN_LITE
     prts_request_reload_assets(&g_prts);
+#endif
     return 0;
 }
 
@@ -197,8 +332,71 @@ void mount_video_layer_callback(void *userdata, bool is_last)
 {
     (void)userdata;
     (void)is_last;
-    drm_warpper_mount_layer(&g_drm_warpper, DRM_WARPPER_LAYER_VIDEO, 0, 0, &g_video_buf);
+#ifndef EPASS_BIGSCREEN_LITE
+    if (g_video_buf.vaddr) {
+        drm_warpper_mount_layer(&g_drm_warpper, DRM_WARPPER_LAYER_VIDEO, 0, 0, &g_video_buf);
+    }
     drm_warpper_set_layer_coord(&g_drm_warpper, DRM_WARPPER_LAYER_OVERLAY, 0, 0);
+#endif
+}
+
+void ui_host_release_bg_dma(void)
+{
+#ifndef EPASS_BIGSCREEN_LITE
+    /* Ensure PRTS overlay worker & animations are idle and DEBE/DEFE stopped scanning
+     * before freeing Layer 1 (900 KiB) + Layer 0 park buffer (360 KiB) + DEFE scratch. */
+    overlay_abort(&g_overlay);
+    layer_animation_invalidate(&g_layer_animation, DRM_WARPPER_LAYER_OVERLAY);
+    (void)drm_warpper_flush_layer(&g_drm_warpper, DRM_WARPPER_LAYER_OVERLAY);
+
+    bsp_disp_layer_enable(DRM_WARPPER_LAYER_OVERLAY, false);
+    bsp_disp_video_enable(false);
+    bsp_disp_commit();
+    (void)bsp_disp_wait_vsync(25U);
+
+    pthread_mutex_lock(&g_overlay.foreground_lock);
+    if (g_overlay.overlay_buf.vaddr) {
+        drm_warpper_free_buffer(&g_drm_warpper, DRM_WARPPER_LAYER_OVERLAY, &g_overlay.overlay_buf);
+    }
+    pthread_mutex_unlock(&g_overlay.foreground_lock);
+
+    if (g_video_buf.vaddr) {
+        drm_warpper_free_buffer(&g_drm_warpper, DRM_WARPPER_LAYER_VIDEO, &g_video_buf);
+    }
+    bsp_disp_video_release_scratch();
+
+    printf("[dma] released bg overlay/video DMA (used=%u/%u KiB)\n",
+           (unsigned)(bsp_dma_pool_used() / 1024U),
+           (unsigned)(bsp_dma_pool_total() / 1024U));
+#endif
+}
+
+void ui_host_restore_bg_dma(void)
+{
+    /* Reclaim any foreground app DEFE yflip scratch before rebuilding bg buffers */
+    bsp_disp_video_release_scratch();
+#ifndef EPASS_BIGSCREEN_LITE
+    if (!g_video_buf.vaddr &&
+        drm_warpper_allocate_buffer(&g_drm_warpper, DRM_WARPPER_LAYER_VIDEO, &g_video_buf) == 0) {
+        uint32_t aw = (VIDEO_WIDTH + 31U) & ~31U;
+        uint32_t ah = (VIDEO_HEIGHT + 31U) & ~31U;
+        bsp_disp_fill_tiled_nv12_black(g_video_buf.vaddr, aw, aw * ah, g_video_buf.size);
+        drm_warpper_mount_layer(&g_drm_warpper, DRM_WARPPER_LAYER_VIDEO, 0, 0, &g_video_buf);
+    }
+
+    pthread_mutex_lock(&g_overlay.foreground_lock);
+    if (!g_overlay.overlay_buf.vaddr &&
+        drm_warpper_allocate_buffer(&g_drm_warpper, DRM_WARPPER_LAYER_OVERLAY, &g_overlay.overlay_buf) == 0) {
+        memset(g_overlay.overlay_buf.vaddr, 0, OVERLAY_BUF_BYTES);
+        drm_warpper_mount_layer(&g_drm_warpper, DRM_WARPPER_LAYER_OVERLAY,
+                                OVERLAY_WIDTH, 0, &g_overlay.overlay_buf);
+    }
+    pthread_mutex_unlock(&g_overlay.foreground_lock);
+
+    printf("[dma] restored bg overlay/video DMA (used=%u/%u KiB)\n",
+           (unsigned)(bsp_dma_pool_used() / 1024U),
+           (unsigned)(bsp_dma_pool_total() / 1024U));
+#endif
 }
 
 static uint32_t lv_tick_cb(void)
@@ -347,6 +545,7 @@ static void ui_task_entry(void *arg)
     /* Init DRM/DEBE wrapper + animation/timer + video park buffer + cacheassets + overlay */
     respath_init();
     (void)f_mkdir("1:/.epass");
+#ifndef EPASS_BIGSCREEN_LITE
     drm_warpper_init(&g_drm_warpper);
     prts_timer_init(&g_prts_timer);
     layer_animation_init(&g_layer_animation, &g_drm_warpper);
@@ -382,6 +581,11 @@ static void ui_task_entry(void *arg)
 
     drm_warpper_init_layer(&g_drm_warpper, DRM_WARPPER_LAYER_UI,
                            s_ui_w, s_ui_h, DRM_WARPPER_LAYER_MODE_ARGB8888);
+#else
+    if (boot_style == 1U) {
+        boot_splash_update_progress(splash_fb, s_ui_w, s_ui_h, 2U, "BigScreen Lite");
+    }
+#endif
 
     lv_init();
     lv_tick_set_cb(lv_tick_cb);
@@ -405,14 +609,24 @@ static void ui_task_entry(void *arg)
     ui_status_bar_next_init();
 
     if (boot_style == 1U) {
-        boot_splash_update_progress(splash_fb, s_ui_w, s_ui_h, 3U, "LVGL & PRTS");
+        boot_splash_update_progress(splash_fb, s_ui_w, s_ui_h, 3U,
+#ifdef EPASS_BIGSCREEN_LITE
+                                    "LVGL & Apps"
+#else
+                                    "LVGL & PRTS"
+#endif
+        );
     }
 
     soft_clock_init(cfg ? cfg->tz_offset_hours : 8);
+#ifndef EPASS_BIGSCREEN_LITE
     prts_init(&g_prts, &g_overlay);
     (void)prts_ui_ready(&g_prts);
     (void)operator_catalog_save_cache();
     ui_backend_init(&g_prts, &g_apps);
+#else
+    ui_backend_init(NULL, &g_apps);
+#endif
     mpy_app_host_init();
 
     uint32_t init_usb_raw = cfg ? cfg->usb_mode : (uint32_t)USB_SVC_MODE_MTP;
@@ -421,11 +635,18 @@ static void ui_task_entry(void *arg)
     usb_service_init(init_usb, on_usb_storage_dirty);
 
     /* Play custom user boot animation only if placed in boot-animation/; otherwise keep
-     * boot splash visible until PRTS/Cedrus first frame is live, then smooth 18-frame alpha fade-out. */
+     * boot splash visible until ready, then hand off cleanly to LVGL UI. */
     if (!boot_splash_play_animation(splash_fb, s_ui_w, s_ui_h, 2U)) {
         if (boot_style == 1U) {
-            boot_splash_update_progress(splash_fb, s_ui_w, s_ui_h, 4U, "Video Ready");
+            boot_splash_update_progress(splash_fb, s_ui_w, s_ui_h, 4U,
+#ifdef EPASS_BIGSCREEN_LITE
+                                        "Ready"
+#else
+                                        "Video Ready"
+#endif
+            );
         }
+#ifndef EPASS_BIGSCREEN_LITE
         for (uint32_t wait_i = 0; wait_i < 60U; wait_i++) {
             if (drm_warpper_is_prts_first_content_ready(&g_drm_warpper) ||
                 drm_warpper_is_startup_fallback_first_frame_visible(&g_drm_warpper)) {
@@ -433,17 +654,16 @@ static void ui_task_entry(void *arg)
             }
             vTaskDelay(pdMS_TO_TICKS(10));
         }
-        /* On 360px panels, run Next-style 18-frame alpha fade-out over live video.
-         * On >=640px RGB565 panels (B0.1 800x1280), never enable Layer 0 + Layer 2 at the same time
-         * (exceeds 16-bit DDR1 DEBE scanout bandwidth): hold splash cleanly, turn Layer 2 off first,
-         * wait one VSync, then release Layer 0 video cleanly with zero offset or glitching. */
+#endif
         if (s_ui_rgb565) {
-            vTaskDelay(pdMS_TO_TICKS(280));
+            vTaskDelay(pdMS_TO_TICKS(200));
             bsp_disp_layer_enable(DRM_WARPPER_LAYER_UI, false);
             bsp_disp_commit();
             (void)bsp_disp_wait_vsync(25U);
             s_boot_splash_active = false;
+#ifndef EPASS_BIGSCREEN_LITE
             bsp_disp_video_enable(true);
+#endif
         } else {
             boot_splash_alpha_fade_out(DRM_WARPPER_LAYER_UI, 18U);
         }
@@ -455,72 +675,153 @@ static void ui_task_entry(void *arg)
     ui_host_bind_ui_layer();
     ui_plane_rtos_bind(DRM_WARPPER_LAYER_UI, (int)bsp_disp_get_safe_offset_x());
     s_boot_splash_active = false;
+#ifndef EPASS_BIGSCREEN_LITE
     if (s_ui_rgb565) {
         bsp_disp_video_enable(true);
     }
+#endif
     lv_obj_invalidate(lv_screen_active());
 
     /* Scan installed dynamic .epapp packages before building Next UI screens */
     (void)epass_apps_rescan();
 
+#ifdef EPASS_BIGSCREEN_LITE
+    /* Big-screen lite firmware has no background PRTS video -> go straight to Main Menu */
+    screen_show(SCREEN_MAINMENU);
+#else
     /* Start on SCREEN_SPINNER so live 60 FPS video + PRTS overlay take center stage */
     screen_show(SCREEN_SPINNER);
     drm_warpper_mark_gui_ready(&g_drm_warpper);
+#endif
 
     /* Non-blocking background auto-connect for saved XR819 Wi-Fi credentials */
     wifi_sta_start_auto_connect_task();
 
-    /* Stage 1/2 First-boot orchestration:
+    /* Boot orchestration:
      *  - hw_configured == 0 -> launch universal hardware & screen selection wizard
-     *  - hw_configured == 1 && onboarding_done == 0 -> launch 7-page quick_start tutorial */
-    bool onboarding_auto_queued = false;
+     *  - boot_app != none   -> auto-launch configured default app (bambu_panel / usb_cast)
+     *  - onboarding_done == 0 (full build only) -> launch 7-page quick_start tutorial */
+    bool boot_auto_queued = false;
     if (cfg && cfg->hw_configured == 0U) {
         printf("[ui] universal first boot (hw_configured=0) -> launching hardware/screen wizard\n");
         (void)epass_apps_request_launch(EPASS_APP_FIRSTBOOT_HW, NULL);
-    } else if (cfg && cfg->onboarding_done == 0U) {
+    } else if (cfg && cfg->boot_app != EPASS_BOOT_APP_NONE) {
+        const char *bslug = syscfg_boot_app_name(cfg->boot_app);
+        epass_app_id_t bid = epass_apps_find_by_slug(bslug);
+        if (bid != EPASS_APP_NONE) {
+            printf("[ui] boot_app='%s' -> auto-launching\n", bslug);
+            boot_auto_queued = true;
+            (void)epass_apps_request_launch(bid, NULL);
+        } else {
+            printf("[ui] boot_app='%s' not available, staying on menu\n", bslug);
+        }
+    }
+#ifndef EPASS_BIGSCREEN_LITE
+    else if (cfg && cfg->onboarding_done == 0U) {
         extern void quick_start_set_first_boot_mode(bool is_first_boot);
         printf("[ui] first boot onboarding (onboarding_done=0) -> launching quick_start tutorial\n");
-        onboarding_auto_queued = true;
+        boot_auto_queued = true;
         quick_start_set_first_boot_mode(true);
         (void)epass_apps_request_launch(EPASS_APP_QUICK_START, NULL);
     }
+#endif
 
     s_running = true;
+#ifdef EPASS_BIGSCREEN_LITE
+    printf("[ui] BigScreen Lite LVGL 9.6 + USB(%s) started (builtin_apps=%d boot_app=%s)\n",
+           usb_service_mode_name(usb_service_get_mode()),
+           epass_apps_native_count(),
+           cfg ? syscfg_boot_app_name(cfg->boot_app) : "none");
+#else
     printf("[ui] LVGL 9.6 + Cedrus Video + PRTS + USB(%s) + MPy(apps=%d) started (operators=%d)\n",
            usb_service_mode_name(usb_service_get_mode()),
            mpy_app_host_count(),
            g_prts.operator_count);
+#endif
 
     bool handoff_promoted = false;
+    bool ota_trial_pending = ota_needs_confirm();
     bool ota_confirm_checked = false;
     uint64_t ui_started_us = bsp_timer_get_us64();
     TickType_t last_tick = xTaskGetTickCount();
     while (s_running) {
         if (epass_apps_poll_and_run_pending()) {
             /* If Stage-1 hardware wizard just completed without needing reboot,
-             * seamlessly launch Stage-2 7-page onboarding tutorial next. */
-            if (!onboarding_auto_queued && cfg &&
-                cfg->hw_configured == 1U && cfg->onboarding_done == 0U) {
-                extern void quick_start_set_first_boot_mode(bool is_first_boot);
-                onboarding_auto_queued = true;
-                quick_start_set_first_boot_mode(true);
-                (void)epass_apps_request_launch(EPASS_APP_QUICK_START, NULL);
+             * seamlessly launch boot_app or Stage-2 onboarding tutorial next. */
+            if (!boot_auto_queued && cfg && cfg->hw_configured == 1U) {
+                if (cfg->boot_app != EPASS_BOOT_APP_NONE) {
+                    const char *bslug = syscfg_boot_app_name(cfg->boot_app);
+                    epass_app_id_t bid = epass_apps_find_by_slug(bslug);
+                    if (bid != EPASS_APP_NONE) {
+                        boot_auto_queued = true;
+                        (void)epass_apps_request_launch(bid, NULL);
+                    }
+                }
+#ifndef EPASS_BIGSCREEN_LITE
+                else if (cfg->onboarding_done == 0U) {
+                    extern void quick_start_set_first_boot_mode(bool is_first_boot);
+                    boot_auto_queued = true;
+                    quick_start_set_first_boot_mode(true);
+                    (void)epass_apps_request_launch(EPASS_APP_QUICK_START, NULL);
+                }
+#endif
             }
             last_tick = xTaskGetTickCount();
             continue;
         }
-        /* A/B OTA auto-confirm once UI, VFS, Display & PRTS have stayed healthy for 3s */
-        if (!ota_confirm_checked && (bsp_timer_get_us64() - ui_started_us) >= 3000000ULL) {
-            ota_confirm_checked = true;
-            if (ota_needs_confirm()) {
-                (void)ota_confirm_current_slot();
+        /* A/B OTA strict trial confirmation gate: require >=5s uptime, display handoff,
+         * healthy storage (no blocked NAND format), no video fatal error, and >=3 frames
+         * presented (unless video is covered or a foreground app/wizard owns the screen). */
+        if (ota_trial_pending && !ota_confirm_checked) {
+            uint64_t up_us = bsp_timer_get_us64() - ui_started_us;
+            if (up_us >= 5000000ULL) {
+                bootctrl_trial_health_t th = {
+                    .uptime_ms = (uint32_t)(up_us / 1000ULL),
+#ifdef EPASS_BIGSCREEN_LITE
+                    .display_handoff_ready = true,
+                    .storage_mounted = vfs_storage_is_nand_mounted() || vfs_storage_is_sd_mounted(),
+                    .nand_format_blocked = vfs_storage_is_nand_format_blocked(),
+                    .video_fatal_error = false,
+                    .video_paused_or_app_active = true,
+                    .video_presented_frames = 3U,
+#else
+                    .display_handoff_ready = handoff_promoted || drm_warpper_is_boot_handoff_ready(&g_drm_warpper),
+                    .storage_mounted = vfs_storage_is_nand_mounted() || vfs_storage_is_sd_mounted(),
+                    .nand_format_blocked = vfs_storage_is_nand_format_blocked(),
+                    .video_fatal_error = mediaplayer_has_fatal_error(&g_mediaplayer) != 0,
+                    .video_paused_or_app_active = (screens_current() == SCREEN_DISPLAYIMG) || epass_apps_is_running(),
+                    .video_presented_frames = mediaplayer_get_presented_frames(&g_mediaplayer),
+#endif
+                };
+                if (bootctrl_trial_health_ready(&th)) {
+                    ota_confirm_checked = true;
+                    (void)ota_confirm_current_slot();
+                } else if (up_us >= 30000000ULL) {
+                    ota_confirm_checked = true;
+                    printf("[ota] Trial health gate NOT met after 30s (handoff=%d stor=%d blk=%d verr=%d frames=%lu) -> leaving slot unconfirmed for safe rollback\n",
+                           th.display_handoff_ready ? 1 : 0,
+                           th.storage_mounted ? 1 : 0,
+                           th.nand_format_blocked ? 1 : 0,
+                           th.video_fatal_error ? 1 : 0,
+                           (unsigned long)th.video_presented_frames);
+                }
             }
         }
         if (s_usb_dirty_pending && (bsp_timer_get_us64() - s_usb_dirty_us) >= 1500000ULL) {
             if (usb_service_is_transfer_active()) {
                 /* Wait until active WebUSB / MTP file upload completes before scanning NAND */
                 s_usb_dirty_us = bsp_timer_get_us64();
-            } else if (g_prts.state == PRTS_STATE_IDLE) {
+            }
+#ifdef EPASS_BIGSCREEN_LITE
+            else {
+                uint32_t seq_before = s_usb_dirty_seq;
+                (void)vfs_storage_sync_nand();
+                if (s_usb_dirty_seq == seq_before) {
+                    s_usb_dirty_pending = false;
+                }
+            }
+#else
+            else if (g_prts.state == PRTS_STATE_IDLE) {
                 extern void displayimg_backend_request_refresh(void);
                 uint32_t seq_before = s_usb_dirty_seq;
                 (void)vfs_storage_sync_nand();
@@ -536,7 +837,9 @@ static void ui_task_entry(void *arg)
                     s_usb_dirty_pending = false;
                 }
             }
+#endif
         }
+#ifndef EPASS_BIGSCREEN_LITE
         if (s_deferred_op_switch >= 0 &&
             screens_current() == SCREEN_SPINNER &&
             g_prts.state == PRTS_STATE_IDLE) {
@@ -546,6 +849,7 @@ static void ui_task_entry(void *arg)
                 prts_request_set_operator(&g_prts, idx);
             }
         }
+#endif
         /* Phase C4: Poll MUSB FRAME counter every 250ms to detect cable unplug/replug */
         static uint64_t s_last_usb_poll_us = 0;
         uint64_t now_us = bsp_timer_get_us64();
@@ -559,6 +863,7 @@ static void ui_task_entry(void *arg)
                        usb_service_mode_name(usb_service_get_mode()));
             }
         }
+#ifndef EPASS_BIGSCREEN_LITE
         if (!handoff_promoted && drm_warpper_is_boot_handoff_ready(&g_drm_warpper)) {
             handoff_promoted = true;
         }
@@ -566,9 +871,18 @@ static void ui_task_entry(void *arg)
         /* Keep live 60 FPS video animating smoothly behind transparent Next glass panels! */
         bool covered = (cur == SCREEN_DISPLAYIMG);
         mediaplayer_set_background_covered(&g_mediaplayer, covered);
+#else
+        (void)handoff_promoted;
+#endif
 
         uint32_t wait_ms = lv_timer_handler();
         screens_tick();
+#ifdef EPASS_BIGSCREEN_LITE
+        bool ui_busy = s_usb_dirty_pending;
+#else
+        bool ui_busy = (g_prts.state != PRTS_STATE_IDLE) || s_usb_dirty_pending;
+#endif
+        power_gov_tick(ui_busy);
         if (wait_ms > 15U) wait_ms = 15U;
         if (wait_ms < 5U)  wait_ms = 5U;
         vTaskDelayUntil(&last_tick, pdMS_TO_TICKS(wait_ms));

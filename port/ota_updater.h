@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "bootctrl.h"
 #include "epass_fw_header.h"
 
 typedef enum {

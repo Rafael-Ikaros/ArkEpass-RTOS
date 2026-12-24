@@ -90,6 +90,7 @@ typedef struct {
     volatile bool     bss_lost_pending;
     volatile uint64_t bss_lost_us;
     volatile bool     gtk_rekey_pending;
+    volatile uint64_t last_traffic_us;
 } wifi_sta_ctx_t;
 
 static wifi_sta_ctx_t s_sta;
@@ -281,6 +282,7 @@ static int wifi_send_80211_data(const uint8_t da[6], uint16_t ethertype,
     int rc = xr819_wsm_tx_80211(buf, off, rate, 0U, 0U);
     free(buf);
     if (rc == 0) {
+        s_sta.last_traffic_us = bsp_timer_get_us64();
         if (ethertype == ETH_P_EAPOL) s_sta.st.eapol_tx_pkts++;
         else s_sta.st.tx_data_pkts++;
     }
@@ -794,6 +796,7 @@ static void wifi_rx_cb(const xr819_rx_meta_t *meta, const uint8_t *frame, size_t
         size_t payload_len = payload_total - 8U;
 
         if (ethertype == ETH_P_EAPOL) {
+            s_sta.last_traffic_us = bsp_timer_get_us64();
             wifi_handle_eapol_rx(payload, payload_len);
             return;
         }
@@ -808,6 +811,10 @@ static void wifi_rx_cb(const xr819_rx_meta_t *meta, const uint8_t *frame, size_t
         wr_be16(eth + 12U, ethertype);
         memcpy(eth + 14U, payload, payload_len);
         s_sta.st.rx_data_pkts++;
+        if ((eth[0] & 0x01U) == 0U) {
+            /* Unicast RX frame: mark active while ignoring idle LAN broadcast/multicast chatter */
+            s_sta.last_traffic_us = bsp_timer_get_us64();
+        }
         net_service_wifi_rx_eth(eth, (uint16_t)(14U + payload_len));
     }
 }
@@ -1169,6 +1176,29 @@ void wifi_sta_get_status(wifi_sta_status_t *out)
         return;
     }
     *out = s_sta.st;
+}
+
+bool wifi_sta_is_active(void)
+{
+    if (xr819_hif_is_busy()) {
+        return true;
+    }
+    if (!s_sta_inited) {
+        return false;
+    }
+    if (s_sta.scanning || s_sta.gtk_rekey_pending ||
+        s_sta.st.state == WIFI_STATE_SCANNING ||
+        s_sta.st.state == WIFI_STATE_JOINING ||
+        s_sta.st.state == WIFI_STATE_HANDSHAKING) {
+        return true;
+    }
+    if (s_sta.st.state == WIFI_STATE_CONNECTED && s_sta.last_traffic_us != 0ULL) {
+        uint64_t now = bsp_timer_get_us64();
+        if (now >= s_sta.last_traffic_us && (now - s_sta.last_traffic_us) < 1500000ULL) {
+            return true;
+        }
+    }
+    return false;
 }
 
 const char *wifi_sec_name(wifi_sec_t sec)

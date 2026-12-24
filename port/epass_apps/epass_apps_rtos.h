@@ -19,14 +19,24 @@
  * installed/uninstalled cleanly via the Desktop Toolbox over WinUSB EPM!
  */
 
+#ifdef EPASS_BIGSCREEN_LITE
+#define EPASS_APP_BUILTIN_COUNT   3
+#else
 #define EPASS_APP_BUILTIN_COUNT   2
+#endif
 #define EPASS_APP_MAX_DYNAMIC     16
 #define EPASS_APP_FIRSTBOOT_HW    100 /* Internal first-boot HW/screen wizard */
 
 typedef int epass_app_id_t;
 #define EPASS_APP_NONE               (-1)
+#ifdef EPASS_BIGSCREEN_LITE
+#define EPASS_APP_BAMBU_PANEL        (0)
+#define EPASS_APP_USB_CAST           (1)
+#define EPASS_APP_SYSTEM_MAINTENANCE (2)
+#else
 #define EPASS_APP_QUICK_START        (0)
 #define EPASS_APP_SYSTEM_MAINTENANCE (1)
+#endif
 
 typedef struct {
     epass_app_id_t id;
@@ -59,6 +69,8 @@ int  epass_apps_rescan(void);
 
 /* Queue a native foreground app launch (executed synchronously in ui_task_entry) */
 bool epass_apps_request_launch(epass_app_id_t id, const char *file_path);
+/* Atomically switch to another native app (stops current running app if busy) */
+bool epass_apps_request_switch(epass_app_id_t id, const char *file_path);
 int  epass_apps_try_launch_by_file(const char *working_dir, const char *basename);
 
 /* Called from ui_task_entry loop; returns true if a foreground app ran */
@@ -70,5 +82,10 @@ void epass_apps_inject_key(uint32_t lv_key);
 
 /* Request the currently running native app to exit cleanly */
 void epass_apps_request_stop(void);
+
+#ifdef EPASS_BIGSCREEN_LITE
+int  bambu_panel_get_live_stats(char *buf, size_t cap);
+void bambu_panel_set_vscale_ctrl(uint32_t mode, uint32_t ctrl_raw);
+#endif
 
 #endif /* !EPASS_HOST_TEST */

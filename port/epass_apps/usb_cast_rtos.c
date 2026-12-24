@@ -65,7 +65,7 @@ typedef struct {
     atomic_uint          frames_total;
 
     TaskHandle_t         rx_task;
-    uint32_t             ctrl_seq;
+    atomic_uint          ctrl_seq;
 
     /* Cedrus H.264 decoder state (owned strictly by rx_task) */
     bsp_cedrus_session_t cedrus;
@@ -80,6 +80,8 @@ typedef struct {
     int                  dpb_max_ref;
     int                  dpb_max_fnum;
     bool                 logged_first_h264;
+    bool                 decode_nack_sent;
+    uint64_t             last_ack_us;
     uint32_t             h264_err_cnt;
     uint16_t             cedrus_w;
     uint16_t             cedrus_h;
@@ -134,6 +136,14 @@ static void cast_fit_rect(uint32_t src_w, uint32_t src_h,
     *dy = (scr_h > *dh) ? ((scr_h - *dh) / 2U) : 0U;
 }
 
+static void cast_send_decode_ack(usb_cast_ctx_t *c, uint8_t ok)
+{
+    uint8_t ctrl[CAST_CTRL_SIZE];
+    uint32_t seq = atomic_fetch_add(&c->ctrl_seq, 1U) + 1U;
+    cast_proto_build_ctrl(ctrl, CAST_ACT_DECODE_ACK, ok, seq);
+    (void)net_cast_send_ctrl(ctrl, sizeof(ctrl));
+}
+
 static void cast_cedrus_close(usb_cast_ctx_t *c)
 {
     if (c->cedrus_open) {
@@ -144,6 +154,8 @@ static void cast_cedrus_close(usb_cast_ctx_t *c)
         c->dpb_max_ref = 0;
         c->dpb_max_fnum = 0;
         c->logged_first_h264 = false;
+        c->decode_nack_sent = false;
+        c->last_ack_us = 0ULL;
         c->cedrus_w = 0;
         c->cedrus_h = 0;
         c->last_shown_slot = -1;
@@ -257,6 +269,10 @@ static void cast_decode_h264_au(usb_cast_ctx_t *c, const cast_frame_hdr_t *hdr,
                                 const uint8_t *payload, uint32_t len)
 {
     if (!cast_cedrus_ensure_open(c, hdr->width, hdr->height)) {
+        if (!c->decode_nack_sent) {
+            c->decode_nack_sent = true;
+            cast_send_decode_ack(c, 0U);
+        }
         return;
     }
     unsigned int cursor = 0;
@@ -364,6 +380,10 @@ static void cast_decode_h264_au(usb_cast_ctx_t *c, const cast_frame_hdr_t *hdr,
     }
     if (decode_failed) {
         h264_dpb_abort_frame(&c->dpb);
+        if (!c->logged_first_h264 && c->h264_err_cnt >= 3U && !c->decode_nack_sent) {
+            c->decode_nack_sent = true;
+            cast_send_decode_ack(c, 0U);
+        }
         return;
     }
 
@@ -377,6 +397,12 @@ static void cast_decode_h264_au(usb_cast_ctx_t *c, const cast_frame_hdr_t *hdr,
         }
         atomic_store(&c->active_mode, CAST_MODE_H264);
         cast_present_h264_slot(c, out, hdr->flags);
+        uint64_t now_ack = bsp_timer_get_us64();
+        if (c->last_ack_us == 0ULL || (now_ack - c->last_ack_us) >= 500000ULL) {
+            c->last_ack_us = now_ack;
+            c->decode_nack_sent = false;
+            cast_send_decode_ack(c, 1U);
+        }
     }
 }
 
@@ -654,10 +680,12 @@ int app_usb_cast_main(void)
             if (ev.key == HAL_KEY_1) {
                 int ov = (atomic_load(&c->rot_override) + 1) % 4;
                 atomic_store(&c->rot_override, ov);
-                cast_proto_build_ctrl(ctrl, CAST_ACT_TOGGLE_ORIENT, (uint8_t)ov, ++c->ctrl_seq);
+                cast_proto_build_ctrl(ctrl, CAST_ACT_TOGGLE_ORIENT, (uint8_t)ov,
+                                      atomic_fetch_add(&c->ctrl_seq, 1U) + 1U);
                 (void)net_cast_send_ctrl(ctrl, sizeof(ctrl));
             } else if (ev.key == HAL_KEY_2) {
-                cast_proto_build_ctrl(ctrl, CAST_ACT_NEXT_SOURCE, 0, ++c->ctrl_seq);
+                cast_proto_build_ctrl(ctrl, CAST_ACT_NEXT_SOURCE, 0,
+                                      atomic_fetch_add(&c->ctrl_seq, 1U) + 1U);
                 (void)net_cast_send_ctrl(ctrl, sizeof(ctrl));
             } else if (ev.key == HAL_KEY_3) {
                 c->hud_visible = !c->hud_visible;
@@ -666,7 +694,8 @@ int app_usb_cast_main(void)
                     else lv_obj_add_flag(c->hud_pill, LV_OBJ_FLAG_HIDDEN);
                 }
             } else if (ev.key == HAL_KEY_4) {
-                cast_proto_build_ctrl(ctrl, CAST_ACT_EXIT, 0, ++c->ctrl_seq);
+                cast_proto_build_ctrl(ctrl, CAST_ACT_EXIT, 0,
+                                      atomic_fetch_add(&c->ctrl_seq, 1U) + 1U);
                 (void)net_cast_send_ctrl(ctrl, sizeof(ctrl));
                 running = false;
                 break;

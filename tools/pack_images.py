@@ -78,7 +78,7 @@ def pack_spl_for_spinand(spl: bytes) -> bytes:
     return bytes(out)
 
 
-def wrap_epfw(rtos_bin: bytes, tag: str = "ArkEPass-Next-AB", soc_id: int = SOC_SUNIV_ANY,
+def wrap_epfw(rtos_bin: bytes, tag: str = "ArkEPass-RTOS-AB", soc_id: int = SOC_SUNIV_ANY,
               load_addr: int = EPFW_LOAD_ADDR) -> bytes:
     payload_crc = zlib.crc32(rtos_bin) & 0xFFFFFFFF
     tag_bytes = tag.encode("ascii", errors="ignore")[:31].ljust(32, b"\x00")
@@ -214,7 +214,7 @@ def main():
     ap.add_argument("--bl-bin", type=Path, default=None, help="Optional Standalone Bootloader binary (load @ 0x81008000)")
     ap.add_argument("--rtos-bin", type=Path, required=True)
     ap.add_argument("--out-dir", type=Path, required=True)
-    ap.add_argument("--tag", default="ArkEPass-Next-AB")
+    ap.add_argument("--tag", default="ArkEPass-RTOS-AB")
     ap.add_argument("--sd-data-mib", type=int, default=40)
     args = ap.parse_args()
 

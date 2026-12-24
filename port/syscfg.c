@@ -1,3 +1,4 @@
+#include <ctype.h>
 #include <stddef.h>
 #include <string.h>
 #include "syscfg.h"
@@ -65,6 +66,7 @@ void syscfg_defaults(syscfg_data_t *cfg)
     cfg->boot_slot = 0;
     cfg->boot_style = 0;       /* Default Style 0: Clean Logo + 18-frame fade */
     cfg->tz_offset_hours = 8;  /* Default UTC+8 */
+    cfg->boot_app = EPASS_BOOT_APP_NONE;
     cfg->crc32 = syscfg_crc32(cfg, offsetof(syscfg_data_t, crc32));
     syscfg_stamp_wifi_ext(cfg);
 }
@@ -210,4 +212,50 @@ const char *syscfg_screen_name(uint32_t screen)
     case EPASS_SCREEN_LCD10_SSD2828: return "lcd10";
     default:                         return "unknown";
     }
+}
+
+static bool syscfg_streq_ci(const char *a, const char *b)
+{
+    if (!a || !b) return false;
+    while (*a && *b) {
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) {
+            return false;
+        }
+        a++;
+        b++;
+    }
+    return (*a == '\0' && *b == '\0');
+}
+
+const char *syscfg_boot_app_name(uint8_t boot_app)
+{
+    switch (boot_app) {
+    case EPASS_BOOT_APP_BAMBU_PANEL: return "bambu_panel";
+    case EPASS_BOOT_APP_USB_CAST:    return "usb_cast";
+    case EPASS_BOOT_APP_NONE:
+    default:                         return "none";
+    }
+}
+
+bool syscfg_parse_boot_app(const char *str, uint8_t *out_boot_app)
+{
+    if (!str || !str[0] || !out_boot_app) {
+        return false;
+    }
+    if (syscfg_streq_ci(str, "none") || syscfg_streq_ci(str, "menu") ||
+        syscfg_streq_ci(str, "off") || strcmp(str, "0") == 0) {
+        *out_boot_app = EPASS_BOOT_APP_NONE;
+        return true;
+    }
+    if (syscfg_streq_ci(str, "bambu_panel") || syscfg_streq_ci(str, "bambu") ||
+        strcmp(str, "1") == 0) {
+        *out_boot_app = EPASS_BOOT_APP_BAMBU_PANEL;
+        return true;
+    }
+    if (syscfg_streq_ci(str, "usb_cast") || syscfg_streq_ci(str, "cast") ||
+        strcmp(str, "2") == 0) {
+        *out_boot_app = EPASS_BOOT_APP_USB_CAST;
+        return true;
+    }
+    return false;
 }

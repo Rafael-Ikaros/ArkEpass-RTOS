@@ -41,6 +41,7 @@
 #define CAST_ACT_NEXT_SOURCE    2U
 #define CAST_ACT_TOGGLE_PAUSE   3U
 #define CAST_ACT_EXIT           4U
+#define CAST_ACT_DECODE_ACK     65U /* param: 1=H.264 frame presented OK, 0=H.264 decode failed */
 
 typedef struct {
     uint8_t  fmt;

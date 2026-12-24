@@ -82,6 +82,7 @@ int  bsp_disp_video_set_fb(uint32_t src_w, uint32_t src_h,
                            uint32_t tiled_stride,
                            const void *y_dma, const void *uv_dma);
 void bsp_disp_video_enable(bool enable);
+void bsp_disp_video_release_scratch(void);
 bool bsp_disp_video_get_state(uint32_t *src_w, uint32_t *src_h,
                               uint32_t *dst_x, uint32_t *dst_y,
                               uint32_t *dst_w, uint32_t *dst_h,

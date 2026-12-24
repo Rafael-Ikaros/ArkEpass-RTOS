@@ -16,6 +16,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "f1base.h"
 
 enum mp4_codec {
 	MP4_CODEC_UNKNOWN = 0,
@@ -36,6 +37,9 @@ enum {
 };
 
 struct mp4_demux {
+	f1_window window;
+	uint32_t fraction;
+	uint32_t denominator;
 	int fd;
 	const uint8_t *map;	/* transient: whole-file mmap, only alive during mp4_open() */
 	uint64_t map_size;

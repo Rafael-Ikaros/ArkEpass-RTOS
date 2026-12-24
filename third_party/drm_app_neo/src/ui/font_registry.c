@@ -34,8 +34,13 @@ typedef struct {
 
 static const font_face_desc_t s_faces[FONT_ROLE_COUNT] = {
     [FONT_BODY]    = { "SourceHanSansSC-Regular.otf",       LV_FREETYPE_FONT_STYLE_NORMAL, 110 },
+#ifdef EPASS_BIGSCREEN_LITE
+    [FONT_TITLE]   = { "SourceHanSansSC-Regular.otf",       LV_FREETYPE_FONT_STYLE_NORMAL, 115 },
+    [FONT_DISPLAY] = { "SourceHanSansSC-Regular.otf",       LV_FREETYPE_FONT_STYLE_NORMAL, 115 },
+#else
     [FONT_TITLE]   = { "SourceHanSerifSC-Heavy.otf",        LV_FREETYPE_FONT_STYLE_NORMAL, 115 },
     [FONT_DISPLAY] = { "BebasNeue.otf",                     LV_FREETYPE_FONT_STYLE_NORMAL, 115 },
+#endif
     [FONT_ICON]    = { "Font-Awesome-7-Free-Solid-900.otf", LV_FREETYPE_FONT_STYLE_NORMAL, 0   },
 };
 
@@ -115,6 +120,12 @@ const lv_font_t *font_get(font_role_t role, int base_px)
         log_error("font_registry: invalid role %d", (int)role);
         return LV_FONT_DEFAULT;
     }
+#ifdef EPASS_BIGSCREEN_LITE
+    /* Share Sans face & glyph cache for TITLE/DISPLAY in big-screen lite firmware */
+    if (role == FONT_TITLE || role == FONT_DISPLAY) {
+        role = FONT_BODY;
+    }
+#endif
     if (!s_reg.inited && font_registry_init() != 0) {
         return LV_FONT_DEFAULT;
     }

@@ -6,7 +6,13 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 
 option(EPASS_BUILD_HOST_TESTS "Build host unit tests instead of ARM firmware" OFF)
 option(EPASS_EMBED_CJK_FONTS "Embed CJK OTF fonts inside firmware romfs" ON)
-set(EPASS_FW_TAG "ArkEPass-Next-AB" CACHE STRING "Firmware build tag embedded in EPFW/EPU")
+option(EPASS_ENABLE_MICROPYTHON "Build embedded MicroPython runtime and host" ON)
+option(EPASS_BIGSCREEN_LITE "Build stripped big-screen firmware (Bambu Panel + USB Cast built-in, no PRTS/MPy/dynamic .epapp)" OFF)
+set(EPASS_FW_TAG "ArkEPass-RTOS-AB" CACHE STRING "Firmware build tag embedded in EPFW/EPU")
+
+if(EPASS_BIGSCREEN_LITE)
+    set(EPASS_ENABLE_MICROPYTHON OFF CACHE BOOL "Disabled in EPASS_BIGSCREEN_LITE" FORCE)
+endif()
 
 if(EPASS_BUILD_HOST_TESTS)
     enable_testing()
@@ -55,6 +61,7 @@ if(EPASS_BUILD_HOST_TESTS)
     add_executable(test_vdec_demux
         tests/test_vdec_demux.c
         port/mp4_demux_rtos.c
+        ${EPASS_ARCH_SRC}/vdec/f1base.c
         ${EPASS_ARCH_SRC}/vdec/bitreader.c
         ${EPASS_ARCH_SRC}/vdec/nalu.c
         ${EPASS_ARCH_SRC}/vdec/h264_parser.c
@@ -161,6 +168,15 @@ if(EPASS_BUILD_HOST_TESTS)
     target_include_directories(test_bootctrl PRIVATE include port)
     target_compile_options(test_bootctrl PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
     add_test(NAME test_bootctrl COMMAND test_bootctrl)
+
+    add_executable(test_power_gov
+        tests/test_power_gov.c
+        port/power_gov.c
+    )
+    target_compile_definitions(test_power_gov PRIVATE EPASS_HOST_TEST)
+    target_include_directories(test_power_gov PRIVATE port)
+    target_compile_options(test_power_gov PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
+    add_test(NAME test_power_gov COMMAND test_power_gov)
 
     add_test(NAME test_ota_container
         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ota_container.py)
@@ -349,24 +365,26 @@ target_compile_options(mbedtls_rtos PRIVATE
     -Wno-unused-parameter -Wno-sign-compare -Wno-unused-function -Wno-implicit-fallthrough
 )
 
-# ---- MicroPython v1.24.1 embed + epass module ----
-file(GLOB_RECURSE MPY_ARM_SRCS CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/port/mpy_embed/generated/py/*.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/port/mpy_embed/generated/extmod/*.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/port/mpy_embed/generated/shared/*.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/port/mpy_embed/generated/port/embed_util.c
-)
-add_library(mpy_rtos STATIC
-    ${MPY_ARM_SRCS}
-    port/mpy_embed/mod_epass.c
-    port/mpy_embed/mphalport_epass.c
-)
-target_include_directories(mpy_rtos PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/port/mpy_embed
-    ${CMAKE_CURRENT_SOURCE_DIR}/port/mpy_embed/generated
-    ${CMAKE_CURRENT_SOURCE_DIR}/port/mpy_embed/generated/port
-)
-target_compile_options(mpy_rtos PRIVATE -Os -ffunction-sections -fdata-sections -Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers -Wno-unused-function)
+# ---- MicroPython v1.24.1 embed + epass module (optional) ----
+if(EPASS_ENABLE_MICROPYTHON)
+    file(GLOB_RECURSE MPY_ARM_SRCS CONFIGURE_DEPENDS
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/mpy_embed/generated/py/*.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/mpy_embed/generated/extmod/*.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/mpy_embed/generated/shared/*.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/mpy_embed/generated/port/embed_util.c
+    )
+    add_library(mpy_rtos STATIC
+        ${MPY_ARM_SRCS}
+        port/mpy_embed/mod_epass.c
+        port/mpy_embed/mphalport_epass.c
+    )
+    target_include_directories(mpy_rtos PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/mpy_embed
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/mpy_embed/generated
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/mpy_embed/generated/port
+    )
+    target_compile_options(mpy_rtos PRIVATE -Os -ffunction-sections -fdata-sections -Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers -Wno-unused-function)
+endif()
 
 # ---- Phase B: 5 Selected Upstream epass-applications (isolated static libs) ----
 set(EPASS_APPS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/epass-applications")
@@ -389,25 +407,42 @@ set(EPASS_APPS_COMMON_INC
     ${NEXT_UI_SRC}/ui_screens
     ${EPASS_ARCH_SRC}
 )
-set(EPASS_APPS_COMMON_DEFS
-    PATH_MAX=256
-    FONT_REGISTRY_DIR="A:/usr/share/fonts/epass"
-    FONT_BODY_PATH="A:/usr/share/fonts/epass/SourceHanSansSC-Regular.otf"
-    FONT_TITLE_PATH="A:/usr/share/fonts/epass/SourceHanSerifSC-Heavy.otf"
-)
+if(EPASS_BIGSCREEN_LITE)
+    set(EPASS_APPS_COMMON_DEFS
+        EPASS_BIGSCREEN_LITE=1
+        PATH_MAX=256
+        FONT_REGISTRY_DIR="A:/usr/share/fonts/epass"
+        FONT_BODY_PATH="A:/usr/share/fonts/epass/SourceHanSansSC-Regular.otf"
+        FONT_TITLE_PATH="A:/usr/share/fonts/epass/SourceHanSansSC-Regular.otf"
+    )
+else()
+    set(EPASS_APPS_COMMON_DEFS
+        PATH_MAX=256
+        FONT_REGISTRY_DIR="A:/usr/share/fonts/epass"
+        FONT_BODY_PATH="A:/usr/share/fonts/epass/SourceHanSansSC-Regular.otf"
+        FONT_TITLE_PATH="A:/usr/share/fonts/epass/SourceHanSerifSC-Heavy.otf"
+    )
+endif()
 set(EPASS_APPS_COMMON_OPTS -Os -ffunction-sections -fdata-sections -Wno-unused-parameter -Wno-sign-compare -Wno-unused-function -Wno-format-truncation)
 
-add_library(epass_apps_platform STATIC
-    port/epass_apps/hal_freertos.c
-    port/epass_apps/vp_mediaplayer_rtos.c
-)
+if(EPASS_BIGSCREEN_LITE)
+    add_library(epass_apps_platform STATIC
+        port/epass_apps/hal_freertos.c
+    )
+else()
+    add_library(epass_apps_platform STATIC
+        port/epass_apps/hal_freertos.c
+        port/epass_apps/vp_mediaplayer_rtos.c
+    )
+endif()
+target_compile_definitions(epass_apps_platform PRIVATE ${EPASS_APPS_COMMON_DEFS})
 target_include_directories(epass_apps_platform PRIVATE ${EPASS_APPS_COMMON_INC})
 target_compile_options(epass_apps_platform PRIVATE ${EPASS_APPS_COMMON_OPTS} -include ${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h)
 target_link_libraries(epass_apps_platform PRIVATE lvgl)
 
 set(EPASS_DYN_APP_OPTS ${EPASS_APPS_COMMON_OPTS} -mlong-calls -fno-common)
 
-# ---- Built-in Essential Core Apps ONLY (quick_start + system_maintenance) ----
+# ---- Built-in Essential Core Apps ----
 add_library(epass_app_system_maintenance STATIC
     port/epass_apps/sysmaint_next.c
     port/epass_apps/firstboot_hw_wizard.c
@@ -428,6 +463,50 @@ target_compile_definitions(epass_app_system_maintenance PRIVATE
 target_compile_options(epass_app_system_maintenance PRIVATE ${EPASS_APPS_COMMON_OPTS} -include ${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h)
 target_link_libraries(epass_app_system_maintenance PRIVATE lvgl epass_apps_platform)
 
+if(EPASS_BIGSCREEN_LITE)
+    add_library(epass_app_usb_cast STATIC
+        port/epass_apps/usb_cast_rtos.c
+    )
+    target_include_directories(epass_app_usb_cast PRIVATE ${EPASS_APPS_COMMON_INC})
+    target_compile_definitions(epass_app_usb_cast PRIVATE
+        ${EPASS_APPS_COMMON_DEFS}
+        USE_360_640_SCREEN=1
+        EPASS_PLATFORM_F1C=1
+    )
+    target_compile_options(epass_app_usb_cast PRIVATE ${EPASS_APPS_COMMON_OPTS} -include ${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h)
+    target_link_libraries(epass_app_usb_cast PRIVATE lvgl epass_apps_platform)
+
+    add_library(epass_app_bambu_panel STATIC
+        port/epass_apps/bambu_proto.c
+        port/epass_apps/bambu_panel_rtos.c
+    )
+    target_include_directories(epass_app_bambu_panel PRIVATE
+        ${EPASS_APPS_COMMON_INC}
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/include
+    )
+    target_compile_definitions(epass_app_bambu_panel PRIVATE
+        ${EPASS_APPS_COMMON_DEFS}
+        USE_360_640_SCREEN=1
+        EPASS_PLATFORM_F1C=1
+        "MBEDTLS_CONFIG_FILE=\"mbedtls_config_epass.h\""
+    )
+    target_compile_options(epass_app_bambu_panel PRIVATE ${EPASS_APPS_COMMON_OPTS} -include ${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h)
+    target_link_libraries(epass_app_bambu_panel PRIVATE lvgl epass_apps_platform mbedtls_rtos)
+
+    add_library(epass_apps_hal STATIC
+        port/epass_apps/app_launcher_rtos.c
+    )
+    target_compile_definitions(epass_apps_hal PRIVATE ${EPASS_APPS_COMMON_DEFS})
+    target_include_directories(epass_apps_hal PRIVATE ${EPASS_APPS_COMMON_INC})
+    target_compile_options(epass_apps_hal PRIVATE ${EPASS_APPS_COMMON_OPTS} -include ${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h)
+    target_link_libraries(epass_apps_hal PUBLIC
+        lvgl
+        epass_app_system_maintenance
+        epass_app_bambu_panel
+        epass_app_usb_cast
+        epass_apps_platform
+    )
+else()
 add_library(epass_app_quick_start STATIC
     port/epass_apps/quick_start_next.c
 )
@@ -546,13 +625,16 @@ target_compile_definitions(epass_app_bambu_panel_obj PRIVATE
 target_compile_options(epass_app_bambu_panel_obj PRIVATE ${EPASS_DYN_APP_OPTS} -include ${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h)
 target_link_libraries(epass_app_bambu_panel_obj PRIVATE lvgl)
 
-function(epass_pack_epapp SLUG OBJ_TARGET ENTRY NAME DESC ICON EXTS DEF_FILE ARGV_FLAG EXTRA_LIBS)
+function(epass_pack_epapp SLUG OBJ_TARGET ENTRY NAME DESC ICON EXTS DEF_FILE ARGV_FLAG EXTRA_LIBS NEEDS_DMA_FLAG)
     set(REL_ELF "${CMAKE_CURRENT_BINARY_DIR}/generated/${SLUG}.rel.elf")
     set(OUT_DIR "${EPAPP_OUT_ROOT}/${SLUG}")
     set(OUT_BIN "${OUT_DIR}/app.epapp")
     set(MK_EXTRA_ARGS "")
     if(ARGV_FLAG)
         list(APPEND MK_EXTRA_ARGS "--argv")
+    endif()
+    if(NEEDS_DMA_FLAG)
+        list(APPEND MK_EXTRA_ARGS "--needs-dma")
     endif()
     if(NOT "${EXTS}" STREQUAL "")
         list(APPEND MK_EXTRA_ARGS "--exts" "${EXTS}")
@@ -587,25 +669,25 @@ endfunction()
 
 epass_pack_epapp("video_player" epass_app_video_player_obj "app_video_player_main"
     "视频播放器" "MP4/H.264 硬解播放器，支持暂停、拖动与 SDROT 旋转"
-    "${EPASS_APPS_DIR}/applications/video_player/icon.png" ".mp4" "/root/res/fallback/loop_1.mp4" TRUE "")
+    "${EPASS_APPS_DIR}/applications/video_player/icon.png" ".mp4" "/root/res/fallback/loop_1.mp4" TRUE "" TRUE)
 epass_pack_epapp("image_viewer" epass_app_image_viewer_obj "app_image_viewer_main"
     "图片查看器" "支持 JPG/PNG/BMP/GIF，同目录四键翻页查看"
-    "${EPASS_APPS_DIR}/applications/image_viewer/icon.png" ".jpg,.jpeg,.png,.bmp,.gif" "/root/res/fallback/pr_glitch.jpg" TRUE "")
+    "${EPASS_APPS_DIR}/applications/image_viewer/icon.png" ".jpg,.jpeg,.png,.bmp,.gif" "/root/res/fallback/pr_glitch.jpg" TRUE "" FALSE)
 epass_pack_epapp("ebook_reader" epass_app_ebook_reader_obj "app_ebook_reader_main"
     "电子书阅读器" "支持 UTF-8 与 GBK 编码 TXT/LOG/JSON/MD 阅读"
-    "${EPASS_APPS_DIR}/applications/ebook_reader/icon.png" ".txt,.log,.json,.md" "/mnt/epass-data/boot-animation/README.txt" TRUE "")
+    "${EPASS_APPS_DIR}/applications/ebook_reader/icon.png" ".txt,.log,.json,.md" "/mnt/epass-data/boot-animation/README.txt" TRUE "" FALSE)
 epass_pack_epapp("usb_cast" epass_app_usb_cast_obj "app_usb_cast_main"
     "USB 副屏投屏" "60FPS H.264 硬解与免驱 RLE565 桌面副屏，自动切换 RNDIS"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/usb_cast.png" "" "" FALSE "")
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/usb_cast.png" "" "" FALSE "" TRUE)
 epass_pack_epapp("pc_monitor" epass_app_pc_monitor_obj "app_pc_monitor_main"
     "电脑性能监控" "实时显示电脑 CPU/GPU/温度/内存/网速，支持横竖屏切换"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/pc_monitor.png" "" "" FALSE "")
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/pc_monitor.png" "" "" FALSE "" FALSE)
 epass_pack_epapp("bilibili" epass_app_bilibili_obj "app_bilibili_main"
     "bilibili" "手机风双列封面瀑布流、扫码登录、硬解播放与滚动弹幕"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/bilibili.png" "" "" FALSE "$<TARGET_FILE:mbedtls_rtos>")
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/bilibili.png" "" "" FALSE "$<TARGET_FILE:mbedtls_rtos>" TRUE)
 epass_pack_epapp("bambu_panel" epass_app_bambu_panel_obj "app_bambu_panel_main"
     "拓竹副屏" "Bambu Lab 打印机实时状态/相机监控，支持竖屏面板与横屏悬浮窗"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/bambu_panel.png" "" "" FALSE "$<TARGET_FILE:mbedtls_rtos>")
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/bambu_panel.png" "" "" FALSE "$<TARGET_FILE:mbedtls_rtos>" TRUE)
 
 set(EPAPP_SYMTAB_C "${CMAKE_CURRENT_BINARY_DIR}/generated/epapp_symtab.c")
 add_custom_command(
@@ -633,6 +715,7 @@ target_link_libraries(epass_apps_hal PUBLIC
     epass_app_quick_start
     epass_apps_platform
 )
+endif()
 
 # ---- Build-time compressed Buildroot boot logo blob (9.8 KiB) ----
 set(SPLASH_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -687,18 +770,15 @@ add_executable(epass-rtos.elf
     port/romfs_blobs.S
     port/boot_splash.c
     port/soft_clock.c
-    port/operator_catalog.c
+    port/power_gov.c
     port/screenshot_rtos.c
     port/lv_fs_epass.c
-    port/mp4_demux_rtos.c
     port/arm926_atomics.c
     port/posix_vfs_fatfs_bridge.c
     port/posix_vfs_rtos.c
     port/pthread_rtos.c
     port/timer_rtos.c
     port/settings_rtos.c
-    port/drm_warpper_rtos.c
-    port/mediaplayer_rtos.c
     port/next_ui/ui_plane_next.c
     port/next_ui/ui_services_next.c
     port/next_ui/ui_backend_next.c
@@ -717,30 +797,15 @@ add_executable(epass-rtos.elf
     port/mpy_app_host.c
     port/ui_host.c
 
+    ${EPASS_ARCH_SRC}/vdec/f1base.c
     ${EPASS_ARCH_SRC}/vdec/bitreader.c
     ${EPASS_ARCH_SRC}/vdec/nalu.c
     ${EPASS_ARCH_SRC}/vdec/h264_parser.c
     ${EPASS_ARCH_SRC}/vdec/h264_dpb.c
-    ${NEXT_UI_SRC}/render/layer_animation.c
-    ${NEXT_UI_SRC}/render/fbdraw.c
-    ${NEXT_UI_SRC}/overlay/overlay.c
-    ${NEXT_UI_SRC}/overlay/opinfo.c
-    ${NEXT_UI_SRC}/overlay/transitions.c
-    ${NEXT_UI_SRC}/overlay/pass_cards.c
-    ${NEXT_UI_SRC}/overlay/pass_theme.c
-    ${NEXT_UI_SRC}/overlay/pass_stage.c
-    ${NEXT_UI_SRC}/overlay/pass_signal.c
-    ${NEXT_UI_SRC}/overlay/pass_celestial.c
-    ${NEXT_UI_SRC}/overlay/pass_verdict.c
-    ${NEXT_UI_SRC}/prts/operators.c
-    ${NEXT_UI_SRC}/prts/prts.c
     ${EPASS_ARCH_SRC}/utils/cJSON.c
-    ${NEXT_UI_SRC}/utils/code128.c
-    ${NEXT_UI_SRC}/utils/imgscale.c
     ${NEXT_UI_SRC}/utils/misc.c
     ${EPASS_ARCH_SRC}/utils/spsc_queue.c
     ${NEXT_UI_SRC}/utils/uuid.c
-    ${NEXT_UI_SRC}/utils/cacheassets.c
     ${NEXT_UI_SRC}/utils/respath.c
     ${NEXT_UI_SRC}/ui/ui_theme.c
     ${NEXT_UI_SRC}/ui/font_registry.c
@@ -761,6 +826,30 @@ add_executable(epass-rtos.elf
     ${NEXT_UI_SRC}/ui_screens/screens/screen_maintain.c
     ${NEXT_UI_SRC}/ui_screens/screens/screen_clock.c
 )
+if(NOT EPASS_BIGSCREEN_LITE)
+    target_sources(epass-rtos.elf PRIVATE
+        port/operator_catalog.c
+        port/mp4_demux_rtos.c
+        port/drm_warpper_rtos.c
+        port/mediaplayer_rtos.c
+        ${NEXT_UI_SRC}/render/layer_animation.c
+        ${NEXT_UI_SRC}/render/fbdraw.c
+        ${NEXT_UI_SRC}/overlay/overlay.c
+        ${NEXT_UI_SRC}/overlay/opinfo.c
+        ${NEXT_UI_SRC}/overlay/transitions.c
+        ${NEXT_UI_SRC}/overlay/pass_cards.c
+        ${NEXT_UI_SRC}/overlay/pass_theme.c
+        ${NEXT_UI_SRC}/overlay/pass_stage.c
+        ${NEXT_UI_SRC}/overlay/pass_signal.c
+        ${NEXT_UI_SRC}/overlay/pass_celestial.c
+        ${NEXT_UI_SRC}/overlay/pass_verdict.c
+        ${NEXT_UI_SRC}/prts/operators.c
+        ${NEXT_UI_SRC}/prts/prts.c
+        ${NEXT_UI_SRC}/utils/code128.c
+        ${NEXT_UI_SRC}/utils/imgscale.c
+        ${NEXT_UI_SRC}/utils/cacheassets.c
+    )
+endif()
 set_source_files_properties(
     port/next_ui/screen_manager_next.c
     port/next_ui/screen_shell_next.c
@@ -827,6 +916,8 @@ target_include_directories(epass-rtos.elf PRIVATE
 
 target_compile_definitions(epass-rtos.elf PRIVATE
     $<$<BOOL:${EPASS_EMBED_CJK_FONTS}>:EPASS_EMBED_CJK_FONTS>
+    $<$<BOOL:${EPASS_ENABLE_MICROPYTHON}>:EPASS_ENABLE_MICROPYTHON=1>
+    $<$<BOOL:${EPASS_BIGSCREEN_LITE}>:EPASS_BIGSCREEN_LITE=1>
     PATH_MAX=256
     FONT_REGISTRY_DIR="A:/usr/share/fonts/epass"
     HAVE_V4L2_VDEC=1
@@ -834,7 +925,7 @@ target_compile_definitions(epass-rtos.elf PRIVATE
     EPASS_PLATFORM_F1C=1
     EPASS_MENU_ROW_CACHE=0
     EPASS_GIT_TAG="FreeRTOS"
-    EPASS_GIT_VERSION="Next"
+    EPASS_GIT_VERSION="RTOS"
     RES_SUBDIR="res"
     STBI_NO_THREAD_LOCALS
 )
@@ -842,11 +933,11 @@ target_compile_definitions(epass-rtos.elf PRIVATE
 add_dependencies(epass-rtos.elf epass_splash_blobs)
 
 target_compile_options(epass-rtos.elf PRIVATE
-    $<$<COMPILE_LANGUAGE:C>:-Wall;-Wextra;-Wno-unused-parameter;-O2;-ffunction-sections;-fdata-sections;-g;-include;${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h>
+    $<$<COMPILE_LANGUAGE:C>:-Wall;-Wextra;-Wno-unused-parameter;-Os;-ffunction-sections;-fdata-sections;-g;-include;${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h>
     $<$<COMPILE_LANGUAGE:ASM>:-Wa,-I${CMAKE_CURRENT_SOURCE_DIR};-Wa,-I${CMAKE_CURRENT_BINARY_DIR}>
 )
 
-target_link_libraries(epass-rtos.elf PRIVATE lvgl freetype_rtos cherryusb_rtos lwip_rtos mbedtls_rtos mpy_rtos epass_apps_hal m)
+target_link_libraries(epass-rtos.elf PRIVATE lvgl freetype_rtos cherryusb_rtos lwip_rtos mbedtls_rtos $<$<BOOL:${EPASS_ENABLE_MICROPYTHON}>:mpy_rtos> epass_apps_hal m)
 
 target_link_options(epass-rtos.elf PRIVATE
     -nostartfiles

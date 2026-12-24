@@ -98,7 +98,7 @@ int main(void)
     const plat_soc_info_t *soc = plat_soc_get_info();
     const epass_boot_handoff_t *ho = plat_boot_handoff_get();
     printf("\n============================================\n");
-    printf("  ArkEPass FreeRTOS Next (A/B Universal)\n");
+    printf("  ArkEPass RTOS (A/B Universal)\n");
     printf("  SoC=%s (%s, %lu MiB)  CPU=%lu MHz\n",
            soc->soc_name, soc->arch_name, (unsigned long)soc->dram_mib,
            (unsigned long)(bsp_ccu_get_cpu_hz() / 1000000UL));

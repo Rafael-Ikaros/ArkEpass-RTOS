@@ -53,12 +53,16 @@
 #include "utils/settings.h"
 #include "vfs_storage.h"
 
+#ifndef EPASS_BIGSCREEN_LITE
 extern prts_t        g_prts;
 extern mediaplayer_t g_mediaplayer;
+#endif
 extern settings_t    g_settings;
 extern uint8_t       __heap_start__;
 
+#ifndef EPASS_BIGSCREEN_LITE
 static prts_t *s_prts = NULL;
+#endif
 
 #define CTRL_BIT_LOWBAT     (1U << 0)
 #define CTRL_BIT_NO_INTRO   (1U << 1)
@@ -150,15 +154,19 @@ void displayimg_backend_force_path(const char *path)
 
 void ui_backend_init(void *prts, void *apps)
 {
+#ifndef EPASS_BIGSCREEN_LITE
     s_prts = prts ? (prts_t *)prts : &g_prts;
-    (void)apps;
     displayimg_backend_request_refresh();
+#else
+    (void)prts;
+#endif
+    (void)apps;
     bsp_pwm0_set_brightness_level((int)ui_backend_brightness_get());
 }
 
 const char *ui_backend_version(void)
 {
-    return "FreeRTOS-Next-1.0";
+    return "ArkEPass-RTOS-1.1";
 }
 
 /* ---- Brightness (1..9) ---- */
@@ -449,12 +457,20 @@ int  apps_launch_usb_display(void)    { return -1; }
 /* ---- Operator List ---- */
 int ui_backend_oplist_count(void)
 {
+#ifdef EPASS_BIGSCREEN_LITE
+    return 0;
+#else
     prts_t *prts = s_prts ? s_prts : &g_prts;
     return prts->operator_count;
+#endif
 }
 
 bool ui_backend_oplist_get(int idx, ui_op_entry_t *out)
 {
+#ifdef EPASS_BIGSCREEN_LITE
+    (void)idx; (void)out;
+    return false;
+#else
     prts_t *prts = s_prts ? s_prts : &g_prts;
     if (!out || idx < 0 || idx >= prts->operator_count) return false;
     const prts_operator_entry_t *op = prts->operators[idx];
@@ -476,16 +492,24 @@ bool ui_backend_oplist_get(int idx, ui_op_entry_t *out)
     out->deletable = !prts->using_fallback;
     out->uuid = op->uuid;
     return true;
+#endif
 }
 
 int ui_backend_oplist_current(void)
 {
+#ifdef EPASS_BIGSCREEN_LITE
+    return 0;
+#else
     prts_t *prts = s_prts ? s_prts : &g_prts;
     return prts->operator_index;
+#endif
 }
 
 void ui_backend_oplist_select(int idx)
 {
+#ifdef EPASS_BIGSCREEN_LITE
+    (void)idx;
+#else
     extern void ui_host_defer_operator_switch(int idx);
     prts_t *prts = s_prts ? s_prts : &g_prts;
     if (idx >= 0 && idx < prts->operator_count) {
@@ -496,24 +520,31 @@ void ui_backend_oplist_select(int idx)
             prts_request_set_operator(prts, idx);
         }
     }
+#endif
 }
 
 void ui_backend_oplist_refresh(void)
 {
+#ifndef EPASS_BIGSCREEN_LITE
     (void)ui_host_reload_catalog(vfs_storage_is_sd_mounted());
     (void)operator_catalog_save_cache();
     screens_rebuild(SCREEN_OPLIST);
+#endif
 }
 
 void ui_backend_playback_hold(void)
 {
+#ifndef EPASS_BIGSCREEN_LITE
     mediaplayer_stop(&g_mediaplayer);
+#endif
 }
 
 void ui_backend_playback_resume(void)
 {
+#ifndef EPASS_BIGSCREEN_LITE
     ui_backend_oplist_refresh();
     prts_request_set_operator(&g_prts, g_prts.operator_index);
+#endif
 }
 
 /* ---- App List (5 Native C Apps + MicroPython v1.24 apps) ---- */
@@ -587,21 +618,35 @@ void ui_backend_reload_applist(void)
 
 bool ui_backend_catalog_move(bool applications, int from, int to, const uuid_t *uuid, bool sd)
 {
+#ifdef EPASS_BIGSCREEN_LITE
+    (void)applications; (void)from; (void)to; (void)uuid; (void)sd;
+    return false;
+#else
     if (applications || !uuid) return false;
     prts_t *prts = s_prts ? s_prts : &g_prts;
     return prts_move_operator(prts, from, to, uuid, sd);
+#endif
 }
 void ui_backend_catalog_save_order(bool applications)
 {
+#ifdef EPASS_BIGSCREEN_LITE
+    (void)applications;
+#else
     if (applications) return;
     prts_t *prts = s_prts ? s_prts : &g_prts;
     prts_order_save(prts);
+#endif
 }
 bool ui_backend_catalog_delete(bool applications, int index, const uuid_t *uuid, bool sd)
 {
     (void)uuid; (void)sd;
+#ifdef EPASS_BIGSCREEN_LITE
+    (void)applications; (void)index;
+    return false;
+#else
     if (applications) return false;
     return operator_catalog_delete_index(index) == 0;
+#endif
 }
 
 bool ui_backend_log_viewer_available(void)
@@ -706,7 +751,9 @@ void app_leave(int held_dim, int exit_code)
     (void)held_dim;
     g_leave_committed = 1;
     g_planes_down = 1;
+#ifndef EPASS_BIGSCREEN_LITE
     mediaplayer_stop(&g_mediaplayer);
+#endif
     (void)vfs_storage_sync_nand();
     if (exit_code == EXITCODE_SHUTDOWN) {
         uint8_t cur_bl = bsp_pwm0_get_backlight();

@@ -457,8 +457,8 @@ static void handle_devinfo(epm_responder_t *r, uint32_t req_id)
     epm_kv_out_t kvs[11] = {
         { "model",            model_str },
         { "kernel",           "FreeRTOS 11.3.3" },
-        { "rootfs",           "NAME=\"ArkEPass FreeRTOS\"\nVERSION=\"Next-1.1\"\nID=epass-rtos\n" },
-        { "app",              "FreeRTOS-Next-1.1" },
+        { "rootfs",           "NAME=\"ArkEPass RTOS\"\nVERSION=\"RTOS-1.1\"\nID=epass-rtos\n" },
+        { "app",              "ArkEPass-RTOS-1.1" },
         { "sd_mounted",       sd_mounted_buf },
         { "nand_total_bytes", nand_tot_buf },
         { "nand_free_bytes",  nand_free_buf },

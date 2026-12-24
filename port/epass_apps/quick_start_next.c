@@ -313,8 +313,8 @@ static void render_page(qs_ctx_t *ctx)
         /* Page 1: Welcome + Live Hardware Identity */
         lv_obj_t *hero = make_card(ctx->body, cw, 16, 16, QS_ACCENT_DIM, QS_ACCENT);
         add_lbl(hero, "WELCOME // RHODES ISLAND", qs_font_body(12), QS_ACCENT, cw - 32 * sc);
-        add_lbl(hero, "欢迎使用 ArkEPass Next", qs_font_title(22), QS_TEXT_PRI, cw - 32 * sc);
-        add_lbl(hero, "全新 FreeRTOS 实时内核 · 60fps 硬件视频解码 · Next 玻璃态交互界面",
+        add_lbl(hero, "欢迎使用 ArkEPass RTOS", qs_font_title(22), QS_TEXT_PRI, cw - 32 * sc);
+        add_lbl(hero, "全新 FreeRTOS 实时内核 · 60fps 硬件视频解码 · RTOS 玻璃态交互界面",
                 qs_font_body(14), 0xCBD5E1U, cw - 32 * sc);
 
         lv_obj_t *hw = make_card(ctx->body, cw, 14, 12, QS_BG_CARD, QS_BORDER);
@@ -394,7 +394,7 @@ static void render_page(qs_ctx_t *ctx)
 
     case 2: {
         /* Page 3: Operator Playback & Next Glass UI */
-        add_lbl(ctx->body, "干员展示与 Next 界面", qs_font_title(20), QS_TEXT_PRI, cw);
+        add_lbl(ctx->body, "干员展示与 RTOS 界面", qs_font_title(20), QS_TEXT_PRI, cw);
 
         lv_obj_t *c1 = make_card(ctx->body, cw, 14, 12, QS_BG_CARD, QS_BORDER);
         add_lbl(c1, "1. 快速切换干员", qs_font_title(16), QS_ACCENT, cw - 28 * sc);
@@ -402,13 +402,13 @@ static void render_page(qs_ctx_t *ctx)
                 qs_font_body(14), QS_TEXT_SEC, cw - 28 * sc);
 
         lv_obj_t *c2 = make_card(ctx->body, cw, 14, 12, QS_BG_CARD, QS_BORDER);
-        add_lbl(c2, "2. Next 暗黑玻璃主菜单", qs_font_title(16), QS_ACCENT, cw - 28 * sc);
+        add_lbl(c2, "2. RTOS 暗黑玻璃主菜单", qs_font_title(16), QS_ACCENT, cw - 28 * sc);
         add_lbl(c2, "主画面按 KEY3 进入主菜单，可快速访问干员列表、文件管理、内置应用、设备信息与系统设置。浏览菜单时背景视频保持 60fps 流畅播放。",
                 qs_font_body(14), QS_TEXT_SEC, cw - 28 * sc);
 
         lv_obj_t *c3 = make_card(ctx->body, cw, 14, 12, QS_BG_CARD_ALT, QS_BORDER);
         add_lbl(c3, "3. 新版动态叠加层与无素材待机", qs_font_title(16), QS_AMBER, cw - 28 * sc);
-        add_lbl(c3, "原生支持 Next 32位全彩光束叠加层与 v1/v2/v3 素材配置；尚未导入干员时自动展示 Next 待机画面。",
+        add_lbl(c3, "原生支持 RTOS 32位全彩光束叠加层与 v1/v2/v3 素材配置；尚未导入干员时自动展示 RTOS 待机画面。",
                 qs_font_body(14), QS_TEXT_SEC, cw - 28 * sc);
         break;
     }
@@ -424,7 +424,7 @@ static void render_page(qs_ctx_t *ctx)
 
         lv_obj_t *c2 = make_card(ctx->body, cw, 14, 14, QS_ACCENT_DIM, QS_ACCENT);
         add_lbl(c2, "长按 KEY0 (0.8秒)  ·  =电源操作=", qs_font_title(16), QS_TEXT_PRI, cw - 28 * sc);
-        add_lbl(c2, "弹出 Next 三选一操作面板：\n  • 取消 — 返回当前画面\n  • 重启设备 — 同步存储后软重启\n  • 关闭电源 — 同步存储并硬件断电",
+        add_lbl(c2, "弹出 RTOS 三选一操作面板：\n  • 取消 — 返回当前画面\n  • 重启设备 — 同步存储后软重启\n  • 关闭电源 — 同步存储并硬件断电",
                 qs_font_body(14), 0xE2E8F0U, cw - 28 * sc);
 
         lv_obj_t *c3 = make_card(ctx->body, cw, 14, 12, QS_BG_CARD_ALT, QS_BORDER);

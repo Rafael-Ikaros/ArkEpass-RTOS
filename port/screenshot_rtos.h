@@ -18,10 +18,12 @@ typedef struct {
     const uint8_t *vid_uv;
 
     bool           has_overlay;
+    bool           ov_is_argb8888;
     int32_t        ov_x, ov_y;
     uint32_t       ov_w, ov_h, ov_pitch;
     uint8_t        ov_alpha;
-    const uint8_t *ov_argb;
+    const uint16_t *ov_rgb565;
+    const uint8_t  *ov_argb;
 
     bool           has_ui;
     bool           ui_is_argb8888;

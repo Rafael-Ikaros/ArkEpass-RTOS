@@ -94,6 +94,7 @@ static uint8_t            s_wsm_tx_seq = 0;
 static int                s_hw_bufs_used = 0;
 static uint32_t           s_packet_id_seq = 1;
 static volatile bool      s_bh_stop = false;
+static volatile bool      s_init_busy = false;
 
 static TaskHandle_t       s_bh_task = NULL;
 static SemaphoreHandle_t  s_bh_sem = NULL;
@@ -459,7 +460,9 @@ static void log_tx_confirm_entry(const uint8_t *e, uint32_t seq_idx)
     uint16_t flags = rd_le16(e + 10U);
     uint32_t media_delay = rd_le32(e + 24U);
     uint32_t queue_delay = rd_le32(e + 28U);
-    bool is_anom = (status != 0U || ack_fail > 0U);
+    /* Only treat actual TX failures (status != 0) as anomalies; single-retry 802.11
+     * ACKs (ack_fail > 0, status == 0) are normal on 2.4 GHz and flood UART during RTSPS. */
+    bool is_anom = (status != 0U);
 
     if (seq_idx <= 16U || (is_anom && s_err_logs < 128U)) {
         if (is_anom) {
@@ -1034,7 +1037,7 @@ int xr819_wsm_tx_80211(const uint8_t *frame, size_t len,
 
 /* ---------- HIF Initialization & Teardown ---------- */
 
-int xr819_hif_init(const uint8_t mac_addr[6])
+static int xr819_hif_init_impl(const uint8_t mac_addr[6])
 {
     if (s_caps.ready) {
         return 0;
@@ -1224,6 +1227,14 @@ int xr819_hif_init(const uint8_t mac_addr[6])
     return 0;
 }
 
+int xr819_hif_init(const uint8_t mac_addr[6])
+{
+    s_init_busy = true;
+    int rc = xr819_hif_init_impl(mac_addr);
+    s_init_busy = false;
+    return rc;
+}
+
 void xr819_hif_deinit(void)
 {
     s_caps.ready = false;
@@ -1236,6 +1247,17 @@ void xr819_hif_deinit(void)
 bool xr819_hif_is_ready(void)
 {
     return s_caps.ready;
+}
+
+bool xr819_hif_is_busy(void)
+{
+    if (s_init_busy || s_cmd_pending || s_hw_bufs_used > 0) {
+        return true;
+    }
+    if (s_tx_q && uxQueueMessagesWaiting(s_tx_q) > 0U) {
+        return true;
+    }
+    return false;
 }
 
 void xr819_hif_get_caps(xr819_caps_t *out)

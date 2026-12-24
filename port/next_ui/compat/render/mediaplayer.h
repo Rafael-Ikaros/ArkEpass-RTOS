@@ -63,6 +63,7 @@ typedef struct {
     atomic_int           error_level;
     atomic_int           error_code;
     atomic_int           startup_first_frame_notified;
+    atomic_uint          presented_frames;
     uint32_t             frame_duration_us;
 
     int                  items_in_flight;
@@ -93,3 +94,4 @@ void mediaplayer_start_startup_cma_quiet(mediaplayer_t *mediaplayer, const char 
 void mediaplayer_end_startup_cma_quiet(mediaplayer_t *mediaplayer, const char *reason);
 mp_status_t mediaplayer_get_status(mediaplayer_t *mediaplayer);
 bool mediaplayer_source_lost(mediaplayer_t *mediaplayer);
+uint32_t mediaplayer_get_presented_frames(const mediaplayer_t *mediaplayer);

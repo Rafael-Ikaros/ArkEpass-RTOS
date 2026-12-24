@@ -4,7 +4,21 @@
 #include "handoff.h"
 #include "ui_metrics.h"
 #include "ui_screens/row_cache.h"
+#ifdef EPASS_BIGSCREEN_LITE
+#include "epass_apps/epass_apps_rtos.h"
 
+static const struct {
+    const char *name, *title, *detail;
+    screen_id_t page;
+    epass_app_id_t app_id;
+} entries[] = {
+    {"拓竹副屏", "Bambu Lab 监控", "实时状态、温度进度与相机流。", SCREEN_MAINMENU, EPASS_APP_BAMBU_PANEL},
+    {"电脑投屏", "USB / 局域网副屏", "60FPS H.264 硬解与免驱投屏。", SCREEN_MAINMENU, EPASS_APP_USB_CAST},
+    {"设置", "设备偏好", "调节亮度、主题、时钟与 USB 模式。", SCREEN_SETTINGS, EPASS_APP_NONE},
+    {"系统维护", "维护与更新", "硬件屏幕切换、OTA 与恢复出厂。", SCREEN_MAINMENU, EPASS_APP_SYSTEM_MAINTENANCE},
+    {"设备", "设备信息", "查看存储、电源与系统状态。", SCREEN_SYSINFO, EPASS_APP_NONE},
+};
+#else
 static const struct { const char *name, *title, *detail; screen_id_t page; } entries[] = {
     {"干员", "选择展示内容", "浏览与切换设备中的干员。", SCREEN_OPLIST},
     {"扩列图", "个人展示", "查看用于个人展示的扩列图。", SCREEN_DISPLAYIMG},
@@ -15,8 +29,9 @@ static const struct { const char *name, *title, *detail; screen_id_t page; } ent
     {"文件", "本地文件", "浏览设备存储中的文件。", SCREEN_FILEMANAGER},
     {"设置", "设备偏好", "调节亮度、播放方式与主题。", SCREEN_SETTINGS},
     {"设备", "设备信息", "查看存储、电源与系统信息。", SCREEN_SYSINFO},
-    {"关于", "开源自由硬件", "电子通行证 next 播放程序。", SCREEN_ABOUT},
+    {"关于", "开源自由硬件", "电子通行证 RTOS 播放程序。", SCREEN_ABOUT},
 };
+#endif
 enum { COUNT = sizeof(entries) / sizeof(entries[0]) };
 static int current;
 static hf_menu_item_t items[COUNT];
@@ -171,8 +186,19 @@ bool screen_mainmenu_key(uint32_t key)
 {
     if (key == LV_KEY_LEFT && current > 0) select_entry(current - 1, true);
     if (key == LV_KEY_RIGHT && current + 1 < COUNT) select_entry(current + 1, true);
+#ifdef EPASS_BIGSCREEN_LITE
+    if (key == LV_KEY_ENTER) {
+        if (entries[current].app_id != EPASS_APP_NONE) {
+            (void)epass_apps_request_launch(entries[current].app_id, NULL);
+        } else {
+            screen_show(entries[current].page);
+        }
+    }
+    /* Stay on Main Menu on ESC in big-screen lite mode (no blank spinner screen) */
+#else
     if (key == LV_KEY_ENTER) screen_show(entries[current].page);
     if (key == LV_KEY_ESC) screen_show(SCREEN_SPINNER);
+#endif
     return true;
 }
 

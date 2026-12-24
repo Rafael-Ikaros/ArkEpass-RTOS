@@ -39,7 +39,9 @@
 #include "ui/font_registry.h"
 #include "vfs_storage.h"
 
+#ifndef EPASS_BIGSCREEN_LITE
 extern prts_t g_prts;
+#endif
 extern bool hal_freertos_stop_requested(void);
 extern int ui_host_reload_catalog(bool use_sd);
 
@@ -421,7 +423,11 @@ static void render_view(sm_ctx_t *ctx)
         } else {
             snprintf(v_sto, sizeof(v_sto), "只读");
         }
+#ifdef EPASS_BIGSCREEN_LITE
+        snprintf(v_op, sizeof(v_op), "精简模式");
+#else
         snprintf(v_op, sizeof(v_op), "%d 位干员", g_prts.operator_count);
+#endif
 
         const char *titles[SM_MENU_COUNT] = {
             "硬件与屏幕版本切换",
@@ -685,7 +691,11 @@ static void render_view(sm_ctx_t *ctx)
         } else {
             snprintf(bat_s, sizeof(bat_s), "USB 供电中");
         }
+#ifdef EPASS_BIGSCREEN_LITE
+        snprintf(op_s, sizeof(op_s), "精简版无干员库");
+#else
         snprintf(op_s, sizeof(op_s), "%d 位已载入", g_prts.operator_count);
+#endif
 
         add_kv_row(c2, "SPI-NAND", nand_s, vst.nand_mounted ? SM_GREEN : SM_AMBER);
         add_kv_row(c2, "TF 数据卡", tf_s, vst.sd_mounted ? SM_GREEN : SM_TEXT_MUTED);
@@ -869,9 +879,15 @@ static void handle_key(sm_ctx_t *ctx, hal_key_t k)
                 int s_rc = vfs_storage_sync_nand();
                 (void)ui_host_reload_catalog(vfs_storage_is_sd_mounted());
                 char msg[160];
+#ifdef EPASS_BIGSCREEN_LITE
+                snprintf(msg, sizeof(msg),
+                         "SPI-NAND DHARA 日志同步 %s。",
+                         s_rc == 0 ? "成功" : "跳过/只读");
+#else
                 snprintf(msg, sizeof(msg),
                          "SPI-NAND DHARA 日志同步 %s。\n已请求 PRTS 重新扫描全部干员目录（当前 %d 位）。",
                          s_rc == 0 ? "成功" : "跳过/只读", g_prts.operator_count);
+#endif
                 show_message(ctx, "存储同步完成", msg, SM_GREEN_BG, SM_GREEN, SM_VIEW_MENU);
                 break;
             }

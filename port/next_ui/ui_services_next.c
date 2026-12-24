@@ -25,7 +25,9 @@
 #include "ui_screens/ui_services.h"
 #include "epass_apps/epass_apps_rtos.h"
 
+#ifndef EPASS_BIGSCREEN_LITE
 extern drm_warpper_t g_drm_warpper;
+#endif
 extern void displayimg_backend_force_path(const char *path);
 extern void displayimg_backend_request_refresh(void);
 
@@ -206,7 +208,9 @@ static void push_msg(const svc_msg_t *m)
 
 void ui_warning(warning_type_t type)
 {
+#ifndef EPASS_BIGSCREEN_LITE
     if (!drm_warpper_is_boot_handoff_ready(&g_drm_warpper)) return;
+#endif
     svc_msg_t m = { .type = SVC_CMD_WARNING };
     m.u.warn = type;
     push_msg(&m);

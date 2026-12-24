@@ -6,8 +6,9 @@
     extern const uint8_t name##_start[]; \
     extern const uint8_t name##_end[];
 
-DECL_BLOB(blob_prts_64_inv)
 DECL_BLOB(blob_defaulticon)
+#ifndef EPASS_BIGSCREEN_LITE
+DECL_BLOB(blob_prts_64_inv)
 DECL_BLOB(blob_ak_bar)
 DECL_BLOB(blob_btm_left_bar)
 DECL_BLOB(blob_top_left_rect)
@@ -20,13 +21,21 @@ DECL_BLOB(blob_fb_intro_png)
 DECL_BLOB(blob_fb_loop_mp4)
 DECL_BLOB(blob_fb_pr_glitch)
 DECL_BLOB(blob_font_bebas)
+#endif
 DECL_BLOB(blob_font_fa)
 #ifdef EPASS_EMBED_CJK_FONTS
 DECL_BLOB(blob_font_sans)
+#ifndef EPASS_BIGSCREEN_LITE
 DECL_BLOB(blob_font_serif)
 #endif
+#endif
 DECL_BLOB(blob_app_icon_sm)
+#ifdef EPASS_BIGSCREEN_LITE
+DECL_BLOB(blob_app_icon_bambu)
+DECL_BLOB(blob_app_icon_cast)
+#else
 DECL_BLOB(blob_app_icon_qs)
+#endif
 DECL_BLOB(blob_next_logo_1x)
 DECL_BLOB(blob_next_sable_tile_1x)
 DECL_BLOB(blob_next_lone_tile_1x)
@@ -41,8 +50,9 @@ typedef struct {
 } romfs_desc_t;
 
 static const romfs_desc_t s_descs[] = {
-    { "/root/res/prts_64_inv.png",     blob_prts_64_inv_start,     blob_prts_64_inv_end },
     { "/root/res/defaulticon.png",     blob_defaulticon_start,     blob_defaulticon_end },
+#ifndef EPASS_BIGSCREEN_LITE
+    { "/root/res/prts_64_inv.png",     blob_prts_64_inv_start,     blob_prts_64_inv_end },
     { "/root/res/ak_bar.png",          blob_ak_bar_start,          blob_ak_bar_end },
     { "/root/res/btm_left_bar.png",    blob_btm_left_bar_start,    blob_btm_left_bar_end },
     { "/root/res/top_left_rect.png",   blob_top_left_rect_start,   blob_top_left_rect_end },
@@ -55,13 +65,21 @@ static const romfs_desc_t s_descs[] = {
     { "/root/res/fallback/loop_1.mp4",    blob_fb_loop_mp4_start,  blob_fb_loop_mp4_end },
     { "/root/res/fallback/pr_glitch.jpg", blob_fb_pr_glitch_start, blob_fb_pr_glitch_end },
     { "/usr/share/fonts/epass/BebasNeue.otf",                      blob_font_bebas_start, blob_font_bebas_end },
+#endif
     { "/usr/share/fonts/epass/Font-Awesome-7-Free-Solid-900.otf",  blob_font_fa_start,    blob_font_fa_end },
 #ifdef EPASS_EMBED_CJK_FONTS
     { "/usr/share/fonts/epass/SourceHanSansSC-Regular.otf",        blob_font_sans_start,  blob_font_sans_end },
+#ifndef EPASS_BIGSCREEN_LITE
     { "/usr/share/fonts/epass/SourceHanSerifSC-Heavy.otf",         blob_font_serif_start, blob_font_serif_end },
 #endif
+#endif
     { "/root/apps/system_maintenance/icon.png",                    blob_app_icon_sm_start,       blob_app_icon_sm_end },
+#ifdef EPASS_BIGSCREEN_LITE
+    { "/root/apps/bambu_panel/icon.png",                           blob_app_icon_bambu_start,    blob_app_icon_bambu_end },
+    { "/root/apps/usb_cast/icon.png",                              blob_app_icon_cast_start,     blob_app_icon_cast_end },
+#else
     { "/root/apps/quick_start/icon.png",                           blob_app_icon_qs_start,       blob_app_icon_qs_end },
+#endif
     { "/root/res/epass-logo-1x.png",                               blob_next_logo_1x_start,      blob_next_logo_1x_end },
     { "/root/res/sable-tile-1x.png",                               blob_next_sable_tile_1x_start, blob_next_sable_tile_1x_end },
     { "/root/res/lone-tile-1x.png",                                blob_next_lone_tile_1x_start, blob_next_lone_tile_1x_end },

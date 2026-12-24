@@ -2,6 +2,26 @@
 
 本项目遵循语义化版本号规则，从 **`1.0.0`** 起依次递增发布。GitHub Actions 会自动识别本文件顶部最新版本号与对应日志内容并发布正式版 GitHub Release。
 
+## [1.2.0] - 2026-12-24
+
+### 新增特性
+- **双固件分支正式发布（标准通用版 Full + 大屏精简版 BigScreen Lite）**：
+  - 新增 `EPASS_BIGSCREEN_LITE` 构建分支（`ArkEPass-RTOS-Lite-*` 产物），专为 B0.1 10 寸价签与拓竹副屏/USB 副屏投屏场景优化：内置 `bambu_panel`、`usb_cast` 与 `system_maintenance`，裁剪 PRTS / MicroPython / 动态 `.epapp` 生态，释放更大连续 Non-Cacheable DMA 缓冲池以支撑 1080p RTSPS 实时硬解与三缓冲硬件旋转。
+  - GitHub Actions 流水线与 `tools/package_release.py` 同步升级为单次自动构建并发布两套完整产物（Flash Toolkit / SDCard 镜像 / OTA `.epu` + 统一 `SHA256SUMS`）。
+- **拓竹副屏（`bambu_panel`）横屏 1080p RTSPS 硬解性能飞跃（~29.7 fps 满帧快转）**：
+  - 引入 VE `0x501` 随路 1/2 缩放（`960×540` ST12 暂存缓冲）+ `SDROT` 三缓冲异步旋转管线，将横屏旋转单帧耗时从 `24~26 ms` 降至 **`3.6 ms`**，解码帧率提升至 **`29.7 fps`**、实测送显达 **`28~29.7 fps`**、端到端延迟降至 **`~112 ms`** 并净省 **3.0 MiB DMA**；同时保留 `bambu scale 0` 动态切回 1080p 原画档位及 540p/1080p 自适应追帧阈值。
+  - 新增板端直连拓竹 X2D/P1/A1 局域网 RTSPS（TLS + RTP/H.264）与桌面工具箱 RTSPS 实时桥接双通路支持。
+- **XR819 SDIO Wi-Fi 无线配网与局域网模式**：
+  - 集成 XR819 SDIO Wi-Fi STA、DHCP、`syscfg` 持久化自动重连与看门狗恢复，桌面工具箱 WebUI 同步新增 Wi-Fi 扫描配网管理与局域网无线控制/传输通道。
+- **动态功耗与频率治理（`port/power_gov.c`）**：
+  - 新增按负载动态调节 CPU/PLL 频率与空闲降频策略，配套单元测试 `test_power_gov`，兼顾视频硬解峰值算力与日常待机功耗。
+- **品牌全面统一为 `ArkEPass RTOS` / `EPass RTOS`**：
+  - 统一启动 Logo（`epass-logo-1x.png`）、固件内嵌 Tag、CLI 提示、烧录脚本与桌面工具箱界面标识。
+
+### 修复与优化
+- **桌面工具箱与虚拟扩展屏增强 (`tools/flasher_gui/`)**：新增 Windows CCD 虚拟显示器拓扑管理（`vdd_ccd_windows.go`）、拓竹局域网 RTSP 桥接与同步更新内置 `.epapp` 包（`bambu_panel`、`bilibili`、`usb_cast`）。
+- **底层显示与存储加固**：优化 F1C200s DEFE/DEBE 视频层切换与截屏（`screenshot_rtos.c`）、VFS 存储与 `bootctrl` A/B 回滚健壮性，补齐 `test_bootctrl`、`test_storage`、`test_vdec_demux`、`test_v110_apps` 等主机单测。
+
 ## [1.1.0] - 2026-12-20
 
 ### 新增特性

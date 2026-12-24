@@ -355,11 +355,17 @@ static bool parse_trak(struct mp4_demux *m, const uint8_t *trak, uint64_t size)
         uint32_t timescale = 0;
 
         if (find_box(mdia, mdia_sz, FOURCC('m', 'd', 'h', 'd'), &mdhd, &mdhd_sz) &&
-            mdhd_sz >= 16) {
+            mdhd_sz >= 16 && (!mdhd[0] || mdhd_sz >= 24)) {
             timescale = rd_u32(mdhd + (mdhd[0] == 1 ? 20 : 12));
         }
         if (timescale && m->stts_delta) {
-            m->frame_duration_us = (uint32_t)((uint64_t)m->stts_delta * 1000000ULL / timescale);
+            uint64_t us = (uint64_t)m->stts_delta * 1000000ULL;
+            if (us / timescale > UINT32_MAX) {
+                return false;
+            }
+            m->frame_duration_us = (uint32_t)(us / timescale);
+            m->fraction = (uint32_t)(us % timescale);
+            m->denominator = timescale;
         }
     }
     return true;
@@ -560,8 +566,17 @@ int mp4_open(struct mp4_demux *m, const char *path)
     } else
 #endif
     {
-        m->sample_buf_cap = m->max_sample_size;
-        m->sample_buf = malloc(m->sample_buf_cap ? m->sample_buf_cap : 1);
+        uint32_t cap = m->max_sample_size;
+        if (cap < 65536U && m->samples_count > 1U) {
+            uint64_t want = (m->map_size < 65536ULL) ? m->map_size : 65536ULL;
+            if ((uint32_t)want > cap) {
+                cap = (uint32_t)want;
+            }
+        }
+        m->sample_buf_cap = cap;
+        m->window.start = 0ULL;
+        m->window.bytes = 0U;
+        m->sample_buf = malloc(m->sample_buf_cap ? m->sample_buf_cap : 1U);
         if (!m->sample_buf) {
             free(m->extradata);
             m->extradata = NULL;
@@ -636,10 +651,29 @@ int mp4_read_sample(struct mp4_demux *m, unsigned int index,
     if (s->size > m->sample_buf_cap) {
         return MP4_ERR_RANGE;
     }
-    if (stream_pread(st, m->sample_buf, s->size, s->offset) != 0) {
-        return MP4_ERR_IO;
+    /* Coalesce up to 8 adjacent video samples (<= 64 KiB) to slash FatFS/SD reads. */
+    uint32_t rel = f1_window_hit(&m->window, s->offset, s->size);
+    if (rel == UINT32_MAX) {
+        uint32_t bytes = s->size;
+        for (unsigned int k = 1U; k < 8U && k < m->samples_count - index; k++) {
+            const struct mp4_sample *next = s + k;
+            if (!next->size || next->offset < s->offset ||
+                next->offset - s->offset != (uint64_t)bytes ||
+                next->size > m->sample_buf_cap - bytes ||
+                bytes >= 65536U || next->size > 65536U - bytes) {
+                break;
+            }
+            bytes += next->size;
+        }
+        m->window.bytes = 0U;
+        if (stream_pread(st, m->sample_buf, bytes, s->offset) != 0) {
+            return MP4_ERR_IO;
+        }
+        m->window.start = s->offset;
+        m->window.bytes = bytes;
+        rel = 0U;
     }
-    if (data) *data = m->sample_buf;
+    if (data) *data = m->sample_buf + rel;
     if (size) *size = s->size;
     return MP4_OK;
 }

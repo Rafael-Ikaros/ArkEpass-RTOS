@@ -20,8 +20,10 @@
 #include "ui_screens/ui_plane.h"
 
 extern uint32_t     *ui_host_get_scanout_fb(void);
+#ifndef EPASS_BIGSCREEN_LITE
 extern overlay_t     g_overlay;
 extern mediaplayer_t g_mediaplayer;
+#endif
 
 static int           s_layer = DRM_WARPPER_LAYER_UI;
 static int           s_x_off = (int)DISP_SAFE_OFFSET_X;
@@ -56,11 +58,15 @@ bool ui_plane_acquire(void)
      * without fighting Layer 2, then hard-gate DEBE Layer 1 off while menus are open.
      * On high-res RGB565 panels (B0.1 800x1280), also disable Layer 0 while opaque UI
      * covers the screen to keep DDR1 DEBE scanout bandwidth well below saturation. */
+#ifndef EPASS_BIGSCREEN_LITE
     (void)overlay_ui_acquire(&g_overlay);
+#endif
     s_acquired = true;
     bsp_disp_layer_enable(DRM_WARPPER_LAYER_OVERLAY, false);
     if (ui_host_is_rgb565()) {
+#ifndef EPASS_BIGSCREEN_LITE
         mediaplayer_set_background_covered(&g_mediaplayer, true);
+#endif
         bsp_disp_video_enable(false);
     }
     ui_host_bind_ui_layer();
@@ -73,12 +79,16 @@ bool ui_plane_release(void)
 {
     s_acquired = false;
     bsp_disp_layer_enable(s_layer, false);
+#ifndef EPASS_BIGSCREEN_LITE
     if (ui_host_is_rgb565()) {
         bsp_disp_video_enable(true);
         mediaplayer_set_background_covered(&g_mediaplayer, false);
     }
     bsp_disp_commit();
     (void)overlay_ui_release(&g_overlay);
+#else
+    bsp_disp_commit();
+#endif
     return true;
 }
 

@@ -34,6 +34,8 @@ uint32_t bsp_ccu_set_cpu_mhz(uint32_t mhz)
         n = 31U;
     }
 
+    uint32_t prev = REG32(CCU_PLL_CPU_CTRL);
+
     /* Switch CPU clock source to OSC24M while changing PLL_CPU */
     val = REG32(CCU_CPU_CLK_SRC);
     val = (val & ~(0x3UL << 16)) | (0x1UL << 16);
@@ -48,6 +50,16 @@ uint32_t bsp_ccu_set_cpu_mhz(uint32_t mhz)
         }
     }
     ccu_spin(200);
+
+    if (!(REG32(CCU_PLL_CPU_CTRL) & BIT(28))) {
+        REG32(CCU_PLL_CPU_CTRL) = prev;
+        for (uint32_t i = 0; i < 100000 && !(REG32(CCU_PLL_CPU_CTRL) & BIT(28)); i++) {
+        }
+        if (!(REG32(CCU_PLL_CPU_CTRL) & BIT(28))) {
+            return SUNIV_OSC24M_HZ;
+        }
+        n = (prev >> 8) & 0x1FU;
+    }
 
     /* Switch CPU clock source back to PLL_CPU */
     val = REG32(CCU_CPU_CLK_SRC);
@@ -138,8 +150,12 @@ uint32_t bsp_ccu_get_apb_hz(void)
 
 void bsp_dram_qos_init(void)
 {
-    /* Match epass-dram-qos.sh: raise DEBE/DEFE/VE master port arbitration priority */
-    REG32(SUNIV_DRAMC_BASE + 0x11C) = 0x30000000UL; /* DEFE: QoS=3, ACS=0 */
+    /* F1C200s DRAMC master port arbitration (0x01C01100+):
+     *   [29:28] QoS (0..3), [15:12] ACS (0..15 burst grant), [27:16]/[11:0] BWL.
+     * Keep DEBE & DEFE at highest QoS=3 / ACS=15 so real-time 76.3 MHz scanout
+     * never starves, and keep VE (H.264 decode + SDROT) at QoS=0 / ACS=0 so
+     * display FIFOs (including right-side UI strip) stay rock-steady without jitter. */
+    REG32(SUNIV_DRAMC_BASE + 0x11C) = 0x3000F000UL; /* DEFE: QoS=3, ACS=15 */
     REG32(SUNIV_DRAMC_BASE + 0x118) = 0x3000F000UL; /* DEBE: QoS=3, ACS=15 */
-    REG32(SUNIV_DRAMC_BASE + 0x120) = 0x30000000UL; /* VE:   QoS=3, ACS=0 */
+    REG32(SUNIV_DRAMC_BASE + 0x120) = 0x00000000UL; /* VE:   QoS=0, ACS=0  */
 }
