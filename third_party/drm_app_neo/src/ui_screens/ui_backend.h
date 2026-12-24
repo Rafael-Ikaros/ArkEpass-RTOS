@@ -53,6 +53,8 @@ unsigned ui_backend_dispimg_revision(void);
 bool        ui_backend_dispimg_has_warning(void); // true=无图，显示提示
 const char *ui_backend_dispimg_path(void);        // 当前图 lv_fs 路径 (含 "A:" 盘符)
 bool        ui_backend_dispimg_is_gif(void);       // 当前图是否 GIF
+const void *ui_backend_dispimg_load_scaled(const char *lvgl_path, int max_w, int max_h);
+void        ui_backend_dispimg_release_scaled(void);
 
 // ---- 设置 (下拉为选中索引) ----
 int  ui_backend_sw_mode_get(void);      void ui_backend_sw_mode_set(int v);

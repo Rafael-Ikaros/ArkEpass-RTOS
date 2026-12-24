@@ -52,6 +52,15 @@
 #include "usb_service.h"
 #include "utils/settings.h"
 #include "vfs_storage.h"
+#include "lvgl.h"
+#include "lvgl/src/libs/tjpgd/tjpgd.h"
+
+extern unsigned char *stbi_load_from_memory(const unsigned char *buffer, int len,
+                                            int *x, int *y, int *channels_in_file,
+                                            int desired_channels);
+extern int stbi_info_from_memory(const unsigned char *buffer, int len,
+                                 int *x, int *y, int *comp);
+extern void stbi_image_free(void *retval_from_stbi_load);
 
 #ifndef EPASS_BIGSCREEN_LITE
 extern prts_t        g_prts;
@@ -333,6 +342,234 @@ void ui_backend_displayimg_key(uint32_t key)
         s_dispimg_idx = (s_dispimg_idx + 1) % s_dispimg_count;
     }
     s_dispimg_rev++;
+}
+
+static uint32_t       *s_dispimg_scaled_buf = NULL;
+static lv_image_dsc_t  s_dispimg_scaled_dsc;
+
+void ui_backend_dispimg_release_scaled(void)
+{
+    if (s_dispimg_scaled_buf) {
+        free(s_dispimg_scaled_buf);
+        s_dispimg_scaled_buf = NULL;
+    }
+    memset(&s_dispimg_scaled_dsc, 0, sizeof(s_dispimg_scaled_dsc));
+}
+
+static void dispimg_calc_fit(uint32_t sw, uint32_t sh, uint32_t max_w, uint32_t max_h,
+                             uint32_t *out_w, uint32_t *out_h)
+{
+    uint32_t dw = sw;
+    uint32_t dh = sh;
+    if (dw > max_w || dh > max_h) {
+        if ((uint64_t)sw * (uint64_t)max_h >= (uint64_t)max_w * (uint64_t)sh) {
+            dw = max_w;
+            dh = (uint32_t)(((uint64_t)sh * (uint64_t)max_w) / sw);
+        } else {
+            dh = max_h;
+            dw = (uint32_t)(((uint64_t)sw * (uint64_t)max_h) / sh);
+        }
+    }
+    if (dw < 1U) dw = 1U;
+    if (dh < 1U) dh = 1U;
+    *out_w = dw;
+    *out_h = dh;
+}
+
+typedef struct {
+    FIL      *fil;
+    uint32_t *dst;
+    uint32_t  src_w;
+    uint32_t  src_h;
+    uint32_t  dst_w;
+    uint32_t  dst_h;
+} dispimg_jpg_ctx_t;
+
+static size_t dispimg_jpg_in(JDEC *jd, uint8_t *buf, size_t nbyte)
+{
+    dispimg_jpg_ctx_t *ctx = (dispimg_jpg_ctx_t *)jd->device;
+    if (!ctx || !ctx->fil) return 0;
+    if (buf) {
+        UINT br = 0;
+        if (f_read(ctx->fil, buf, (UINT)nbyte, &br) != FR_OK) return 0;
+        return (size_t)br;
+    } else {
+        FSIZE_t cur = f_tell(ctx->fil);
+        if (f_lseek(ctx->fil, cur + (FSIZE_t)nbyte) != FR_OK) return 0;
+        return nbyte;
+    }
+}
+
+static int dispimg_jpg_out(JDEC *jd, void *bitmap, JRECT *rect)
+{
+    dispimg_jpg_ctx_t *ctx = (dispimg_jpg_ctx_t *)jd->device;
+    if (!ctx || !ctx->dst || !bitmap || !rect) return 0;
+
+    uint32_t sw = ctx->src_w;
+    uint32_t sh = ctx->src_h;
+    uint32_t dw = ctx->dst_w;
+    uint32_t dh = ctx->dst_h;
+
+    uint32_t dy0 = (uint32_t)(((uint64_t)rect->top * dh + sh - 1U) / sh);
+    uint32_t dy1 = (uint32_t)(((uint64_t)(rect->bottom + 1U) * dh + sh - 1U) / sh);
+    uint32_t dx0 = (uint32_t)(((uint64_t)rect->left * dw + sw - 1U) / sw);
+    uint32_t dx1 = (uint32_t)(((uint64_t)(rect->right + 1U) * dw + sw - 1U) / sw);
+    if (dy1 > dh) dy1 = dh;
+    if (dx1 > dw) dx1 = dw;
+    if (dy0 >= dy1 || dx0 >= dx1) return 1;
+
+    uint32_t bw = (uint32_t)(rect->right - rect->left + 1U);
+    const uint8_t *src = (const uint8_t *)bitmap;
+    for (uint32_t dy = dy0; dy < dy1; dy++) {
+        uint32_t sy = (uint32_t)(((uint64_t)dy * sh) / dh);
+        if (sy < rect->top) sy = rect->top;
+        if (sy > rect->bottom) sy = rect->bottom;
+        const uint8_t *srow = src + (size_t)(sy - rect->top) * (size_t)bw * 3U;
+        uint32_t *drow = ctx->dst + (size_t)dy * (size_t)dw;
+        for (uint32_t dx = dx0; dx < dx1; dx++) {
+            uint32_t sx = (uint32_t)(((uint64_t)dx * sw) / dw);
+            if (sx < rect->left) sx = rect->left;
+            if (sx > rect->right) sx = rect->right;
+            const uint8_t *p = srow + (size_t)(sx - rect->left) * 3U;
+            drow[dx] = 0xFF000000UL | ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | (uint32_t)p[2];
+        }
+    }
+    return 1;
+}
+
+const void *ui_backend_dispimg_load_scaled(const char *lvgl_path, int max_w, int max_h)
+{
+    ui_backend_dispimg_release_scaled();
+    if (!lvgl_path || !lvgl_path[0] || max_w <= 0 || max_h <= 0) {
+        return NULL;
+    }
+
+    const char *vpath = (lvgl_path[0] && lvgl_path[1] == ':') ? (lvgl_path + 2) : lvgl_path;
+    char fpath[256];
+    if (!vfs_resolve_path(vpath, fpath, sizeof(fpath))) {
+        return NULL;
+    }
+
+    FIL fil;
+    if (f_open(&fil, fpath, FA_READ) != FR_OK) {
+        return NULL;
+    }
+
+    FSIZE_t fsz = f_size(&fil);
+    if (fsz < 8U || fsz > (12U * 1024U * 1024U)) {
+        f_close(&fil);
+        return NULL;
+    }
+
+    uint8_t magic[4] = {0};
+    UINT br = 0;
+    if (f_read(&fil, magic, sizeof(magic), &br) != FR_OK || br < 2U) {
+        f_close(&fil);
+        return NULL;
+    }
+    (void)f_lseek(&fil, 0);
+
+    /* 1. Fast streaming JPEG decode + downscale via TJpgDec (~4 KiB work RAM, handles huge photos) */
+    if (magic[0] == 0xFFU && magic[1] == 0xD8U) {
+        void *work = malloc(4096U);
+        if (work) {
+            JDEC jdec;
+            dispimg_jpg_ctx_t ctx;
+            memset(&ctx, 0, sizeof(ctx));
+            ctx.fil = &fil;
+            if (jd_prepare(&jdec, dispimg_jpg_in, work, 4096U, &ctx) == JDR_OK &&
+                jdec.width > 0U && jdec.height > 0U) {
+                uint32_t dw = 0, dh = 0;
+                dispimg_calc_fit(jdec.width, jdec.height, (uint32_t)max_w, (uint32_t)max_h, &dw, &dh);
+                uint32_t *dst = (uint32_t *)malloc((size_t)dw * (size_t)dh * sizeof(uint32_t));
+                if (dst) {
+                    ctx.dst = dst;
+                    ctx.src_w = jdec.width;
+                    ctx.src_h = jdec.height;
+                    ctx.dst_w = dw;
+                    ctx.dst_h = dh;
+                    if (jd_decomp(&jdec, dispimg_jpg_out, 0) == JDR_OK) {
+                        free(work);
+                        f_close(&fil);
+                        s_dispimg_scaled_buf = dst;
+                        memset(&s_dispimg_scaled_dsc, 0, sizeof(s_dispimg_scaled_dsc));
+                        s_dispimg_scaled_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+                        s_dispimg_scaled_dsc.header.cf = LV_COLOR_FORMAT_XRGB8888;
+                        s_dispimg_scaled_dsc.header.w = dw;
+                        s_dispimg_scaled_dsc.header.h = dh;
+                        s_dispimg_scaled_dsc.header.stride = dw * 4U;
+                        s_dispimg_scaled_dsc.data_size = dw * dh * 4U;
+                        s_dispimg_scaled_dsc.data = (const uint8_t *)s_dispimg_scaled_buf;
+                        return &s_dispimg_scaled_dsc;
+                    }
+                    free(dst);
+                }
+            }
+            free(work);
+        }
+        (void)f_lseek(&fil, 0);
+    }
+
+    /* 2. Fallback for high-res PNG / BMP / Progressive JPEG via stb_image + downscale */
+    uint8_t *raw = (uint8_t *)malloc((size_t)fsz);
+    if (!raw) {
+        f_close(&fil);
+        return NULL;
+    }
+    UINT total_read = 0;
+    FRESULT fr = f_read(&fil, raw, (UINT)fsz, &total_read);
+    f_close(&fil);
+    if (fr != FR_OK || total_read != (UINT)fsz) {
+        free(raw);
+        return NULL;
+    }
+
+    int sw = 0, sh = 0, comp = 0;
+    if (!stbi_info_from_memory(raw, (int)fsz, &sw, &sh, &comp) ||
+        sw <= 0 || sh <= 0 ||
+        ((uint64_t)sw * (uint64_t)sh * 4ULL > (24ULL * 1024ULL * 1024ULL))) {
+        free(raw);
+        return NULL;
+    }
+
+    unsigned char *rgba = stbi_load_from_memory(raw, (int)fsz, &sw, &sh, &comp, 4);
+    free(raw);
+    if (!rgba || sw <= 0 || sh <= 0) {
+        if (rgba) stbi_image_free(rgba);
+        return NULL;
+    }
+
+    uint32_t dw = 0, dh = 0;
+    dispimg_calc_fit((uint32_t)sw, (uint32_t)sh, (uint32_t)max_w, (uint32_t)max_h, &dw, &dh);
+    uint32_t *dst = (uint32_t *)malloc((size_t)dw * (size_t)dh * sizeof(uint32_t));
+    if (!dst) {
+        stbi_image_free(rgba);
+        return NULL;
+    }
+
+    for (uint32_t dy = 0; dy < dh; dy++) {
+        uint32_t sy = (uint32_t)(((uint64_t)dy * (uint32_t)sh) / dh);
+        const unsigned char *srow = rgba + (size_t)sy * (size_t)sw * 4U;
+        uint32_t *drow = dst + (size_t)dy * (size_t)dw;
+        for (uint32_t dx = 0; dx < dw; dx++) {
+            uint32_t sx = (uint32_t)(((uint64_t)dx * (uint32_t)sw) / dw);
+            const unsigned char *p = srow + (size_t)sx * 4U;
+            drow[dx] = ((uint32_t)p[3] << 24) | ((uint32_t)p[0] << 16) |
+                       ((uint32_t)p[1] << 8) | (uint32_t)p[2];
+        }
+    }
+    stbi_image_free(rgba);
+
+    s_dispimg_scaled_buf = dst;
+    memset(&s_dispimg_scaled_dsc, 0, sizeof(s_dispimg_scaled_dsc));
+    s_dispimg_scaled_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+    s_dispimg_scaled_dsc.header.cf = LV_COLOR_FORMAT_ARGB8888;
+    s_dispimg_scaled_dsc.header.w = dw;
+    s_dispimg_scaled_dsc.header.h = dh;
+    s_dispimg_scaled_dsc.header.stride = dw * 4U;
+    s_dispimg_scaled_dsc.data_size = dw * dh * 4U;
+    s_dispimg_scaled_dsc.data = (const uint8_t *)s_dispimg_scaled_buf;
+    return &s_dispimg_scaled_dsc;
 }
 
 /* ---- Settings ---- */
