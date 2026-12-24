@@ -112,5 +112,4 @@ python3 tools/package_release.py \
 ## 致谢与上游参考
 
 本项目参考并适配了以下开源项目与社区成果：
-- [rhodesepass/buildroot](https://github.com/rhodesepass/buildroot)、[rhodesepass/buildroot-next](https://github.com/rhodesepass/buildroot-next)、[rhodesepass/epass-applications](https://github.com/rhodesepass/epass-applications)
 - FreeRTOS Kernel、LVGL、FreeType、CherryUSB、LwIP、mbedTLS、FatFs、Dhara、MicroPython、xboot/xfel
