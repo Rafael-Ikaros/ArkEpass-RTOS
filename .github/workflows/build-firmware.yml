@@ -119,10 +119,12 @@ jobs:
       - name: Build & test ArkEPass-Flasher.exe (Windows Chinese GUI)
         working-directory: tools/flasher_gui
         run: |
-          python3 ../../tools/sync_bundled_fw.py
           go test -v ./...
+          REL_TAG="${{ steps.ver.outputs.tag }}"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          BUILD_DATE="$(date -u +%Y-%m-%d)"
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
-            go build -ldflags="-H=windowsgui -s -w" \
+            go build -ldflags="-H=windowsgui -s -w -X main.AppVersion=${REL_TAG} -X main.AppCommit=${SHORT_SHA} -X main.AppBuildDate=${BUILD_DATE}" \
             -o ../../build-arm/ArkEPass-Flasher.exe .
           ls -lh ../../build-arm/ArkEPass-Flasher.exe
 
@@ -155,8 +157,17 @@ jobs:
             --append-sha256sums \
             --xfel-dir build-arm/xfel-win \
             --gui-exe build-arm/ArkEPass-Flasher.exe
+          python3 tools/gen_update_manifest.py \
+            --dist-dir dist \
+            --version "${{ steps.ver.outputs.tag }}" \
+            --repo "${{ github.repository }}" \
+            --gui-exe build-arm/ArkEPass-Flasher.exe \
+            --notes-file build-changelog-notes.md \
+            --fw-tag "${{ steps.fwtag.outputs.fw_tag }}" \
+            --fw-tag-lite "${{ steps.fwtag.outputs.fw_tag_lite }}" \
+            --append-sha256sums
           python3 -c '
-          import glob, zipfile
+          import glob, json, zipfile
           zpaths = sorted(glob.glob("dist/ArkEPass-RTOS-*Flash-Toolkit-*.zip"))
           assert len(zpaths) == 2, f"Expected 2 toolkit zips, got {zpaths}"
           for zpath in zpaths:
@@ -172,6 +183,12 @@ jobs:
                   names = zf.namelist()
                   for req in ("epass-universal.epu", "epass-sdcard.img"):
                       assert req in names, f"Missing {req} in {bpath}"
+          with open("dist/update-manifest.json", encoding="utf-8") as mf:
+              m = json.load(mf)
+              assert m["schema"] == 1
+              assert m["toolbox"]["asset"].endswith(".exe") and len(m["toolbox"]["sha256"]) == 64
+              assert len(m["firmware"]["variants"]) == 2
+              print("Manifest verified:", m["toolbox"]["version"], [v["id"] for v in m["firmware"]["variants"]])
           '
           cat dist/SHA256SUMS
 
@@ -182,6 +199,8 @@ jobs:
           path: |
             dist/ArkEPass-RTOS-*.zip
             dist/ArkEPass-RTOS-*.epu
+            dist/ArkEPass-Flasher-*.exe
+            dist/update-manifest.json
             dist/SHA256SUMS
           if-no-files-found: error
 
@@ -195,9 +214,13 @@ jobs:
             echo ""
             cat build-changelog-notes.md
             echo ""
-            echo "### 固件产物说明"
+            echo "### 固件与工具箱产物说明"
+            echo "#### 0. 轻量桌面工具箱（独立单文件 · 支持软件自更新与固件按需下载）"
+            echo "- **独立瘦身工具箱**：\`ArkEPass-Flasher-${REL_TAG}.exe\`（不含大体积固件，体积轻量；内置「软件与固件更新中心」，支持一键原地自更新、GitHub/国内镜像按需下载固件并本地缓存复用）"
+            echo "- **在线更新清单**：\`update-manifest.json\`（供工具箱自动识别软件与固件新版本及 SHA-256 校验）"
+            echo ""
             echo "#### 1. 标准通用版（电子通行证完整生态：含 PRTS / MicroPython / 动态 \`.epapp\` 商店）"
-            echo "- **一体化全能工具包（推荐）**：\`ArkEPass-RTOS-Flash-Toolkit-${REL_TAG}.zip\`（内置 \`ArkEPass-Flasher.exe\`、\`xfel.exe\` + \`libusb-1.0.dll\` + \`Drivers/zadig\`、**板载固件 \`.epu\` 与 TF 卡冷启镜像 \`.img.zip\` 已合一内置**，解压打开即刷，支持 ADB 免拆机一键进 FEL）"
+            echo "- **一体化离线工具包（开箱即刷）**：\`ArkEPass-RTOS-Flash-Toolkit-${REL_TAG}.zip\`（内置 \`ArkEPass-Flasher.exe\`、\`xfel.exe\` + \`libusb-1.0.dll\` + \`Drivers/zadig\` 与同级离线板载固件 \`.epu\` / TF 卡镜像 \`.img.zip\`，解压即自动识别）"
             echo "- **纯固件融合包（工具箱单文件导入）**：\`ArkEPass-RTOS-Firmware-Bundle-${REL_TAG}.zip\`（同包内含 \`.epu\` + \`epass-sdcard.img\`，在工具箱点一次「导入固件/融合包」即可同时就绪板载刷写与 TF 卡写卡）"
             echo "- **TF/SD 卡冷启镜像（独立包）**：\`ArkEPass-RTOS-SDCard-${REL_TAG}.img.zip\`（\`epass-sdcard.img\`）"
             echo "- **免 FEL A/B OTA 通用更新包**：\`ArkEPass-RTOS-OTA-${REL_TAG}.epu\`"
@@ -236,4 +259,6 @@ jobs:
           files: |
             dist/ArkEPass-RTOS-*.zip
             dist/ArkEPass-RTOS-*.epu
+            dist/ArkEPass-Flasher-*.exe
+            dist/update-manifest.json
             dist/SHA256SUMS
