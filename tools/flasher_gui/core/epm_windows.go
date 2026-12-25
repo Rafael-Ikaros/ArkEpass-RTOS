@@ -5,19 +5,22 @@ package core
 import (
 	"encoding/binary"
 	"fmt"
+	"strings"
 	"syscall"
 	"unsafe"
 )
 
 // Windows WinUSB Transport for ePass Device Manager (epm.iccmc.cc).
 // Discovers ArkEPass in WebUSB/EPASS mode (VID=0x1D6B, PID=0x0203) using the exact
-// MS OS 1.0 WCID DeviceInterfaceGUID {0D8E9A49-5DB7-4D38-88A0-5A8C5A9A6401}.
+// MS OS 1.0 WCID DeviceInterfaceGUID {0D8E9A49-5DB7-4D38-88A0-5A8C5A9A6401},
+// with fallback to USB device interface enumeration matching vid_1d6b&pid_0203.
 // Shared SetupAPI/WinUSB proc declarations here are also reused by adb_windows.go.
 
 const (
 	digcfPresent         = 0x02
 	digcfDeviceInterface = 0x10
 	pipeTransferTimeout  = 0x03
+	epmFallbackVIDPID    = "vid_1d6b&pid_0203"
 )
 
 var (
@@ -25,6 +28,13 @@ var (
 	epmInterfaceGUID = guid{
 		0x0D8E9A49, 0x5DB7, 0x4D38,
 		[8]byte{0x88, 0xA0, 0x5A, 0x8C, 0x5A, 0x9A, 0x64, 0x01},
+	}
+
+	// Standard USB Device Interface GUID (GUID_DEVINTERFACE_USB_DEVICE):
+	// {A5DCBF10-6530-11D2-901F-00C04FB951ED}
+	usbDeviceInterfaceGUID = guid{
+		0xA5DCBF10, 0x6530, 0x11D2,
+		[8]byte{0x90, 0x1F, 0x00, 0xC0, 0x4F, 0xB9, 0x51, 0xED},
 	}
 
 	modSetupAPI = syscall.NewLazyDLL("setupapi.dll")
@@ -51,11 +61,44 @@ type spDeviceInterfaceData struct {
 	Reserved           uintptr
 }
 
+// FindEPMDevicePathsWithDiag discovers all connected ArkEPass devices exposing the
+// epm.iccmc.cc WinUSB interface, falling back to VID=0x1D6B, PID=0x0203 enumeration
+// and returning diagnostic messages when GUID discovery finds nothing.
+func FindEPMDevicePathsWithDiag() ([]string, []string) {
+	var diag []string
+	paths := findEPMDevicePathsByGUID(&epmInterfaceGUID)
+	if len(paths) > 0 {
+		diag = append(diag, fmt.Sprintf("GUID 枚举命中 %d 个设备接口", len(paths)))
+		return paths, diag
+	}
+	diag = append(diag, "GUID {0D8E9A49-5DB7-4D38-88A0-5A8C5A9A6401} 未命中，尝试 VID=0x1D6B, PID=0x0203 回退枚举")
+
+	fallback := findEPMDevicePathsByVIDPID(epmFallbackVIDPID)
+	if len(fallback) > 0 {
+		diag = append(diag, fmt.Sprintf("VID/PID 回退命中 %d 个设备接口（若 WinUsb_Initialize 失败，请检查 WCID/WinUSB 驱动绑定）", len(fallback)))
+		return fallback, diag
+	}
+	diag = append(diag, "VID/PID 回退未命中任何接口（请确认设备处于 EPASS/WebUSB 模式且 USB 线缆正常）")
+	return nil, diag
+}
+
 // FindEPMDevicePaths discovers all connected ArkEPass devices exposing the epm.iccmc.cc WinUSB interface.
 func FindEPMDevicePaths() []string {
+	paths, _ := FindEPMDevicePathsWithDiag()
+	return paths
+}
+
+func findEPMDevicePathsByGUID(ifaceGUID *guid) []string {
+	return findEPMDevicePathsByGUIDLimit(ifaceGUID, 32)
+}
+
+func findEPMDevicePathsByGUIDLimit(ifaceGUID *guid, maxDevices uint32) []string {
 	var paths []string
+	if ifaceGUID == nil || maxDevices == 0 {
+		return paths
+	}
 	devInfo, _, _ := procSetupDiGetClassDevsW.Call(
-		uintptr(unsafe.Pointer(&epmInterfaceGUID)),
+		uintptr(unsafe.Pointer(ifaceGUID)),
 		0, 0,
 		digcfPresent|digcfDeviceInterface,
 	)
@@ -64,53 +107,89 @@ func FindEPMDevicePaths() []string {
 	}
 	defer procSetupDiDestroyDeviceInfoList.Call(devInfo)
 
-	for idx := uint32(0); idx < 16; idx++ {
+	seen := make(map[string]struct{})
+	for idx := uint32(0); idx < maxDevices; idx++ {
 		var ifData spDeviceInterfaceData
 		ifData.CbSize = uint32(unsafe.Sizeof(ifData))
 		ok, _, _ := procSetupDiEnumDeviceInterfaces.Call(
 			devInfo, 0,
-			uintptr(unsafe.Pointer(&epmInterfaceGUID)),
+			uintptr(unsafe.Pointer(ifaceGUID)),
 			uintptr(idx),
 			uintptr(unsafe.Pointer(&ifData)),
 		)
 		if ok == 0 {
 			break
 		}
-		var reqSize uint32
-		procSetupDiGetDeviceInterfaceDetailW.Call(
-			devInfo,
-			uintptr(unsafe.Pointer(&ifData)),
-			0, 0,
-			uintptr(unsafe.Pointer(&reqSize)),
-			0,
-		)
-		if reqSize < 8 || reqSize > 4096 {
-			continue
-		}
-		buf := make([]byte, reqSize)
-		// SP_DEVICE_INTERFACE_DETAIL_DATA_W.cbSize = 8 on amd64, 6 on 386
-		cbSize := uint32(8)
-		if unsafe.Sizeof(uintptr(0)) == 4 {
-			cbSize = 6
-		}
-		binary.LittleEndian.PutUint32(buf[0:4], cbSize)
-		ok2, _, _ := procSetupDiGetDeviceInterfaceDetailW.Call(
-			devInfo,
-			uintptr(unsafe.Pointer(&ifData)),
-			uintptr(unsafe.Pointer(&buf[0])),
-			uintptr(reqSize),
-			0, 0,
-		)
-		if ok2 == 0 {
-			continue
-		}
-		u16 := unsafe.Slice((*uint16)(unsafe.Pointer(&buf[4])), (len(buf)-4)/2)
-		p := syscall.UTF16ToString(u16)
-		if p != "" {
-			paths = append(paths, p)
+		if p := readDeviceInterfacePath(devInfo, &ifData); p != "" {
+			key := strings.ToLower(p)
+			if _, exists := seen[key]; !exists {
+				seen[key] = struct{}{}
+				paths = append(paths, p)
+			}
 		}
 	}
 	return paths
+}
+
+func filterDevicePathsByVIDPID(allPaths []string, vidPID string) []string {
+	needle := strings.ToLower(strings.TrimSpace(vidPID))
+	if needle == "" || len(allPaths) == 0 {
+		return nil
+	}
+	var matched []string
+	seen := make(map[string]struct{})
+	for _, p := range allPaths {
+		if p == "" {
+			continue
+		}
+		lower := strings.ToLower(p)
+		if !strings.Contains(lower, needle) {
+			continue
+		}
+		if _, exists := seen[lower]; exists {
+			continue
+		}
+		seen[lower] = struct{}{}
+		matched = append(matched, p)
+	}
+	return matched
+}
+
+func findEPMDevicePathsByVIDPID(vidPID string) []string {
+	return filterDevicePathsByVIDPID(findEPMDevicePathsByGUIDLimit(&usbDeviceInterfaceGUID, 256), vidPID)
+}
+
+func readDeviceInterfacePath(devInfo uintptr, ifData *spDeviceInterfaceData) string {
+	var reqSize uint32
+	procSetupDiGetDeviceInterfaceDetailW.Call(
+		devInfo,
+		uintptr(unsafe.Pointer(ifData)),
+		0, 0,
+		uintptr(unsafe.Pointer(&reqSize)),
+		0,
+	)
+	if reqSize < 8 || reqSize > 4096 {
+		return ""
+	}
+	buf := make([]byte, reqSize)
+	// SP_DEVICE_INTERFACE_DETAIL_DATA_W.cbSize = 8 on amd64, 6 on 386
+	cbSize := uint32(8)
+	if unsafe.Sizeof(uintptr(0)) == 4 {
+		cbSize = 6
+	}
+	binary.LittleEndian.PutUint32(buf[0:4], cbSize)
+	ok2, _, _ := procSetupDiGetDeviceInterfaceDetailW.Call(
+		devInfo,
+		uintptr(unsafe.Pointer(ifData)),
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(reqSize),
+		0, 0,
+	)
+	if ok2 == 0 {
+		return ""
+	}
+	u16 := unsafe.Slice((*uint16)(unsafe.Pointer(&buf[4])), (len(buf)-4)/2)
+	return syscall.UTF16ToString(u16)
 }
 
 type winUSBEPMTransport struct {
@@ -122,15 +201,16 @@ func defaultOpenEPMTransport() (EPMTransport, error) {
 	if err := modWinUSB.Load(); err != nil {
 		return nil, fmt.Errorf("winusb.dll 不可用: %w", err)
 	}
-	paths := FindEPMDevicePaths()
+	paths, diag := FindEPMDevicePathsWithDiag()
 	if len(paths) == 0 {
-		return nil, fmt.Errorf("未检测到 ePass 设备管理器 (WebUSB) 设备")
+		return nil, fmt.Errorf("未检测到 ePass 设备管理器 (WebUSB) 设备 [%s]", strings.Join(diag, "; "))
 	}
 
 	var lastErr error
 	for _, p := range paths {
 		pUTF16, err := syscall.UTF16PtrFromString(p)
 		if err != nil {
+			lastErr = fmt.Errorf("路径转换失败 (%s): %w", p, err)
 			continue
 		}
 		const (
@@ -151,14 +231,14 @@ func defaultOpenEPMTransport() (EPMTransport, error) {
 			0,
 		)
 		if err != nil || h == syscall.InvalidHandle {
-			lastErr = fmt.Errorf("打开 WinUSB 设备失败: %w", err)
+			lastErr = fmt.Errorf("打开 WinUSB 设备失败 (%s): %w", p, err)
 			continue
 		}
 		var uh uintptr
 		ok, _, e2 := procWinUsbInitialize.Call(uintptr(h), uintptr(unsafe.Pointer(&uh)))
 		if ok == 0 || uh == 0 {
 			_ = syscall.CloseHandle(h)
-			lastErr = fmt.Errorf("WinUsb_Initialize 失败: %v", e2)
+			lastErr = fmt.Errorf("WinUsb_Initialize 失败 (%s): %v", p, e2)
 			continue
 		}
 		timeout := uint32(epmDefaultTimeoutMs)

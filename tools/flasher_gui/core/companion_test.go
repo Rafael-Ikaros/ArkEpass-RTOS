@@ -304,6 +304,9 @@ func TestLoadAppCatalogEmbedded(t *testing.T) {
 		if e.Manifest.Slug != want {
 			t.Fatalf("catalog[%d] slug=%q want %q", i, e.Manifest.Slug, want)
 		}
+		if e.Selected {
+			t.Fatalf("catalog[%d] (%s) should default to unselected", i, e.Manifest.Slug)
+		}
 		if len(e.EpappBin) < 64 || string(e.EpappBin[0:4]) != "EPAP" {
 			t.Fatalf("%s invalid .epapp magic/len (%d B)", want, len(e.EpappBin))
 		}

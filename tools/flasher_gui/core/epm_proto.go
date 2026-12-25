@@ -283,6 +283,8 @@ type EPMDeviceInfo struct {
 	Kernel             string
 	Platform           string
 	Arch               string
+	Screen             string
+	Display            string
 	SDMounted          bool
 	NANDTotalBytes     uint64
 	NANDFreeBytes      uint64
@@ -317,6 +319,8 @@ func (c *EPMClient) DevInfo() (*EPMDeviceInfo, error) {
 		Kernel:             kv["kernel"],
 		Platform:           kv["platform"],
 		Arch:               kv["arch"],
+		Screen:             kv["screen"],
+		Display:            kv["display"],
 		SDMounted:          kv["sd_mounted"] == "1",
 		InstalledFlash:     map[string]bool{},
 		InstalledSD:        map[string]bool{},
@@ -569,7 +573,7 @@ func loadAppCatalogWithCache(cloudCacheRoot string) []AppCatalogEntry {
 				ManifestJSON: mBytes,
 				IconPNG:      iBytes,
 				EpappBin:     bBytes,
-				Selected:     man.Slug == "bilibili" || man.Slug == "usb_cast" || man.Slug == "pc_monitor" || man.Slug == "bambu_panel",
+				Selected:     false,
 				Source:       "builtin",
 				Cached:       true,
 			}
@@ -605,7 +609,7 @@ func loadAppCatalogWithCache(cloudCacheRoot string) []AppCatalogEntry {
 				continue
 			}
 			dir := filepath.Join(extRoot, de.Name())
-			if entry, ok := loadAppFromDir(dir, de.Name(), "local", true); ok {
+			if entry, ok := loadAppFromDir(dir, de.Name(), "local", false); ok {
 				bySlug[entry.Manifest.Slug] = entry
 			}
 		}

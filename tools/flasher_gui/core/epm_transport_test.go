@@ -85,6 +85,8 @@ func (m *mockEPMDevice) handleFrame(msgType uint16, payload []byte) (uint16, []b
 			{Key: "kernel", Val: "FreeRTOS v1.1.0"},
 			{Key: "platform", Val: "suniv"},
 			{Key: "arch", Val: "arm926ej-s"},
+			{Key: "screen", Val: "360x640"},
+			{Key: "display", Val: "360x640 rev=3 scr=0"},
 			{Key: "sd_mounted", Val: "1"},
 			{Key: "nand_total_bytes", Val: "134217728"},
 			{Key: "nand_free_bytes", Val: "67108864"},
@@ -182,7 +184,7 @@ func TestEPMTransportRoundtripPutFileAndTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DevInfo failed: %v", err)
 	}
-	if !info.Connected || info.Model != "ArkEPass F1C200s" || !info.SDMounted || info.NANDFreeBytes != 67108864 {
+	if !info.Connected || info.Model != "ArkEPass F1C200s" || !info.SDMounted || info.NANDFreeBytes != 67108864 || info.Screen != "360x640" || info.Display != "360x640 rev=3 scr=0" {
 		t.Fatalf("unexpected DevInfo: %+v", info)
 	}
 

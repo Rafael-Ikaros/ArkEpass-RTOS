@@ -62,9 +62,13 @@ func deviceHTTPClient(timeout time.Duration) *http.Client {
 }
 
 type rndisStatus struct {
-	Online bool
-	IP     string
-	Model  string
+	Online  bool
+	IP      string
+	Model   string
+	Kernel  string
+	Arch    string
+	Screen  string
+	Display string
 }
 
 // AppCapabilities describes which host-side features are available on the current OS/platform.
@@ -209,7 +213,7 @@ func newAppStateWithOptions(opts AppStateOptions) *AppState {
 		cloudStore:      cStore,
 		factoryClean:    true,
 		turboRAM:        true,
-		singlePreconfig: false,
+		singlePreconfig: true,
 		singleBoardRev:  3, // v0.6
 		singleScreen:    0, // laowu
 		singleBootMode:  rfjBootQuickStart,
@@ -955,6 +959,70 @@ func parseDeviceModel(txt, tag string) string {
 	return "ArkEPass (" + tag + ")"
 }
 
+func extractKeyToken(txt, key string) string {
+	prefix := strings.ToLower(key) + "="
+	for _, field := range strings.Fields(txt) {
+		clean := strings.Trim(field, "()[],;\"'")
+		if strings.HasPrefix(strings.ToLower(clean), prefix) {
+			return strings.TrimSpace(clean[len(prefix):])
+		}
+	}
+	return ""
+}
+
+func parseRemoteDeviceMeta(infoTxt, syscfgTxt string) (model, kernel, arch, screen, display string) {
+	combined := infoTxt + " " + syscfgTxt
+	lower := strings.ToLower(combined)
+
+	rev := extractKeyToken(syscfgTxt, "rev")
+	scr := extractKeyToken(syscfgTxt, "screen")
+	scrLower := strings.ToLower(scr)
+
+	if strings.Contains(lower, "b0.1") || scrLower == "lcd10" || strings.Contains(lower, "800x1280") {
+		model = "ArkEPass B0.1 (10\" 800×1280)"
+		screen = "800x1280"
+	} else if strings.Contains(lower, "f1c200s") {
+		if rev != "" {
+			model = "ArkEPass F1C200s " + rev
+		} else {
+			model = "ArkEPass F1C200s"
+		}
+		screen = "360x640"
+	} else if strings.Contains(lower, "f1c100s") {
+		if rev != "" {
+			model = "ArkEPass F1C100s " + rev
+		} else {
+			model = "ArkEPass F1C100s"
+		}
+		screen = "360x640"
+	} else if scr != "" || rev != "" {
+		screen = "360x640"
+	}
+
+	if scr != "" && scrLower != "unknown" {
+		if screen == "" {
+			if scrLower == "lcd10" {
+				screen = "800x1280"
+			} else {
+				screen = "360x640"
+			}
+		}
+		display = screen + " (" + scr + ")"
+	} else if screen != "" {
+		display = screen
+	}
+
+	if strings.Contains(lower, "arm926ej-s") {
+		arch = "ARM926EJ-S"
+	} else if strings.Contains(lower, "armv5tejl") {
+		arch = "armv5tejl"
+	}
+	if strings.Contains(lower, "arkepass rtos") || strings.Contains(lower, "freertos") {
+		kernel = "ArkEPass RTOS (FreeRTOS)"
+	}
+	return
+}
+
 func probeDeviceBaseURL(baseURL string, tag string, timeout time.Duration) (string, bool) {
 	cli := deviceHTTPClient(timeout)
 	cli.CheckRedirect = func(*http.Request, []*http.Request) error {
@@ -1133,9 +1201,19 @@ func (a *AppState) probeDeviceSync(verbose bool, allowFallback bool) (online boo
 	a.mu.Lock()
 	wasOnline := a.rndis.Online
 	wifiEmpty := a.wifiStatus.UpdatedAt == ""
-	metaEmpty := !a.httpOTA.Available || len(a.remoteApps) == 0 || a.remoteBootApp == ""
+	metaEmpty := !a.httpOTA.Available || len(a.remoteApps) == 0 || a.remoteBootApp == "" || a.rndis.Screen == "" || a.rndis.Arch == ""
 	if a.targetIP == ip {
+		prev := a.rndis
 		a.rndis = rndisStatus{Online: true, IP: ip, Model: m}
+		if prev.IP == ip {
+			if prev.Model != "" && strings.HasPrefix(m, "ArkEPass (") {
+				a.rndis.Model = prev.Model
+			}
+			a.rndis.Kernel = prev.Kernel
+			a.rndis.Arch = prev.Arch
+			a.rndis.Screen = prev.Screen
+			a.rndis.Display = prev.Display
+		}
 		a.rndisFailStreak = 0
 	}
 	a.mu.Unlock()
@@ -1153,6 +1231,30 @@ func (a *AppState) probeDeviceSync(verbose bool, allowFallback bool) (online boo
 
 func (a *AppState) refreshDeviceMetaAsync() {
 	go func() {
+		infoOut, _, infoErr := a.execRemoteCommandTimeout("info", 3*time.Second)
+		syscfgOut, _, sysErr := a.execRemoteCommandTimeout("syscfg", 3*time.Second)
+		if infoErr == nil || sysErr == nil {
+			model, kernel, arch, screen, display := parseRemoteDeviceMeta(infoOut, syscfgOut)
+			a.mu.Lock()
+			if a.rndis.Online {
+				if model != "" {
+					a.rndis.Model = model
+				}
+				if kernel != "" {
+					a.rndis.Kernel = kernel
+				}
+				if arch != "" {
+					a.rndis.Arch = arch
+				}
+				if screen != "" {
+					a.rndis.Screen = screen
+				}
+				if display != "" {
+					a.rndis.Display = display
+				}
+			}
+			a.mu.Unlock()
+		}
 		if out, _, err := a.execRemoteCommandTimeout("ota status", 4*time.Second); err == nil {
 			st := ParseOTAStatusOutput(out)
 			if st.Available {
@@ -1803,7 +1905,10 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 				"connected":  epmDev.Connected,
 				"model":      epmDev.Model,
 				"kernel":     epmDev.Kernel,
+				"platform":   epmDev.Platform,
 				"arch":       epmDev.Arch,
+				"screen":     epmDev.Screen,
+				"display":    epmDev.Display,
 				"sd_mounted": epmDev.SDMounted,
 				"nand_total": epmDev.NANDTotalBytes,
 				"nand_free":  epmDev.NANDFreeBytes,
@@ -1819,6 +1924,10 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 				"target_ip":  a.targetIP,
 				"is_wifi_ip": a.targetIP != DefaultDeviceIP,
 				"model":      a.rndis.Model,
+				"kernel":     a.rndis.Kernel,
+				"arch":       a.rndis.Arch,
+				"screen":     a.rndis.Screen,
+				"display":    a.rndis.Display,
 			},
 			"wifi": map[string]any{
 				"busy":      a.wifiBusy,
