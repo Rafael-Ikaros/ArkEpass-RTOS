@@ -1,12 +1,9 @@
 name: Build ArkEPass Android Companion APK
 
 on:
-  push:
-    branches: [main, master]
-    paths:
-      - "tools/flasher_gui/**"
-      - "android/**"
-      - ".github/workflows/android-companion.yml"
+  # Note: main/master & v* tag pushes are triggered exclusively via workflow_run after
+  # "Build ArkEPass FreeRTOS Firmware" completes so every push builds once (with release_tag)
+  # instead of running a duplicate push + workflow_run build.
   pull_request:
     paths:
       - "tools/flasher_gui/**"
@@ -30,6 +27,10 @@ on:
 
 permissions:
   contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'release' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-android:
@@ -302,3 +303,20 @@ jobs:
             dist-android/update-manifest.json \
             dist-android/SHA256SUMS \
             --clobber
+
+          # Clean up any legacy/renamed Android release assets (e.g. ArkEPass-Android-Companion-*.apk[.sha256])
+          CANONICAL_APK="ArkEPass-Android-${RELEASE_TAG}.apk"
+          mapfile -t ANDROID_ASSETS < <(gh release view "${RELEASE_TAG}" --json assets --jq '.assets[].name')
+          REMOVED=0
+          for asset in "${ANDROID_ASSETS[@]}"; do
+            [[ -z "${asset}" || "${asset}" == "${CANONICAL_APK}" ]] && continue
+            if [[ "${asset}" == ArkEPass-Android-* || "${asset}" == *.apk || "${asset}" == *.apk.sha256 ]]; then
+              echo "Deleting stale/legacy Android release asset: ${asset}"
+              if gh release delete-asset "${RELEASE_TAG}" "${asset}" --yes; then
+                REMOVED=$((REMOVED + 1))
+              else
+                echo "::warning::Failed to delete stale Android release asset: ${asset}"
+              fi
+            fi
+          done
+          echo "Android release asset cleanup complete (removed ${REMOVED} stale asset(s) from ${RELEASE_TAG})."

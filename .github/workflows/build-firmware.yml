@@ -15,6 +15,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'release' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   host-tests:
     name: Host Unit Tests (14 suites)
@@ -261,3 +265,54 @@ jobs:
             dist/ArkEPass-RTOS-Firmware-*.zip
             dist/update-manifest.json
             dist/SHA256SUMS
+
+      - name: Prune legacy/stale assets from GitHub Release
+        if: github.event_name != 'pull_request' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REL_TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          if ! gh release view "${REL_TAG}" >/dev/null 2>&1; then
+            echo "Release ${REL_TAG} not found; skipping stale asset cleanup."
+            exit 0
+          fi
+
+          # Canonical 4 main deliverables + 2 verification/update manifests for this release tag.
+          # Keep ArkEPass-Android-${REL_TAG}.apk if present (managed & updated by android-companion.yml).
+          KEEP_LIST=(
+            "ArkEPass-Desktop-Win64-${REL_TAG}.zip"
+            "ArkEPass-RTOS-Firmware-Standard-${REL_TAG}.zip"
+            "ArkEPass-RTOS-Firmware-Lite-${REL_TAG}.zip"
+            "ArkEPass-Android-${REL_TAG}.apk"
+            "update-manifest.json"
+            "SHA256SUMS"
+          )
+
+          mapfile -t ASSETS < <(gh release view "${REL_TAG}" --json assets --jq '.assets[].name')
+          REMOVED=0
+          for asset in "${ASSETS[@]}"; do
+            [[ -z "${asset}" ]] && continue
+            keep=0
+            for k in "${KEEP_LIST[@]}"; do
+              if [[ "${asset}" == "${k}" ]]; then
+                keep=1
+                break
+              fi
+            done
+            if [[ "${keep}" -eq 1 ]]; then
+              continue
+            fi
+            # Only prune project-managed legacy/renamed artifacts; leave unrelated manual attachments untouched.
+            if [[ "${asset}" == ArkEPass-* || "${asset}" == epass-* || "${asset}" == *.sha256 ]]; then
+              echo "Deleting stale/legacy release asset: ${asset}"
+              if gh release delete-asset "${REL_TAG}" "${asset}" --yes; then
+                REMOVED=$((REMOVED + 1))
+              else
+                echo "::warning::Failed to delete stale release asset: ${asset}"
+              fi
+            else
+              echo "Skipping unmanaged release asset: ${asset}"
+            fi
+          done
+          echo "Release asset cleanup complete (removed ${REMOVED} stale asset(s) from ${REL_TAG})."
