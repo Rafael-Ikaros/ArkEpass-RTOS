@@ -1,0 +1,2098 @@
+package core
+
+import (
+	"embed"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed webui/*
+var webuiFS embed.FS
+
+type logEntry struct {
+	Seq  int    `json:"seq"`
+	Line string `json:"line"`
+}
+
+// deviceHTTPClient creates a direct-connect HTTP client that explicitly bypasses
+// system/environment HTTP proxies so RNDIS (192.168.7.1) and local LAN
+// Wi-Fi device requests are never hijacked by local proxy software.
+func deviceHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			Proxy: nil,
+			DialContext: (&net.Dialer{
+				Timeout:   timeout,
+				KeepAlive: 15 * time.Second,
+			}).DialContext,
+			DisableKeepAlives: true,
+		},
+	}
+}
+
+type rndisStatus struct {
+	Online bool
+	IP     string
+	Model  string
+}
+
+// AppCapabilities describes which host-side features are available on the current OS/platform.
+// The WebUI reads `state.capabilities` to adapt tabs and actions (e.g. hiding FEL/SD/Cast on Android).
+type AppCapabilities struct {
+	Platform    string `json:"platform"`
+	Mobile      bool   `json:"mobile"`
+	EPM         bool   `json:"epm"`
+	OTA         bool   `json:"ota"`
+	AppStore    bool   `json:"app_store"`
+	Operators   bool   `json:"operators"`
+	WiFi        bool   `json:"wifi"`
+	Remote      bool   `json:"remote"`
+	RNDIS       bool   `json:"rndis"`
+	CLI         bool   `json:"cli"`
+	BambuCloud  bool   `json:"bambu_cloud"`
+	BambuBridge bool   `json:"bambu_bridge"`
+	FEL         bool   `json:"fel"`
+	ADB         bool   `json:"adb"`
+	SDWriter    bool   `json:"sd_writer"`
+	BatchFlash  bool   `json:"batch_flash"`
+	Cast        bool   `json:"cast"`
+	PCMon       bool   `json:"pcmon"`
+	VDD         bool   `json:"vdd"`
+	Tunnel      bool   `json:"tunnel"`
+	SelfUpdate  bool   `json:"self_update"`
+	FileDialog  bool   `json:"file_dialog"`
+	FileUpload  bool   `json:"file_upload"`
+}
+
+// AppStateOptions configures platform-injected paths and callbacks (used by Android/gomobile host).
+type AppStateOptions struct {
+	DataDir string
+	OpenURL func(string)
+	OnQuit  func()
+}
+
+type AppState struct {
+	mu sync.Mutex
+
+	busy          bool
+	isAdmin       bool
+	progressPct   int
+	progressStage string
+	dataDir       string
+	openURLFn     func(string)
+
+	// Cross-platform services
+	biliTunnel *BiliTunnel
+	appStore   *AppStoreService
+	updater    *UpdateManager
+	cloudStore *CloudStoreManager
+
+	// Device discovery & dynamic target IP (default 192.168.7.1 RNDIS, or wl0 LAN IP)
+	targetIP string
+	rndis    rndisStatus
+
+	// On-device XR819 Wi-Fi state
+	wifiStatus   WifiStatus
+	wifiAPs      []WifiAP
+	wifiBusy     bool
+	wifiLastErr  string
+	wifiLastScan string
+	wifiProbeRaw string
+
+	// Firmware & OTA bundle state
+	variants        []*FirmwareVariant
+	activeVariant   string
+	customBundle    bool
+	bundlePath      string
+	fwPkg           *FirmwarePackage
+	fwErr           string
+	factoryClean    bool
+	turboRAM        bool
+	singlePreconfig bool
+	singleBoardRev  uint8
+	singleScreen    uint8
+	singleBootMode  uint8
+
+	// SD image state
+	sdImg *SDImageInfo
+	sdErr string
+
+	// Bambu Cloud state (inline in App Store tab)
+	bambuClient    *BambuCloudClient
+	bambuSess      *BambuSession
+	bambuDevices   []BambuDevice
+	bambuDeviceCfg ParsedBambuConfig
+	bambuStatus    string
+	bambuBusy      bool
+
+	// Incremental logs
+	logSeq int
+	logs   []logEntry
+
+	// Optional shutdown hook (e.g. close WebView2 window on elevate)
+	onQuit func()
+
+	// Platform-specific state (Windows desktop services, FEL/ADB/SD/Batch, or empty on non-Windows)
+	platformState
+}
+
+func newAppState() *AppState {
+	return newAppStateWithOptions(AppStateOptions{})
+}
+
+func newAppStateWithOptions(opts AppStateOptions) *AppState {
+	dataDir := strings.TrimSpace(opts.DataDir)
+	var cfgPath, fwCacheDir, updDir, appsCacheDir, opsCacheDir string
+	if dataDir != "" {
+		cfgPath = filepath.Join(dataDir, "updater_config.json")
+		fwCacheDir = filepath.Join(dataDir, "firmware")
+		updDir = filepath.Join(dataDir, "updates")
+		appsCacheDir = filepath.Join(dataDir, "store_apps")
+		opsCacheDir = filepath.Join(dataDir, "store_operators")
+		SetBambuSessionDir(dataDir)
+	}
+
+	upd := NewUpdateManager(cfgPath, fwCacheDir, updDir)
+	cStore := NewCloudStoreManager(upd.Config, appsCacheDir, opsCacheDir)
+	a := &AppState{
+		dataDir:         dataDir,
+		openURLFn:       opts.OpenURL,
+		onQuit:          opts.OnQuit,
+		biliTunnel:      &BiliTunnel{},
+		appStore:        NewAppStoreService(),
+		updater:         upd,
+		cloudStore:      cStore,
+		factoryClean:    true,
+		turboRAM:        true,
+		singlePreconfig: false,
+		singleBoardRev:  3, // v0.6
+		singleScreen:    0, // laowu
+		singleBootMode:  rfjBootQuickStart,
+		progressStage:   "就绪：等待开始操作",
+		bambuClient:     NewBambuCloudClient(),
+		bambuStatus:     "输入拓竹邮箱或手机号 → 发验证码 → 登录，自动拉取名下打印机并探测局域网 IP。",
+		targetIP:        DefaultDeviceIP,
+		rndis:           rndisStatus{IP: DefaultDeviceIP},
+	}
+	a.initPlatform()
+	a.appStore.SetCloudAppDownloader(a.cloudStore.AppsCacheRoot(), func(slug string) (string, error) {
+		return a.cloudStore.DownloadAppSync(slug, a.appendLog)
+	})
+	if sess, err := LoadBambuSession(); err == nil && sess != nil {
+		a.bambuSess = sess
+		a.bambuStatus = fmt.Sprintf("已恢复拓竹会话 (UID=%s, %s)，正在刷新打印机...", sess.UID, strings.ToUpper(sess.Region))
+		go a.refreshBambuDevices()
+	}
+	return a
+}
+
+func (a *AppState) appendLog(line string) {
+	ts := time.Now().Format("15:04:05")
+	a.mu.Lock()
+	a.logSeq++
+	a.logs = append(a.logs, logEntry{Seq: a.logSeq, Line: "[" + ts + "] " + line})
+	if len(a.logs) > 600 {
+		a.logs = a.logs[len(a.logs)-600:]
+	}
+	a.mu.Unlock()
+}
+
+func (a *AppState) setProgress(pct int, stage, logLine string) {
+	a.mu.Lock()
+	if pct >= 0 {
+		a.progressPct = pct
+	}
+	if stage != "" {
+		a.progressStage = stage
+	}
+	a.mu.Unlock()
+	if logLine != "" {
+		a.appendLog(logLine)
+	}
+}
+
+func (a *AppState) openExternalURL(rawURL string) {
+	if a.openURLFn != nil {
+		a.openURLFn(rawURL)
+		return
+	}
+	openURLInDefaultBrowser(rawURL)
+}
+
+func (a *AppState) applyUnifiedBundle(res *UnifiedBundleResult) string {
+	var parts []string
+	a.mu.Lock()
+	if res.FW != nil {
+		a.fwPkg = res.FW
+		a.fwErr = ""
+		parts = append(parts, "板载固件 (.epu)")
+	}
+	if res.SD != nil {
+		a.sdImg = res.SD
+		a.sdErr = ""
+		parts = append(parts, "TF 卡镜像 (.img)")
+	}
+	if res.SourcePath != "" {
+		a.bundlePath = res.SourcePath
+	}
+	a.customBundle = true
+	a.activeVariant = "custom"
+	a.mu.Unlock()
+	if len(parts) == 2 {
+		return "融合包就绪（板载固件 + TF 卡镜像）"
+	}
+	if len(parts) == 1 {
+		return "已加载 " + parts[0]
+	}
+	return ""
+}
+
+func (a *AppState) selectFirmwareVariant(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, v := range a.variants {
+		if v.ID == id {
+			a.activeVariant = v.ID
+			a.customBundle = false
+			a.fwPkg = v.FW
+			a.fwErr = ""
+			a.sdImg = v.SD
+			a.sdErr = ""
+			switch v.Source {
+			case "cache":
+				a.bundlePath = "云端缓存 · " + v.Label
+			case "offline":
+				a.bundlePath = "离线包 · " + v.Label
+			default:
+				a.bundlePath = "本地 · " + v.Label
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// reloadFirmwareVariants rescans local offline + cached firmware directories and optionally selects preferVariant.
+func (a *AppState) reloadFirmwareVariants(preferVariant string) {
+	base := exeDir()
+	cacheDir := ""
+	if a.updater != nil {
+		cacheDir = a.updater.CacheRoot()
+	}
+	variants := LoadLocalFirmwareVariants(base, cacheDir)
+
+	a.mu.Lock()
+	a.variants = variants
+	curActive := a.activeVariant
+	wasCustom := a.customBundle
+	a.mu.Unlock()
+
+	if len(variants) == 0 {
+		return
+	}
+	if preferVariant != "" && a.selectFirmwareVariant(preferVariant) {
+		return
+	}
+	if !wasCustom && curActive != "" && a.selectFirmwareVariant(curActive) {
+		return
+	}
+	if !wasCustom {
+		if !a.selectFirmwareVariant("standard") {
+			a.selectFirmwareVariant(variants[0].ID)
+		}
+	}
+}
+
+// activateCachedFirmware loads a specific (version, variant) from the local firmware cache.
+func (a *AppState) activateCachedFirmware(version, variantID string) error {
+	if a.updater == nil {
+		return fmt.Errorf("更新服务未初始化")
+	}
+	dir := CachedFirmwareDir(a.updater.CacheRoot(), version, variantID)
+	v := loadDiskVariant(variantID, variantDisplayLabel(variantID), variantDisplayDesc(variantID), []string{dir}, "cache")
+	if v == nil {
+		return fmt.Errorf("缓存目录中未找到有效固件 (%s / %s)", version, variantID)
+	}
+	if v.Version == "" {
+		v.Version = version
+	}
+
+	a.mu.Lock()
+	replaced := false
+	for i := range a.variants {
+		if a.variants[i].ID == v.ID {
+			a.variants[i] = v
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		a.variants = append(a.variants, v)
+	}
+	a.mu.Unlock()
+
+	a.selectFirmwareVariant(v.ID)
+	a.appendLog(fmt.Sprintf("[固件缓存] 已切换至缓存固件: %s (%s)", v.Label, version))
+	return nil
+}
+
+func (a *AppState) autoDiscoverFiles() {
+	base := exeDir()
+	cacheDir := ""
+	if a.updater != nil {
+		cacheDir = a.updater.CacheRoot()
+	}
+	variants := LoadLocalFirmwareVariants(base, cacheDir)
+	if len(variants) > 0 {
+		a.mu.Lock()
+		a.variants = variants
+		a.mu.Unlock()
+		if !a.selectFirmwareVariant("standard") {
+			a.selectFirmwareVariant(variants[0].ID)
+		}
+		var names []string
+		for _, v := range variants {
+			tag := variantVersionTag(v)
+			src := "本地"
+			switch v.Source {
+			case "cache":
+				src = "云端缓存"
+			case "offline":
+				src = "离线包"
+			case "dev":
+				src = "开发构建"
+			}
+			names = append(names, fmt.Sprintf("%s[%s %s]", v.Label, src, tag))
+		}
+		a.appendLog("已加载本地/缓存固件版本: " + strings.Join(names, " | "))
+		return
+	}
+
+	searchDirs := []string{
+		base,
+		filepath.Join(base, "Firmware"),
+		filepath.Join(base, "images"),
+		filepath.Join(base, "..", "..", "build-arm", "images"),
+		filepath.Join(base, "..", "..", "dist"),
+	}
+	for _, dir := range searchDirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			low := strings.ToLower(e.Name())
+			full := filepath.Join(dir, e.Name())
+			if a.fwPkg == nil && strings.HasSuffix(low, ".epu") {
+				if pkg, err := LoadFirmwarePackage(full); err == nil {
+					a.mu.Lock()
+					a.fwPkg = pkg
+					a.fwErr = ""
+					if a.bundlePath == "" {
+						a.bundlePath = full
+					}
+					a.mu.Unlock()
+					a.appendLog("自动加载固件: " + full + " (" + pkg.Summary() + ")")
+				}
+			}
+			if a.sdImg == nil && (strings.HasSuffix(low, ".img") || strings.HasSuffix(low, ".img.zip")) && strings.Contains(low, "sd") {
+				if info, err := InspectSDImage(full); err == nil {
+					a.mu.Lock()
+					a.sdImg = info
+					a.sdErr = ""
+					if a.bundlePath == "" {
+						a.bundlePath = full
+					}
+					a.mu.Unlock()
+					a.appendLog("自动加载 TF 卡镜像: " + full + " (" + info.Summary() + ")")
+				}
+			}
+			if (a.fwPkg == nil || a.sdImg == nil) && strings.HasSuffix(low, ".zip") &&
+				(strings.Contains(low, "bundle") || strings.Contains(low, "firmware")) {
+				if res, err := LoadUnifiedBundle(full); err == nil {
+					needFW := a.fwPkg == nil && res.FW != nil
+					needSD := a.sdImg == nil && res.SD != nil
+					if needFW || needSD {
+						a.mu.Lock()
+						if needFW {
+							a.fwPkg = res.FW
+							a.fwErr = ""
+						}
+						if needSD {
+							a.sdImg = res.SD
+							a.sdErr = ""
+						}
+						a.bundlePath = full
+						a.mu.Unlock()
+						a.appendLog("自动加载融合固件包: " + full)
+					}
+				}
+			}
+		}
+	}
+}
+
+func (a *AppState) probeEpmAsync(verbose bool) {
+	go func() {
+		dev, err := a.appStore.Probe()
+		if verbose {
+			if err != nil {
+				a.appendLog("[EPM] " + err.Error())
+			} else if dev != nil && dev.Connected {
+				a.appendLog(fmt.Sprintf("[EPM] 已连接: %s (%s) Flash可用 %.1f MB",
+					dev.Model, dev.Kernel, float64(dev.NANDFreeBytes)/(1024*1024)))
+			}
+		}
+		if err == nil && dev != nil && dev.Connected {
+			a.mu.Lock()
+			needRead := !a.bambuDeviceCfg.Found
+			a.mu.Unlock()
+			if needRead {
+				_, _ = a.syncBambuFromDevice(false)
+			}
+		}
+	}()
+}
+
+func (a *AppState) syncBambuFromDevice(verbose bool) (ParsedBambuConfig, error) {
+	cfg, err := a.appStore.ReadBambuConfig()
+	if err != nil {
+		if verbose {
+			a.appendLog("[拓竹配置] 读取设备配置失败: " + err.Error())
+		}
+		return ParsedBambuConfig{}, err
+	}
+	a.mu.Lock()
+	a.bambuDeviceCfg = cfg
+	a.mu.Unlock()
+
+	if verbose {
+		a.appendLog(fmt.Sprintf("[拓竹配置] 已读取设备 %s: IP=%s camera_host=%s:%d cloud_only=%v",
+			cfg.SourcePath, cfg.IP, cfg.CameraHost, cfg.CameraPort, cfg.CloudOnly))
+	}
+	a.onBambuConfigSyncedPlatform(cfg)
+	return cfg, nil
+}
+
+func (a *AppState) getTargetIP() string {
+	a.mu.Lock()
+	ip := a.targetIP
+	a.mu.Unlock()
+	if ip == "" {
+		return DefaultDeviceIP
+	}
+	return ip
+}
+
+func (a *AppState) setTargetIP(raw string) (string, error) {
+	ip, err := ValidateDeviceIP(raw)
+	if err != nil {
+		return "", err
+	}
+	a.mu.Lock()
+	prev := a.targetIP
+	a.targetIP = ip
+	if prev != ip {
+		a.rndis.Online = false
+		a.rndis.IP = ip
+	}
+	a.mu.Unlock()
+
+	a.onTargetIPChangedPlatform(ip, prev != ip)
+
+	if prev != ip {
+		mode := "Wi-Fi 局域网"
+		if ip == DefaultDeviceIP {
+			mode = "USB RNDIS"
+		}
+		a.appendLog(fmt.Sprintf("[网络] 已切换设备目标 IP -> %s (%s)", ip, mode))
+		if a.biliTunnel.IsRunning() {
+			a.biliTunnel.Stop()
+			_ = a.biliTunnel.Start(fmt.Sprintf("%s:%d", ip, TunnelTCPPort), a.appendLog)
+		}
+	}
+	a.probeRndisAsync(true)
+	return ip, nil
+}
+
+func (a *AppState) probeRndisAsync(verbose bool) {
+	go func() {
+		ip := a.getTargetIP()
+		isWifiIP := ip != DefaultDeviceIP
+		tag := "RNDIS"
+		if isWifiIP {
+			tag = "Wi-Fi"
+		}
+		cli := deviceHTTPClient(900 * time.Millisecond)
+		resp, err := cli.Get("http://" + ip + "/api/info")
+		if err != nil {
+			// Fallback: probe /api/cmd?c=info
+			resp, err = cli.Get("http://" + ip + "/api/cmd?c=info")
+		}
+		if err != nil {
+			a.mu.Lock()
+			if a.targetIP == ip {
+				a.rndis.Online = false
+				a.rndis.IP = ip
+			}
+			a.mu.Unlock()
+			if verbose {
+				a.appendLog(fmt.Sprintf("[%s] 未检测到 %s 设备", tag, ip))
+			}
+			return
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		txt := strings.TrimSpace(string(body))
+		if resp2, err2 := cli.Get("http://" + ip + "/api/cmd?c=syscfg"); err2 == nil {
+			b2, _ := io.ReadAll(io.LimitReader(resp2.Body, 1024))
+			resp2.Body.Close()
+			txt += " " + string(b2)
+		}
+		lower := strings.ToLower(txt)
+		model := "ArkEPass (" + tag + ")"
+		if strings.Contains(lower, "b0.1") || strings.Contains(lower, "lcd10") || strings.Contains(lower, "800x1280") {
+			model = "ArkEPass B0.1 (10\" 800×1280)"
+		} else if strings.Contains(lower, "f1c200s") {
+			model = "ArkEPass F1C200s"
+		} else if strings.Contains(lower, "f1c100s") {
+			model = "ArkEPass F1C100s"
+		}
+		a.mu.Lock()
+		wasOnline := a.rndis.Online
+		wifiEmpty := a.wifiStatus.UpdatedAt == ""
+		if a.targetIP == ip {
+			a.rndis = rndisStatus{Online: true, IP: ip, Model: model}
+		}
+		a.mu.Unlock()
+		if verbose {
+			a.appendLog(fmt.Sprintf("[%s] 设备在线: http://%s (%s)", tag, ip, model))
+		}
+		if verbose || !wasOnline || wifiEmpty {
+			a.refreshWifiStatusAsync(false)
+		}
+	}()
+}
+
+func (a *AppState) refreshWifiStatusAsync(verbose bool) {
+	go func() {
+		_, _ = a.fetchWifiStatus(verbose)
+	}()
+}
+
+func (a *AppState) fetchWifiStatus(verbose bool) (WifiStatus, error) {
+	out, via, err := a.execRemoteCommandTimeout("wifi status", 5*time.Second)
+	if err != nil {
+		if verbose {
+			a.appendLog("[Wi-Fi] 获取状态失败: " + err.Error())
+		}
+		return WifiStatus{}, err
+	}
+	st, perr := ParseWifiStatusOutput(out)
+	if perr != nil {
+		a.mu.Lock()
+		a.wifiLastErr = perr.Error()
+		a.mu.Unlock()
+		if verbose {
+			a.appendLog("[Wi-Fi] " + perr.Error())
+		}
+		return st, perr
+	}
+	st.UpdatedAt = time.Now().Format("15:04:05")
+	a.mu.Lock()
+	a.wifiStatus = st
+	a.wifiLastErr = ""
+	a.mu.Unlock()
+	if verbose {
+		a.appendLog(fmt.Sprintf("[Wi-Fi:%s] state=%s hw=%v ssid=%s ip=%s rssi=%d", via, st.State, st.HWReady, st.SSID, st.IP, st.RSSI))
+	}
+	return st, nil
+}
+
+func (a *AppState) refreshBambuDevices() {
+	a.mu.Lock()
+	sess := a.bambuSess
+	a.bambuBusy = true
+	a.bambuStatus = "正在拉取拓竹云端打印机列表并扫描局域网 SSDP..."
+	a.mu.Unlock()
+
+	if sess == nil {
+		a.mu.Lock()
+		a.bambuBusy = false
+		a.bambuStatus = "请先登录拓竹账号。"
+		a.mu.Unlock()
+		return
+	}
+
+	devs, err := a.bambuClient.FetchDevices(sess)
+	if err != nil {
+		a.appendLog("[拓竹账号] 获取打印机失败: " + err.Error())
+		a.mu.Lock()
+		a.bambuBusy = false
+		a.bambuStatus = "获取打印机失败: " + err.Error()
+		a.mu.Unlock()
+		return
+	}
+
+	lanMap := DiscoverLANPrinters(2 * time.Second)
+	for i := range devs {
+		if ip, ok := lanMap[devs[i].Serial]; ok {
+			devs[i].LANIP = ip
+		} else if ip, _ := FetchPrinterLANInfoViaCloud(sess, devs[i].Serial); ip != "" {
+			devs[i].LANIP = ip
+		}
+	}
+	a.onBambuDevicesRefreshedPlatform(devs)
+
+	a.mu.Lock()
+	a.bambuDevices = devs
+	a.bambuBusy = false
+	if len(devs) == 0 {
+		a.bambuStatus = "该账号下未发现绑定打印机。"
+	} else {
+		a.bambuStatus = fmt.Sprintf("已发现 %d 台拓竹打印机，选中后点击「一键写入设备」即可。", len(devs))
+	}
+	a.mu.Unlock()
+	a.appendLog(fmt.Sprintf("[拓竹账号] 已识别 %d 台打印机。", len(devs)))
+}
+
+// execRemoteCommand sends a CLI command over HTTP (RNDIS or Wi-Fi LAN IP) first,
+// then falls back to USB EPM.
+func (a *AppState) execRemoteCommand(cmd string) (string, string, error) {
+	return a.execRemoteCommandTimeout(cmd, 2500*time.Millisecond)
+}
+
+func (a *AppState) execRemoteCommandTimeout(cmd string, timeout time.Duration) (string, string, error) {
+	cmd = strings.TrimSpace(cmd)
+	if cmd == "" {
+		return "", "", fmt.Errorf("命令为空")
+	}
+	if timeout <= 0 {
+		timeout = 2500 * time.Millisecond
+	}
+
+	ip := a.getTargetIP()
+	via := "RNDIS"
+	if ip != DefaultDeviceIP {
+		via = "Wi-Fi"
+	}
+
+	// 1. Try device HTTP (<targetIP>/api/cmd?c=...)
+	cli := deviceHTTPClient(timeout)
+	u := "http://" + ip + "/api/cmd?c=" + url.QueryEscape(cmd)
+	if resp, err := cli.Get(u); err == nil {
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 16384))
+		a.mu.Lock()
+		if a.targetIP == ip {
+			a.rndis.Online = true
+			a.rndis.IP = ip
+		}
+		a.mu.Unlock()
+		return string(body), via, nil
+	}
+
+	// 2. Fallback: USB EPM ExecCommand
+	epm, err := OpenEPMClient()
+	if err != nil {
+		return "", "", fmt.Errorf("未检测到 %s (%s) 或 USB EPM 设备", via, ip)
+	}
+	defer epm.Close()
+	out, err := epm.ExecCommandTimeout(cmd, uint32(timeout.Milliseconds()))
+	if err != nil {
+		return "", "EPM", err
+	}
+	return out, "EPM", nil
+}
+
+func (a *AppState) startBackgroundMonitors(stopCh <-chan struct{}) {
+	caps := a.platformCapabilities()
+	a.autoDiscoverFiles()
+	a.probeEpmAsync(false)
+	if caps.RNDIS {
+		a.probeRndisAsync(false)
+	}
+	a.startPlatformMonitors(stopCh)
+
+	// Quietly check for toolbox, firmware & cloud store updates in background if enabled
+	if a.updater != nil && a.updater.Config().AutoCheck {
+		go func() {
+			time.Sleep(1800 * time.Millisecond)
+			a.updater.CheckAsync(false, a.appendLog)
+		}()
+		if a.cloudStore != nil {
+			go func() {
+				time.Sleep(2400 * time.Millisecond)
+				a.cloudStore.RefreshAppsAsync(a.appStore.MergeCloudApps, a.appendLog)
+				a.cloudStore.RefreshOperatorsAsync(a.appendLog)
+			}()
+		}
+	}
+
+	// Auto-start reverse tunnel quietly on desktop so X2D RTSPS bridge & Bilibili work seamlessly
+	if caps.Tunnel {
+		go func() {
+			time.Sleep(1200 * time.Millisecond)
+			if !a.biliTunnel.IsRunning() {
+				_ = a.biliTunnel.Start(fmt.Sprintf("%s:%d", a.getTargetIP(), TunnelTCPPort), a.appendLog)
+			}
+		}()
+	}
+
+	go func() {
+		tick := time.NewTicker(4 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-tick.C:
+				if !a.isBackgroundMonitorPaused() {
+					a.tickPlatformMonitors()
+					if caps.RNDIS {
+						a.probeRndisAsync(false)
+					}
+				}
+			}
+		}
+	}()
+}
+
+func (a *AppState) shutdown() {
+	a.shutdownPlatform()
+	if a.biliTunnel != nil {
+		a.biliTunnel.Stop()
+	}
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func readJSON(r *http.Request, dst any) {
+	defer r.Body.Close()
+	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(dst)
+}
+
+func saveUploadedFormFile(r *http.Request, maxBytes int64) (tmpPath, origName string, err error) {
+	if err := r.ParseMultipartForm(maxBytes); err != nil {
+		return "", "", fmt.Errorf("解析上传文件失败: %w", err)
+	}
+	f, hdr, err := r.FormFile("file")
+	if err != nil {
+		return "", "", fmt.Errorf("缺少上传文件字段 file: %w", err)
+	}
+	defer f.Close()
+
+	origName = filepath.Base(hdr.Filename)
+	if origName == "" || origName == "." || origName == string(filepath.Separator) {
+		origName = "upload.bin"
+	}
+	tmpDir, err := os.MkdirTemp("", "arkepass-upload-*")
+	if err != nil {
+		return "", "", err
+	}
+	tmpPath = filepath.Join(tmpDir, origName)
+	dst, err := os.Create(tmpPath)
+	if err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return "", "", err
+	}
+	if _, err := io.Copy(dst, io.LimitReader(f, maxBytes)); err != nil {
+		_ = dst.Close()
+		_ = os.RemoveAll(tmpDir)
+		return "", "", err
+	}
+	if err := dst.Close(); err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return "", "", err
+	}
+	return tmpPath, origName, nil
+}
+
+func (a *AppState) startHTTPServer() (string, *http.Server, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", nil, err
+	}
+	mux := http.NewServeMux()
+
+	// Serve embedded single-page WebUI
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" && r.URL.Path != "/index.html" {
+			http.NotFound(w, r)
+			return
+		}
+		data, err := webuiFS.ReadFile("webui/index.html")
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(data)
+	})
+
+	// App Store icon endpoint (bundled/local first, then cloud icon proxy/cache)
+	mux.HandleFunc("/api/apps/icon/", func(w http.ResponseWriter, r *http.Request) {
+		slug := strings.TrimPrefix(r.URL.Path, "/api/apps/icon/")
+		cat, _, _, _, _ := a.appStore.Snapshot()
+		for _, c := range cat {
+			if c.Manifest.Slug == slug && len(c.IconPNG) > 0 {
+				w.Header().Set("Content-Type", "image/png")
+				w.Header().Set("Cache-Control", "max-age=3600")
+				_, _ = w.Write(c.IconPNG)
+				return
+			}
+		}
+		if a.cloudStore != nil {
+			if data, err := a.cloudStore.GetOrFetchAppIcon(slug); err == nil && len(data) > 0 {
+				w.Header().Set("Content-Type", "image/png")
+				w.Header().Set("Cache-Control", "max-age=3600")
+				_, _ = w.Write(data)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	})
+
+	// Operator preview image proxy/cache endpoint
+	mux.HandleFunc("/api/store/operators/preview/", func(w http.ResponseWriter, r *http.Request) {
+		opID := strings.TrimPrefix(r.URL.Path, "/api/store/operators/preview/")
+		if a.cloudStore != nil && opID != "" {
+			if data, mime, err := a.cloudStore.GetOrFetchOperatorPreview(opID); err == nil && len(data) > 0 {
+				w.Header().Set("Content-Type", mime)
+				w.Header().Set("Cache-Control", "max-age=3600")
+				_, _ = w.Write(data)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	})
+
+	// Unified live state polling endpoint
+	mux.HandleFunc("/api/state", func(w http.ResponseWriter, r *http.Request) {
+		since, _ := strconv.Atoi(r.URL.Query().Get("log_since"))
+
+		cat, epmDev, toSD, _, _ := a.appStore.Snapshot()
+		tRun, tReady, tAct, tTot := a.biliTunnel.Stats()
+		caps := a.platformCapabilities()
+
+		a.mu.Lock()
+		var newLogs []logEntry
+		for _, e := range a.logs {
+			if e.Seq > since {
+				newLogs = append(newLogs, e)
+			}
+		}
+		fwSum := ""
+		fwTag := ""
+		if a.fwPkg != nil {
+			fwSum = a.fwPkg.Summary()
+			fwTag = a.fwPkg.ReleaseTag
+		}
+		sdSum := ""
+		if a.sdImg != nil {
+			sdSum = a.sdImg.Summary()
+			if fwTag == "" {
+				fwTag = a.sdImg.FWTag
+			}
+		}
+		bundleName := ""
+		if a.bundlePath != "" {
+			bundleName = filepath.Base(a.bundlePath)
+		}
+		bDevs := make([]map[string]any, 0, len(a.bambuDevices))
+		for _, d := range a.bambuDevices {
+			bDevs = append(bDevs, map[string]any{
+				"dev_id":           d.Serial,
+				"name":             d.Name,
+				"dev_product_name": d.ProdName,
+				"model_code":       d.ModelCode(),
+				"online":           d.Online,
+				"lan_ip":           d.LANIP,
+				"has_access_code":  d.AccessCode != "",
+			})
+		}
+		bLogged := a.bambuSess != nil
+		bUID, bReg := "", "cn"
+		if a.bambuSess != nil {
+			bUID = a.bambuSess.UID
+			bReg = a.bambuSess.Region
+		}
+
+		varOut := make([]map[string]any, 0, len(a.variants))
+		for _, v := range a.variants {
+			vtag := ""
+			if v.FW != nil {
+				vtag = v.FW.ReleaseTag
+			} else if v.SD != nil {
+				vtag = v.SD.FWTag
+			}
+			varOut = append(varOut, map[string]any{
+				"id":       v.ID,
+				"label":    v.Label,
+				"desc":     v.Desc,
+				"source":   v.Source,
+				"version":  v.Version,
+				"embedded": v.Embedded,
+				"has_fw":   v.FW != nil,
+				"has_sd":   v.SD != nil,
+				"tag":      vtag,
+			})
+		}
+
+		resp := map[string]any{
+			"app_version":  DisplayAppVersion(),
+			"platform":     caps.Platform,
+			"capabilities": caps,
+			"busy":         a.busy,
+			"is_admin":     a.isAdmin,
+			"progress":     map[string]any{"pct": a.progressPct, "stage": a.progressStage},
+			"bundle": map[string]any{
+				"source_name":    bundleName,
+				"tag":            fwTag,
+				"has_fw":         a.fwPkg != nil,
+				"has_sd":         a.sdImg != nil,
+				"fw_summary":     fwSum,
+				"sd_summary":     sdSum,
+				"active_variant": a.activeVariant,
+				"custom":         a.customBundle,
+				"variants":       varOut,
+			},
+			"epm": map[string]any{
+				"connected":  epmDev.Connected,
+				"model":      epmDev.Model,
+				"kernel":     epmDev.Kernel,
+				"arch":       epmDev.Arch,
+				"sd_mounted": epmDev.SDMounted,
+				"nand_total": epmDev.NANDTotalBytes,
+				"nand_free":  epmDev.NANDFreeBytes,
+			},
+			"ota": epmDev.OTAStatus,
+			"rndis": map[string]any{
+				"online":     a.rndis.Online,
+				"ip":         a.rndis.IP,
+				"target_ip":  a.targetIP,
+				"is_wifi_ip": a.targetIP != DefaultDeviceIP,
+				"model":      a.rndis.Model,
+			},
+			"wifi": map[string]any{
+				"busy":      a.wifiBusy,
+				"status":    a.wifiStatus,
+				"has_ip":    a.wifiStatus.HasBoundIP(),
+				"aps":       a.wifiAPs,
+				"last_err":  a.wifiLastErr,
+				"last_scan": a.wifiLastScan,
+				"probe_raw": a.wifiProbeRaw,
+			},
+			"flash": map[string]any{
+				"has_fw":        a.fwPkg != nil,
+				"fw_summary":    fwSum,
+				"fw_err":        a.fwErr,
+				"factory_clean": a.factoryClean,
+				"turbo_ram":     a.turboRAM,
+				"preconfig":     a.singlePreconfig,
+				"board_rev":     a.singleBoardRev,
+				"screen_type":   a.singleScreen,
+				"swap_br":       DefaultSwapBRForScreen(a.singleScreen),
+				"boot_mode":     a.singleBootMode,
+			},
+			"sd": map[string]any{
+				"has_img":  a.sdImg != nil,
+				"summary":  sdSum,
+				"err":      a.sdErr,
+				"disks":    []map[string]any{},
+				"selected": 0,
+			},
+			"bambu": map[string]any{
+				"logged_in":         bLogged,
+				"uid":               bUID,
+				"region":            bReg,
+				"status":            a.bambuStatus,
+				"busy":              a.bambuBusy,
+				"devices":           bDevs,
+				"device_cfg":        a.bambuDeviceCfg,
+				"camera_host_stale": false,
+				"bridge":            map[string]any{},
+			},
+			"logs": newLogs,
+		}
+		a.fillPlatformStateLocked(resp)
+		a.mu.Unlock()
+
+		a.fillPlatformServicesState(resp)
+
+		catOut := make([]map[string]any, 0, len(cat))
+		outdatedCount := 0
+		for _, c := range cat {
+			var isInst bool
+			var meta *AppPkgManifest
+			if toSD {
+				isInst = epmDev.InstalledSD[c.Manifest.Slug]
+				if m, ok := epmDev.InstalledSDMeta[c.Manifest.Slug]; ok {
+					mc := m
+					meta = &mc
+				}
+			} else {
+				isInst = epmDev.InstalledFlash[c.Manifest.Slug]
+				if m, ok := epmDev.InstalledFlashMeta[c.Manifest.Slug]; ok {
+					mc := m
+					meta = &mc
+				}
+			}
+			updSt, instVer := EvaluateAppUpdate(c.Manifest, meta, isInst)
+			if updSt == "update_available" {
+				outdatedCount++
+			}
+			appSize := len(c.EpappBin)
+			if appSize == 0 {
+				appSize = c.Manifest.Size
+			}
+			if appSize == 0 {
+				appSize = c.CloudSize
+			}
+			catOut = append(catOut, map[string]any{
+				"slug":                   c.Manifest.Slug,
+				"name":                   c.Manifest.Name,
+				"desc":                   c.Manifest.Desc,
+				"version":                c.Manifest.Version,
+				"author":                 c.Manifest.Author,
+				"category":               c.Manifest.Category,
+				"size":                   appSize,
+				"selected":               c.Selected,
+				"source":                 c.Source,
+				"cached":                 c.Cached,
+				"cloud_version":          c.CloudVersion,
+				"cloud_update_available": c.CloudUpdateAvail,
+				"installed_flash":        epmDev.InstalledFlash[c.Manifest.Slug],
+				"installed_sd":           epmDev.InstalledSD[c.Manifest.Slug],
+				"installed_version":      instVer,
+				"update_status":          updSt,
+			})
+		}
+		resp["apps"] = map[string]any{"to_sd": toSD, "outdated_count": outdatedCount, "catalog": catOut}
+		if a.cloudStore != nil {
+			resp["store"] = a.cloudStore.Snapshot(epmDev.InstalledOpsFlash, epmDev.InstalledOpsSD)
+		}
+
+		resp["tunnel"] = map[string]any{
+			"running": tRun,
+			"target":  a.biliTunnel.TargetAddr(),
+			"ready":   tReady,
+			"active":  tAct,
+			"total":   tTot,
+		}
+		if a.updater != nil {
+			resp["update"] = a.updater.Snapshot(DisplayAppVersion(), epmDev.OTAStatus, fwTag)
+		}
+		writeJSON(w, resp)
+	})
+
+	// Probe all interfaces
+	mux.HandleFunc("/api/probe-all", func(w http.ResponseWriter, r *http.Request) {
+		a.probeAllPlatform(true)
+		a.probeEpmAsync(true)
+		a.probeRndisAsync(true)
+		writeJSON(w, map[string]any{"message": "正在探测连接中的设备接口..."})
+	})
+
+	// Cross-platform multipart upload endpoints (used by mobile WebView <input type="file"> & drag-drop)
+	mux.HandleFunc("/api/upload/pkg", func(w http.ResponseWriter, r *http.Request) {
+		tmpPath, origName, err := saveUploadedFormFile(r, 256<<20)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		defer os.RemoveAll(filepath.Dir(tmpPath))
+		res, err := LoadUnifiedBundle(tmpPath)
+		if err != nil {
+			a.appendLog("固件包校验失败: " + err.Error())
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		res.SourcePath = origName
+		summary := a.applyUnifiedBundle(res)
+		a.appendLog("已上传导入: " + origName + " -> " + summary)
+		writeJSON(w, map[string]any{"ok": true, "message": summary + "：" + origName})
+	})
+	mux.HandleFunc("/api/upload/fw", func(w http.ResponseWriter, r *http.Request) {
+		tmpPath, origName, err := saveUploadedFormFile(r, 64<<20)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		defer os.RemoveAll(filepath.Dir(tmpPath))
+		pkg, err := LoadFirmwarePackage(tmpPath)
+		a.mu.Lock()
+		if err == nil {
+			a.fwPkg = pkg
+			a.fwErr = ""
+			a.bundlePath = origName
+			a.customBundle = true
+			a.activeVariant = "custom"
+		} else {
+			a.fwPkg = nil
+			a.fwErr = err.Error()
+		}
+		a.mu.Unlock()
+		if err != nil {
+			a.appendLog("固件校验失败: " + err.Error())
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		a.appendLog("已上传固件: " + origName + " (" + pkg.Summary() + ")")
+		writeJSON(w, map[string]any{"ok": true, "message": "已加载固件: " + origName})
+	})
+	mux.HandleFunc("/api/upload/bambu-txt", func(w http.ResponseWriter, r *http.Request) {
+		var raw []byte
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+			tmpPath, _, err := saveUploadedFormFile(r, 1<<20)
+			if err != nil {
+				writeJSON(w, map[string]any{"error": err.Error()})
+				return
+			}
+			defer os.RemoveAll(filepath.Dir(tmpPath))
+			raw, err = os.ReadFile(tmpPath)
+			if err != nil {
+				writeJSON(w, map[string]any{"error": err.Error()})
+				return
+			}
+		} else {
+			var req struct {
+				Content string `json:"content"`
+			}
+			readJSON(r, &req)
+			raw = []byte(req.Content)
+		}
+		if len(raw) == 0 {
+			writeJSON(w, map[string]any{"error": "bambulab.txt 内容为空"})
+			return
+		}
+		go func() {
+			if err := a.appStore.UploadBambuConfig(raw, a.appendLog); err != nil {
+				a.appendLog("[拓竹导入] 写入失败: " + err.Error())
+				return
+			}
+			a.appendLog("[拓竹导入] 已写入 1:/assets/bambulab.txt")
+		}()
+		writeJSON(w, map[string]any{"ok": true, "message": "正在导入 bambulab.txt 到设备..."})
+	})
+
+	// Virtual Remote Control (B0.1 / v0.6)
+	mux.HandleFunc("/api/remote/cmd", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Cmd string `json:"cmd"`
+		}
+		readJSON(r, &req)
+		out, via, err := a.execRemoteCommand(req.Cmd)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		a.appendLog(fmt.Sprintf("[遥控:%s] %s", via, req.Cmd))
+		writeJSON(w, map[string]any{"via": via, "output": out})
+	})
+
+	// Dynamic device target IP (RNDIS 192.168.7.1 or Wi-Fi wl0 LAN IP)
+	mux.HandleFunc("/api/device/ip", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			IP string `json:"ip"`
+		}
+		readJSON(r, &req)
+		ip, err := a.setTargetIP(req.IP)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{
+			"ok":      true,
+			"ip":      ip,
+			"message": "已切换目标设备 IP 为 " + ip,
+		})
+	})
+
+	// XR819 Wi-Fi endpoints (use extended timeouts for scan / join / DHCP)
+	mux.HandleFunc("/api/wifi/status", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Quiet bool `json:"quiet"`
+		}
+		readJSON(r, &req)
+		st, err := a.fetchWifiStatus(!req.Quiet)
+		if err != nil {
+			if req.Quiet {
+				writeJSON(w, map[string]any{"ok": false})
+				return
+			}
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "status": st})
+	})
+
+	mux.HandleFunc("/api/wifi/probe", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		if a.wifiBusy {
+			a.mu.Unlock()
+			writeJSON(w, map[string]any{"error": "正在执行其他 Wi-Fi 操作，请稍候"})
+			return
+		}
+		a.wifiBusy = true
+		a.wifiLastErr = ""
+		a.mu.Unlock()
+
+		go func() {
+			defer func() {
+				a.mu.Lock()
+				a.wifiBusy = false
+				a.mu.Unlock()
+			}()
+			out, via, err := a.execRemoteCommandTimeout("wifi probe", 12*time.Second)
+			if err != nil {
+				a.mu.Lock()
+				a.wifiLastErr = err.Error()
+				a.mu.Unlock()
+				a.appendLog("[Wi-Fi] 探测失败: " + err.Error())
+				return
+			}
+			a.mu.Lock()
+			a.wifiProbeRaw = strings.TrimSpace(out)
+			a.mu.Unlock()
+			firstLine := strings.TrimSpace(strings.Split(strings.TrimSpace(out), "\n")[0])
+			a.appendLog(fmt.Sprintf("[Wi-Fi:%s] %s", via, firstLine))
+			_, _ = a.fetchWifiStatus(false)
+		}()
+		writeJSON(w, map[string]any{"message": "正在探测板载 XR819 Wi-Fi 芯片..."})
+	})
+
+	mux.HandleFunc("/api/wifi/scan", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		if a.wifiBusy {
+			a.mu.Unlock()
+			writeJSON(w, map[string]any{"error": "正在执行其他 Wi-Fi 操作，请稍候"})
+			return
+		}
+		a.wifiBusy = true
+		a.wifiLastErr = ""
+		a.mu.Unlock()
+
+		go func() {
+			defer func() {
+				a.mu.Lock()
+				a.wifiBusy = false
+				a.mu.Unlock()
+			}()
+			a.appendLog("[Wi-Fi] 开始扫描 2.4GHz 热点（约 5 秒）...")
+			out, via, err := a.execRemoteCommandTimeout("wifi scan", 18*time.Second)
+			if err != nil {
+				a.mu.Lock()
+				a.wifiLastErr = err.Error()
+				a.mu.Unlock()
+				a.appendLog("[Wi-Fi] 扫描失败: " + err.Error())
+				return
+			}
+			aps, perr := ParseWifiScanOutput(out)
+			if perr != nil {
+				a.mu.Lock()
+				a.wifiLastErr = perr.Error()
+				a.mu.Unlock()
+				a.appendLog("[Wi-Fi] 扫描失败: " + perr.Error())
+				return
+			}
+			a.mu.Lock()
+			a.wifiAPs = aps
+			a.wifiLastScan = time.Now().Format("15:04:05")
+			a.wifiLastErr = ""
+			a.mu.Unlock()
+			a.appendLog(fmt.Sprintf("[Wi-Fi:%s] 扫描完成，共发现 %d 个 2.4GHz 热点。", via, len(aps)))
+			_, _ = a.fetchWifiStatus(false)
+		}()
+		writeJSON(w, map[string]any{"message": "正在扫描周边 2.4GHz 热点（约 5 秒）..."})
+	})
+
+	mux.HandleFunc("/api/wifi/join", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			SSID         string `json:"ssid"`
+			Password     string `json:"password"`
+			AutoSwitchIP bool   `json:"auto_switch_ip"`
+			SaveConfig   bool   `json:"save_config"`
+		}
+		readJSON(r, &req)
+		cmd, err := FormatWifiJoinCmd(req.SSID, req.Password)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		var saveCmd string
+		if req.SaveConfig {
+			saveCmd, err = FormatWifiSaveCmd(req.SSID, req.Password)
+			if err != nil {
+				writeJSON(w, map[string]any{"error": err.Error()})
+				return
+			}
+		}
+		a.mu.Lock()
+		if a.wifiBusy {
+			a.mu.Unlock()
+			writeJSON(w, map[string]any{"error": "正在执行其他 Wi-Fi 操作，请稍候"})
+			return
+		}
+		a.wifiBusy = true
+		a.wifiLastErr = ""
+		a.mu.Unlock()
+
+		go func() {
+			defer func() {
+				a.mu.Lock()
+				a.wifiBusy = false
+				a.mu.Unlock()
+			}()
+			a.appendLog(fmt.Sprintf("[Wi-Fi] 正在连接热点 '%s'（含 WPA2 握手与 DHCP，最多 14 秒）...", req.SSID))
+			out, via, err := a.execRemoteCommandTimeout(cmd, 22*time.Second)
+			if err != nil {
+				a.mu.Lock()
+				a.wifiLastErr = err.Error()
+				a.mu.Unlock()
+				a.appendLog("[Wi-Fi] 连接请求失败: " + err.Error())
+				return
+			}
+			ip, gw, pending, perr := ParseWifiJoinOutput(out)
+			if perr != nil {
+				a.mu.Lock()
+				a.wifiLastErr = perr.Error()
+				a.mu.Unlock()
+				a.appendLog("[Wi-Fi] " + perr.Error())
+				_, _ = a.fetchWifiStatus(false)
+				return
+			}
+			if pending {
+				a.appendLog(fmt.Sprintf("[Wi-Fi:%s] 已关联 '%s'，DHCP 仍在分配中，请稍候点击刷新状态。", via, req.SSID))
+			} else {
+				a.appendLog(fmt.Sprintf("[Wi-Fi:%s] 已连接 '%s' -> IP=%s GW=%s", via, req.SSID, ip, gw))
+			}
+			if saveCmd != "" {
+				sout, svia, serr := a.execRemoteCommandTimeout(saveCmd, 8*time.Second)
+				if serr != nil {
+					a.appendLog("[Wi-Fi] 保存开机配置失败: " + serr.Error())
+				} else {
+					a.appendLog(fmt.Sprintf("[Wi-Fi:%s] %s（下次开机将自动回连）", svia, strings.TrimSpace(sout)))
+				}
+			}
+			_, _ = a.fetchWifiStatus(false)
+			if req.AutoSwitchIP && ip != "" && ip != "0.0.0.0" {
+				_, _ = a.setTargetIP(ip)
+			}
+		}()
+		writeJSON(w, map[string]any{"message": fmt.Sprintf("正在连接 '%s'...", req.SSID)})
+	})
+
+	mux.HandleFunc("/api/wifi/save", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			SSID     string `json:"ssid"`
+			Password string `json:"password"`
+		}
+		readJSON(r, &req)
+		cmd, err := FormatWifiSaveCmd(req.SSID, req.Password)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		a.mu.Lock()
+		if a.wifiBusy {
+			a.mu.Unlock()
+			writeJSON(w, map[string]any{"error": "正在执行其他 Wi-Fi 操作，请稍候"})
+			return
+		}
+		a.wifiBusy = true
+		a.wifiLastErr = ""
+		a.mu.Unlock()
+
+		go func() {
+			defer func() {
+				a.mu.Lock()
+				a.wifiBusy = false
+				a.mu.Unlock()
+			}()
+			out, via, err := a.execRemoteCommandTimeout(cmd, 8*time.Second)
+			if err != nil {
+				a.mu.Lock()
+				a.wifiLastErr = err.Error()
+				a.mu.Unlock()
+				a.appendLog("[Wi-Fi] 保存配置失败: " + err.Error())
+				return
+			}
+			a.appendLog(fmt.Sprintf("[Wi-Fi:%s] %s", via, strings.TrimSpace(out)))
+			_, _ = a.fetchWifiStatus(false)
+		}()
+		writeJSON(w, map[string]any{"message": fmt.Sprintf("正在保存 Wi-Fi 配置 '%s' 到 Flash...", req.SSID)})
+	})
+
+	mux.HandleFunc("/api/wifi/clear", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		if a.wifiBusy {
+			a.mu.Unlock()
+			writeJSON(w, map[string]any{"error": "正在执行其他 Wi-Fi 操作，请稍候"})
+			return
+		}
+		a.wifiBusy = true
+		a.wifiLastErr = ""
+		a.mu.Unlock()
+
+		go func() {
+			defer func() {
+				a.mu.Lock()
+				a.wifiBusy = false
+				a.mu.Unlock()
+			}()
+			out, via, err := a.execRemoteCommandTimeout("wifi clear", 8*time.Second)
+			if err != nil {
+				a.mu.Lock()
+				a.wifiLastErr = err.Error()
+				a.mu.Unlock()
+				a.appendLog("[Wi-Fi] 清除已存配置失败: " + err.Error())
+				return
+			}
+			a.appendLog(fmt.Sprintf("[Wi-Fi:%s] %s", via, strings.TrimSpace(out)))
+			_, _ = a.fetchWifiStatus(false)
+		}()
+		writeJSON(w, map[string]any{"message": "正在清除板载已保存的 Wi-Fi 配置..."})
+	})
+
+	mux.HandleFunc("/api/wifi/disconnect", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		if a.wifiBusy {
+			a.mu.Unlock()
+			writeJSON(w, map[string]any{"error": "正在执行其他 Wi-Fi 操作，请稍候"})
+			return
+		}
+		a.wifiBusy = true
+		a.wifiLastErr = ""
+		prevWifiIP := a.wifiStatus.IP
+		a.mu.Unlock()
+
+		go func() {
+			defer func() {
+				a.mu.Lock()
+				a.wifiBusy = false
+				a.mu.Unlock()
+			}()
+			out, via, err := a.execRemoteCommandTimeout("wifi disconnect", 10*time.Second)
+			if err != nil {
+				a.mu.Lock()
+				a.wifiLastErr = err.Error()
+				a.mu.Unlock()
+				a.appendLog("[Wi-Fi] 断开失败: " + err.Error())
+				return
+			}
+			a.appendLog(fmt.Sprintf("[Wi-Fi:%s] %s", via, strings.TrimSpace(out)))
+			if prevWifiIP != "" && a.getTargetIP() == prevWifiIP {
+				_, _ = a.setTargetIP(DefaultDeviceIP)
+			}
+			_, _ = a.fetchWifiStatus(false)
+		}()
+		writeJSON(w, map[string]any{"message": "正在断开 Wi-Fi 连接..."})
+	})
+
+	mux.HandleFunc("/api/remote/screenshot", func(w http.ResponseWriter, r *http.Request) {
+		ip := a.getTargetIP()
+		cli := deviceHTTPClient(15 * time.Second)
+		resp, err := cli.Get("http://" + ip + "/api/screenshot")
+		if err != nil {
+			http.Error(w, err.Error(), 502)
+			return
+		}
+		defer resp.Body.Close()
+		ct := resp.Header.Get("Content-Type")
+		if ct == "" {
+			ct = "image/bmp"
+		}
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = io.Copy(w, resp.Body)
+	})
+
+	// Firmware variant selection (used by both FEL flash and EPM OTA)
+	mux.HandleFunc("/api/fw/select-variant", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID string `json:"id"`
+		}
+		readJSON(r, &req)
+		if !a.selectFirmwareVariant(req.ID) {
+			writeJSON(w, map[string]any{"error": "未找到对应的本地或缓存固件版本: " + req.ID})
+			return
+		}
+		a.appendLog("[固件切换] 已切换到固件版本: " + req.ID)
+		writeJSON(w, map[string]any{"ok": true, "message": "已切换固件版本"})
+	})
+
+	// Zero-FEL A/B OTA upgrade over USB EPM
+	mux.HandleFunc("/api/ota/upgrade", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			AutoReboot *bool `json:"auto_reboot"`
+		}
+		readJSON(r, &req)
+		autoReboot := true
+		if req.AutoReboot != nil {
+			autoReboot = *req.AutoReboot
+		}
+		a.mu.Lock()
+		if a.busy || a.fwPkg == nil {
+			a.mu.Unlock()
+			writeJSON(w, map[string]any{"error": "请先选择固件或等待当前任务完成"})
+			return
+		}
+		pkg := a.fwPkg
+		a.busy = true
+		a.progressPct = 1
+		a.progressStage = "准备启动 A/B OTA 升级..."
+		a.mu.Unlock()
+
+		a.appStore.StartOTAUpgrade(pkg, autoReboot, a.setProgress, func(err error) {
+			a.mu.Lock()
+			a.busy = false
+			a.mu.Unlock()
+			if err == nil {
+				time.Sleep(1500 * time.Millisecond)
+				a.probeEpmAsync(false)
+			}
+		})
+		writeJSON(w, map[string]any{"message": "已开始免拆机 A/B OTA 升级..."})
+	})
+	mux.HandleFunc("/api/ota/confirm", func(w http.ResponseWriter, r *http.Request) {
+		out, via, err := a.execRemoteCommandTimeout("ota confirm", 5000*time.Millisecond)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		a.appendLog(fmt.Sprintf("[OTA:%s] %s", via, strings.TrimSpace(out)))
+		a.probeEpmAsync(false)
+		writeJSON(w, map[string]any{"message": "已确认当前 A/B 槽位稳定", "output": out})
+	})
+	mux.HandleFunc("/api/ota/rollback", func(w http.ResponseWriter, r *http.Request) {
+		out, via, err := a.execRemoteCommandTimeout("ota rollback", 5000*time.Millisecond)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		a.appendLog(fmt.Sprintf("[OTA:%s] %s", via, strings.TrimSpace(out)))
+		a.probeEpmAsync(false)
+		writeJSON(w, map[string]any{"message": "已标记回滚上一槽位，重启后生效", "output": out})
+	})
+
+	// App Store endpoints
+	mux.HandleFunc("/api/epm/probe", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Quiet bool `json:"quiet"` }
+		readJSON(r, &req)
+		a.probeEpmAsync(!req.Quiet)
+		writeJSON(w, map[string]any{"ok": true})
+	})
+	mux.HandleFunc("/api/apps/target", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ToSD bool `json:"to_sd"` }
+		readJSON(r, &req)
+		a.appStore.SetTargetSD(req.ToSD)
+		writeJSON(w, map[string]any{"ok": true})
+	})
+	mux.HandleFunc("/api/apps/toggle", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Index int `json:"index"` }
+		readJSON(r, &req)
+		a.appStore.ToggleSelect(req.Index)
+		writeJSON(w, map[string]any{"ok": true})
+	})
+	mux.HandleFunc("/api/apps/select-all", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Selected bool `json:"selected"` }
+		readJSON(r, &req)
+		a.appStore.SelectAll(req.Selected)
+		writeJSON(w, map[string]any{"ok": true})
+	})
+	mux.HandleFunc("/api/apps/install", func(w http.ResponseWriter, r *http.Request) {
+		a.appStore.InstallSelected(a.setProgress, func() {})
+		writeJSON(w, map[string]any{"message": "已开始安装选中应用..."})
+	})
+	mux.HandleFunc("/api/apps/uninstall", func(w http.ResponseWriter, r *http.Request) {
+		a.appStore.UninstallSelected(a.setProgress, func() {})
+		writeJSON(w, map[string]any{"message": "已开始卸载选中应用..."})
+	})
+	mux.HandleFunc("/api/apps/update-all", func(w http.ResponseWriter, r *http.Request) {
+		n := a.appStore.UpdateOutdated(a.setProgress, func() {})
+		if n == 0 {
+			writeJSON(w, map[string]any{"message": "当前所有已安装应用均已是最新版本"})
+			return
+		}
+		writeJSON(w, map[string]any{"message": fmt.Sprintf("开始增量更新 %d 个应用...", n)})
+	})
+
+	// Dual-branch Cloud Store endpoints (store-apps & store-operators)
+	mux.HandleFunc("/api/store/refresh", func(w http.ResponseWriter, r *http.Request) {
+		if a.cloudStore == nil {
+			writeJSON(w, map[string]any{"error": "云端商店服务未初始化"})
+			return
+		}
+		var req struct {
+			Target string `json:"target"` // "all" | "apps" | "operators"
+		}
+		readJSON(r, &req)
+		target := strings.ToLower(strings.TrimSpace(req.Target))
+		if target == "" {
+			target = "all"
+		}
+		startedApps := false
+		startedOps := false
+		if target == "all" || target == "apps" {
+			startedApps = a.cloudStore.RefreshAppsAsync(a.appStore.MergeCloudApps, a.appendLog)
+		}
+		if target == "all" || target == "operators" {
+			startedOps = a.cloudStore.RefreshOperatorsAsync(a.appendLog)
+		}
+		if !startedApps && !startedOps {
+			writeJSON(w, map[string]any{"message": "云端商店正在同步中，请稍候..."})
+			return
+		}
+		msg := "正在同步云端应用与干员素材库索引..."
+		if target == "apps" {
+			msg = "正在刷新云端第三方应用索引 (store-apps)..."
+		} else if target == "operators" {
+			msg = "正在刷新云端干员素材库索引 (store-operators)..."
+		}
+		writeJSON(w, map[string]any{"ok": true, "message": msg})
+	})
+	mux.HandleFunc("/api/store/apps/download", func(w http.ResponseWriter, r *http.Request) {
+		if a.cloudStore == nil {
+			writeJSON(w, map[string]any{"error": "云端商店服务未初始化"})
+			return
+		}
+		var req struct {
+			Slug string `json:"slug"`
+		}
+		readJSON(r, &req)
+		slug := strings.TrimSpace(req.Slug)
+		item, ok := a.cloudStore.FindCloudApp(slug)
+		if !ok {
+			writeJSON(w, map[string]any{"error": "云端应用商店中未找到该应用"})
+			return
+		}
+		go func() {
+			if _, err := a.cloudStore.DownloadAppSync(slug, a.appendLog); err == nil {
+				a.appStore.ReloadCatalog()
+			}
+		}()
+		writeJSON(w, map[string]any{"ok": true, "message": fmt.Sprintf("开始下载云端应用「%s」...", item.Name)})
+	})
+	mux.HandleFunc("/api/store/operators/download", func(w http.ResponseWriter, r *http.Request) {
+		if a.cloudStore == nil {
+			writeJSON(w, map[string]any{"error": "云端商店服务未初始化"})
+			return
+		}
+		var req struct {
+			ID string `json:"id"`
+		}
+		readJSON(r, &req)
+		opID := strings.TrimSpace(req.ID)
+		item, ok := a.cloudStore.FindCloudOperator(opID)
+		if !ok {
+			writeJSON(w, map[string]any{"error": "云端干员库中未找到该干员"})
+			return
+		}
+		go func() {
+			_, _ = a.cloudStore.DownloadOperatorSync(opID, a.appendLog)
+		}()
+		writeJSON(w, map[string]any{"ok": true, "message": fmt.Sprintf("开始下载干员素材「%s」...", item.Name)})
+	})
+	mux.HandleFunc("/api/store/operators/install", func(w http.ResponseWriter, r *http.Request) {
+		if a.cloudStore == nil {
+			writeJSON(w, map[string]any{"error": "云端商店服务未初始化"})
+			return
+		}
+		var req struct {
+			ID   string `json:"id"`
+			ToSD bool   `json:"to_sd"`
+		}
+		readJSON(r, &req)
+		opID := strings.TrimSpace(req.ID)
+		item, ok := a.cloudStore.FindCloudOperator(opID)
+		if !ok {
+			writeJSON(w, map[string]any{"error": "云端干员库中未找到该干员"})
+			return
+		}
+		go func() {
+			zipPath := CachedOperatorZipPath(a.cloudStore.OpsCacheRoot(), opID)
+			if st, err := os.Stat(zipPath); err != nil || st.IsDir() || st.Size() == 0 {
+				a.setProgress(5, fmt.Sprintf("正在下载干员素材「%s」...", item.Name), "")
+				downloaded, derr := a.cloudStore.DownloadOperatorSync(opID, a.appendLog)
+				if derr != nil {
+					a.setProgress(0, "干员素材下载失败", "[干员推送] "+derr.Error())
+					return
+				}
+				zipPath = downloaded
+			}
+			if err := a.appStore.InstallOperatorZip(item.ID, item.Name, zipPath, req.ToSD, a.setProgress, nil); err != nil {
+				a.setProgress(0, "干员推送失败: "+err.Error(), "[干员推送] "+err.Error())
+			}
+		}()
+		dstName := "板载 Flash"
+		if req.ToSD {
+			dstName = "TF 卡"
+		}
+		writeJSON(w, map[string]any{"ok": true, "message": fmt.Sprintf("开始下载并热推送干员「%s」到%s...", item.Name, dstName)})
+	})
+	mux.HandleFunc("/api/store/operators/uninstall", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}
+		readJSON(r, &req)
+		opID := strings.TrimSpace(req.ID)
+		if opID == "" {
+			writeJSON(w, map[string]any{"error": "请指定要卸载的干员 ID"})
+			return
+		}
+		name := strings.TrimSpace(req.Name)
+		if name == "" && a.cloudStore != nil {
+			if item, ok := a.cloudStore.FindCloudOperator(opID); ok {
+				name = item.Name
+			}
+		}
+		if err := a.appStore.UninstallOperator(opID, name, a.setProgress, nil); err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "message": fmt.Sprintf("正在从设备卸载干员「%s」...", opID)})
+	})
+	mux.HandleFunc("/api/store/operators/clear-cache", func(w http.ResponseWriter, r *http.Request) {
+		if a.cloudStore == nil {
+			writeJSON(w, map[string]any{"error": "云端商店服务未初始化"})
+			return
+		}
+		freed, err := ClearOperatorCache(a.cloudStore.OpsCacheRoot())
+		if err != nil {
+			writeJSON(w, map[string]any{"error": "清理干员缓存失败: " + err.Error()})
+			return
+		}
+		msg := fmt.Sprintf("已清理本地干员缓存 %.1f MB", float64(freed)/(1024*1024))
+		a.appendLog("[云端干员库] " + msg)
+		writeJSON(w, map[string]any{"ok": true, "message": msg})
+	})
+	mux.HandleFunc("/api/store/open-branch", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Kind string `json:"kind"` // "apps" | "operators"
+		}
+		readJSON(r, &req)
+		cfg := DefaultUpdaterConfig()
+		if a.updater != nil {
+			cfg = a.updater.Config()
+		}
+		branch := cfg.AppsBranch
+		if req.Kind == "operators" {
+			branch = cfg.OperatorsBranch
+		}
+		target := fmt.Sprintf("https://github.com/%s/tree/%s", cfg.Repo, branch)
+		a.openExternalURL(target)
+		writeJSON(w, map[string]any{"ok": true, "message": fmt.Sprintf("已在浏览器中打开支线 %s", branch)})
+	})
+
+	// Bambu Cloud inline endpoints
+	mux.HandleFunc("/api/bambu/send-code", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Region  string `json:"region"`
+			Account string `json:"account"`
+		}
+		readJSON(r, &req)
+		if req.Account == "" {
+			writeJSON(w, map[string]any{"error": "请输入拓竹账号"})
+			return
+		}
+		a.mu.Lock()
+		a.bambuStatus = "正在发送验证码..."
+		a.mu.Unlock()
+		go func() {
+			if err := a.bambuClient.SendCode(req.Region, req.Account); err != nil {
+				a.appendLog("[拓竹账号] 发送验证码失败: " + err.Error())
+				a.mu.Lock()
+				a.bambuStatus = "发送失败: " + err.Error()
+				a.mu.Unlock()
+				return
+			}
+			a.appendLog("[拓竹账号] 验证码已发送至 " + req.Account)
+			a.mu.Lock()
+			a.bambuStatus = "验证码已发送，请查收邮件/短信后填入并点击登录。"
+			a.mu.Unlock()
+		}()
+		writeJSON(w, map[string]any{"message": "正在发送验证码..."})
+	})
+	mux.HandleFunc("/api/bambu/login", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Region  string `json:"region"`
+			Account string `json:"account"`
+			Code    string `json:"code"`
+		}
+		readJSON(r, &req)
+		go func() {
+			sess, err := a.bambuClient.Login(req.Region, req.Account, req.Code)
+			if err != nil {
+				a.appendLog("[拓竹账号] 登录失败: " + err.Error())
+				a.mu.Lock()
+				a.bambuStatus = "登录失败: " + err.Error()
+				a.mu.Unlock()
+				return
+			}
+			_ = SaveBambuSession(sess)
+			a.mu.Lock()
+			a.bambuSess = sess
+			a.mu.Unlock()
+			a.appendLog(fmt.Sprintf("[拓竹账号] 登录成功 (UID=%s, 区域=%s)", sess.UID, sess.Region))
+			a.refreshBambuDevices()
+		}()
+		writeJSON(w, map[string]any{"message": "正在登录拓竹账号..."})
+	})
+	mux.HandleFunc("/api/bambu/refresh", func(w http.ResponseWriter, r *http.Request) {
+		go a.refreshBambuDevices()
+		writeJSON(w, map[string]any{"message": "正在刷新拓竹打印机列表..."})
+	})
+	mux.HandleFunc("/api/bambu/logout", func(w http.ResponseWriter, r *http.Request) {
+		ClearBambuSession()
+		a.mu.Lock()
+		a.bambuSess = nil
+		a.bambuDevices = nil
+		a.bambuStatus = "已清除本地拓竹登录凭据。"
+		a.mu.Unlock()
+		writeJSON(w, map[string]any{"message": "已退出拓竹账号"})
+	})
+	mux.HandleFunc("/api/bambu/bind", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Index      int    `json:"index"`
+			LANIP      string `json:"lan_ip"`
+			AccessCode string `json:"access_code"`
+			CloudOnly  bool   `json:"cloud_only"`
+			CameraHost string `json:"camera_host"`
+			CameraPort int    `json:"camera_port"`
+		}
+		readJSON(r, &req)
+		a.mu.Lock()
+		sess := a.bambuSess
+		if req.Index < 0 || req.Index >= len(a.bambuDevices) {
+			a.mu.Unlock()
+			writeJSON(w, map[string]any{"error": "请先选择一台拓竹打印机"})
+			return
+		}
+		dev := a.bambuDevices[req.Index]
+		a.mu.Unlock()
+		if strings.TrimSpace(req.AccessCode) != "" {
+			dev.AccessCode = strings.TrimSpace(req.AccessCode)
+		}
+		lanIP := strings.TrimSpace(req.LANIP)
+		camHost := strings.TrimSpace(req.CameraHost)
+		camPort := req.CameraPort
+		if camHost != "" && camPort <= 0 {
+			camPort = 6000
+		}
+		cfgTxt := BuildBambuConfigTextWithCamera(sess, dev, lanIP, req.CloudOnly, camHost, camPort)
+		a.onBambuBindPlatform(lanIP, camHost, camPort, req.CloudOnly)
+		go func() {
+			if err := a.appStore.UploadBambuConfig([]byte(cfgTxt), a.appendLog); err != nil {
+				a.appendLog("[拓竹绑定] 写入失败: " + err.Error())
+				a.mu.Lock()
+				a.bambuStatus = "写入失败: " + err.Error() + "（请先将设备切到 EPM 模式）"
+				a.mu.Unlock()
+				return
+			}
+			a.mu.Lock()
+			a.bambuStatus = "绑定成功！已写入「" + dev.Name + "」，打开板端「拓竹副屏」即刻生效。"
+			a.mu.Unlock()
+		}()
+		writeJSON(w, map[string]any{"message": "正在写入拓竹配置到设备..."})
+	})
+	mux.HandleFunc("/api/bambu/read-device", func(w http.ResponseWriter, r *http.Request) {
+		cfg, err := a.syncBambuFromDevice(true)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"message": fmt.Sprintf("已读取设备配置（打印机 %s）", cfg.IP), "device_cfg": cfg})
+	})
+
+	// Reverse tunnel (pure Go, works on all platforms)
+	mux.HandleFunc("/api/tunnel/toggle", func(w http.ResponseWriter, r *http.Request) {
+		if a.biliTunnel.IsRunning() {
+			a.biliTunnel.Stop()
+			a.appendLog("免防火墙反向网络隧道已关闭。")
+			writeJSON(w, map[string]any{"message": "反向隧道已停止"})
+		} else {
+			if err := a.biliTunnel.Start(fmt.Sprintf("%s:%d", a.getTargetIP(), TunnelTCPPort), a.appendLog); err != nil {
+				writeJSON(w, map[string]any{"error": err.Error()})
+				return
+			}
+			writeJSON(w, map[string]any{"message": "反向网络隧道已启动"})
+		}
+	})
+
+	// Software & Firmware Update Center endpoints
+	mux.HandleFunc("/api/update/check", func(w http.ResponseWriter, r *http.Request) {
+		if a.updater == nil {
+			writeJSON(w, map[string]any{"error": "更新服务未初始化"})
+			return
+		}
+		if !a.updater.CheckAsync(true, a.appendLog) {
+			writeJSON(w, map[string]any{"error": "正在检查更新，请稍候"})
+			return
+		}
+		writeJSON(w, map[string]any{"message": "正在连接更新源检查软件与固件版本..."})
+	})
+	mux.HandleFunc("/api/update/config", func(w http.ResponseWriter, r *http.Request) {
+		if a.updater == nil {
+			writeJSON(w, map[string]any{"error": "更新服务未初始化"})
+			return
+		}
+		var req struct {
+			Repo            *string `json:"repo"`
+			MirrorPrefix    *string `json:"mirror_prefix"`
+			CustomManifest  *string `json:"custom_manifest"`
+			AppsBranch      *string `json:"apps_branch"`
+			OperatorsBranch *string `json:"operators_branch"`
+			AutoCheck       *bool   `json:"auto_check"`
+			CheckAfterSave  bool    `json:"check_after_save"`
+		}
+		readJSON(r, &req)
+		cfg := a.updater.Config()
+		if req.Repo != nil {
+			cfg.Repo = *req.Repo
+		}
+		if req.MirrorPrefix != nil {
+			cfg.MirrorPrefix = *req.MirrorPrefix
+		}
+		if req.CustomManifest != nil {
+			cfg.CustomManifest = *req.CustomManifest
+		}
+		if req.AppsBranch != nil {
+			cfg.AppsBranch = *req.AppsBranch
+		}
+		if req.OperatorsBranch != nil {
+			cfg.OperatorsBranch = *req.OperatorsBranch
+		}
+		if req.AutoCheck != nil {
+			cfg.AutoCheck = *req.AutoCheck
+		}
+		if err := a.updater.UpdateConfig(cfg); err != nil {
+			writeJSON(w, map[string]any{"error": "保存更新源配置失败: " + err.Error()})
+			return
+		}
+		a.appendLog(fmt.Sprintf("[更新源] 已保存配置 (仓库=%s, 镜像=%q, 应用支线=%s, 干员支线=%s, 自动检测=%v)",
+			cfg.Repo, cfg.MirrorPrefix, cfg.AppsBranch, cfg.OperatorsBranch, cfg.AutoCheck))
+		if req.CheckAfterSave {
+			a.updater.CheckAsync(true, a.appendLog)
+			if a.cloudStore != nil {
+				a.cloudStore.RefreshAppsAsync(a.appStore.MergeCloudApps, a.appendLog)
+				a.cloudStore.RefreshOperatorsAsync(a.appendLog)
+			}
+			writeJSON(w, map[string]any{"ok": true, "message": "已保存更新源配置，正在检查软件/固件与双支线商店..."})
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "message": "已保存更新源配置"})
+	})
+	mux.HandleFunc("/api/update/download-fw", func(w http.ResponseWriter, r *http.Request) {
+		if a.updater == nil {
+			writeJSON(w, map[string]any{"error": "更新服务未初始化"})
+			return
+		}
+		var req struct {
+			Variant string `json:"variant"`
+			Part    string `json:"part"` // "epu" | "sdcard" | "both"
+		}
+		readJSON(r, &req)
+		if req.Variant == "" {
+			req.Variant = "standard"
+		}
+		if req.Part == "" {
+			req.Part = "epu"
+		}
+		err := a.updater.DownloadFirmwareAsync(req.Variant, req.Part, func(variantID, part, filePath string) {
+			a.reloadFirmwareVariants(variantID)
+			a.appendLog(fmt.Sprintf("[固件缓存] 已自动加载并选中 %s（可直接 OTA 或烧录）", variantDisplayLabel(variantID)))
+		}, a.appendLog)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"message": fmt.Sprintf("开始下载 %s（%s）...", variantDisplayLabel(req.Variant), req.Part)})
+	})
+	mux.HandleFunc("/api/update/activate-cache", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Version string `json:"version"`
+			Variant string `json:"variant"`
+		}
+		readJSON(r, &req)
+		if err := a.activateCachedFirmware(req.Version, req.Variant); err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "message": fmt.Sprintf("已切换为缓存固件 %s (%s)", req.Version, variantDisplayLabel(req.Variant))})
+	})
+	mux.HandleFunc("/api/update/clear-cache", func(w http.ResponseWriter, r *http.Request) {
+		if a.updater == nil {
+			writeJSON(w, map[string]any{"error": "更新服务未初始化"})
+			return
+		}
+		var req struct {
+			KeepLatest bool `json:"keep_latest"`
+		}
+		readJSON(r, &req)
+		keepVer := ""
+		if req.KeepLatest {
+			snap := a.updater.Snapshot(DisplayAppVersion(), OTAStatusInfo{}, "")
+			keepVer = snap.FirmwareLatestVer
+			if keepVer == "" && len(snap.Cached) > 0 {
+				keepVer = snap.Cached[0].Version
+			}
+		}
+		freed, err := ClearFirmwareCache(a.updater.CacheRoot(), keepVer)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": "清理缓存失败: " + err.Error()})
+			return
+		}
+		a.updater.RefreshCache()
+		a.reloadFirmwareVariants("")
+		msg := fmt.Sprintf("已清理缓存 %.1f MB", float64(freed)/(1024*1024))
+		a.appendLog("[固件缓存] " + msg)
+		writeJSON(w, map[string]any{"ok": true, "message": msg})
+	})
+	mux.HandleFunc("/api/update/open-release", func(w http.ResponseWriter, r *http.Request) {
+		target := fmt.Sprintf("https://github.com/%s/releases", DefaultGitHubRepo)
+		if a.updater != nil {
+			snap := a.updater.Snapshot(DisplayAppVersion(), OTAStatusInfo{}, "")
+			if snap.ReleaseURL != "" {
+				target = snap.ReleaseURL
+			} else if snap.Config.Repo != "" {
+				target = fmt.Sprintf("https://github.com/%s/releases", snap.Config.Repo)
+			}
+		}
+		a.openExternalURL(target)
+		writeJSON(w, map[string]any{"ok": true, "message": "已在浏览器中打开 Release 页面"})
+	})
+	mux.HandleFunc("/api/logs/clear", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		a.logs = nil
+		a.mu.Unlock()
+		writeJSON(w, map[string]any{"ok": true})
+	})
+
+	// Register platform-specific HTTP endpoints (Windows FEL/ADB/SD/Batch/Cast/VDD/PCMon/Bridge/SelfUpdate, or stubs)
+	a.registerPlatformRoutes(mux)
+
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	return "http://" + ln.Addr().String(), srv, nil
+}

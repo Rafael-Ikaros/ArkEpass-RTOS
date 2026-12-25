@@ -1,0 +1,336 @@
+package arkepassmobile
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"arkepass-flasher/core"
+)
+
+const (
+	defaultWriteTimeoutMs = 5000
+	defaultReadTimeoutMs  = 20000
+	maxAndroidBulkChunk   = 16384 // Android usbdevfs safe single-URB ceiling (16 KiB)
+)
+
+// BulkTransport is implemented by Android Kotlin (UsbEpmManager) and passed across gomobile.
+// All parameter/return types obey gomobile bind rules (primitives, []byte, error).
+type BulkTransport interface {
+	IsConnected() bool
+	Open() bool
+	Close()
+	WriteBulk(data []byte, timeoutMs int32) (int32, error)
+	ReadBulk(maxLen int32, timeoutMs int32) ([]byte, error)
+}
+
+// URLOpener allows the mobile host shell to open external links (e.g. GitHub Releases)
+// in the system browser when triggered from the WebUI backend.
+type URLOpener interface {
+	OpenURL(url string)
+}
+
+// androidTransportHub serializes access to the single Android UsbDeviceConnection
+// across EPMClient sessions opened by core.OpenEPMClient().
+type androidTransportHub struct {
+	mu   sync.Mutex
+	impl BulkTransport
+}
+
+func newAndroidTransportHub(impl BulkTransport) *androidTransportHub {
+	return &androidTransportHub{impl: impl}
+}
+
+func (h *androidTransportHub) openSession() (core.EPMTransport, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.impl == nil {
+		return nil, errors.New("android usb transport is nil")
+	}
+	if !h.impl.IsConnected() && !h.impl.Open() {
+		return nil, errors.New("未检测到 ePass USB OTG 设备或尚未授予 USB 权限")
+	}
+	return &androidEPMSession{
+		hub:           h,
+		readTimeoutMs: defaultReadTimeoutMs,
+	}, nil
+}
+
+func (h *androidTransportHub) closeHardware() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.impl != nil {
+		h.impl.Close()
+	}
+}
+
+// androidEPMSession adapts BulkTransport to core.EPMTransport with 16 KiB chunking,
+// JNI byte-slice isolation, per-session read timeouts, and overflow buffering.
+type androidEPMSession struct {
+	hub           *androidTransportHub
+	mu            sync.Mutex
+	readTimeoutMs uint32
+	rxOverflow    []byte
+	closed        bool
+}
+
+func (s *androidEPMSession) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return 0, errors.New("epm session closed")
+	}
+	s.mu.Unlock()
+
+	if len(p) == 0 {
+		return 0, nil
+	}
+
+	s.hub.mu.Lock()
+	defer s.hub.mu.Unlock()
+
+	if s.hub.impl == nil {
+		return 0, errors.New("android usb transport is nil")
+	}
+	if !s.hub.impl.IsConnected() && !s.hub.impl.Open() {
+		return 0, errors.New("usb epm device not connected")
+	}
+
+	written := 0
+	for written < len(p) {
+		end := written + maxAndroidBulkChunk
+		if end > len(p) {
+			end = len(p)
+		}
+		// Copy into an isolated slice before crossing JNI boundary.
+		chunk := make([]byte, end-written)
+		copy(chunk, p[written:end])
+
+		n, err := s.hub.impl.WriteBulk(chunk, int32(defaultWriteTimeoutMs))
+		if err != nil {
+			// Reset USB handle on I/O error so the next operation re-claims cleanly.
+			s.hub.impl.Close()
+			return written, fmt.Errorf("android bulk out at %d/%d: %w", written, len(p), err)
+		}
+		if n <= 0 {
+			return written, io.ErrShortWrite
+		}
+		written += int(n)
+	}
+	return written, nil
+}
+
+func (s *androidEPMSession) Read(p []byte) (int, error) {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return 0, errors.New("epm session closed")
+	}
+	if len(s.rxOverflow) > 0 {
+		n := copy(p, s.rxOverflow)
+		s.rxOverflow = s.rxOverflow[n:]
+		s.mu.Unlock()
+		return n, nil
+	}
+	timeout := int(s.readTimeoutMs)
+	s.mu.Unlock()
+
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if timeout <= 0 {
+		timeout = defaultReadTimeoutMs
+	}
+	want := len(p)
+	if want > maxAndroidBulkChunk {
+		want = maxAndroidBulkChunk
+	}
+
+	s.hub.mu.Lock()
+	if s.hub.impl == nil {
+		s.hub.mu.Unlock()
+		return 0, errors.New("android usb transport is nil")
+	}
+	if !s.hub.impl.IsConnected() && !s.hub.impl.Open() {
+		s.hub.mu.Unlock()
+		return 0, errors.New("usb epm device not connected")
+	}
+	raw, err := s.hub.impl.ReadBulk(int32(want), int32(timeout))
+	s.hub.mu.Unlock()
+
+	if err != nil {
+		return 0, fmt.Errorf("android bulk in: %w", err)
+	}
+	if len(raw) == 0 {
+		return 0, nil
+	}
+
+	// Copy out of JNI-managed byte[] into Go-managed memory.
+	n := copy(p, raw)
+	if n < len(raw) {
+		extra := make([]byte, len(raw)-n)
+		copy(extra, raw[n:])
+		s.mu.Lock()
+		s.rxOverflow = append(s.rxOverflow, extra...)
+		s.mu.Unlock()
+	}
+	return n, nil
+}
+
+func (s *androidEPMSession) SetReadTimeout(timeoutMs uint32) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if timeoutMs == 0 {
+		timeoutMs = defaultReadTimeoutMs
+	}
+	s.readTimeoutMs = timeoutMs
+	return nil
+}
+
+// Close marks this logical EPMClient session closed without tearing down the
+// underlying Android UsbDeviceConnection (which stays claimed until USB detach or StopServer).
+func (s *androidEPMSession) Close() error {
+	s.mu.Lock()
+	s.closed = true
+	s.rxOverflow = nil
+	s.mu.Unlock()
+	return nil
+}
+
+// ---- Global mobile server lifecycle exported to Kotlin ----
+
+var (
+	srvMu     sync.Mutex
+	srvCancel context.CancelFunc
+	srvDone   <-chan struct{}
+	srvURL    string
+	srvApp    *core.AppState
+	srvHub    *androidTransportHub
+	urlOpener URLOpener
+)
+
+// SetURLOpener registers a callback used to launch external URLs in the mobile browser.
+func SetURLOpener(opener URLOpener) {
+	srvMu.Lock()
+	urlOpener = opener
+	srvMu.Unlock()
+}
+
+// StartServer prepares Android private storage dirs, wires the USB BulkTransport into core,
+// and starts the local WebUI HTTP server. Returns e.g. "http://127.0.0.1:43210/?mobile=1".
+func StartServer(dataDir string, transport BulkTransport) (string, error) {
+	srvMu.Lock()
+	defer srvMu.Unlock()
+
+	if srvURL != "" && srvCancel != nil {
+		return srvURL, nil
+	}
+	if dataDir == "" {
+		return "", errors.New("dataDir must not be empty")
+	}
+	if err := prepareAndroidEnv(dataDir); err != nil {
+		return "", err
+	}
+
+	hub := newAndroidTransportHub(transport)
+	core.SetEPMTransportOpener(hub.openSession)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	url, done, app, err := core.StartMobileServer(ctx, core.AppStateOptions{
+		DataDir: dataDir,
+		OpenURL: func(rawURL string) {
+			srvMu.Lock()
+			cb := urlOpener
+			srvMu.Unlock()
+			if cb != nil {
+				cb.OpenURL(rawURL)
+			}
+		},
+	})
+	if err != nil {
+		cancel()
+		core.SetEPMTransportOpener(nil)
+		return "", fmt.Errorf("start mobile webui server: %w", err)
+	}
+
+	srvCancel = cancel
+	srvDone = done
+	srvURL = url
+	srvApp = app
+	srvHub = hub
+	return url, nil
+}
+
+// TriggerProbe notifies the Go backend immediately upon USB attach/permission/detach events.
+func TriggerProbe() {
+	srvMu.Lock()
+	app := srvApp
+	srvMu.Unlock()
+	if app != nil {
+		app.TriggerProbe()
+	}
+}
+
+// StopServer shuts down the local WebUI server and releases the Android USB handle.
+func StopServer() {
+	srvMu.Lock()
+	cancel := srvCancel
+	done := srvDone
+	hub := srvHub
+	srvCancel = nil
+	srvDone = nil
+	srvURL = ""
+	srvApp = nil
+	srvHub = nil
+	srvMu.Unlock()
+
+	core.SetEPMTransportOpener(nil)
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
+	}
+	if hub != nil {
+		hub.closeHardware()
+	}
+}
+
+// CurrentURL returns the active loopback WebUI URL, or empty if not running.
+func CurrentURL() string {
+	srvMu.Lock()
+	defer srvMu.Unlock()
+	return srvURL
+}
+
+// IsRunning reports whether the embedded Go WebUI server is active.
+func IsRunning() bool {
+	srvMu.Lock()
+	defer srvMu.Unlock()
+	return srvCancel != nil && srvURL != ""
+}
+
+// prepareAndroidEnv ensures os.UserConfigDir/UserCacheDir/TempDir resolve inside the app sandbox.
+func prepareAndroidEnv(dataDir string) error {
+	dirs := map[string]string{
+		"HOME":            dataDir,
+		"XDG_CONFIG_HOME": filepath.Join(dataDir, "config"),
+		"XDG_CACHE_HOME":  filepath.Join(dataDir, "cache"),
+		"TMPDIR":          filepath.Join(dataDir, "tmp"),
+	}
+	for k, dir := range dirs {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("mkdir %s (%s): %w", k, dir, err)
+		}
+		_ = os.Setenv(k, dir)
+	}
+	return nil
+}

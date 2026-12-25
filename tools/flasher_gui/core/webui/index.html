@@ -1,0 +1,3524 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ArkEPass 统一桌面工具箱</title>
+<style>
+:root{
+  --bg:#0b0f17;
+  --panel:#111827;
+  --card:#151e2e;
+  --card-hi:#1a2538;
+  --border:rgba(148,163,184,.16);
+  --border-hi:rgba(56,189,248,.42);
+  --text:#e2e8f0;
+  --muted:#94a3b8;
+  --dim:#64748b;
+  --accent:#38bdf8;
+  --accent-bg:rgba(56,189,248,.13);
+  --green:#22c55e;
+  --green-bg:rgba(34,197,94,.13);
+  --amber:#f59e0b;
+  --amber-bg:rgba(245,158,11,.13);
+  --red:#ef4444;
+  --red-bg:rgba(239,68,68,.13);
+  --purple:#a78bfa;
+  --radius:10px;
+  --font:"Microsoft YaHei UI","Segoe UI",system-ui,sans-serif;
+  --mono:"Cascadia Mono","Consolas",monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0;user-select:none;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--font);font-size:13px;line-height:1.45;overflow:hidden}
+.cap-hidden{display:none !important}
+input,select,textarea{user-select:text;font-family:var(--font);font-size:13px;color:var(--text);background:#0d1320;border:1px solid var(--border);border-radius:7px;padding:7px 10px;outline:none;transition:border-color .15s}
+input:focus,select:focus,textarea:focus{border-color:var(--accent)}
+button{font-family:var(--font);font-size:12.5px;font-weight:600;border:1px solid var(--border);background:#1b263b;color:var(--text);padding:7px 13px;border-radius:7px;cursor:pointer;transition:all .14s;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+button:hover:not(:disabled){background:#24334f;border-color:rgba(148,163,184,.35)}
+button:active:not(:disabled){transform:translateY(1px)}
+button:disabled{opacity:.42;cursor:not-allowed}
+button.primary{background:linear-gradient(135deg,#0284c7,#0ea5e9);border-color:#38bdf8;color:#fff}
+button.primary:hover:not(:disabled){background:linear-gradient(135deg,#0369a1,#0284c7)}
+button.success{background:linear-gradient(135deg,#15803d,#22c55e);border-color:#4ade80;color:#052e16}
+button.success:hover:not(:disabled){filter:brightness(1.06)}
+button.danger{background:rgba(239,68,68,.16);border-color:rgba(239,68,68,.48);color:#fca5a5}
+button.danger:hover:not(:disabled){background:rgba(239,68,68,.26)}
+button.amber{background:rgba(245,158,11,.15);border-color:rgba(245,158,11,.45);color:#fcd34d}
+button.amber:hover:not(:disabled){background:rgba(245,158,11,.24)}
+button.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+button.ghost:hover:not(:disabled){background:rgba(148,163,184,.1);color:var(--text)}
+button.sm{padding:5px 10px;font-size:12px}
+
+.app-shell{display:grid;grid-template-rows:52px 1fr auto;height:100vh}
+
+/* Top bar */
+.topbar{display:flex;align-items:center;justify-content:space-between;padding:0 16px;background:var(--panel);border-bottom:1px solid var(--border);gap:12px}
+.brand{display:flex;align-items:center;gap:10px}
+.brand-mark{width:28px;height:28px;border-radius:7px;background:linear-gradient(135deg,#0ea5e9,#2563eb);display:grid;place-items:center;font-weight:800;font-size:13px;color:#fff;box-shadow:0 0 14px rgba(14,165,233,.35)}
+.brand-title{font-weight:700;font-size:14.5px;letter-spacing:.3px}
+.brand-ver{font-size:11px;color:var(--accent);background:var(--accent-bg);border:1px solid rgba(56,189,248,.28);padding:1px 7px;border-radius:99px;font-family:var(--mono)}
+.dev-pills{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;font-size:12px;border:1px solid var(--border);background:#0f172a;color:var(--muted)}
+.pill .dot{width:7px;height:7px;border-radius:50%;background:var(--dim)}
+.pill.ok{border-color:rgba(34,197,94,.4);background:var(--green-bg);color:#86efac}
+.pill.ok .dot{background:var(--green);box-shadow:0 0 8px var(--green)}
+.pill.warn{border-color:rgba(245,158,11,.4);background:var(--amber-bg);color:#fde68a}
+.pill.warn .dot{background:var(--amber)}
+.pill.info{border-color:rgba(56,189,248,.4);background:var(--accent-bg);color:#bae6fd}
+.pill.info .dot{background:var(--accent);box-shadow:0 0 8px var(--accent)}
+
+/* Workspace */
+.workspace{display:grid;grid-template-columns:212px 1fr;min-height:0;overflow:hidden}
+.sidebar{background:var(--panel);border-right:1px solid var(--border);padding:12px 10px;display:flex;flex-direction:column;gap:4px}
+.nav-item{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;color:var(--muted);cursor:pointer;border:1px solid transparent;font-weight:600;font-size:13px;transition:all .14s}
+.nav-item svg{width:17px;height:17px;flex-shrink:0;opacity:.82}
+.nav-item:hover{background:rgba(148,163,184,.08);color:var(--text)}
+.nav-item.active{background:var(--accent-bg);color:#e0f2fe;border-color:rgba(56,189,248,.32)}
+.nav-item.active svg{color:var(--accent);opacity:1}
+.nav-sep{height:1px;background:var(--border);margin:8px 4px}
+.sidebar-foot{margin-top:auto;padding:10px;border-radius:8px;background:#0d1422;border:1px solid var(--border);font-size:11.5px;color:var(--muted)}
+.sidebar-foot b{color:var(--text)}
+
+.main{overflow-y:auto;padding:18px 20px 24px;min-height:0}
+.main::-webkit-scrollbar{width:8px}
+.main::-webkit-scrollbar-thumb{background:#25324a;border-radius:99px}
+.page{display:none;flex-direction:column;gap:14px;max-width:1180px;margin:0 auto}
+.page.active{display:flex}
+.page-hdr{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.page-hdr h1{font-size:18px;font-weight:700;letter-spacing:.2px}
+.page-hdr p{font-size:12.5px;color:var(--muted);margin-top:2px}
+
+/* Cards & layout */
+.grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.grid-remote{display:grid;grid-template-columns:1.15fr .85fr;gap:14px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:15px 16px;display:flex;flex-direction:column;gap:12px}
+.card-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.card-title{font-size:14px;font-weight:700;display:flex;align-items:center;gap:8px}
+.card-sub{font-size:12px;color:var(--muted)}
+.badge{font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px;border:1px solid var(--border);color:var(--muted);background:#0f172a}
+.badge.ok{color:#86efac;border-color:rgba(34,197,94,.4);background:var(--green-bg)}
+.badge.info{color:#7dd3fc;border-color:rgba(56,189,248,.4);background:var(--accent-bg)}
+.badge.warn{color:#fcd34d;border-color:rgba(245,158,11,.4);background:var(--amber-bg)}
+.badge.err{color:#fca5a5;border-color:rgba(239,68,68,.4);background:var(--red-bg)}
+
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.row.spread{justify-content:space-between}
+.field{display:flex;flex-direction:column;gap:5px;flex:1;min-width:140px}
+.field label{font-size:11.5px;color:var(--muted);font-weight:600}
+.kv-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.kv{background:#0e1524;border:1px solid var(--border);border-radius:8px;padding:9px 11px}
+.kv .k{font-size:11px;color:var(--dim)}
+.kv .v{font-size:13px;font-weight:600;margin-top:2px;font-family:var(--mono);word-break:break-all}
+
+/* Sub-tabs */
+.subtabs{display:inline-flex;background:#0e1524;border:1px solid var(--border);border-radius:8px;padding:3px;gap:3px}
+.subtab{padding:6px 14px;border-radius:6px;border:none;background:transparent;color:var(--muted);font-size:12.5px}
+.subtab.active{background:var(--accent-bg);color:#e0f2fe;border:1px solid rgba(56,189,248,.3)}
+
+/* Segmented pills */
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+.seg button{background:#0f172a;border-color:var(--border);color:var(--muted);padding:6px 11px;font-size:12px}
+.seg button.active{background:var(--accent-bg);border-color:var(--accent);color:#e0f2fe}
+
+/* Progress bar */
+.prog-wrap{background:#0b111e;border:1px solid var(--border);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.prog-bar{height:8px;border-radius:99px;background:#1e293b;overflow:hidden}
+.prog-fill{height:100%;width:0;background:linear-gradient(90deg,#0284c7,#38bdf8,#22c55e);transition:width .2s}
+
+/* Remote Control */
+.remote-keys{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.rkey{padding:11px 12px;border-radius:8px;background:#0f172a;border:1px solid var(--border);text-align:left;display:flex;flex-direction:column;align-items:flex-start;gap:2px}
+.rkey:hover:not(:disabled){border-color:var(--accent);background:#162238}
+.rkey .rk-code{font-family:var(--mono);font-size:11px;color:var(--accent)}
+.rkey .rk-name{font-size:13px;font-weight:700;color:var(--text)}
+.screen-box{background:#070a10;border:1px solid var(--border);border-radius:9px;min-height:280px;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden;padding:8px}
+.screen-box img{max-width:100%;max-height:360px;border-radius:5px;object-fit:contain;transition:transform .2s;box-shadow:0 8px 26px rgba(0,0,0,.6)}
+.screen-box .empty{color:var(--dim);font-size:12.5px;text-align:center;padding:20px}
+
+/* App Store cards */
+.app-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(225px,1fr));gap:10px}
+.app-card{background:#0f172a;border:1px solid var(--border);border-radius:9px;padding:11px 12px;display:flex;gap:10px;cursor:pointer;transition:all .14s;position:relative}
+.app-card:hover{border-color:rgba(148,163,184,.35);background:#131d33}
+.app-card.selected{border-color:var(--accent);background:rgba(56,189,248,.09)}
+.app-icon{width:42px;height:42px;border-radius:9px;background:#1e293b;flex-shrink:0;object-fit:cover;border:1px solid var(--border)}
+.app-meta{min-width:0;flex:1}
+.app-meta .name{font-weight:700;font-size:13px;display:flex;align-items:center;gap:6px}
+.app-meta .desc{font-size:11.5px;color:var(--muted);margin-top:3px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.app-meta .foot{display:flex;align-items:center;justify-content:space-between;margin-top:6px;font-size:11px;color:var(--dim);font-family:var(--mono)}
+
+/* Printer list */
+.printer-list{display:flex;flex-direction:column;gap:6px;max-height:170px;overflow-y:auto}
+.printer-row{padding:8px 10px;border-radius:7px;background:#0e1524;border:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;cursor:pointer}
+.printer-row:hover{border-color:rgba(148,163,184,.35)}
+.printer-row.active{border-color:var(--green);background:rgba(34,197,94,.09)}
+
+/* Wi-Fi AP list */
+.wifi-list{display:flex;flex-direction:column;gap:6px;max-height:390px;overflow-y:auto;padding-right:2px}
+.wifi-list::-webkit-scrollbar{width:6px}
+.wifi-list::-webkit-scrollbar-thumb{background:#243147;border-radius:99px}
+.wifi-row{padding:9px 11px;border-radius:8px;background:#0e1524;border:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;transition:all .14s}
+.wifi-row:hover{border-color:rgba(56,189,248,.45);background:#131d33}
+.wifi-row.active{border-color:var(--accent);background:rgba(56,189,248,.11)}
+.wifi-rssi{font-family:var(--mono);font-size:12px;font-weight:700;min-width:66px;text-align:right}
+.wifi-rssi.good{color:var(--green)}
+.wifi-rssi.mid{color:var(--amber)}
+.wifi-rssi.weak{color:var(--red)}
+.wifi-err-box{padding:8px 10px;border-radius:7px;background:var(--red-bg);border:1px solid rgba(239,68,68,.35);color:#fca5a5;font-size:12px;display:none}
+
+/* Telemetry bar */
+.meter{display:flex;flex-direction:column;gap:4px}
+.meter-top{display:flex;justify-content:space-between;font-size:12px}
+.meter-track{height:6px;border-radius:99px;background:#1e293b;overflow:hidden}
+.meter-fill{height:100%;border-radius:99px;background:var(--accent);transition:width .25s}
+
+/* Log drawer */
+.log-drawer{background:#090d14;border-top:1px solid var(--border);display:flex;flex-direction:column;transition:height .18s}
+.log-drawer.collapsed{height:34px}
+.log-drawer.open{height:175px}
+.log-bar{height:34px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:0 14px;cursor:pointer;background:#0e1524}
+.log-bar:hover{background:#121b2d}
+.log-body{flex:1;overflow-y:auto;padding:8px 14px;font-family:var(--mono);font-size:11.5px;color:#cbd5e1;white-space:pre-wrap;word-break:break-all;user-select:text}
+.log-body::-webkit-scrollbar{width:7px}
+.log-body::-webkit-scrollbar-thumb{background:#243147;border-radius:99px}
+
+/* Toast */
+#toast{position:fixed;right:18px;bottom:46px;background:#1e293b;border:1px solid var(--accent);color:#f8fafc;padding:9px 14px;border-radius:8px;font-size:12.5px;box-shadow:0 8px 24px rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:opacity .2s;z-index:99}
+#toast.show{opacity:1}
+
+/* Smart Device Guide Banner */
+.smart-banner{max-width:1180px;margin:0 auto 14px;padding:11px 15px;border-radius:var(--radius);border:1px solid var(--border);background:linear-gradient(135deg,#10192b,#142036);display:flex;align-items:center;justify-content:space-between;gap:14px;transition:all .18s}
+.smart-banner.mode-adb{border-color:rgba(245,158,11,.55);background:linear-gradient(135deg,rgba(245,158,11,.14),rgba(17,24,39,.95))}
+.smart-banner.mode-fel{border-color:rgba(34,197,94,.52);background:linear-gradient(135deg,rgba(34,197,94,.13),rgba(17,24,39,.95))}
+.smart-banner.mode-rtos{border-color:rgba(56,189,248,.42);background:linear-gradient(135deg,rgba(56,189,248,.11),rgba(17,24,39,.95))}
+.smart-banner-left{display:flex;align-items:center;gap:12px;min-width:0}
+.smart-icon{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;font-weight:800;font-size:14px;flex-shrink:0;background:#1e293b;color:var(--accent);border:1px solid var(--border)}
+.smart-banner.mode-adb .smart-icon{background:rgba(245,158,11,.2);color:#fcd34d;border-color:rgba(245,158,11,.45)}
+.smart-banner.mode-fel .smart-icon{background:rgba(34,197,94,.2);color:#86efac;border-color:rgba(34,197,94,.45)}
+.smart-title{font-weight:700;font-size:13.5px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.smart-desc{font-size:12px;color:var(--muted);margin-top:2px}
+
+/* Unified Bundle Hero Card */
+.bundle-hero{background:linear-gradient(135deg,#131e33,#16243d);border:1px solid rgba(56,189,248,.32);border-radius:var(--radius);padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.bundle-meta{display:flex;flex-direction:column;gap:6px;min-width:260px;flex:1}
+.bundle-title{font-size:14.5px;font-weight:700;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.bundle-chips{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.chip-part{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:7px;font-size:12px;border:1px solid var(--border);background:#0c1322;color:var(--muted)}
+.chip-part.ready{border-color:rgba(34,197,94,.4);background:rgba(34,197,94,.1);color:#bbf7d0}
+.chip-part .tag{font-family:var(--mono);font-size:11px;opacity:.85}
+
+/* ADB Action Callout inside NAND card */
+.adb-callout{padding:10px 12px;border-radius:8px;border:1px solid rgba(245,158,11,.48);background:rgba(245,158,11,.11);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.adb-callout-txt{font-size:12px;color:#fef3c7;line-height:1.4;flex:1;min-width:180px}
+
+/* Collapsible Production Batch Drawer */
+.collapse-card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+.collapse-hdr{padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;background:#121b2c;transition:background .14s}
+.collapse-hdr:hover{background:#172236}
+.collapse-body{padding:14px 16px;border-top:1px solid var(--border);display:none}
+.collapse-card.open .collapse-body{display:grid}
+.nav-badge{margin-left:auto;font-size:10.5px;padding:1px 6px;border-radius:99px;font-family:var(--mono);display:none}
+.nav-badge.show{display:inline-block}
+.ota-card{border-color:rgba(56,189,248,.32);background:linear-gradient(135deg,#111a2c,#132138)}
+.bridge-bar{background:#10192b;border:1px solid var(--border);border-radius:var(--radius);padding:12px 15px;display:flex;flex-direction:column;gap:10px}
+.bridge-bar.running{border-color:rgba(34,197,94,.4)}
+.bridge-bar.stale{border-color:rgba(245,158,11,.55);background:linear-gradient(135deg,rgba(245,158,11,.1),#10192b)}
+details.adv-fold summary{cursor:pointer;font-size:12px;color:var(--muted);user-select:none}
+details.adv-fold[open] summary{margin-bottom:8px;color:var(--text)}
+.upd-variant-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.upd-var-card{background:#0c1322;border:1px solid var(--border);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:9px}
+.upd-var-card.ready{border-color:rgba(34,197,94,.4)}
+.upd-notes{background:#0c1322;border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:12px;color:#cbd5e1;line-height:1.5;max-height:145px;overflow-y:auto;white-space:pre-wrap;word-break:break-word}
+.upd-cache-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:8px;border:1px solid var(--border);background:#0c1322;flex-wrap:wrap}
+.upd-dev-bar{padding:11px 14px;border-radius:var(--radius);border:1px solid var(--border);background:#10192b;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.upd-dev-bar.avail{border-color:rgba(245,158,11,.55);background:linear-gradient(135deg,rgba(245,158,11,.13),#10192b)}
+.upd-dev-bar.ok{border-color:rgba(34,197,94,.42);background:linear-gradient(135deg,rgba(34,197,94,.1),#10192b)}
+.store-bar{background:#0c1322;border:1px solid var(--border);border-radius:8px;padding:9px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.app-icon-fallback{width:42px;height:42px;border-radius:9px;background:linear-gradient(135deg,#1e293b,#0f172a);border:1px solid rgba(56,189,248,.3);flex-shrink:0;display:grid;place-items:center;font-weight:800;font-size:13px;color:var(--accent);font-family:var(--mono)}
+.op-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.op-card{background:#0f172a;border:1px solid var(--border);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;transition:all .14s}
+.op-card:hover{border-color:rgba(56,189,248,.42);transform:translateY(-1px)}
+.op-card.installed{border-color:rgba(34,197,94,.45)}
+.op-cover{height:138px;background:linear-gradient(135deg,#0c1528,#162440);position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;border-bottom:1px solid var(--border)}
+.op-cover img{width:100%;height:100%;object-fit:cover;display:block}
+.op-cover-ph{font-family:var(--mono);font-size:18px;font-weight:800;letter-spacing:1.5px;color:rgba(125,211,252,.55);text-align:center;padding:12px}
+.op-cover-badges{position:absolute;top:8px;left:8px;right:8px;display:flex;justify-content:space-between;gap:6px;pointer-events:none}
+.op-body{padding:11px 12px;display:flex;flex-direction:column;gap:7px;flex:1}
+.op-title{font-weight:700;font-size:13.5px;display:flex;align-items:center;justify-content:space-between;gap:6px}
+.op-sub{font-size:11.5px;color:var(--muted);line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.op-tags{display:flex;gap:5px;flex-wrap:wrap}
+.op-tag{font-size:10.5px;padding:1px 7px;border-radius:99px;background:#162238;border:1px solid var(--border);color:#cbd5e1}
+.op-foot{margin-top:auto;padding-top:6px;border-top:1px solid rgba(148,163,184,.08);display:flex;flex-direction:column;gap:7px}
+.ota-kv-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.tools-single{grid-template-columns:1fr !important}
+
+/* Mobile portable 4-tab layout & fold helpers (hidden on desktop) */
+.mobile-nav{display:none}
+.mob-only{display:none !important}
+.mob-fold-card{display:contents}
+.mob-fold-hdr{display:none}
+.mob-fold-body{display:contents}
+.mob-dev-seg-wrap{display:none}
+.mob-log-tail{background:#090d14;border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-family:var(--mono);font-size:11px;color:#cbd5e1;max-height:180px;overflow:auto;white-space:pre-wrap;word-break:break-all;user-select:text;margin-top:6px}
+
+body.is-mobile .mob-hide{display:none !important}
+body.is-mobile .mob-only{display:flex !important}
+body.is-mobile .mob-only-block{display:block !important}
+body.is-mobile .grid-remote{grid-template-columns:1fr}
+body.is-mobile .log-drawer{display:none !important}
+body.is-mobile .sidebar{display:none !important}
+body.is-mobile .workspace{grid-template-columns:1fr}
+body.is-mobile .app-shell{height:100vh;height:100dvh;grid-template-rows:auto 1fr}
+body.is-mobile .main{padding:12px 12px calc(76px + env(safe-area-inset-bottom,0px));-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain}
+body.is-mobile .mob-dev-seg-wrap.show{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;
+  max-width:1180px;margin:0 auto 12px;padding:4px;
+  background:#0e1524;border:1px solid var(--border);border-radius:10px;
+}
+body.is-mobile .mob-dev-seg-wrap button{
+  min-height:38px;border-radius:7px;border:1px solid transparent;
+  background:transparent;color:var(--muted);font-size:13px;font-weight:700;
+}
+body.is-mobile .mob-dev-seg-wrap button.active{
+  background:var(--accent-bg);border-color:rgba(56,189,248,.38);color:#e0f2fe;
+}
+body.is-mobile .mob-fold-card{
+  display:flex;flex-direction:column;
+  background:var(--card);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;
+}
+body.is-mobile .mob-fold-hdr{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:12px 13px;cursor:pointer;background:#121b2c;min-height:46px;
+}
+body.is-mobile .mob-fold-hdr:active{background:#18243a}
+body.is-mobile .mob-fold-body{display:none;padding:12px;border-top:1px solid var(--border);flex-direction:column;gap:12px}
+body.is-mobile .mob-fold-card.open .mob-fold-body{display:flex}
+body.is-mobile .mobile-nav{
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  position:fixed;left:0;right:0;bottom:0;z-index:80;
+  background:rgba(13,19,32,.96);
+  backdrop-filter:blur(12px);
+  -webkit-backdrop-filter:blur(12px);
+  border-top:1px solid var(--border);
+  padding:4px 6px calc(4px + env(safe-area-inset-bottom,0px));
+  gap:4px;
+}
+.mnav-item{
+  position:relative;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+  min-height:52px;padding:4px 2px;border-radius:9px;
+  color:var(--muted);font-size:11.5px;font-weight:600;cursor:pointer;
+  border:none;background:transparent;transition:color .14s,background .14s;
+}
+.mnav-item svg{width:20px;height:20px;opacity:.82}
+.mnav-item.active{color:var(--accent);background:rgba(56,189,248,.11)}
+.mnav-item.active svg{color:var(--accent);opacity:1}
+.mnav-badge{
+  position:absolute;top:4px;right:calc(50% - 24px);
+  min-width:16px;height:16px;padding:0 4px;border-radius:99px;
+  font-size:9.5px;line-height:16px;text-align:center;font-family:var(--mono);font-weight:700;
+  background:var(--accent);color:#04111d;display:none;
+}
+.mnav-badge.warn{background:var(--amber);color:#1c1100}
+.mnav-badge.show{display:inline-block}
+
+@media (max-width: 1120px){
+  .sidebar{width:184px;padding:10px 8px}
+  .grid-2,.grid-remote,.upd-variant-grid{grid-template-columns:1fr}
+  .main{padding:14px 16px 20px}
+}
+
+@media (max-width: 820px){
+  html,body{font-size:13.5px}
+  .app-shell{height:100vh;height:100dvh;grid-template-rows:auto 1fr}
+  .topbar{padding:calc(8px + env(safe-area-inset-top,0px)) 12px 8px;flex-wrap:wrap;gap:8px;align-items:center}
+  .brand{flex:1;min-width:0;gap:8px}
+  .brand-mark{width:26px;height:26px;font-size:12px}
+  .brand-title{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #btn-topbar-refresh{order:2;min-height:34px;padding:5px 10px}
+  .dev-pills{order:3;width:100%;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;gap:6px;padding-bottom:2px}
+  .dev-pills::-webkit-scrollbar{display:none}
+  .dev-pills .pill{flex-shrink:0;padding:4px 9px;font-size:11.5px}
+
+  .workspace{grid-template-columns:1fr}
+  .sidebar{display:none}
+  .main{padding:12px 12px calc(76px + env(safe-area-inset-bottom,0px));-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain}
+  .page{gap:12px}
+  .page-hdr{flex-direction:column;align-items:stretch;gap:8px}
+  .page-hdr h1{font-size:16.5px}
+  .page-hdr p{font-size:12px}
+
+  .smart-banner{flex-direction:column;align-items:stretch;gap:10px;padding:11px 12px;margin-bottom:12px}
+  .smart-banner .row{width:100%}
+  .smart-banner .row button{flex:1}
+
+  .bundle-hero{flex-direction:column;align-items:stretch;gap:10px;padding:12px}
+  .bundle-meta{min-width:0}
+  .grid-2,.grid-3,.grid-remote,.upd-variant-grid,.ota-kv-grid{grid-template-columns:1fr}
+  .card{padding:13px 12px;gap:10px}
+  .card-hdr{flex-wrap:wrap;gap:8px}
+  .kv-grid{grid-template-columns:1fr}
+  .app-grid,.op-grid{grid-template-columns:1fr}
+  .op-cover{height:152px}
+  .screen-box{min-height:220px}
+  .screen-box img{max-height:300px}
+
+  /* Touch-friendly controls */
+  input,select,textarea{min-height:42px;font-size:14px;padding:8px 11px}
+  button{min-height:40px;padding:8px 13px;font-size:13px}
+  button.sm{min-height:36px;padding:6px 11px;font-size:12.5px}
+  .seg button{min-height:36px;padding:6px 11px;font-size:12.5px}
+  .field{min-width:0;width:100%}
+  .mob-no-mt{margin-top:0 !important}
+  #ops-search{max-width:none !important;width:100%}
+  #bambu-region-field{max-width:none !important}
+  #fw-variant-seg{max-width:none !important;width:100%}
+
+  .log-drawer{display:none}
+  .mobile-nav{
+    display:grid;
+    grid-template-columns:repeat(4,minmax(0,1fr));
+    position:fixed;left:0;right:0;bottom:0;z-index:80;
+    background:rgba(13,19,32,.96);
+    backdrop-filter:blur(12px);
+    -webkit-backdrop-filter:blur(12px);
+    border-top:1px solid var(--border);
+    padding:4px 6px calc(4px + env(safe-area-inset-bottom,0px));
+    gap:4px;
+  }
+
+  #toast{left:12px;right:12px;bottom:calc(70px + env(safe-area-inset-bottom,0px));text-align:center}
+}
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- TOP BAR -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">EP</div>
+      <div style="min-width:0">
+        <div class="brand-title"><span id="brand-title-txt">ArkEPass 统一桌面工具箱</span> <span class="brand-ver" id="brand-ver">v1.2.0</span></div>
+      </div>
+    </div>
+    <div class="dev-pills">
+      <div class="pill warn" id="pill-update" style="cursor:pointer;display:none" onclick="onUpdatePillClick()" title="发现软件或固件更新"><span class="dot"></span><span id="pill-update-txt">发现新版本</span></div>
+      <div class="pill warn" id="pill-adb" style="cursor:pointer;display:none" onclick="go('flash')" title="检测到原厂 Android ADB，点击前往免拆机一键进 FEL"><span class="dot"></span><span id="pill-adb-txt">ADB 已连接</span></div>
+      <div class="pill" id="pill-fel" style="cursor:pointer" onclick="go('flash')" title="点击进入固件烧录中心"><span class="dot"></span><span id="pill-fel-txt">FEL 未连接</span></div>
+      <div class="pill" id="pill-epm"><span class="dot"></span><span id="pill-epm-txt">EPM 未连接</span></div>
+      <div class="pill" id="pill-rndis"><span class="dot"></span><span id="pill-rndis-txt">RNDIS 未连接</span></div>
+      <div class="pill" id="pill-wifi" style="cursor:pointer;display:none" onclick="go('wifi')" title="点击进入 Wi-Fi 无线配网"><span class="dot"></span><span id="pill-wifi-txt">wl0 未连接</span></div>
+      <div class="pill" id="pill-tun" style="cursor:pointer" onclick="apiPost('/api/tunnel/toggle',{})" title="免防火墙反向网络隧道（点击启停）"><span class="dot"></span><span id="pill-tun-txt">隧道待机</span></div>
+      <div class="pill" id="pill-admin" style="display:none"><span class="dot"></span><span>管理员</span></div>
+    </div>
+    <button class="sm" id="btn-topbar-refresh" onclick="probeAll()">刷新设备</button>
+  </header>
+
+  <!-- WORKSPACE -->
+  <div class="workspace">
+    <!-- SIDEBAR -->
+    <aside class="sidebar">
+      <div class="nav-item active" data-page="overview" onclick="go('overview')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+        <span>设备总览与遥控</span>
+      </div>
+      <div class="nav-item" data-page="wifi" onclick="go('wifi')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+        <span>Wi-Fi 无线配网</span>
+      </div>
+      <div class="nav-item" data-page="flash" id="nav-item-flash" onclick="go('flash')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        <span id="nav-flash-label">固件烧录中心</span>
+        <span class="nav-badge badge warn" id="nav-flash-badge"></span>
+      </div>
+      <div class="nav-item" data-page="apps" onclick="go('apps')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+        <span>应用商店与拓竹</span>
+        <span class="nav-badge badge info" id="nav-apps-badge"></span>
+      </div>
+      <div class="nav-item" data-page="operators" onclick="go('operators')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+        <span>干员素材库</span>
+        <span class="nav-badge badge info" id="nav-ops-badge"></span>
+      </div>
+      <div class="nav-item" data-page="companion" id="nav-item-companion" onclick="go('companion')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+        <span>投屏与性能监控</span>
+      </div>
+      <div class="nav-item" data-page="update" id="nav-item-update" onclick="go('update')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>软件与固件更新</span>
+        <span class="nav-badge badge warn" id="nav-update-badge"></span>
+      </div>
+      <div class="nav-sep"></div>
+      <div class="nav-item" data-page="tools" id="nav-item-tools" onclick="go('tools')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+        <span id="nav-tools-label">驱动与高级工具</span>
+      </div>
+
+      <div class="sidebar-foot">
+        <div>支持硬件：<b>F1C100s / F1C200s</b></div>
+        <div style="margin-top:3px">含 v0.2–v0.6、G6 与 <b>B0.1 10寸价签</b></div>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <main class="main">
+      <!-- GLOBAL SMART DEVICE GUIDE BANNER -->
+      <div class="smart-banner" id="smart-banner">
+        <div class="smart-banner-left">
+          <div class="smart-icon" id="smart-icon">⚡</div>
+          <div>
+            <div class="smart-title"><span id="smart-title">等待接入设备</span><span class="badge" id="smart-badge">待机</span></div>
+            <div class="smart-desc" id="smart-desc">插入原厂通行证（ADB 免拆机进 FEL）、FEL 刷机板、或运行 ArkEPass RTOS 的设备，工具箱将自动识别并引导下一步。</div>
+          </div>
+        </div>
+        <div class="row" id="smart-actions">
+          <button class="sm" onclick="probeAll()">扫描设备</button>
+          <button class="sm primary" onclick="go('flash')">前往烧录中心</button>
+        </div>
+      </div>
+
+      <!-- MOBILE DEVICE TAB SUB-SWITCHER (Device Control | Wi-Fi Provisioning) -->
+      <div class="mob-dev-seg-wrap" id="mob-dev-seg-wrap">
+        <button id="mob-seg-device" class="active" onclick="go('overview')">设备状态与控制</button>
+        <button id="mob-seg-wifi" onclick="go('wifi')">Wi-Fi 无线配网</button>
+      </div>
+
+      <!-- PAGE 1: OVERVIEW & VIRTUAL REMOTE -->
+      <section class="page active" id="page-overview">
+        <div class="page-hdr">
+          <div>
+            <h1 id="ov-page-title">设备总览与无按键虚拟遥控</h1>
+            <p id="ov-page-sub">支持通过 USB RNDIS（192.168.7.1）、板载 Wi-Fi 局域网 IP 或 WinUSB EPM 远程操控无实体按键的 B0.1 10寸价签</p>
+          </div>
+          <div class="row mob-hide">
+            <button class="sm" onclick="probeAll()">探测全部接口</button>
+          </div>
+        </div>
+
+        <div class="grid-remote">
+          <div style="display:flex;flex-direction:column;gap:14px">
+            <!-- Device info card -->
+            <div class="card">
+              <div class="card-hdr">
+                <div class="card-title">当前在线设备</div>
+                <span class="badge" id="ov-conn-badge">待检测</span>
+              </div>
+              <div class="kv-grid">
+                <div class="kv"><div class="k">硬件型号 / 屏幕</div><div class="v" id="ov-model">—</div></div>
+                <div class="kv"><div class="k">系统 / 架构</div><div class="v" id="ov-kernel">—</div></div>
+                <div class="kv"><div class="k">板载 Flash 可用</div><div class="v" id="ov-nand">—</div></div>
+                <div class="kv"><div class="k" id="ov-link-k">网络 / 遥控通道</div><div class="v" id="ov-link">—</div></div>
+              </div>
+              <div class="row mob-hide" id="ov-link-row" style="margin-top:2px">
+                <span style="font-size:12px;color:var(--muted)">连接通道：</span>
+                <button class="sm" id="btn-ov-back-rndis" style="display:none" onclick="applyTargetIP('192.168.7.1')">恢复 USB RNDIS</button>
+                <button class="sm primary" id="btn-ov-use-wifi" style="display:none" onclick="useWifiIP()">切到 wl0</button>
+                <button class="sm" onclick="go('wifi')">Wi-Fi 无线配网</button>
+              </div>
+              <div class="row" style="margin-top:2px">
+                <span style="font-size:12px;color:var(--muted)">切换 USB 模式：</span>
+                <button class="sm mob-hide" id="btn-usb-rndis" onclick="remoteCmd('usb mode rndis')">RNDIS 网卡/遥控</button>
+                <button class="sm" onclick="remoteCmd('usb mode epm')">EPM 应用/OTA</button>
+                <button class="sm" onclick="remoteCmd('usb mode mtp')">MTP 传素材</button>
+              </div>
+            </div>
+
+            <!-- Virtual Remote Pad (Streamlined) -->
+            <div class="card">
+              <div class="card-hdr">
+                <div class="card-title">快捷远程控制</div>
+                <span class="badge info" id="ov-remote-badge">RNDIS / EPM 双通路</span>
+              </div>
+              <div class="row">
+                <button class="primary" onclick="remoteCmd('ui key 3')" style="flex:1">🔄 横竖屏切换 / 确认</button>
+                <button onclick="remoteCmd('ui scr hide')">主页视频</button>
+                <button onclick="remoteCmd('ui scr main')">主菜单</button>
+                <button onclick="remoteCmd('ui scr app')">应用列表</button>
+                <button onclick="remoteCmd('ui scr set')">系统设置</button>
+              </div>
+              <div class="row">
+                <span style="font-size:12px;color:var(--muted)">一键切换应用：</span>
+                <button class="sm primary" onclick="remoteCmd('app switch bambu_panel')">拓竹副屏</button>
+                <button class="sm primary mob-hide" id="btn-ov-app-cast" onclick="remoteCmd('app switch usb_cast')">电脑投屏</button>
+                <button class="sm mob-hide" id="btn-ov-app-pcmon" onclick="remoteCmd('app switch pc_monitor')">性能监控</button>
+                <button class="sm" onclick="remoteCmd('app switch bilibili')">bilibili</button>
+                <button class="sm danger" onclick="remoteCmd('app stop')">停止应用</button>
+              </div>
+              <div class="row spread">
+                <div class="row">
+                  <span style="font-size:12px;color:var(--muted)">开机默认启动：</span>
+                  <button class="sm" onclick="setBootApp('bambu_panel')">拓竹副屏</button>
+                  <button class="sm mob-hide" id="btn-ov-boot-cast" onclick="setBootApp('usb_cast')">电脑投屏</button>
+                  <button class="sm" onclick="setBootApp('none')">仅主菜单</button>
+                  <button class="sm" onclick="readBootApp()">读取</button>
+                  <span class="badge" id="ov-bootapp-badge">未读取</span>
+                </div>
+                <div class="row">
+                  <button class="sm amber mob-hide" id="btn-ov-reboot-bl" onclick="remoteCmd('reboot bl')">进 Bootloader</button>
+                  <button class="sm danger" onclick="remoteCmd('reboot')">重启</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Live Screenshot Preview (Desktop RNDIS/LAN only) -->
+          <div class="card mob-hide" id="card-ov-preview">
+            <div class="card-hdr">
+              <div class="card-title">实时截屏预览</div>
+              <div class="row">
+                <button class="sm" onclick="rotatePreview()">旋转 90°</button>
+                <button class="sm" id="btn-auto-snap" onclick="toggleAutoSnap()">自动刷新: 关</button>
+                <button class="sm primary" onclick="snapNow()">截屏</button>
+              </div>
+            </div>
+            <div class="screen-box">
+              <img id="preview-img" style="display:none" alt="设备实时画面">
+              <div class="empty" id="preview-empty">连接 USB RNDIS（192.168.7.1）或切换为板端 Wi-Fi IP 后，点击「截屏」即可实时查看设备画面</div>
+            </div>
+            <div class="card-sub" id="preview-hint">提示：点击左侧任意虚拟按键后约 0.4 秒会自动刷新画面（开启自动刷新时每 2 秒同步）。</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAGE 1.5: XR819 WI-FI PROVISIONING & DYNAMIC IP -->
+      <section class="page" id="page-wifi">
+        <div class="page-hdr">
+          <div>
+            <h1 id="wifi-page-title">XR819 Wi-Fi 无线配网与局域网直连</h1>
+            <p id="wifi-page-sub">扫描并连接 2.4GHz 无线热点，获取板载 wl0 局域网 IP 后可摆脱 USB 数据线进行无线遥控、截屏、投屏与监控推送</p>
+          </div>
+          <div class="row">
+            <button class="sm" id="btn-wifi-probe" onclick="wifiProbe()">探测芯片</button>
+            <button class="sm" onclick="wifiStatus(false)">刷新状态</button>
+            <button class="sm primary" id="btn-wifi-scan-hdr" onclick="wifiScan()">扫描热点</button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <!-- Left: Status + Join form -->
+          <div style="display:flex;flex-direction:column;gap:14px">
+            <div class="card">
+              <div class="card-hdr">
+                <div class="card-title">板载 Wi-Fi (wl0) 连接状态</div>
+                <span class="badge" id="wifi-state-badge">未检测</span>
+              </div>
+              <div class="kv-grid">
+                <div class="kv"><div class="k">已连热点 / 信道</div><div class="v" id="wifi-ssid">—</div></div>
+                <div class="kv"><div class="k">wl0 IP / 网关</div><div class="v" id="wifi-ip">0.0.0.0</div></div>
+                <div class="kv"><div class="k">信号 / 加密 / MAC</div><div class="v" id="wifi-meta">—</div></div>
+                <div class="kv mob-hide"><div class="k">数据 / EAPOL / BH</div><div class="v" id="wifi-diag">—</div></div>
+                <div class="kv" style="grid-column:1 / -1"><div class="k">开机自动回连（Flash syscfg）</div><div class="v" id="wifi-saved">未保存</div></div>
+              </div>
+              <div class="wifi-err-box" id="wifi-err"></div>
+              <div class="row">
+                <button class="sm primary mob-hide" id="btn-wifi-use-ip" onclick="useWifiIP()" disabled>切工具箱到此 Wi-Fi IP</button>
+                <button class="sm mob-hide" id="btn-wifi-back-rndis" style="display:none" onclick="applyTargetIP('192.168.7.1')">切回 RNDIS (192.168.7.1)</button>
+                <button class="sm danger" id="btn-wifi-disc" onclick="wifiDisconnect()">断开 Wi-Fi</button>
+                <button class="sm" id="btn-wifi-clear" onclick="wifiClear()">清除已存配置</button>
+              </div>
+              <div class="card-sub mob-hide" id="wifi-target-hint">当前工具箱目标 IP：192.168.7.1（USB RNDIS）</div>
+            </div>
+
+            <div class="card">
+              <div class="card-hdr">
+                <div class="card-title">连接 2.4GHz 无线热点（wifi join）</div>
+                <span class="badge info">OPEN / WPA2-PSK</span>
+              </div>
+              <div class="field">
+                <label>热点名称 (SSID)</label>
+                <input id="wifi-join-ssid" placeholder="点击扫描列表自动填入，或手动输入 2.4GHz SSID" maxlength="32">
+              </div>
+              <div class="field">
+                <label>热点密码（开放网络可留空）</label>
+                <div class="row">
+                  <input id="wifi-join-pass" type="password" style="flex:1" placeholder="输入 WPA2-PSK 密码" maxlength="64" onkeydown="if(event.key==='Enter')wifiJoin()">
+                  <button class="sm" type="button" id="btn-wifi-eye" onclick="toggleWifiPassVis()">显示</button>
+                </div>
+              </div>
+              <label style="display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);cursor:pointer">
+                <input type="checkbox" id="wifi-save-cfg" style="width:auto" checked>
+                <span>连接成功后保存到板载 Flash（下次开机自动回连此热点）</span>
+              </label>
+              <label class="mob-hide" id="wifi-auto-switch-wrap" style="display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);cursor:pointer">
+                <input type="checkbox" id="wifi-auto-switch" style="width:auto">
+                <span>获取 wl0 局域网 IP 后自动切换工具箱目标 IP（需与电脑处于同一局域网）</span>
+              </label>
+              <div class="row">
+                <button class="primary" id="btn-wifi-join" onclick="wifiJoin()">连接热点</button>
+                <button class="sm" id="btn-wifi-save" onclick="wifiSave()">仅保存配置</button>
+              </div>
+              <div class="card-sub">提示：XR819 仅支持 2.4GHz 频段，暂不支持 5GHz 或纯 WPA3。扫描耗时约 5 秒，关联及 DHCP 分配最多需 14 秒。</div>
+            </div>
+          </div>
+
+          <!-- Right: Scanned AP list -->
+          <div class="card">
+            <div class="card-hdr">
+              <div class="card-title">周边 2.4GHz 热点列表</div>
+              <div class="row">
+                <span class="badge" id="wifi-scan-badge">尚未扫描</span>
+                <button class="sm primary" id="btn-wifi-scan" onclick="wifiScan()">扫描 2.4GHz</button>
+              </div>
+            </div>
+            <div class="wifi-list" id="wifi-ap-list">
+              <div class="card-sub" style="padding:16px 4px">点击右上角「扫描 2.4GHz」扫描周边热点，点击任意热点即可自动填入 SSID。</div>
+            </div>
+            <div class="kv" id="wifi-probe-box" style="display:none">
+              <div class="k">最近一次 XR819 硬件探测（wifi probe）</div>
+              <div class="v" id="wifi-probe-out" style="font-size:11px;white-space:pre-wrap;font-weight:400;color:#cbd5e1"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAGE 2: FLASH CENTER / MOBILE OTA -->
+      <section class="page" id="page-flash">
+        <div class="page-hdr">
+          <div>
+            <h1 id="flash-page-title">固件烧录中心</h1>
+            <p id="flash-page-sub">统一固件包一步加载：同界面直达板载 SPI-NAND 刷写（支持 ADB 免拆机进 FEL）与 TF 卡冷启写卡</p>
+          </div>
+          <div class="row">
+            <button class="sm primary mob-only" id="btn-mob-ota-check" onclick="checkUpdates()">检查云端更新</button>
+            <button class="sm" onclick="probeAll()">刷新全部接口</button>
+            <button class="sm" id="btn-flash-refresh-sd" onclick="apiPost('/api/sd/refresh',{})">刷新读卡器</button>
+          </div>
+        </div>
+
+        <!-- Mobile-only Cloud Firmware Check & On-Demand .epu Downloader -->
+        <div class="card mob-only" id="mob-ota-cloud-card">
+          <div class="card-hdr">
+            <div class="card-title">云端固件检测与下载 <span class="badge" id="mob-upd-dev-badge">待检测</span></div>
+            <span class="badge info" id="mob-upd-fw-ver-badge">未获取</span>
+          </div>
+          <div class="card-sub" id="mob-upd-dev-summary">连接运行 ArkEPass RTOS 的设备（EPM 模式）后自动对比云端最新固件。</div>
+          <div class="kv" id="mob-upd-err" style="display:none;border-color:rgba(239,68,68,.5);background:rgba(239,68,68,.1);color:#fecaca"></div>
+          <div class="prog-wrap" id="mob-upd-dl-box" style="display:none">
+            <div class="row spread">
+              <span id="mob-upd-dl-stage" style="font-weight:600;font-size:12px">正在下载云端固件...</span>
+              <span id="mob-upd-dl-pct" style="font-family:var(--mono);color:var(--accent)">0%</span>
+            </div>
+            <div class="prog-bar"><div class="prog-fill" id="mob-upd-dl-bar"></div></div>
+          </div>
+          <div class="row" id="mob-upd-dev-act" style="display:none">
+            <button class="sm amber" id="btn-mob-upd-dev-dl" onclick="downloadDeviceMatchedFW()" style="flex:1">⚡ 一键下载匹配新版 (.epu)</button>
+          </div>
+          <div class="upd-variant-grid" id="mob-upd-fw-variants">
+            <div class="card-sub">点击右上角「检查云端更新」获取标准版与大屏精简版 .epu 固件。</div>
+          </div>
+        </div>
+
+        <!-- Unified Firmware Selector Hero -->
+        <div class="bundle-hero">
+          <div class="bundle-meta">
+            <div class="bundle-title">
+              <span>当前固件版本</span>
+              <span class="badge" id="bundle-tag-badge">未加载</span>
+              <span class="card-sub" id="bundle-src-name" style="font-family:var(--mono)"></span>
+            </div>
+            <div class="seg" id="fw-variant-seg" style="max-width:460px"></div>
+            <div class="bundle-chips">
+              <div class="chip-part" id="chip-fw">
+                <span id="chip-fw-dot">○</span>
+                <span>板载固件 / OTA：</span>
+                <span class="tag" id="fw-summary">未加载</span>
+              </div>
+              <div class="chip-part" id="chip-sd">
+                <span id="chip-sd-dot">○</span>
+                <span>TF 卡冷启镜像：</span>
+                <span class="tag" id="sd-summary">未加载</span>
+              </div>
+            </div>
+            <div class="row" id="flash-empty-cloud-bar" style="display:none;margin-top:4px">
+              <span class="card-sub">本地未发现离线固件包，可按需从云端下载（自动缓存，下次免重下）：</span>
+              <button class="sm primary" onclick="downloadCloudFW('standard','epu')">下载标准版 (.epu)</button>
+              <button class="sm" onclick="downloadCloudFW('lite','epu')">下载大屏精简版 (.epu)</button>
+              <button class="sm ghost mob-hide" onclick="go('update')">前往更新中心</button>
+            </div>
+          </div>
+          <div class="row" style="align-self:flex-start">
+            <button class="sm primary mob-hide" onclick="go('update')" title="检查云端最新固件并按需下载或管理缓存">云端下载 / 更新</button>
+            <button class="sm ghost" id="btn-pick-pkg" onclick="pickUnifiedPkg()" title="从本地磁盘导入 .epu / .img / 融合包 .zip">导入本地固件...</button>
+          </div>
+        </div>
+
+        <!-- Shared progress bar -->
+        <div class="prog-wrap">
+          <div class="row spread">
+            <span id="flash-stage" style="font-weight:600;font-size:12.5px">就绪：等待开始操作</span>
+            <span id="flash-pct" style="font-family:var(--mono);color:var(--accent)">0%</span>
+          </div>
+          <div class="prog-bar"><div class="prog-fill" id="flash-bar"></div></div>
+        </div>
+
+        <!-- Dual Primary Paths: Side-by-Side NAND + SD -->
+        <div class="grid-2" id="flash-dual-paths">
+          <!-- Left: Onboard SPI-NAND Flash -->
+          <div class="card" id="card-path-nand">
+            <div class="card-hdr">
+              <div class="card-title">路径 A · 板载 SPI-NAND 烧录 <span class="badge" id="nand-path-badge">待连接</span></div>
+              <button class="sm" onclick="apiPost('/api/fel/probe',{})">探测 FEL</button>
+            </div>
+
+            <!-- Inline ADB One-Click Kick to FEL -->
+            <div class="adb-callout" id="adb-callout" style="display:none">
+              <div class="adb-callout-txt">
+                <b style="color:#fcd34d">检测到原厂 Android ADB 设备</b><br>
+                <span id="adb-callout-banner">无需拆机短接，点击右侧按钮即可通过原生 WinUSB 直接踢入全志 FEL 模式。</span>
+              </div>
+              <button class="amber" id="btn-adb-kick" onclick="kickAdbToFel()">⚡ ADB 一键进 FEL</button>
+            </div>
+
+            <div class="kv-grid">
+              <div class="kv">
+                <div class="k">FEL 主控识别</div>
+                <div class="v" id="fel-detail">未检测到全志 FEL 设备</div>
+              </div>
+              <div class="kv">
+                <div class="k">板载 SPI-NAND</div>
+                <div class="v" id="fel-nand">—</div>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>烧录策略</label>
+              <div class="seg">
+                <button id="btn-mode-clean" class="active" onclick="setFlashCfg({factory_clean:true})">首次全新烧录（整片擦除）</button>
+                <button id="btn-mode-upg" onclick="setFlashCfg({factory_clean:false})">保留素材升级（不擦数据区）</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer">
+                <span style="display:flex;align-items:center;gap:6px;color:var(--text);font-weight:600">
+                  <input type="checkbox" id="single-precfg-chk" onchange="setFlashCfg({preconfig:this.checked})">
+                  刷完预设硬件（跳过首次开机硬件向导）
+                </span>
+                <label style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted);cursor:pointer" title="仅当极速 RAM 引擎异常时勾选">
+                  <input type="checkbox" id="single-slow-chk" onchange="setFlashCfg({turbo_ram:!this.checked})">
+                  慢速兼容
+                </label>
+              </label>
+            </div>
+
+            <div id="single-precfg-box" style="display:none;flex-direction:column;gap:8px;padding:10px 12px;border-radius:8px;background:#0c1322;border:1px solid var(--border)">
+              <div class="field">
+                <label>主板硬件版本（选 B0.1 自动锁定 LCD10）</label>
+                <div class="seg" id="single-seg-rev"></div>
+              </div>
+              <div class="field">
+                <label>屏幕驱动类型</label>
+                <div class="seg" id="single-seg-scr"></div>
+              </div>
+              <div class="field">
+                <label>首次开机落点</label>
+                <div class="seg" id="single-seg-boot">
+                  <button data-v="1" onclick="setFlashCfg({boot_mode:1})">新手教程</button>
+                  <button data-v="2" onclick="setFlashCfg({boot_mode:2})">直进主屏</button>
+                  <button data-v="0" onclick="setFlashCfg({boot_mode:0})">硬件向导</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="row" style="margin-top:auto">
+              <button class="primary" id="btn-start-nand" onclick="startNandFlash()" style="flex:1">开始烧录 SPI-NAND（~8秒）</button>
+              <button onclick="apiPost('/api/fel/reset',{})">软件复位</button>
+            </div>
+          </div>
+
+          <!-- Right: TF / SD Card Cold-Boot Writer -->
+          <div class="card" id="card-path-sd">
+            <div class="card-hdr">
+              <div class="card-title">路径 B · TF / SD 卡冷启制作 <span class="badge" id="sd-path-badge">待就绪</span></div>
+              <button class="sm" onclick="apiPost('/api/sd/refresh',{})">刷新磁盘</button>
+            </div>
+
+            <div class="kv">
+              <div class="k">直接流式写入当前所选内置版本的 TF 卡镜像（零解压 + 100% SHA-256 校验）</div>
+              <div class="v" id="sd-card-detail">加载中...</div>
+            </div>
+
+            <div id="sd-admin-warn" class="kv" style="border-color:rgba(245,158,11,.45);background:var(--amber-bg);display:none">
+              <div class="row spread">
+                <div>
+                  <div class="k" style="color:#fcd34d">需要管理员权限</div>
+                  <div style="font-size:12px;color:#fef3c7;margin-top:2px">点击下方写卡按钮将自动请求提权重启并回到本页。</div>
+                </div>
+                <button class="sm amber" onclick="apiPost('/api/sd/elevate',{})">立即提权</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>目标 USB 读卡器（已自动过滤系统盘与大容量硬盘）</label>
+              <select id="sd-disk-select" onchange="setSelectedDisk(this.value)"></select>
+            </div>
+
+            <div class="row" style="margin-top:auto">
+              <button class="danger" id="btn-write-sd" onclick="startSDWrite()" style="flex:1">一键写入 TF 卡（覆盖全部数据）</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Path C: Zero-FEL A/B OTA Upgrade -->
+        <div class="card ota-card" id="card-path-ota">
+          <div class="card-hdr">
+            <div class="card-title"><span id="ota-card-title">路径 C · 免拆机一键 A/B OTA 升级</span> <span class="badge" id="ota-path-badge">需 EPM 连接</span> <span class="badge warn" id="ota-upd-badge" style="display:none"></span></div>
+            <div class="row">
+              <button class="sm amber" id="btn-ota-to-epm" style="display:none" onclick="remoteCmd('usb mode epm')">一键切到 EPM 模式</button>
+              <button class="sm" onclick="apiPost('/api/epm/probe',{})">刷新 A/B 槽位</button>
+            </div>
+          </div>
+          <div class="ota-kv-grid">
+            <div class="kv"><div class="k">当前运行槽位 / 状态</div><div class="v" id="ota-booted">未连接 EPM 设备</div></div>
+            <div class="kv"><div class="k">Slot A 版本</div><div class="v" id="ota-slot-a">—</div></div>
+            <div class="kv"><div class="k">Slot B 版本</div><div class="v" id="ota-slot-b">—</div></div>
+          </div>
+          <div class="row spread">
+            <div class="card-sub" id="ota-card-desc">无需进 FEL、不丢素材与配置：经 WinUSB 上传当前所选固件至非活动槽，回读 CRC32 通过后试启动（异常自动回滚）。</div>
+            <div class="row">
+              <button class="primary" id="btn-ota-upgrade" onclick="startOtaUpgrade()">⚡ 一键 OTA 升级</button>
+              <button class="sm success" id="btn-ota-confirm" onclick="apiPost('/api/ota/confirm',{})" style="display:none">确认当前槽位</button>
+              <button class="sm" id="btn-ota-rollback" onclick="otaRollback()">回滚上一槽位</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Collapsible Production Batch Preconfig Section -->
+        <div class="collapse-card" id="batch-collapse">
+          <div class="collapse-hdr" onclick="toggleBatchPanel()">
+            <div class="card-title">
+              <span id="batch-arrow">▸</span>
+              <span>产线高级：批量预配置自动连刷（标准通行证 v0.2–v0.6）</span>
+              <span class="badge info">刷完免手动选硬件 · 插机即刷</span>
+              <span class="badge" id="batch-mini-stat">成功 0 / 失败 0</span>
+            </div>
+            <span class="card-sub">点击展开 / 收起</span>
+          </div>
+          <div class="collapse-body grid-2">
+            <div style="display:flex;flex-direction:column;gap:12px">
+              <div class="field">
+                <label>主板硬件版本（批量连刷仅限标准通行证）</label>
+                <div class="seg" id="seg-rev"></div>
+              </div>
+              <div class="field">
+                <label>屏幕驱动类型</label>
+                <div class="seg" id="seg-scr"></div>
+              </div>
+              <div class="field">
+                <label>首次开机落点</label>
+                <div class="seg" id="seg-boot">
+                  <button data-v="1" onclick="setBatchCfg({pre_boot_mode:1})">新手教程</button>
+                  <button data-v="2" onclick="setBatchCfg({pre_boot_mode:2})">直进主屏</button>
+                  <button data-v="0" onclick="setBatchCfg({pre_boot_mode:0})">硬件向导</button>
+                </div>
+              </div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:12px">
+              <div class="kv-grid">
+                <div class="kv"><div class="k">成功台数</div><div class="v" style="color:var(--green)" id="batch-ok">0</div></div>
+                <div class="kv"><div class="k">失败台数</div><div class="v" style="color:var(--red)" id="batch-fail">0</div></div>
+              </div>
+              <div class="kv"><div class="k">产测状态</div><div class="v" id="batch-status" style="font-family:var(--font)">待机</div></div>
+              <div class="row" style="margin-top:auto">
+                <button class="primary" id="btn-batch-toggle" onclick="apiPost('/api/batch/toggle',{})">启动批量自动连刷</button>
+                <button onclick="apiPost('/api/batch/single',{})">单次预配置烧录</button>
+                <button class="sm ghost" onclick="apiPost('/api/batch/reset-count',{})">清零</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Mobile-only Collapsible Mirror, Cache & Troubleshooting Log -->
+        <div class="mob-fold-card mob-only" id="mob-ota-settings-fold">
+          <div class="mob-fold-hdr" onclick="toggleMobFold('mob-ota-settings-fold')">
+            <div class="card-title"><span class="mob-fold-arrow">▸</span><span>加速镜像、缓存与排障日志</span></div>
+            <span class="badge" id="mob-cache-badge">0 MB</span>
+          </div>
+          <div class="mob-fold-body">
+            <div class="field">
+              <label>国内下载加速镜像（GitHub 访问慢时切换）</label>
+              <div class="seg" id="mob-mirror-seg"></div>
+            </div>
+            <div class="row">
+              <input id="mob-mirror-input" style="flex:1" placeholder="自定义镜像前缀（留空直连）">
+              <button class="sm primary" onclick="saveMobMirror()">保存</button>
+            </div>
+            <div class="field">
+              <label>本地缓存管理（<span id="mob-cache-detail">固件 0 MB · 干员 0 MB</span>）</label>
+              <div class="row">
+                <button class="sm" onclick="clearFwCache(true)">清理旧版固件</button>
+                <button class="sm danger" onclick="clearFwCache(false)">清空固件缓存</button>
+                <button class="sm danger" onclick="clearOpsCache()">清空干员缓存</button>
+              </div>
+            </div>
+            <div class="field">
+              <div class="row spread">
+                <label>排障运行日志（<span id="mob-log-count">0 条</span>）</label>
+                <button class="sm ghost" onclick="copyLogs()">复制日志</button>
+              </div>
+              <details class="adv-fold">
+                <summary>展开查看最近日志</summary>
+                <pre class="mob-log-tail" id="mob-log-tail">暂无日志</pre>
+              </details>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAGE 3: APP STORE & BAMBU LAB -->
+      <section class="page" id="page-apps">
+        <div class="page-hdr">
+          <div>
+            <h1 id="apps-page-title">应用商店与拓竹副屏中心</h1>
+            <p id="apps-page-sub">内置官方应用 + 云端 <code>store-apps</code> 第三方 .epapp 扩展商店，按 WinUSB EPM 协议一键热安装，并在本页登录拓竹账号</p>
+          </div>
+          <div class="row">
+            <button class="sm amber mob-hide" id="btn-apps-to-epm" style="display:none" onclick="remoteCmd('usb mode epm')">一键切到 EPM 模式</button>
+            <button class="sm mob-hide" onclick="openStoreBranch('apps')">查看 store-apps 支线</button>
+            <button class="sm primary" id="btn-apps-cloud-sync" onclick="refreshCloudStore('apps')">同步云端应用</button>
+            <button class="sm" onclick="apiPost('/api/epm/probe',{})">探测 EPM 设备</button>
+          </div>
+        </div>
+
+        <!-- App Store Card -->
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">应用包商店（.epapp）<span class="badge info" id="epm-dev-lbl">未连接 EPM</span></div>
+            <div class="row">
+              <div class="seg">
+                <button id="epm-dst-flash" class="active" onclick="apiPost('/api/apps/target',{to_sd:false})">安装到板载 Flash</button>
+                <button id="epm-dst-sd" onclick="apiPost('/api/apps/target',{to_sd:true})">安装到 TF 卡</button>
+              </div>
+              <button class="sm amber" id="btn-apps-update-all" style="display:none" onclick="apiPost('/api/apps/update-all',{})">⬆ 一键更新全部</button>
+              <button class="sm" onclick="apiPost('/api/apps/select-all',{selected:true})">全选</button>
+              <button class="sm" onclick="apiPost('/api/apps/select-all',{selected:false})">清空</button>
+              <button class="sm primary" onclick="apiPost('/api/apps/install',{})">安装选中</button>
+              <button class="sm danger" onclick="apiPost('/api/apps/uninstall',{})">卸载选中</button>
+            </div>
+          </div>
+          <div class="store-bar">
+            <div class="row">
+              <span class="badge info" id="apps-cloud-badge">云端未同步</span>
+              <span class="card-sub" id="apps-cloud-desc">点击右上角「同步云端应用」拉取 store-apps 支线中的第三方 .epapp 扩展；选中云端应用点击「安装选中」时将自动下载并校验 SHA-256。</span>
+            </div>
+            <div class="seg" id="apps-filter-seg">
+              <button class="active" data-f="all" onclick="setAppsFilter('all')">全部</button>
+              <button data-f="builtin" onclick="setAppsFilter('builtin')">官方内置</button>
+              <button data-f="cloud" onclick="setAppsFilter('cloud')">云端扩展</button>
+            </div>
+          </div>
+          <div class="prog-wrap" id="apps-dl-box" style="display:none">
+            <div class="row spread">
+              <span id="apps-dl-stage" style="font-weight:600;font-size:12px">正在下载云端应用...</span>
+              <span id="apps-dl-pct" style="font-family:var(--mono);color:var(--accent)">0%</span>
+            </div>
+            <div class="prog-bar"><div class="prog-fill" id="apps-dl-bar"></div></div>
+          </div>
+          <div class="app-grid" id="app-grid"></div>
+        </div>
+
+        <!-- Bambu Lab Cloud & Auto-Managed LAN Bridge (Collapsed on mobile) -->
+        <div class="mob-fold-card" id="bambu-fold-card">
+          <div class="mob-fold-hdr" onclick="toggleMobFold('bambu-fold-card')">
+            <div class="card-title"><span class="mob-fold-arrow">▸</span><span>拓竹打印机绑定（可选）</span></div>
+            <span class="badge" id="bambu-fold-badge">未登录</span>
+          </div>
+          <div class="mob-fold-body">
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-hdr">
+                  <div class="card-title">拓竹云端登录与打印机发现</div>
+                  <span class="badge" id="bambu-sess-badge">未登录</span>
+                </div>
+                <div class="row">
+                  <div class="field" id="bambu-region-field" style="max-width:130px">
+                    <label>服务器区域</label>
+                    <select id="bambu-region">
+                      <option value="cn">中国大陆 (CN)</option>
+                      <option value="global">国际区 (Global)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label>拓竹账号（邮箱 / 手机号）</label>
+                    <input id="bambu-account" placeholder="输入拓竹账号">
+                  </div>
+                  <button class="sm mob-no-mt" style="margin-top:18px" onclick="bambuSendCode()">发验证码</button>
+                </div>
+                <div class="row">
+                  <div class="field">
+                    <label>6 位验证码</label>
+                    <input id="bambu-code" placeholder="查收邮件/短信验证码">
+                  </div>
+                  <button class="primary mob-no-mt" style="margin-top:18px" onclick="bambuLogin()">登录并识别打印机</button>
+                  <button class="sm ghost mob-no-mt" style="margin-top:18px" onclick="apiPost('/api/bambu/logout',{})">退出账号</button>
+                </div>
+                <div class="card-sub" id="bambu-status">输入拓竹邮箱或手机号 → 发验证码 → 登录，自动拉取名下打印机并做局域网 SSDP 探测。</div>
+              </div>
+
+              <div class="card">
+                <div class="card-hdr">
+                  <div class="card-title">选择打印机并写入设备（bambulab.txt）</div>
+                  <div class="row">
+                    <button class="sm" onclick="apiPost('/api/bambu/read-device',{})">读取设备配置</button>
+                    <button class="sm" onclick="apiPost('/api/bambu/refresh',{})">刷新列表</button>
+                    <button class="sm mob-hide" id="btn-bambu-import-txt" onclick="bambuImportTxt()">导入 txt</button>
+                  </div>
+                </div>
+                <div class="printer-list" id="bambu-printers">
+                  <div class="card-sub">尚未获取打印机列表，请先登录拓竹账号或点击「读取设备配置」。</div>
+                </div>
+                <div class="row">
+                  <div class="field">
+                    <label>局域网 IP</label>
+                    <input id="bambu-ip" placeholder="例如 192.168.1.20">
+                  </div>
+                  <div class="field">
+                    <label>局域网访问码（8 位，自动填充）</label>
+                    <input id="bambu-access" type="password" placeholder="Access Code">
+                  </div>
+                </div>
+                <div class="row spread">
+                  <div style="display:flex;flex-direction:column;gap:4px">
+                    <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer">
+                      <input type="checkbox" id="bambu-cloud-only"> 仅使用云端模式（不同局域网时勾选）
+                    </label>
+                    <label id="bambu-use-bridge-wrap" style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer">
+                      <input type="checkbox" id="bambu-use-bridge" checked> 自动写入本机 Wi-Fi 相机桥接（<span id="bambu-bridge-cfg-hint" style="font-family:var(--mono)">camera_host=...</span>）
+                    </label>
+                  </div>
+                  <button class="success" onclick="bambuBind()">一键写入设备</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Auto-Managed LAN :6000 Camera Bridge Status Bar -->
+        <div class="bridge-bar" id="bambu-bridge-bar">
+          <div class="row spread">
+            <div class="row">
+              <span style="font-weight:700;font-size:13.5px">拓竹 Wi-Fi 局域网相机桥接（全自动托管）</span>
+              <span class="badge" id="bambu-bridge-badge">待机</span>
+              <span class="card-sub" id="bambu-dev-cfg-summary"></span>
+            </div>
+            <div class="row">
+              <button class="sm amber" id="btn-bambu-sync-bridge" style="display:none" onclick="apiPost('/api/bambu/sync-bridge',{})">⚡ 一键同步最新桥接地址到设备</button>
+              <button class="sm" id="btn-bambu-bridge-toggle" onclick="bambuBridgeToggle()">启动桥接</button>
+            </div>
+          </div>
+          <div class="card-sub" id="bambu-bridge-status">连接设备或登录拓竹账号后，工具箱会自动读取打印机 IP 并静默托管 :6000 相机桥接。</div>
+          <details class="adv-fold">
+            <summary>高级桥接设置（手动指定打印机 IP / 端口）</summary>
+            <div class="row">
+              <div class="field">
+                <label>目标打印机 IP（RTSPS :322）</label>
+                <input id="bambu-bridge-ip" placeholder="例如 192.168.1.20">
+              </div>
+              <div class="field" style="max-width:130px">
+                <label>监听端口</label>
+                <input id="bambu-bridge-port" value="6000" placeholder="6000">
+              </div>
+              <div class="field">
+                <label>当前桥接配置行</label>
+                <input id="bambu-bridge-snippet" readonly style="font-family:var(--mono)" value="camera_host=检测中...">
+              </div>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <!-- PAGE 3.5: CLOUD OPERATOR ASSET LIBRARY (store-operators) -->
+      <section class="page" id="page-operators">
+        <div class="page-hdr">
+          <div>
+            <h1>云端干员素材库（store-operators）</h1>
+            <p>从独立孤儿支线自动拉取干员动态/静态通行证素材，SHA-256 校验后经 WinUSB EPM 推送到 <code>assets/&lt;id&gt;/</code> 并执行 <code>prts reload</code> 热生效</p>
+          </div>
+          <div class="row">
+            <button class="sm amber mob-hide" id="btn-ops-to-epm" style="display:none" onclick="remoteCmd('usb mode epm')">一键切到 EPM 模式</button>
+            <button class="sm mob-hide" onclick="openStoreBranch('operators')">查看 store-operators 支线</button>
+            <button class="sm mob-hide" onclick="clearOpsCache()">清理本地缓存</button>
+            <button class="sm primary" id="btn-ops-sync" onclick="refreshCloudStore('operators')">同步云端干员库</button>
+          </div>
+        </div>
+
+        <div class="prog-wrap" id="ops-dl-box" style="display:none">
+          <div class="row spread">
+            <span id="ops-dl-stage" style="font-weight:600;font-size:12.5px">正在下载干员素材包...</span>
+            <span id="ops-dl-pct" style="font-family:var(--mono);color:var(--accent)">0%</span>
+          </div>
+          <div class="prog-bar"><div class="prog-fill" id="ops-dl-bar"></div></div>
+        </div>
+
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">
+              <span>云端干员目录</span>
+              <span class="badge info" id="ops-branch-badge">未同步</span>
+              <span class="badge" id="ops-epm-badge">未连接 EPM</span>
+            </div>
+            <div class="row">
+              <div class="seg">
+                <button id="ops-dst-flash" class="active" onclick="setOpsTargetSD(false)">推送到板载 Flash</button>
+                <button id="ops-dst-sd" onclick="setOpsTargetSD(true)">推送到 TF 卡</button>
+              </div>
+              <button class="sm" onclick="apiPost('/api/epm/probe',{})">探测 EPM</button>
+            </div>
+          </div>
+
+          <div class="store-bar">
+            <div class="row" style="flex:1;min-width:220px">
+              <input id="ops-search" placeholder="搜索干员名称、代号、阵营、作者或标签..." style="max-width:300px" oninput="renderOperatorsGrid()">
+              <div class="seg" id="ops-faction-seg">
+                <button class="active" data-faction="" onclick="setOpsFaction('')">全部阵营</button>
+              </div>
+            </div>
+            <div class="card-sub" id="ops-cache-summary" style="font-family:var(--mono)">本地缓存：0 个 · 0 MB</div>
+          </div>
+
+          <div class="kv" id="ops-err-box" style="display:none;border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.08);color:#fde68a"></div>
+
+          <div class="op-grid" id="ops-grid"></div>
+        </div>
+      </section>
+
+      <!-- PAGE 4: CAST, VDD, PCMON & TUNNEL -->
+      <section class="page" id="page-companion">
+        <div class="page-hdr">
+          <div>
+            <h1>60 FPS 副屏投屏与电脑性能监控</h1>
+            <p id="comp-target-sub">通过 USB RNDIS（192.168.7.1）或板载 Wi-Fi 局域网 IP 提供硬编 H.264 投屏、MttVDD 虚拟扩展屏、实时硬件监控及 B 站/拓竹反向隧道</p>
+          </div>
+          <div class="row">
+            <span class="badge info" id="comp-target-badge">目标: 192.168.7.1</span>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <!-- USB Cast Card -->
+          <div class="card">
+            <div class="card-hdr">
+              <div class="card-title">USB 副屏投屏（Media Foundation H.264）</div>
+              <span class="badge" id="cast-badge">未启动</span>
+            </div>
+            <div class="row">
+              <div class="field">
+                <label>捕获画面来源（显示器 / 窗口）</label>
+                <select id="cast-src" onchange="setCastCfg({source_idx:parseInt(this.value,10)})"></select>
+              </div>
+              <button class="sm" style="margin-top:18px" onclick="apiPost('/api/cast/refresh',{})">刷新</button>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label>方向</label>
+                <div class="seg">
+                  <button id="cast-land" onclick="setCastCfg({landscape:true})">横屏</button>
+                  <button id="cast-port" onclick="setCastCfg({landscape:false})">竖屏</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>帧率</label>
+                <div class="seg">
+                  <button id="cast-fps30" onclick="setCastCfg({target_fps:30})">30 FPS</button>
+                  <button id="cast-fps60" onclick="setCastCfg({target_fps:60})">60 FPS</button>
+                </div>
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label>编码器</label>
+                <div class="seg">
+                  <button id="cast-h264" onclick="setCastCfg({use_h264:true})">H.264 硬编</button>
+                  <button id="cast-tile" onclick="setCastCfg({use_h264:false})">Tile 轻量</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>清晰度预设</label>
+                <div class="seg">
+                  <button id="cast-q0" onclick="setCastCfg({quality_preset:0})">流畅</button>
+                  <button id="cast-q1" onclick="setCastCfg({quality_preset:1})">均衡</button>
+                  <button id="cast-q2" onclick="setCastCfg({quality_preset:2})">高清</button>
+                </div>
+              </div>
+            </div>
+            <div class="row">
+              <button class="sm" id="cast-cursor" onclick="toggleCastFlag('show_cursor')">显示鼠标</button>
+              <button class="sm" id="cast-autovdd" onclick="toggleCastFlag('auto_vdd')">自动启停虚拟屏</button>
+              <button class="sm" id="btn-vdd-install" onclick="apiPost('/api/vdd/install',{})">安装 MttVDD 虚拟屏</button>
+              <button class="sm" id="btn-vdd-toggle" onclick="apiPost('/api/vdd/toggle',{})">启停虚拟屏</button>
+            </div>
+            <div class="kv"><div class="k">推流遥测 / 虚拟屏状态</div><div class="v" id="cast-stat">—</div></div>
+            <div class="row">
+              <button class="primary" id="btn-cast-toggle" onclick="apiPost('/api/cast/toggle',{})">启动 USB 副屏投屏</button>
+            </div>
+          </div>
+
+          <!-- PC Monitor + Reverse Tunnel -->
+          <div style="display:flex;flex-direction:column;gap:14px">
+            <div class="card">
+              <div class="card-hdr">
+                <div class="card-title">电脑性能监控推送（pc_monitor）</div>
+                <span class="badge" id="pcmon-badge">未启动</span>
+              </div>
+              <div class="meter">
+                <div class="meter-top"><span>CPU 占用</span><span id="m-cpu" style="font-family:var(--mono)">0%</span></div>
+                <div class="meter-track"><div class="meter-fill" id="b-cpu" style="width:0%"></div></div>
+              </div>
+              <div class="meter">
+                <div class="meter-top"><span>GPU 占用</span><span id="m-gpu" style="font-family:var(--mono)">0%</span></div>
+                <div class="meter-track"><div class="meter-fill" id="b-gpu" style="width:0%;background:var(--green)"></div></div>
+              </div>
+              <div class="meter">
+                <div class="meter-top"><span>内存使用</span><span id="m-ram" style="font-family:var(--mono)">0 / 0 MB</span></div>
+                <div class="meter-track"><div class="meter-fill" id="b-ram" style="width:0%;background:var(--amber)"></div></div>
+              </div>
+              <div class="row spread">
+                <div class="seg">
+                  <button id="pcmon-hz2" onclick="apiPost('/api/pcmon/hz',{hz:2})">2 Hz</button>
+                  <button id="pcmon-hz4" onclick="apiPost('/api/pcmon/hz',{hz:4})">4 Hz</button>
+                </div>
+                <button class="primary" id="btn-pcmon-toggle" onclick="apiPost('/api/pcmon/toggle',{})">启动性能推送</button>
+              </div>
+              <div class="card-sub" style="margin-top:6px">提示：免防火墙反向网络隧道（支持 B 站与拓竹 X2D 推流）已在后台自动静默运行，状态可在顶栏查看或点击切换。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAGE 5: TOOLS & DRIVERS -->
+      <section class="page" id="page-tools">
+        <div class="page-hdr">
+          <div>
+            <h1 id="tools-page-title">驱动修复与高级调试工具</h1>
+            <p id="tools-page-sub">检查本机 xfel / libusb / Zadig / MttVDD 依赖状态，或直接向设备发送调试指令</p>
+          </div>
+        </div>
+
+        <div class="grid-2" id="tools-grid">
+          <div class="card" id="card-tools-drivers">
+            <div class="card-hdr">
+              <div class="card-title">环境与驱动状态自检</div>
+              <button class="sm amber" onclick="apiPost('/api/tools/zadig',{})">以管理员启动 Zadig</button>
+            </div>
+            <div class="kv-grid">
+              <div class="kv"><div class="k">xfel.exe / libusb</div><div class="v" id="env-xfel">—</div></div>
+              <div class="kv"><div class="k">Zadig 驱动工具</div><div class="v" id="env-zadig">—</div></div>
+              <div class="kv"><div class="k">MttVDD 虚拟屏驱动</div><div class="v" id="env-vdd">—</div></div>
+              <div class="kv"><div class="k">当前权限</div><div class="v" id="env-admin">—</div></div>
+            </div>
+            <div class="card-sub">若插机后「FEL 未连接」，请点击上方启动 Zadig → Options 勾选 List All Devices → 选中 USB Device (VID_1F3A PID_EFE8) → 替换为 WinUSB 驱动。</div>
+          </div>
+
+          <div class="card" id="card-tools-cli">
+            <div class="card-hdr">
+              <div class="card-title">设备 CLI 指令终端（经 RNDIS / EPM）</div>
+              <span class="badge">免接串口线</span>
+            </div>
+            <div class="row">
+              <input id="cli-input" style="flex:1;font-family:var(--mono)" placeholder="输入板端 CLI 命令，例如: info / bat / disp stat / app list" onkeydown="if(event.key==='Enter')sendCustomCli()">
+              <button class="primary" onclick="sendCustomCli()">发送</button>
+            </div>
+            <textarea id="cli-out" rows="7" readonly style="width:100%;font-family:var(--mono);font-size:11.5px;resize:none;color:#cbd5e1"></textarea>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAGE 6: SOFTWARE & FIRMWARE UPDATE CENTER -->
+      <section class="page" id="page-update">
+        <div class="page-hdr">
+          <div>
+            <h1>软件与固件更新中心</h1>
+            <p>工具箱本体与板端固件完全解耦：支持秒级软件原地自更新、固件按需下载与本地缓存复用，兼容 GitHub 直连与国内镜像加速</p>
+          </div>
+          <div class="row">
+            <button class="sm" onclick="apiPost('/api/update/open-release',{})">打开 Release 页面</button>
+            <button class="sm primary" id="btn-upd-check" onclick="checkUpdates()">检查更新</button>
+          </div>
+        </div>
+
+        <div class="kv" id="upd-err" style="display:none;border-color:rgba(239,68,68,.5);background:rgba(239,68,68,.1);color:#fecaca"></div>
+
+        <div class="prog-wrap" id="upd-dl-box" style="display:none">
+          <div class="row spread">
+            <span id="upd-dl-stage" style="font-weight:600;font-size:12.5px">准备下载...</span>
+            <span id="upd-dl-pct" style="font-family:var(--mono);color:var(--accent)">0%</span>
+          </div>
+          <div class="prog-bar"><div class="prog-fill" id="upd-dl-bar"></div></div>
+        </div>
+
+        <!-- Connected Device Firmware Comparison Bar -->
+        <div class="upd-dev-bar" id="upd-dev-bar">
+          <div>
+            <div style="font-weight:700;font-size:13px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span>已连接设备固件状态</span>
+              <span class="badge" id="upd-dev-badge">未检测</span>
+            </div>
+            <div class="card-sub" id="upd-dev-summary" style="margin-top:3px">连接运行 ArkEPass RTOS 的设备（EPM 模式）后自动对比板端槽位与云端最新版本。</div>
+          </div>
+          <div class="row">
+            <button class="sm amber" id="btn-upd-dev-dl" style="display:none" onclick="downloadDeviceMatchedFW()">下载匹配新版固件 (.epu)</button>
+            <button class="sm" id="btn-upd-go-flash" onclick="go('flash')">前往烧录 / OTA</button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <!-- Left: Desktop Toolbox Self-Update / Mobile App Info -->
+          <div class="card" id="card-upd-toolbox">
+            <div class="card-hdr">
+              <div class="card-title"><span id="upd-tb-title">桌面工具箱本体更新</span> <span class="badge" id="upd-tb-badge">待检测</span></div>
+              <span class="card-sub" id="upd-last-check" style="font-family:var(--mono)">尚未检查</span>
+            </div>
+            <div class="kv-grid">
+              <div class="kv"><div class="k">当前运行版本</div><div class="v" id="upd-tb-cur">—</div></div>
+              <div class="kv"><div class="k">云端最新版本</div><div class="v" id="upd-tb-lat">—</div></div>
+            </div>
+            <div class="upd-notes" id="upd-tb-notes">点击右上角「检查更新」获取最新工具箱与固件发布说明。</div>
+            <div class="row" style="margin-top:auto">
+              <button class="primary" id="btn-upd-self" onclick="selfUpdateToolbox()" disabled style="flex:1">一键下载并原地更新</button>
+              <button class="sm" id="btn-upd-open-rel-card" onclick="apiPost('/api/update/open-release',{})">浏览器查看</button>
+            </div>
+          </div>
+
+          <!-- Right: Source & Mirror Acceleration Settings -->
+          <div class="card">
+            <div class="card-hdr">
+              <div class="card-title">更新源与国内镜像加速</div>
+              <span class="badge info" id="upd-src-badge">GitHub Releases</span>
+            </div>
+            <div class="field">
+              <label>下载加速预设（解决国内访问 GitHub 较慢或超时）</label>
+              <div class="seg" id="upd-mirror-seg"></div>
+            </div>
+            <div class="field">
+              <label>自定义镜像前缀（留空表示直连，如 https://ghfast.top/）</label>
+              <input id="upd-mirror-input" placeholder="留空直连 GitHub，或填写加速代理前缀">
+            </div>
+            <details class="adv-fold">
+              <summary>高级：自定义 GitHub 仓库 / 云端商店支线 / 自托管 manifest</summary>
+              <div style="display:flex;flex-direction:column;gap:8px;margin-top:6px">
+                <div class="field">
+                  <label>GitHub 仓库（owner/repo）</label>
+                  <input id="upd-repo-input" placeholder="Rafael-Ikaros/ArkEpass-RTOS">
+                </div>
+                <div class="row">
+                  <div class="field">
+                    <label>云端应用商店支线</label>
+                    <input id="upd-apps-branch" placeholder="store-apps">
+                  </div>
+                  <div class="field">
+                    <label>云端干员素材支线</label>
+                    <input id="upd-ops-branch" placeholder="store-operators">
+                  </div>
+                </div>
+                <div class="field">
+                  <label>自定义 update-manifest.json 完整地址（留空使用 GitHub Release）</label>
+                  <input id="upd-custom-manifest" placeholder="https://example.com/arkepass/update-manifest.json">
+                </div>
+              </div>
+            </details>
+            <div class="row spread" style="margin-top:auto">
+              <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text);cursor:pointer">
+                <input type="checkbox" id="upd-autocheck" checked>
+                启动工具箱时静默检查更新
+              </label>
+              <button class="sm primary" onclick="saveUpdateConfig(true)">保存并检查</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Cloud Firmware Variants (On-Demand Download) -->
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">云端固件按需下载（不打包进工具箱，用哪份下哪份） <span class="badge info" id="upd-fw-ver-badge">未获取</span></div>
+            <span class="card-sub">下载自动校验 SHA-256，完成后自动挂载到「固件烧录中心」</span>
+          </div>
+          <div class="upd-variant-grid" id="upd-fw-variants">
+            <div class="card-sub" style="padding:8px 2px">点击右上角「检查更新」拉取云端标准版与大屏精简版固件列表。</div>
+          </div>
+        </div>
+
+        <!-- Dual-Branch Cloud Store Sync Overview -->
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">云端双支线内容商店状态（与 main 代码历史完全隔离）</div>
+            <div class="row">
+              <button class="sm primary" onclick="refreshCloudStore('all')">同步双支线索引</button>
+              <button class="sm" onclick="go('apps')">前往应用商店</button>
+              <button class="sm" onclick="go('operators')">前往干员素材库</button>
+            </div>
+          </div>
+          <div class="kv-grid">
+            <div class="kv">
+              <div class="k">第三方应用支线（<span id="upd-store-apps-br">store-apps</span>）</div>
+              <div class="v" id="upd-store-apps-stat">尚未同步</div>
+            </div>
+            <div class="kv">
+              <div class="k">干员素材支线（<span id="upd-store-ops-br">store-operators</span>）</div>
+              <div class="v" id="upd-store-ops-stat">尚未同步</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Local Firmware Cache Management -->
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">本地固件缓存管理 <span class="badge" id="upd-cache-size-badge">0 MB</span></div>
+            <div class="row">
+              <button class="sm" onclick="clearFwCache(true)">清理旧版（保留最新）</button>
+              <button class="sm danger" onclick="clearFwCache(false)">清空全部缓存</button>
+            </div>
+          </div>
+          <div class="card-sub" id="upd-cache-dir" style="font-family:var(--mono)">缓存目录：—</div>
+          <div id="upd-cache-list" style="display:flex;flex-direction:column;gap:8px">
+            <div class="card-sub">当前暂无本地缓存固件。</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- COLLAPSIBLE LOG DRAWER (desktop only; mobile uses compact fold in Upgrade tab) -->
+  <footer class="log-drawer collapsed" id="log-drawer">
+    <div class="log-bar" onclick="toggleLogs()">
+      <div class="row">
+        <span style="font-weight:700;font-size:12px" id="log-toggle-lbl">▸ 实时运行日志</span>
+        <span class="badge" id="log-count">0 条</span>
+      </div>
+      <div class="row" onclick="event.stopPropagation()">
+        <button class="sm ghost" onclick="copyLogs()">复制</button>
+        <button class="sm ghost" onclick="clearLogs()">清空</button>
+      </div>
+    </div>
+    <div class="log-body" id="log-body"></div>
+  </footer>
+
+  <!-- MOBILE PORTABLE 4-TAB DIRECT NAVIGATION BAR -->
+  <nav class="mobile-nav" id="mobile-nav" aria-label="移动端主导航">
+    <button class="mnav-item active" data-page="overview" onclick="goMobileDeviceTab()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+      <span>设备</span>
+    </button>
+    <button class="mnav-item" data-page="operators" onclick="go('operators')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+      <span>干员</span>
+      <span class="mnav-badge" id="mnav-ops-badge"></span>
+    </button>
+    <button class="mnav-item" data-page="apps" onclick="go('apps')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+      <span>商店</span>
+      <span class="mnav-badge" id="mnav-apps-badge"></span>
+    </button>
+    <button class="mnav-item" data-page="flash" onclick="go('flash')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      <span id="mnav-flash-label">升级</span>
+      <span class="mnav-badge warn" id="mnav-flash-badge"></span>
+    </button>
+  </nav>
+</div>
+
+<!-- Hidden multipart file upload inputs for mobile / non-dialog platforms -->
+<input type="file" id="upload-pkg-input" accept=".epu,.epfw,.zip,.img" style="display:none" onchange="handleFileUpload(this,'/api/upload/pkg','固件包')">
+<input type="file" id="upload-fw-input" accept=".epu,.epfw" style="display:none" onchange="handleFileUpload(this,'/api/upload/fw','固件 (.epu)')">
+<input type="file" id="upload-bambu-input" accept=".txt,text/plain" style="display:none" onchange="handleFileUpload(this,'/api/upload/bambu-txt','bambulab.txt')">
+<div id="toast"></div>
+
+<script>
+const ALL_REVS = ['v0.2','v0.3','v0.5','v0.6','B0.1 10寸价签'];
+const ALL_SCRS = ['老五','HSD','BOE','v0.35 BOE','v0.35 HSD','HG4274 G6','LCD10 800×1280'];
+const BATCH_REVS = ['v0.2','v0.3','v0.5','v0.6'];
+const BATCH_SCRS = ['老五','HSD','BOE','v0.35 BOE','v0.35 HSD','HG4274 G6'];
+const URL_PARAMS = new URLSearchParams(location.search);
+const PREVIEW_MOBILE = URL_PARAMS.get('mobile') === '1';
+const DEFAULT_CAPS = {
+  platform: 'windows', mobile: false, epm: true, ota: true, app_store: true,
+  operators: true, wifi: true, remote: true, rndis: true, cli: true,
+  bambu_cloud: true, bambu_bridge: true, fel: true, adb: true, sd_writer: true,
+  batch_flash: true, cast: true, pcmon: true, vdd: true, tunnel: true,
+  self_update: true, file_dialog: true, file_upload: true
+};
+const MOBILE_PREVIEW_CAPS = {
+  platform: 'android', mobile: true, epm: true, ota: true, app_store: true,
+  operators: true, wifi: true, remote: true, rndis: false, cli: false,
+  bambu_cloud: true, bambu_bridge: false, fel: false, adb: false, sd_writer: false,
+  batch_flash: false, cast: false, pcmon: false, vdd: false, tunnel: false,
+  self_update: false, file_dialog: false, file_upload: true
+};
+let S = null;
+let CAPS = PREVIEW_MOBILE ? {...MOBILE_PREVIEW_CAPS} : {...DEFAULT_CAPS};
+let currentPage = 'overview';
+let lastMobileDevPage = 'overview';
+let logSeq = 0;
+let logLines = [];
+let previewRot = 0;
+let autoSnapTimer = null;
+let selectedPrinterIdx = 0;
+let selectedWifiBSSID = '';
+
+function getCapabilities(s){
+  const base = (s && s.capabilities) ? {...DEFAULT_CAPS, ...s.capabilities} : {...DEFAULT_CAPS};
+  return PREVIEW_MOBILE ? {...base, ...MOBILE_PREVIEW_CAPS} : base;
+}
+function hasCap(name){
+  return !!(CAPS && CAPS[name]);
+}
+function setCapHidden(id, hide){
+  const el = document.getElementById(id);
+  if(el) el.classList.toggle('cap-hidden', !!hide);
+}
+function applyCapabilitiesUI(caps){
+  CAPS = caps || CAPS;
+  const isMob = !!CAPS.mobile;
+  document.body.classList.toggle('is-mobile', isMob);
+
+  const titleTxt = isMob ? 'ArkEPass 手机伴侣' : 'ArkEPass 统一桌面工具箱';
+  const bt = document.getElementById('brand-title-txt');
+  if(bt && bt.textContent !== titleTxt) bt.textContent = titleTxt;
+  if(document.title !== titleTxt) document.title = titleTxt;
+
+  // Hide desktop-only pills, nav items & sections
+  setCapHidden('pill-adb', !CAPS.adb);
+  setCapHidden('pill-fel', !CAPS.fel);
+  setCapHidden('pill-rndis', !CAPS.rndis);
+  setCapHidden('pill-admin', !CAPS.sd_writer);
+  setCapHidden('pill-tun', !CAPS.tunnel);
+
+  const hasCompanion = !!(CAPS.cast || CAPS.pcmon);
+  const hasTools = !!(CAPS.cli || CAPS.fel || CAPS.vdd);
+  setCapHidden('nav-item-companion', !hasCompanion);
+  setCapHidden('nav-item-tools', !hasTools);
+  setCapHidden('nav-item-update', isMob);
+
+  // Overview / Wi-Fi / Apps portable copy
+  const ovTitle = document.getElementById('ov-page-title');
+  if(ovTitle) ovTitle.textContent = isMob ? '设备状态与快捷控制' : '设备总览与无按键虚拟遥控';
+  const ovSub = document.getElementById('ov-page-sub');
+  if(ovSub) ovSub.textContent = isMob
+    ? '通过 USB OTG (EPM) 查看通行证状态、发送快捷按键指令，或切换顶部页签进行 Wi-Fi 配网'
+    : '支持通过 USB RNDIS（192.168.7.1）、板载 Wi-Fi 局域网 IP 或 WinUSB EPM 远程操控无实体按键的 B0.1 10寸价签';
+  const ovLinkK = document.getElementById('ov-link-k');
+  if(ovLinkK) ovLinkK.textContent = isMob ? '连接通道' : '网络 / 遥控通道';
+  const ovRemBadge = document.getElementById('ov-remote-badge');
+  if(ovRemBadge) ovRemBadge.textContent = isMob ? 'USB EPM' : 'RNDIS / EPM 双通路';
+  const wifiTitle = document.getElementById('wifi-page-title');
+  if(wifiTitle) wifiTitle.textContent = isMob ? 'Wi-Fi 无线配网' : 'XR819 Wi-Fi 无线配网与局域网直连';
+  const wifiSub = document.getElementById('wifi-page-sub');
+  if(wifiSub) wifiSub.textContent = isMob
+    ? '扫描并连接 2.4GHz 热点（支持手机热点或现场 Wi-Fi），可保存至板载 Flash 下次自动回连'
+    : '扫描并连接 2.4GHz 无线热点，获取板载 wl0 局域网 IP 后可摆脱 USB 数据线进行无线遥控、截屏、投屏与监控推送';
+  const appsTitle = document.getElementById('apps-page-title');
+  if(appsTitle) appsTitle.textContent = isMob ? '应用商店 (.epapp)' : '应用商店与拓竹副屏中心';
+  const appsSub = document.getElementById('apps-page-sub');
+  if(appsSub) appsSub.innerHTML = isMob
+    ? '官方内置 + 云端第三方 <code>.epapp</code> 扩展，一键安装到板载 Flash 或 TF 卡'
+    : '内置官方应用 + 云端 <code>store-apps</code> 第三方 .epapp 扩展商店，按 WinUSB EPM 协议一键热安装，并在本页登录拓竹账号';
+
+  const isOtaOnly = !CAPS.fel && !CAPS.sd_writer;
+  setCapHidden('btn-flash-refresh-sd', !CAPS.sd_writer);
+  setCapHidden('chip-sd', !CAPS.sd_writer);
+  setCapHidden('card-path-nand', !CAPS.fel);
+  setCapHidden('card-path-sd', !CAPS.sd_writer);
+  setCapHidden('flash-dual-paths', isOtaOnly);
+  setCapHidden('batch-collapse', !CAPS.batch_flash);
+
+  const navFlashLbl = document.getElementById('nav-flash-label');
+  if(navFlashLbl) navFlashLbl.textContent = isOtaOnly ? 'OTA 升级' : '固件烧录中心';
+  const mnavFlashLbl = document.getElementById('mnav-flash-label');
+  if(mnavFlashLbl) mnavFlashLbl.textContent = isOtaOnly ? '升级' : '烧录';
+  const fTitle = document.getElementById('flash-page-title');
+  if(fTitle) fTitle.textContent = isOtaOnly ? '免拆机 A/B OTA 升级' : '固件烧录中心';
+  const fSub = document.getElementById('flash-page-sub');
+  if(fSub) fSub.textContent = isOtaOnly
+    ? '对比云端新版或上传本地 .epu 固件包，经 USB EPM 写入非活动 A/B 槽位并校验后自动试启动'
+    : '统一固件包一步加载：同界面直达板载 SPI-NAND 刷写（支持 ADB 免拆机进 FEL）与 TF 卡冷启写卡';
+  const otaTitle = document.getElementById('ota-card-title');
+  if(otaTitle) otaTitle.textContent = isOtaOnly ? '免拆机一键 A/B OTA 升级' : '路径 C · 免拆机一键 A/B OTA 升级';
+  const otaDesc = document.getElementById('ota-card-desc');
+  if(otaDesc) otaDesc.textContent = isOtaOnly
+    ? '无需进 FEL、不丢素材与配置：经 USB EPM 上传当前所选固件至非活动槽，回读 CRC32 通过后试启动（异常自动回滚）。'
+    : '无需进 FEL、不丢素材与配置：经 WinUSB 上传当前所选固件至非活动槽，回读 CRC32 通过后试启动（异常自动回滚）。';
+  const btnUpdGoFlash = document.getElementById('btn-upd-go-flash');
+  if(btnUpdGoFlash) btnUpdGoFlash.textContent = isOtaOnly ? '前往 OTA 升级' : '前往烧录 / OTA';
+
+  // File picker vs multipart upload button labels
+  const useUpload = !CAPS.file_dialog;
+  const btnPickPkg = document.getElementById('btn-pick-pkg');
+  if(btnPickPkg){
+    btnPickPkg.textContent = useUpload ? (CAPS.sd_writer ? '上传固件/镜像...' : '上传本地 .epu/.zip') : '导入本地固件...';
+    btnPickPkg.title = useUpload ? '通过浏览器文件选择器上传本地固件包' : '从本地磁盘导入 .epu / .img / 融合包 .zip';
+  }
+  const pkgInp = document.getElementById('upload-pkg-input');
+  if(pkgInp) pkgInp.accept = CAPS.sd_writer ? '.epu,.epfw,.zip,.img' : '.epu,.epfw,.zip';
+  const btnBambuImp = document.getElementById('btn-bambu-import-txt');
+  if(btnBambuImp) btnBambuImp.textContent = useUpload ? '上传 txt' : '导入 txt';
+
+  // Bambu LAN bridge (desktop-only)
+  setCapHidden('bambu-bridge-bar', !CAPS.bambu_bridge);
+  setCapHidden('bambu-use-bridge-wrap', !CAPS.bambu_bridge);
+
+  // Tools page: hide Windows driver panel when neither FEL nor VDD is supported
+  const hideDrivers = !CAPS.fel && !CAPS.vdd;
+  setCapHidden('card-tools-drivers', hideDrivers);
+  const tGrid = document.getElementById('tools-grid');
+  if(tGrid) tGrid.classList.toggle('tools-single', hideDrivers);
+  const tNavLbl = document.getElementById('nav-tools-label');
+  if(tNavLbl) tNavLbl.textContent = hideDrivers ? 'CLI 调试终端' : '驱动与高级工具';
+  const tTitle = document.getElementById('tools-page-title');
+  if(tTitle) tTitle.textContent = hideDrivers ? '设备 CLI 调试终端' : '驱动修复与高级调试工具';
+  const tSub = document.getElementById('tools-page-sub');
+  if(tSub) tSub.textContent = hideDrivers
+    ? '经 USB EPM、RNDIS 或局域网 Wi-Fi 直接向设备发送 CLI 调试指令'
+    : '检查本机 xfel / libusb / Zadig / MttVDD 依赖状态，或直接向设备发送调试指令';
+
+  // Update center: hide desktop .exe self-update button on mobile
+  setCapHidden('btn-upd-self', !CAPS.self_update);
+  const updTbTitle = document.getElementById('upd-tb-title');
+  if(updTbTitle) updTbTitle.textContent = CAPS.self_update ? '桌面工具箱本体更新' : '伴侣应用与发布日志';
+  const updRelBtn = document.getElementById('btn-upd-open-rel-card');
+  if(updRelBtn){
+    updRelBtn.textContent = CAPS.self_update ? '浏览器查看' : '前往 Releases 下载新版';
+    updRelBtn.className = CAPS.self_update ? 'sm' : 'primary';
+    updRelBtn.style.flex = CAPS.self_update ? '' : '1';
+  }
+
+  if((currentPage === 'companion' && !hasCompanion) ||
+     (currentPage === 'tools' && !hasTools) ||
+     (currentPage === 'update' && isMob)){
+    go(currentPage === 'update' && isMob ? 'flash' : 'overview');
+  } else {
+    syncMobileDeviceSubNav();
+  }
+}
+
+function toggleMobFold(id, forceOpen){
+  const el = document.getElementById(id);
+  if(!el) return;
+  const open = (forceOpen !== undefined) ? !!forceOpen : !el.classList.contains('open');
+  el.classList.toggle('open', open);
+  const arr = el.querySelector('.mob-fold-arrow');
+  if(arr) arr.textContent = open ? '▾' : '▸';
+}
+
+function syncMobileDeviceSubNav(){
+  const wrap = document.getElementById('mob-dev-seg-wrap');
+  const inDevGroup = (currentPage === 'overview' || currentPage === 'wifi');
+  if(wrap) wrap.classList.toggle('show', inDevGroup);
+  document.getElementById('mob-seg-device')?.classList.toggle('active', currentPage === 'overview');
+  document.getElementById('mob-seg-wifi')?.classList.toggle('active', currentPage === 'wifi');
+}
+
+function goMobileDeviceTab(){
+  if(currentPage === 'wifi'){
+    go('overview');
+  } else if(currentPage === 'overview'){
+    go('overview');
+  } else {
+    go(lastMobileDevPage || 'overview');
+  }
+}
+
+function onUpdatePillClick(){
+  go(hasCap('mobile') ? 'flash' : 'update');
+}
+
+function uploadFileMultipart(endpoint, file, label){
+  if(!file) return;
+  const fd = new FormData();
+  fd.append('file', file);
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', endpoint, true);
+  toast(`正在上传 ${label}: ${file.name}...`);
+  const isFwUpload = endpoint === '/api/upload/pkg' || endpoint === '/api/upload/fw';
+  xhr.upload.onprogress = (ev)=>{
+    if(!ev.lengthComputable || !isFwUpload) return;
+    const pct = Math.min(99, Math.round((ev.loaded * 100) / ev.total));
+    const st = document.getElementById('flash-stage');
+    const pc = document.getElementById('flash-pct');
+    const br = document.getElementById('flash-bar');
+    if(st) st.textContent = `正在上传 ${file.name}... (${fmtSize(ev.loaded)} / ${fmtSize(ev.total)})`;
+    if(pc) pc.textContent = pct + '%';
+    if(br) br.style.width = pct + '%';
+  };
+  xhr.onload = async ()=>{
+    try{
+      const j = JSON.parse(xhr.responseText || '{}');
+      if(j.error) toast(j.error);
+      else if(j.message) toast(j.message);
+      else toast(`已上传 ${file.name}`);
+    }catch(e){
+      toast(`上传完成，解析响应失败: ${xhr.status}`);
+    }
+    await pullState();
+  };
+  xhr.onerror = ()=>{
+    toast(`上传 ${file.name} 失败，请检查本地服务连接`);
+  };
+  xhr.send(fd);
+}
+
+function handleFileUpload(inputEl, endpoint, label){
+  const file = inputEl && inputEl.files && inputEl.files[0];
+  if(inputEl) inputEl.value = '';
+  if(!file) return;
+  uploadFileMultipart(endpoint, file, label);
+}
+
+function escHtml(s){
+  return String(s ?? '').replace(/[&<>"']/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+
+function toast(msg){
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(()=>el.classList.remove('show'), 2600);
+}
+
+async function apiGet(url){
+  const r = await fetch(url);
+  return r.json();
+}
+async function apiPost(url, body){
+  try{
+    const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body||{})});
+    const j = await r.json();
+    if(j.error) toast(j.error);
+    else if(j.message) toast(j.message);
+    await pullState();
+    return j;
+  }catch(e){ toast('请求失败: '+e); return null; }
+}
+
+function go(page){
+  if(page === 'companion' && !hasCap('cast') && !hasCap('pcmon')){
+    page = 'overview';
+  }
+  if(page === 'tools' && !hasCap('cli') && !hasCap('fel') && !hasCap('vdd')){
+    page = 'overview';
+  }
+  if(page === 'update' && hasCap('mobile')){
+    page = 'flash';
+  }
+  currentPage = page;
+  if(page === 'overview' || page === 'wifi') lastMobileDevPage = page;
+  document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active', n.dataset.page===page));
+  const mnavActive = (page === 'wifi') ? 'overview' : page;
+  document.querySelectorAll('.mnav-item[data-page]').forEach(n=>n.classList.toggle('active', n.dataset.page===mnavActive));
+  document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active', p.id==='page-'+page));
+  syncMobileDeviceSubNav();
+  const mainEl = document.querySelector('.main');
+  if(mainEl && (hasCap('mobile') || window.innerWidth <= 820)) mainEl.scrollTop = 0;
+
+  if(page==='flash'){
+    if(hasCap('sd_writer')) apiPost('/api/sd/refresh',{quiet:true});
+    else apiPost('/api/epm/probe',{quiet:true});
+    if(hasCap('mobile') && S && S.update && !S.update.manifest_ready && !S.update.checking) checkUpdates();
+  }
+  if(page==='apps' || page==='operators') apiPost('/api/epm/probe',{quiet:true});
+  if(page==='companion' && hasCap('cast')) apiPost('/api/cast/refresh',{quiet:true});
+  if(page==='wifi') apiPost('/api/wifi/status',{quiet:true});
+  if(page==='update' && S && S.update && !S.update.manifest_ready && !S.update.checking) checkUpdates();
+}
+
+let updateCfgHydrated = false;
+function fmtSize(bytes){
+  if(!bytes || bytes <= 0) return '—';
+  if(bytes < 1024*1024) return (bytes/1024).toFixed(0) + ' KB';
+  return (bytes/(1024*1024)).toFixed(2) + ' MB';
+}
+async function checkUpdates(){ await apiPost('/api/update/check',{}); }
+async function downloadCloudFW(variant, part){
+  if(S && S.update && !S.update.manifest_ready){
+    toast('正在获取云端固件清单，请稍候再试...');
+    await apiPost('/api/update/check',{});
+    if(!hasCap('mobile')) go('update');
+    return;
+  }
+  await apiPost('/api/update/download-fw',{variant, part});
+}
+async function downloadDeviceMatchedFW(){
+  const dv = (S && S.update && S.update.device_firmware && S.update.device_firmware.variant) || 'standard';
+  await downloadCloudFW(dv, 'epu');
+}
+async function activateCachedFW(version, variant){
+  const j = await apiPost('/api/update/activate-cache',{version, variant});
+  if(j && j.ok) go('flash');
+}
+async function clearFwCache(keepLatest){
+  const msg = keepLatest ? '确定清理除最新版本以外的历史固件缓存吗？' : '确定清空全部本地下载的固件缓存吗？（离线包同级目录不受影响）';
+  if(!confirm(msg)) return;
+  await apiPost('/api/update/clear-cache',{keep_latest: !!keepLatest});
+}
+async function selfUpdateToolbox(){
+  const ver = (S && S.update && S.update.toolbox_latest && S.update.toolbox_latest.version) || '';
+  if(!confirm(`即将下载 ArkEPass 工具箱 ${ver}，通过 SHA-256 校验后原地替换程序并自动重启。\n\n确定立即更新吗？`)) return;
+  await apiPost('/api/update/self-update',{});
+}
+function selectMirrorPreset(prefix){
+  const p = prefix || '';
+  const inp = document.getElementById('upd-mirror-input');
+  if(inp) inp.value = p;
+  const minp = document.getElementById('mob-mirror-input');
+  if(minp) minp.value = p;
+  saveUpdateConfig(false);
+}
+async function saveMobMirror(){
+  const minp = document.getElementById('mob-mirror-input');
+  const inp = document.getElementById('upd-mirror-input');
+  if(inp && minp) inp.value = minp.value.trim();
+  await saveUpdateConfig(true);
+}
+async function saveUpdateConfig(checkAfter){
+  const mirror_prefix = (document.getElementById('upd-mirror-input')?.value || '').trim();
+  const repo = (document.getElementById('upd-repo-input')?.value || '').trim();
+  const custom_manifest = (document.getElementById('upd-custom-manifest')?.value || '').trim();
+  const apps_branch = (document.getElementById('upd-apps-branch')?.value || '').trim();
+  const operators_branch = (document.getElementById('upd-ops-branch')?.value || '').trim();
+  const auto_check = !!document.getElementById('upd-autocheck')?.checked;
+  await apiPost('/api/update/config',{repo, mirror_prefix, custom_manifest, apps_branch, operators_branch, auto_check, check_after_save: !!checkAfter});
+}
+
+let appsFilter = 'all';
+let opsToSD = false;
+let opsFaction = '';
+let lastStoreState = null;
+function setAppsFilter(f){
+  appsFilter = f || 'all';
+  document.querySelectorAll('#apps-filter-seg button').forEach(b=>b.classList.toggle('active', b.dataset.f === appsFilter));
+  const grid = document.getElementById('app-grid');
+  if(grid) grid.dataset.key = '';
+  if(S) renderAppsGrid(S);
+}
+function setOpsTargetSD(toSD){
+  opsToSD = !!toSD;
+  document.getElementById('ops-dst-flash')?.classList.toggle('active', !opsToSD);
+  document.getElementById('ops-dst-sd')?.classList.toggle('active', opsToSD);
+}
+function setOpsFaction(f){
+  opsFaction = f || '';
+  document.querySelectorAll('#ops-faction-seg button').forEach(b=>b.classList.toggle('active', (b.dataset.faction || '') === opsFaction));
+  renderOperatorsGrid();
+}
+async function refreshCloudStore(target){
+  await apiPost('/api/store/refresh',{target: target || 'all'});
+}
+async function downloadCloudApp(slug){
+  await apiPost('/api/store/apps/download',{slug});
+}
+async function downloadCloudOp(id){
+  await apiPost('/api/store/operators/download',{id});
+}
+async function installCloudOp(id){
+  await apiPost('/api/store/operators/install',{id, to_sd: opsToSD});
+}
+async function uninstallCloudOp(id, name){
+  if(!confirm(`确定从设备中卸载干员「${name || id}」吗？`)) return;
+  await apiPost('/api/store/operators/uninstall',{id, name});
+}
+async function clearOpsCache(){
+  if(!confirm('确定清空本地下载的所有干员素材包缓存吗？')) return;
+  await apiPost('/api/store/operators/clear-cache',{});
+}
+async function openStoreBranch(kind){
+  await apiPost('/api/store/open-branch',{kind});
+}
+function renderAppsGrid(s){
+  const grid = document.getElementById('app-grid');
+  if(!grid) return;
+  const all = (s.apps && s.apps.catalog) || [];
+  const filtered = all.filter(item=>{
+    if(appsFilter === 'builtin') return item.source === 'builtin' || !item.source;
+    if(appsFilter === 'cloud') return item.source === 'cloud' || item.source === 'cloud_cached' || item.source === 'local';
+    return true;
+  });
+  const dlBusy = !!(s.store && s.store.downloading);
+  const key = JSON.stringify({filtered, appsFilter, dlBusy});
+  if(grid.dataset.key === key) return;
+  grid.dataset.key = key;
+  grid.innerHTML = '';
+  if(!filtered.length){
+    grid.innerHTML = '<div class="card-sub" style="padding:10px 2px">当前筛选下暂无应用包，可点击右上角「同步云端应用」或切换筛选条件。</div>';
+    return;
+  }
+  const indexBySlug = {};
+  all.forEach((it, idx)=>{ indexBySlug[it.slug] = idx; });
+  filtered.forEach(item=>{
+    const origIdx = indexBySlug[item.slug];
+    const card = document.createElement('div');
+    card.className = 'app-card' + (item.selected ? ' selected' : '');
+    card.onclick = ()=>apiPost('/api/apps/toggle',{index:origIdx});
+    const badges = [];
+    if(item.source === 'cloud'){
+      badges.push('<span class="badge info">云端</span>');
+    } else if(item.source === 'cloud_cached'){
+      badges.push('<span class="badge ok">云端已缓存</span>');
+    } else if(item.source === 'local'){
+      badges.push('<span class="badge">本地</span>');
+    }
+    if(item.cloud_update_available && item.cloud_version){
+      badges.push(`<span class="badge warn">云端 v${escHtml(item.cloud_version)}</span>`);
+    } else if(item.update_status === 'update_available'){
+      const fromV = item.installed_version ? `v${escHtml(item.installed_version)} → ` : '';
+      badges.push(`<span class="badge warn">可更新 ${fromV}v${escHtml(item.version||'1.0')}</span>`);
+    } else if(item.update_status === 'up_to_date'){
+      badges.push('<span class="badge ok">已装最新</span>');
+    } else if(item.installed_flash || item.installed_sd){
+      badges.push(`<span class="badge ok">${item.installed_sd ? '已装 TF' : '已装 Flash'}</span>`);
+    }
+    const initials = escHtml((item.name || item.slug || '?').slice(0,2).toUpperCase());
+    const needCacheBtn = (item.source === 'cloud' || item.cloud_update_available);
+    const slugEsc = escHtml(item.slug);
+    const sizeText = item.size > 0 ? fmtSize(item.size) : '云端包';
+    const metaRight = needCacheBtn
+      ? `<button class="sm" style="padding:2px 8px;font-size:11px" ${dlBusy?'disabled':''} onclick="event.stopPropagation();downloadCloudApp('${slugEsc}')">${item.cloud_update_available ? '拉取新版' : '仅缓存'}</button>`
+      : `<span>${sizeText}</span>`;
+    const authorTxt = item.author ? ` · ${escHtml(item.author)}` : '';
+    card.innerHTML = `
+      <img class="app-icon" src="/api/apps/icon/${slugEsc}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'">
+      <div class="app-icon-fallback" style="display:none">${initials}</div>
+      <div class="app-meta">
+        <div class="name" style="flex-wrap:wrap"><span>${escHtml(item.name)}</span>${badges.join('')}</div>
+        <div class="desc">${escHtml(item.desc||'')}</div>
+        <div class="foot"><span>v${escHtml(item.version||'1.0')}${authorTxt}</span>${metaRight}</div>
+      </div>`;
+    grid.appendChild(card);
+  });
+}
+function renderOperatorsGrid(){
+  const grid = document.getElementById('ops-grid');
+  if(!grid) return;
+  const st = lastStoreState || {};
+  const ops = st.operators || [];
+  const q = (document.getElementById('ops-search')?.value || '').trim().toLowerCase();
+  const dlBusy = !!st.downloading;
+  const epmBusy = !!(S && S.busy);
+  const filtered = ops.filter(op=>{
+    if(opsFaction && (op.faction || '') !== opsFaction) return false;
+    if(!q) return true;
+    const hay = [op.id, op.name, op.code_name, op.faction, op.author, op.desc, ...(op.tags||[])].join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+  grid.innerHTML = '';
+  if(!ops.length){
+    const br = escHtml(st.operators_branch || 'store-operators');
+    grid.innerHTML = `
+      <div class="card-sub" style="grid-column:1 / -1;padding:12px 4px;line-height:1.7">
+        当前云端干员库（<code>${br}</code>）暂无可展示条目。<br>
+        1. 点击右上角「同步云端干员库」从 GitHub 拉取最新 <code>index.json</code>；<br>
+        2. 若尚未创建 <code>${br}</code> 孤儿支线，可在 GitHub Actions 中手动触发 <code>Update Cloud Store Index</code> 自动初始化，随后按 <code>operators/&lt;id&gt;/meta.json + preview.png + pack.zip</code> 提交素材即可自动上架。
+      </div>`;
+    return;
+  }
+  if(!filtered.length){
+    grid.innerHTML = '<div class="card-sub" style="grid-column:1 / -1;padding:10px 2px">没有匹配的干员素材，请调整搜索词或阵营筛选。</div>';
+    return;
+  }
+  filtered.forEach(op=>{
+    const card = document.createElement('div');
+    const installed = !!(op.installed_flash || op.installed_sd);
+    card.className = 'op-card' + (installed ? ' installed' : '');
+    const idEsc = escHtml(op.id);
+    const nameEsc = escHtml(op.name || op.id);
+    const phText = escHtml(op.code_name || op.name || op.id);
+    const leftBadge = op.faction ? `<span class="badge info">${escHtml(op.faction)}</span>` : '<span></span>';
+    let rightBadge = op.cached ? '<span class="badge ok">已缓存</span>' : '<span class="badge">云端</span>';
+    if(op.installed_flash && op.installed_sd) rightBadge = '<span class="badge ok">已装 Flash+TF</span>';
+    else if(op.installed_sd) rightBadge = '<span class="badge ok">已装 TF 卡</span>';
+    else if(op.installed_flash) rightBadge = '<span class="badge ok">已装 Flash</span>';
+    const tags = [];
+    if(op.resolution) tags.push(op.resolution);
+    if(op.version) tags.push('v' + op.version);
+    if(op.file_count) tags.push(op.file_count + ' 文件');
+    (op.tags || []).slice(0, 3).forEach(t=>tags.push(t));
+    const coverHtml = op.has_preview
+      ? `<img src="/api/store/operators/preview/${idEsc}" alt="${nameEsc}" onerror="this.style.display='none';this.nextElementSibling.style.display='block'"><div class="op-cover-ph" style="display:none">${phText}</div>`
+      : `<div class="op-cover-ph">${phText}</div>`;
+    const metaLine = [op.author ? '作者: ' + op.author : '', op.size ? fmtSize(op.size) : ''].filter(Boolean).join(' · ');
+    const dis = (dlBusy || epmBusy) ? 'disabled' : '';
+    card.innerHTML = `
+      <div class="op-cover">
+        ${coverHtml}
+        <div class="op-cover-badges">${leftBadge}${rightBadge}</div>
+      </div>
+      <div class="op-body">
+        <div class="op-title"><span>${nameEsc}</span><span style="font-family:var(--mono);font-size:11px;color:var(--dim)">${escHtml(op.code_name || op.id)}</span></div>
+        <div class="op-sub">${escHtml(op.desc || '包含 epconfig.json 的标准通行证干员素材包')}</div>
+        <div class="op-tags">${tags.map(t=>`<span class="op-tag">${escHtml(t)}</span>`).join('')}</div>
+        <div class="op-foot">
+          <div class="card-sub" style="font-family:var(--mono)">${escHtml(metaLine || op.id)}</div>
+          <div class="row">
+            <button class="sm primary" style="flex:1" ${dis} onclick="installCloudOp('${idEsc}')">${op.cached ? '推送到设备' : '下载并推送'}</button>
+            ${!op.cached ? `<button class="sm" ${dis} onclick="downloadCloudOp('${idEsc}')">仅缓存</button>` : ''}
+            ${installed ? `<button class="sm danger" ${dis} onclick="uninstallCloudOp('${idEsc}','${nameEsc}')">卸载</button>` : ''}
+          </div>
+        </div>
+      </div>`;
+    grid.appendChild(card);
+  });
+}
+
+function toggleBatchPanel(forceOpen){
+  const el = document.getElementById('batch-collapse');
+  if(!el) return;
+  const open = (forceOpen !== undefined) ? !!forceOpen : !el.classList.contains('open');
+  el.classList.toggle('open', open);
+  const arr = document.getElementById('batch-arrow');
+  if(arr) arr.textContent = open ? '▾' : '▸';
+}
+
+function setFlashTab(t){
+  go('flash');
+  if(t === 'batch') toggleBatchPanel(true);
+}
+
+function toggleLogs(forceOpen){
+  const d = document.getElementById('log-drawer');
+  const isOpen = d.classList.contains('open');
+  const nextOpen = (forceOpen !== undefined) ? !!forceOpen : !isOpen;
+  d.classList.toggle('open', nextOpen);
+  d.classList.toggle('collapsed', !nextOpen);
+  document.getElementById('log-toggle-lbl').textContent = nextOpen ? '▾ 实时运行日志' : '▸ 实时运行日志';
+}
+function clearLogs(){
+  logLines = [];
+  document.getElementById('log-body').textContent = '';
+  document.getElementById('log-count').textContent = '0 条';
+  const mlc = document.getElementById('mob-log-count');
+  if(mlc) mlc.textContent = '0 条';
+  const mlt = document.getElementById('mob-log-tail');
+  if(mlt) mlt.textContent = '暂无日志';
+  apiPost('/api/logs/clear',{});
+}
+function copyLogs(){
+  navigator.clipboard?.writeText(logLines.join('\n')).then(()=>toast('已复制日志'));
+}
+
+function probeAll(){
+  apiPost('/api/probe-all',{});
+}
+
+async function applyTargetIP(overrideIP){
+  const inp = document.getElementById('target-ip-input');
+  const raw = (overrideIP !== undefined) ? overrideIP : (inp ? inp.value.trim() : '');
+  const j = await apiPost('/api/device/ip',{ip: raw});
+  if(j && j.ok && inp){
+    inp.value = j.ip;
+    didAutoSnap = false;
+  }
+}
+
+async function useWifiIP(){
+  const ip = S && S.wifi && S.wifi.status && S.wifi.status.ip;
+  if(!ip || ip === '0.0.0.0'){
+    toast('板载 wl0 尚未获取到有效 IP');
+    return;
+  }
+  await applyTargetIP(ip);
+}
+
+async function wifiStatus(quiet){
+  await apiPost('/api/wifi/status',{quiet: !!quiet});
+}
+async function wifiProbe(){
+  await apiPost('/api/wifi/probe',{});
+}
+async function wifiScan(){
+  await apiPost('/api/wifi/scan',{});
+}
+async function wifiJoin(){
+  const ssid = document.getElementById('wifi-join-ssid').value.trim();
+  const password = document.getElementById('wifi-join-pass').value;
+  const autoSwitch = document.getElementById('wifi-auto-switch').checked;
+  const saveConfig = document.getElementById('wifi-save-cfg').checked;
+  if(!ssid){
+    toast('请先输入或选择要连接的 2.4GHz 热点名称 (SSID)');
+    return;
+  }
+  await apiPost('/api/wifi/join',{ssid, password, auto_switch_ip: autoSwitch, save_config: saveConfig});
+}
+async function wifiSave(){
+  const ssid = document.getElementById('wifi-join-ssid').value.trim();
+  const password = document.getElementById('wifi-join-pass').value;
+  if(!ssid){
+    toast('请先输入或选择要保存的 2.4GHz 热点名称 (SSID)');
+    return;
+  }
+  await apiPost('/api/wifi/save',{ssid, password});
+}
+async function wifiClear(){
+  await apiPost('/api/wifi/clear',{});
+}
+async function wifiDisconnect(){
+  await apiPost('/api/wifi/disconnect',{});
+}
+function toggleWifiPassVis(){
+  const inp = document.getElementById('wifi-join-pass');
+  const btn = document.getElementById('btn-wifi-eye');
+  const show = inp.type === 'password';
+  inp.type = show ? 'text' : 'password';
+  btn.textContent = show ? '隐藏' : '显示';
+}
+function selectWifiAP(idx){
+  const aps = (S && S.wifi && S.wifi.aps) || [];
+  const ap = aps[idx];
+  if(!ap) return;
+  selectedWifiBSSID = ap.bssid || '';
+  const ssidInp = document.getElementById('wifi-join-ssid');
+  const passInp = document.getElementById('wifi-join-pass');
+  if(!ap.hidden && ap.ssid){
+    ssidInp.value = ap.ssid;
+  } else {
+    ssidInp.value = '';
+    ssidInp.focus();
+  }
+  if(ap.sec === 'OPEN'){
+    passInp.value = '';
+  } else if(!ap.hidden){
+    passInp.focus();
+  }
+  renderWifiAPs();
+}
+function rssiClass(rssi){
+  if(rssi >= -60) return 'good';
+  if(rssi >= -75) return 'mid';
+  return 'weak';
+}
+function renderWifiAPs(){
+  const box = document.getElementById('wifi-ap-list');
+  if(!box) return;
+  const aps = (S && S.wifi && S.wifi.aps) || [];
+  if(!aps.length){
+    box.innerHTML = '<div class="card-sub" style="padding:16px 4px">暂无扫描结果，点击右上角「扫描 2.4GHz」获取周边热点列表。</div>';
+    return;
+  }
+  box.innerHTML = '';
+  const curSSID = (S && S.wifi && S.wifi.status && S.wifi.status.state === 'CONNECTED') ? (S.wifi.status.ssid || '') : '';
+  aps.forEach((ap, i)=>{
+    const row = document.createElement('div');
+    const isSel = selectedWifiBSSID && selectedWifiBSSID === ap.bssid;
+    row.className = 'wifi-row' + (isSel ? ' active' : '');
+    row.onclick = ()=>selectWifiAP(i);
+    const title = ap.hidden ? '&lt;隐藏网络&gt;' : escHtml(ap.ssid);
+    const connectedTag = (!ap.hidden && curSSID && ap.ssid === curSSID) ? ' <span class="badge ok">已连接</span>' : '';
+    const secCls = ap.sec === 'OPEN' ? 'warn' : 'info';
+    row.innerHTML = `
+      <div style="min-width:0;flex:1">
+        <div style="font-weight:700;font-size:13px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span>${title}</span>
+          <span class="badge ${secCls}">${escHtml(ap.sec || 'OPEN')}</span>${connectedTag}
+        </div>
+        <div style="font-size:11.5px;color:var(--muted);font-family:var(--mono);margin-top:2px">CH ${ap.channel} · ${escHtml(ap.bssid)}</div>
+      </div>
+      <div class="wifi-rssi ${rssiClass(ap.rssi)}">${ap.rssi} dBm</div>`;
+    box.appendChild(row);
+  });
+}
+
+async function remoteCmd(cmd){
+  const j = await apiPost('/api/remote/cmd',{cmd});
+  if(j && j.output !== undefined){
+    const out = document.getElementById('cli-out');
+    if(out) out.value = j.output || '(OK)';
+  }
+  if(hasCap('rndis')) setTimeout(snapNow, 420);
+  return j;
+}
+
+function updateBootAppBadgeFromOutput(txt){
+  const el = document.getElementById('ov-bootapp-badge');
+  if(!el || !txt) return;
+  const m = txt.match(/boot_app=([a-z0-9_]+)/i);
+  if(m){
+    const v = m[1].toLowerCase();
+    const map = { bambu_panel: '拓竹副屏', usb_cast: '电脑投屏', none: '仅主菜单' };
+    el.className = 'badge ' + (v === 'none' ? '' : 'ok');
+    el.textContent = '开机默认: ' + (map[v] || v);
+  }
+}
+
+async function setBootApp(slug){
+  const j = await remoteCmd('bootapp ' + slug);
+  if(j && j.output){
+    updateBootAppBadgeFromOutput(j.output);
+    toast('已保存开机默认启动: ' + slug);
+  }
+}
+
+async function readBootApp(){
+  const j = await remoteCmd('bootapp');
+  if(j && j.output){
+    updateBootAppBadgeFromOutput(j.output);
+  }
+}
+
+async function sendCustomCli(){
+  const inp = document.getElementById('cli-input');
+  const cmd = inp.value.trim();
+  if(!cmd) return;
+  const j = await apiPost('/api/remote/cmd',{cmd});
+  if(j && j.output !== undefined){
+    document.getElementById('cli-out').value = j.output;
+  }
+}
+
+function rotatePreview(){
+  previewRot = (previewRot + 90) % 360;
+  document.getElementById('preview-img').style.transform = `rotate(${previewRot}deg)`;
+}
+function snapNow(){
+  if(!hasCap('rndis')) return;
+  const img = document.getElementById('preview-img');
+  const empty = document.getElementById('preview-empty');
+  const url = '/api/remote/screenshot?t=' + Date.now();
+  const tmp = new Image();
+  tmp.onload = ()=>{
+    img.src = url;
+    img.style.display = 'block';
+    empty.style.display = 'none';
+  };
+  tmp.onerror = ()=>{
+    const tip = (S && S.rndis && (S.rndis.target_ip || S.rndis.ip)) || '192.168.7.1';
+    if(!img.src) empty.textContent = `未检测到设备（${tip}），请确认已连接 RNDIS 或切换为正确的板端 Wi-Fi 局域网 IP`;
+  };
+  tmp.src = url;
+}
+function toggleAutoSnap(){
+  const btn = document.getElementById('btn-auto-snap');
+  if(autoSnapTimer){
+    clearInterval(autoSnapTimer);
+    autoSnapTimer = null;
+    btn.textContent = '自动刷新: 关';
+    btn.classList.remove('primary');
+  } else {
+    snapNow();
+    autoSnapTimer = setInterval(snapNow, 2000);
+    btn.textContent = '自动刷新: 开';
+    btn.classList.add('primary');
+  }
+}
+
+async function pickUnifiedPkg(){
+  if(!hasCap('file_dialog')){
+    document.getElementById('upload-pkg-input')?.click();
+    return;
+  }
+  await apiPost('/api/pkg/pick',{});
+}
+async function pickFw(){
+  if(!hasCap('file_dialog')){
+    document.getElementById('upload-fw-input')?.click();
+    return;
+  }
+  await apiPost('/api/pkg/pick',{});
+}
+async function pickSD(){
+  if(!hasCap('file_dialog')){
+    document.getElementById('upload-pkg-input')?.click();
+    return;
+  }
+  await apiPost('/api/pkg/pick',{});
+}
+async function kickAdbToFel(){ await apiPost('/api/adb/kick-fel',{}); }
+async function setFlashCfg(patch){ await apiPost('/api/flash/config', patch); }
+async function setBatchCfg(patch){ await apiPost('/api/batch/config', patch); }
+async function startNandFlash(){
+  if(S && S.flash.factory_clean){
+    if(!confirm('「首次全新烧录」将整片擦除板载 SPI-NAND（清空全部旧分区与设置），再写入全新系统。\n\n确定继续吗？')) return;
+  }
+  await apiPost('/api/flash/start',{});
+}
+async function setSelectedDisk(v){ await apiPost('/api/sd/select',{index:parseInt(v,10)}); }
+async function startSDWrite(){
+  if(S && !S.is_admin){
+    if(confirm('写入物理 TF 卡原始扇区需要管理员权限。\n\n是否立即以管理员身份重启工具箱并回到本页？')){
+      await apiPost('/api/sd/elevate',{});
+    }
+    return;
+  }
+  if(!confirm('即将把 TF 卡镜像覆盖写入所选磁盘，该 TF 卡现有数据将全部丢失！\n\n确定继续吗？')) return;
+  await apiPost('/api/sd/write',{});
+}
+async function selectFwVariant(id){ await apiPost('/api/fw/select-variant',{id}); }
+async function startOtaUpgrade(){
+  const proto = hasCap('mobile') ? 'USB EPM' : 'WinUSB EPM';
+  if(!confirm(`即将通过 ${proto} 将当前所选固件写入非活动 A/B 槽位，并在 CRC32 校验通过后自动重启进入新版本。\n\n确定开始 OTA 升级吗？`)) return;
+  await apiPost('/api/ota/upgrade',{auto_reboot:true});
+}
+async function otaRollback(){
+  if(!confirm('确定要标记回滚到上一个 A/B 槽位吗？（需重启设备后生效）')) return;
+  await apiPost('/api/ota/rollback',{});
+}
+
+async function setCastCfg(patch){ await apiPost('/api/cast/config', patch); }
+async function toggleCastFlag(k){
+  if(!S) return;
+  const patch = {};
+  patch[k] = !S.cast.cfg[k];
+  await apiPost('/api/cast/config', patch);
+}
+
+async function bambuSendCode(){
+  await apiPost('/api/bambu/send-code',{
+    region: document.getElementById('bambu-region').value,
+    account: document.getElementById('bambu-account').value.trim()
+  });
+}
+async function bambuLogin(){
+  await apiPost('/api/bambu/login',{
+    region: document.getElementById('bambu-region').value,
+    account: document.getElementById('bambu-account').value.trim(),
+    code: document.getElementById('bambu-code').value.trim()
+  });
+}
+async function bambuImportTxt(){
+  if(!hasCap('file_dialog')){
+    document.getElementById('upload-bambu-input')?.click();
+    return;
+  }
+  await apiPost('/api/bambu/import-txt',{});
+}
+async function bambuBind(){
+  const useBr = hasCap('bambu_bridge') && document.getElementById('bambu-use-bridge') && document.getElementById('bambu-use-bridge').checked;
+  const hostIP = (S && S.bambu && S.bambu.bridge && S.bambu.bridge.host_ip) || '';
+  const brPort = parseInt((document.getElementById('bambu-bridge-port') && document.getElementById('bambu-bridge-port').value) || '6000', 10) || 6000;
+  await apiPost('/api/bambu/bind',{
+    index: selectedPrinterIdx,
+    lan_ip: document.getElementById('bambu-ip').value.trim(),
+    access_code: document.getElementById('bambu-access').value.trim(),
+    cloud_only: document.getElementById('bambu-cloud-only').checked,
+    camera_host: useBr ? hostIP : '',
+    camera_port: useBr ? brPort : 0
+  });
+}
+async function bambuBridgeToggle(){
+  const running = S && S.bambu && S.bambu.bridge && S.bambu.bridge.running;
+  if(running){
+    await apiPost('/api/bambu/bridge/stop',{});
+  } else {
+    const pip = document.getElementById('bambu-bridge-ip').value.trim() || document.getElementById('bambu-ip').value.trim();
+    const port = parseInt(document.getElementById('bambu-bridge-port').value.trim() || '6000', 10) || 6000;
+    await apiPost('/api/bambu/bridge/start',{ printer_ip: pip, listen_port: port });
+  }
+}
+function selectPrinter(idx){
+  selectedPrinterIdx = idx;
+  if(S && S.bambu.devices && S.bambu.devices[idx]){
+    const d = S.bambu.devices[idx];
+    document.getElementById('bambu-ip').value = d.lan_ip || '';
+    const bip = document.getElementById('bambu-bridge-ip');
+    if(bip && d.lan_ip && (!bip.value || !(S.bambu.bridge && S.bambu.bridge.running))){
+      bip.value = d.lan_ip;
+    }
+    const ac = document.getElementById('bambu-access');
+    ac.value = '';
+    ac.placeholder = d.has_access_code ? '已从云端自动获取（留空沿用）' : 'Access Code (8 位)';
+  }
+  renderPrinters();
+}
+
+function fmtMB(b){
+  if(!b) return '0 MB';
+  const mb = b / (1024*1024);
+  return mb >= 1024 ? (mb/1024).toFixed(2)+' GB' : mb.toFixed(1)+' MB';
+}
+
+function renderSegs(){
+  const sRev = document.getElementById('single-seg-rev');
+  if(sRev && !sRev.childElementCount){
+    ALL_REVS.forEach((n,i)=>{
+      const b = document.createElement('button');
+      b.textContent = n;
+      b.dataset.v = i;
+      b.onclick = ()=>setFlashCfg({board_rev:i});
+      sRev.appendChild(b);
+    });
+  }
+  const sScr = document.getElementById('single-seg-scr');
+  if(sScr && !sScr.childElementCount){
+    ALL_SCRS.forEach((n,i)=>{
+      const b = document.createElement('button');
+      b.textContent = n;
+      b.dataset.v = i;
+      b.onclick = ()=>setFlashCfg({screen_type:i});
+      sScr.appendChild(b);
+    });
+  }
+  const revBox = document.getElementById('seg-rev');
+  if(revBox && !revBox.childElementCount){
+    BATCH_REVS.forEach((n,i)=>{
+      const b = document.createElement('button');
+      b.textContent = n;
+      b.dataset.v = i;
+      b.onclick = ()=>setBatchCfg({pre_board_rev:i});
+      revBox.appendChild(b);
+    });
+  }
+  const scrBox = document.getElementById('seg-scr');
+  if(scrBox && !scrBox.childElementCount){
+    BATCH_SCRS.forEach((n,i)=>{
+      const b = document.createElement('button');
+      b.textContent = n;
+      b.dataset.v = i;
+      b.onclick = ()=>setBatchCfg({pre_screen:i});
+      scrBox.appendChild(b);
+    });
+  }
+}
+
+function renderPrinters(){
+  const box = document.getElementById('bambu-printers');
+  const devs = (S && S.bambu.devices) || [];
+  if(!devs.length){
+    box.innerHTML = '<div class="card-sub">尚未获取打印机列表，请先登录拓竹账号或点击「刷新列表」。</div>';
+    return;
+  }
+  box.innerHTML = '';
+  devs.forEach((d,i)=>{
+    const row = document.createElement('div');
+    row.className = 'printer-row' + (i===selectedPrinterIdx?' active':'');
+    row.onclick = ()=>selectPrinter(i);
+    row.innerHTML = `<div><div style="font-weight:700">${d.name||d.dev_id} <span class="badge info">${d.model_code||d.dev_product_name||'Bambu'}</span></div><div style="font-size:11.5px;color:var(--muted);font-family:var(--mono)">SN: ${d.dev_id} · IP: ${d.lan_ip||'云端'}</div></div><span class="badge ${d.online?'ok':''}">${d.online?'在线':'离线'}</span>`;
+    box.appendChild(row);
+  });
+}
+
+function renderState(s){
+  S = s;
+  applyCapabilitiesUI(getCapabilities(s));
+  renderSegs();
+
+  // Top pills
+  const adb = s.adb || {};
+  const pAdb = document.getElementById('pill-adb');
+  if(pAdb){
+    pAdb.style.display = (hasCap('adb') && adb.connected) ? 'inline-flex' : 'none';
+    pAdb.className = 'pill warn';
+    document.getElementById('pill-adb-txt').textContent = adb.busy ? 'ADB 正在进 FEL...' : 'ADB 已连接（免拆机）';
+  }
+
+  const pFel = document.getElementById('pill-fel');
+  pFel.className = 'pill ' + (s.fel.connected ? 'ok' : '');
+  document.getElementById('pill-fel-txt').textContent = s.fel.connected ? ('FEL: '+(s.fel.soc||'已连接')) : 'FEL 未连接';
+
+  const navBadge = document.getElementById('nav-flash-badge');
+  const mnavFlashB = document.getElementById('mnav-flash-badge');
+  const devFwUpd0 = !!(s.update && s.update.device_firmware && s.update.device_firmware.update_available);
+  if(navBadge){
+    if(hasCap('adb') && adb.connected){
+      navBadge.className = 'nav-badge badge warn show';
+      navBadge.textContent = 'ADB';
+    } else if(hasCap('fel') && s.fel.connected){
+      navBadge.className = 'nav-badge badge ok show';
+      navBadge.textContent = 'FEL';
+    } else if(devFwUpd0){
+      navBadge.className = 'nav-badge badge warn show';
+      navBadge.textContent = 'OTA';
+    } else {
+      navBadge.className = 'nav-badge';
+    }
+  }
+  if(mnavFlashB){
+    if(hasCap('adb') && adb.connected){
+      mnavFlashB.className = 'mnav-badge warn show'; mnavFlashB.textContent = 'ADB';
+    } else if(hasCap('fel') && s.fel.connected){
+      mnavFlashB.className = 'mnav-badge show'; mnavFlashB.textContent = 'FEL';
+    } else if(devFwUpd0){
+      mnavFlashB.className = 'mnav-badge warn show'; mnavFlashB.textContent = 'OTA';
+    } else {
+      mnavFlashB.className = 'mnav-badge';
+    }
+  }
+
+  // Global Smart Device Guide Banner
+  const sb = document.getElementById('smart-banner');
+  const sbIcon = document.getElementById('smart-icon');
+  const sbTitle = document.getElementById('smart-title');
+  const sbBadge = document.getElementById('smart-badge');
+  const sbDesc = document.getElementById('smart-desc');
+  const sbAct = document.getElementById('smart-actions');
+  if(sb){
+    const targetIP0 = s.rndis.target_ip || s.rndis.ip || '192.168.7.1';
+    const linkLbl0 = s.rndis.is_wifi_ip ? 'Wi-Fi' : 'RNDIS';
+    const isOtaOnly0 = !hasCap('fel') && !hasCap('sd_writer');
+    let modeKey = '';
+    if(hasCap('adb') && adb.connected){
+      modeKey = 'adb:' + (adb.busy ? '1' : '0') + ':' + (adb.banner || '');
+      sb.className = 'smart-banner mode-adb';
+      sbIcon.textContent = '⚡';
+      sbTitle.textContent = '检测到原厂 Android ADB 设备（支持免拆机刷机）';
+      sbBadge.className = 'badge warn';
+      sbBadge.textContent = adb.busy ? '重启中...' : '免拆机就绪';
+      sbDesc.textContent = adb.banner ? `设备标识：${adb.banner} — 无需拆壳短接，点击右侧即可踢入全志 FEL 模式。` : '无需拆壳短接，点击右侧「ADB 一键进 FEL」即可直接进入全志刷机模式。';
+      if(renderState._sbMode !== modeKey){
+        sbAct.innerHTML = `<button class="amber" ${adb.busy?'disabled':''} onclick="kickAdbToFel()">${adb.busy?'正在踢入 FEL...':'⚡ ADB 一键进 FEL'}</button><button class="sm" onclick="go('flash')">烧录中心</button>`;
+      }
+    } else if(hasCap('fel') && s.fel.connected){
+      modeKey = 'fel:' + (s.flash.has_fw ? '1' : '0') + ':' + (s.busy ? '1' : '0');
+      sb.className = 'smart-banner mode-fel';
+      sbIcon.textContent = '✓';
+      sbTitle.textContent = `全志 FEL 刷机模式已就绪 · ${s.fel.soc || 'F1C200s'}`;
+      sbBadge.className = 'badge ok';
+      sbBadge.textContent = s.fel.nand || 'FEL 在线';
+      sbDesc.textContent = s.flash.has_fw ? `固件已就绪（${s.flash.fw_summary}），可直接点击开始烧录板载 SPI-NAND。` : '请前往烧录中心导入固件/融合包后即可一键刷写。';
+      if(renderState._sbMode !== modeKey){
+        sbAct.innerHTML = s.flash.has_fw
+          ? `<button class="primary" ${s.busy?'disabled':''} onclick="go('flash');startNandFlash()">一键开始烧录</button><button class="sm" onclick="go('flash')">打开烧录页</button>`
+          : `<button class="primary" onclick="go('flash');pickUnifiedPkg()">导入固件包</button>`;
+      }
+    } else if((hasCap('rndis') && s.rndis.online) || s.epm.connected){
+      modeKey = 'rtos:' + (isOtaOnly0 ? 'mob' : 'pc') + ':' + linkLbl0 + ':' + targetIP0;
+      sb.className = 'smart-banner mode-rtos';
+      sbIcon.textContent = '●';
+      sbTitle.textContent = `ArkEPass RTOS 已在线 · ${s.epm.connected ? (s.epm.model || 'EPM') : (s.rndis.model || linkLbl0)}`;
+      sbBadge.className = 'badge info';
+      sbBadge.textContent = (hasCap('rndis') && s.rndis.online) ? `${linkLbl0} ${targetIP0}` : (hasCap('mobile') ? 'USB OTG EPM' : 'WinUSB EPM');
+      sbDesc.textContent = isOtaOnly0
+        ? '已就绪：可随时推送干员素材、安装 .epapp 应用、配置 Wi-Fi 或执行免拆机 A/B OTA 升级。'
+        : '可使用虚拟遥控、Wi-Fi 配网、应用商店/拓竹副屏与 USB 投屏，或前往烧录中心制作 TF 卡镜像。';
+      if(renderState._sbMode !== modeKey){
+        sbAct.innerHTML = isOtaOnly0
+          ? `<button class="sm primary" onclick="go('operators')">干员素材库</button><button class="sm" onclick="go('apps')">应用商店</button><button class="sm" onclick="go('flash')">OTA 升级</button>`
+          : `<button class="sm primary" onclick="go('overview')">遥控与截屏</button><button class="sm" onclick="go('apps')">应用商店</button><button class="sm" onclick="go('flash')">烧录中心</button>`;
+      }
+    } else {
+      modeKey = 'idle:' + (isOtaOnly0 ? 'mob' : 'pc');
+      sb.className = 'smart-banner';
+      sbIcon.textContent = '◎';
+      sbTitle.textContent = '等待接入设备';
+      sbBadge.className = 'badge';
+      sbBadge.textContent = '未连接';
+      sbDesc.textContent = isOtaOnly0
+        ? '请通过 USB OTG 连接运行 ArkEPass RTOS 的设备（切到 EPM 模式），即可推送干员、安装应用、配网与 OTA 升级。'
+        : '插入原厂通行证（ADB 免拆机）、FEL 刷机板或 ArkEPass RTOS 设备；也可直接前往烧录中心写入 TF 卡。';
+      if(renderState._sbMode !== modeKey){
+        sbAct.innerHTML = isOtaOnly0
+          ? `<button class="sm" onclick="probeAll()">扫描设备</button><button class="sm primary" onclick="go('operators')">浏览干员库</button>`
+          : `<button class="sm" onclick="probeAll()">扫描设备</button><button class="sm primary" onclick="go('flash')">前往烧录中心</button>`;
+      }
+    }
+    renderState._sbMode = modeKey;
+  }
+
+  const pEpm = document.getElementById('pill-epm');
+  pEpm.className = 'pill ' + (s.epm.connected ? 'info' : '');
+  document.getElementById('pill-epm-txt').textContent = s.epm.connected ? ('EPM: '+(s.epm.model||'已连接')) : 'EPM 未连接';
+
+  const targetIP = s.rndis.target_ip || s.rndis.ip || '192.168.7.1';
+  const linkLabel = s.rndis.is_wifi_ip ? 'Wi-Fi' : 'RNDIS';
+  const pRnd = document.getElementById('pill-rndis');
+  pRnd.className = 'pill ' + (s.rndis.online ? 'ok' : '');
+  document.getElementById('pill-rndis-txt').textContent = s.rndis.online ? `${linkLabel}: ${targetIP}` : `${linkLabel} 未连接 (${targetIP})`;
+
+  const wSt = (s.wifi && s.wifi.status) || {};
+  const wHasIP = !!(s.wifi && s.wifi.has_ip);
+  const pWifi = document.getElementById('pill-wifi');
+  if(pWifi){
+    if(wHasIP || wSt.state === 'CONNECTED'){
+      pWifi.style.display = 'inline-flex';
+      pWifi.className = 'pill ' + (wHasIP ? 'info' : 'warn');
+      document.getElementById('pill-wifi-txt').textContent = wHasIP ? `wl0: ${wSt.ip}` : `wl0: ${wSt.ssid || '已关联'}`;
+    } else {
+      pWifi.style.display = 'none';
+    }
+  }
+
+  document.getElementById('pill-admin').style.display = s.is_admin ? 'inline-flex' : 'none';
+  if(s.is_admin) document.getElementById('pill-admin').className = 'pill warn';
+
+  // Overview
+  const ovBadge = document.getElementById('ov-conn-badge');
+  const rndisOnline = hasCap('rndis') && s.rndis.online;
+  if(rndisOnline || s.epm.connected){
+    ovBadge.className = 'badge ok';
+    ovBadge.textContent = rndisOnline && s.epm.connected ? `${linkLabel} + EPM 双在线` : (rndisOnline ? `${linkLabel} 在线` : (hasCap('mobile') ? 'USB EPM 在线' : 'EPM 在线'));
+  } else if(hasCap('fel') && s.fel.connected){
+    ovBadge.className = 'badge warn';
+    ovBadge.textContent = 'FEL 刷机模式';
+  } else if(hasCap('adb') && adb.connected){
+    ovBadge.className = 'badge warn';
+    ovBadge.textContent = 'Android ADB（可免拆进 FEL）';
+  } else {
+    ovBadge.className = 'badge';
+    ovBadge.textContent = '未检测到设备';
+  }
+  document.getElementById('ov-model').textContent = s.epm.connected ? s.epm.model : (rndisOnline ? (s.rndis.model || `ArkEPass (${linkLabel})`) : (hasCap('fel') && s.fel.connected ? s.fel.soc : (hasCap('adb') && adb.connected ? (adb.banner || '原厂 Android ADB 设备') : '—')));
+  document.getElementById('ov-kernel').textContent = s.epm.connected ? `${s.epm.kernel} (${s.epm.arch})` : (rndisOnline ? 'ArkEPass RTOS' : (hasCap('adb') && adb.connected ? '原厂 TinaLinux / ADB' : '—'));
+  document.getElementById('ov-nand').textContent = s.epm.connected ? `${fmtMB(s.epm.nand_free)} / ${fmtMB(s.epm.nand_total)}` : ((hasCap('fel') && s.fel.nand) || '—');
+  document.getElementById('ov-link').textContent = rndisOnline
+    ? `http://${targetIP} (${linkLabel} 遥控+截屏)`
+    : (s.epm.connected ? (hasCap('mobile') ? 'USB OTG EPM（已连接）' : 'WinUSB EPM (可用虚拟遥控)')
+      : (hasCap('rndis') ? `目标 ${targetIP} 未连接` : '等待 USB OTG (EPM) 接入'));
+
+  const ovBackRndis = document.getElementById('btn-ov-back-rndis');
+  if(ovBackRndis) ovBackRndis.style.display = s.rndis.is_wifi_ip ? 'inline-flex' : 'none';
+  const ovUseWifi = document.getElementById('btn-ov-use-wifi');
+  if(ovUseWifi){
+    if(wHasIP && targetIP !== wSt.ip){
+      ovUseWifi.style.display = 'inline-flex';
+      ovUseWifi.textContent = `切到 wl0 (${wSt.ip})`;
+    } else {
+      ovUseWifi.style.display = 'none';
+    }
+  }
+
+  // Wi-Fi page
+  if(s.wifi){
+    const wBusy = !!s.wifi.busy;
+    const wBadge = document.getElementById('wifi-state-badge');
+    if(wBusy){
+      wBadge.className = 'badge warn';
+      wBadge.textContent = '操作执行中...';
+    } else if(wSt.state === 'CONNECTED' && wHasIP){
+      wBadge.className = 'badge ok';
+      wBadge.textContent = '已连接 · DHCP 就绪';
+    } else if(wSt.state === 'CONNECTED'){
+      wBadge.className = 'badge warn';
+      wBadge.textContent = '已关联 · 等待 DHCP';
+    } else if(wSt.state){
+      wBadge.className = 'badge';
+      wBadge.textContent = `${wSt.state}${wSt.hw_ready ? ' (HW就绪)' : ''}`;
+    } else {
+      wBadge.className = 'badge';
+      wBadge.textContent = '未检测';
+    }
+    document.getElementById('wifi-ssid').textContent = wSt.ssid ? `${wSt.ssid} (CH ${wSt.channel || '-'})` : '未连接热点';
+    document.getElementById('wifi-ip').textContent = wHasIP ? `${wSt.ip} / ${wSt.gw || '-'}` : (wSt.ip || '0.0.0.0');
+    document.getElementById('wifi-meta').textContent = wSt.mac ? `${wSt.rssi || 0} dBm · ${wSt.sec || '-'} · ${wSt.mac}` : '—';
+    document.getElementById('wifi-diag').textContent = wSt.updated_at ? `RX=${wSt.data_rx} TX=${wSt.data_tx} · EAPOL=${wSt.eapol_rx}/${wSt.eapol_tx} · BH err=${wSt.bh_err}` : '—';
+    const savedEl = document.getElementById('wifi-saved');
+    if(savedEl){
+      savedEl.textContent = wSt.saved_ssid ? `${wSt.saved_ssid} · ${wSt.saved_auto ? '开机自动回连已开启' : '未启用自动回连'}${wSt.saved_has_pass ? ' · 已存密码' : ' · 开放网络'}` : '未保存开机热点';
+    }
+    const wErr = document.getElementById('wifi-err');
+    if(s.wifi.last_err){
+      wErr.style.display = 'block';
+      wErr.textContent = s.wifi.last_err;
+    } else {
+      wErr.style.display = 'none';
+    }
+    const btnUseIP = document.getElementById('btn-wifi-use-ip');
+    btnUseIP.disabled = !wHasIP || targetIP === wSt.ip;
+    btnUseIP.textContent = (wHasIP && targetIP === wSt.ip) ? `已使用 wl0 (${wSt.ip})` : (wHasIP ? `切工具箱到此 IP (${wSt.ip})` : '切工具箱到此 Wi-Fi IP');
+    document.getElementById('btn-wifi-back-rndis').style.display = s.rndis.is_wifi_ip ? 'inline-flex' : 'none';
+    document.getElementById('wifi-target-hint').textContent = `当前工具箱目标 IP：${targetIP}（${s.rndis.is_wifi_ip ? 'Wi-Fi 局域网直连' : 'USB RNDIS'}）` + (wSt.updated_at ? ` · 状态更新于 ${wSt.updated_at}` : '');
+    ['btn-wifi-probe','btn-wifi-scan','btn-wifi-scan-hdr','btn-wifi-join','btn-wifi-save','btn-wifi-clear','btn-wifi-disc'].forEach(id=>{
+      const el = document.getElementById(id);
+      if(el) el.disabled = wBusy;
+    });
+    const scanBadge = document.getElementById('wifi-scan-badge');
+    const apCount = (s.wifi.aps || []).length;
+    scanBadge.className = 'badge ' + (apCount ? 'info' : '');
+    scanBadge.textContent = s.wifi.last_scan ? `${apCount} 个热点 · ${s.wifi.last_scan}` : (wBusy ? '扫描中...' : '尚未扫描');
+    const apKey = JSON.stringify({aps: s.wifi.aps || [], ssid: wSt.ssid || '', st: wSt.state || ''});
+    if(renderState._lastWifiAPKey !== apKey){
+      renderState._lastWifiAPKey = apKey;
+      renderWifiAPs();
+    }
+    const probeBox = document.getElementById('wifi-probe-box');
+    if(s.wifi.probe_raw){
+      probeBox.style.display = 'block';
+      document.getElementById('wifi-probe-out').textContent = s.wifi.probe_raw;
+    } else {
+      probeBox.style.display = 'none';
+    }
+  }
+
+  // Unified Builtin Bundle & Flash
+  const bnd = s.bundle || {};
+  const vSeg = document.getElementById('fw-variant-seg');
+  const vars = bnd.variants || [];
+  if(vSeg){
+    const vKey = JSON.stringify(vars.map(v=>({id:v.id,label:v.label,tag:v.tag})));
+    if(vSeg.dataset.key !== vKey){
+      vSeg.dataset.key = vKey;
+      vSeg.innerHTML = '';
+      vars.forEach(v=>{
+        const b = document.createElement('button');
+        b.dataset.v = v.id;
+        b.title = v.desc || '';
+        b.textContent = v.label;
+        b.onclick = ()=>selectFwVariant(v.id);
+        vSeg.appendChild(b);
+      });
+    }
+    vSeg.style.display = vars.length ? 'inline-flex' : 'none';
+    vSeg.querySelectorAll('button').forEach(b=>b.classList.toggle('active', !bnd.custom && b.dataset.v === bnd.active_variant));
+  }
+  const bTag = document.getElementById('bundle-tag-badge');
+  if(bTag){
+    const activeV = vars.find(v=>v.id === bnd.active_variant);
+    const srcLbl = activeV ? ({cache:'云端缓存', offline:'离线包', dev:'本地开发'}[activeV.source] || '本地就绪') : '本地就绪';
+    if(bnd.custom){
+      bTag.className = 'badge warn';
+      bTag.textContent = (bnd.tag || '自定义包') + ' · 外部导入';
+    } else if(bnd.has_fw && bnd.has_sd){
+      bTag.className = 'badge ok';
+      bTag.textContent = `${srcLbl} · ${bnd.tag || '已就绪'}`;
+    } else if(bnd.has_fw || bnd.has_sd){
+      bTag.className = 'badge info';
+      bTag.textContent = `${srcLbl} · ${bnd.tag || (bnd.has_fw ? '仅板载固件' : '仅 TF 镜像')}`;
+    } else {
+      bTag.className = 'badge';
+      bTag.textContent = '未加载（可按需云端下载）';
+    }
+  }
+  const emptyCloudBar = document.getElementById('flash-empty-cloud-bar');
+  if(emptyCloudBar) emptyCloudBar.style.display = (!s.flash.has_fw && !s.sd.has_img) ? 'flex' : 'none';
+  const bSrc = document.getElementById('bundle-src-name');
+  if(bSrc) bSrc.textContent = bnd.source_name || '';
+  const chipFw = document.getElementById('chip-fw');
+  if(chipFw){
+    chipFw.classList.toggle('ready', !!s.flash.has_fw);
+    document.getElementById('chip-fw-dot').textContent = s.flash.has_fw ? '✓' : '○';
+  }
+  const chipSd = document.getElementById('chip-sd');
+  if(chipSd){
+    chipSd.classList.toggle('ready', !!s.sd.has_img);
+    document.getElementById('chip-sd-dot').textContent = s.sd.has_img ? '✓' : '○';
+  }
+
+  document.getElementById('flash-stage').textContent = s.progress.stage || '就绪';
+  document.getElementById('flash-pct').textContent = (s.progress.pct||0) + '%';
+  document.getElementById('flash-bar').style.width = (s.progress.pct||0) + '%';
+  document.getElementById('fw-summary').textContent = s.flash.fw_summary || s.flash.fw_err || '未加载';
+  document.getElementById('btn-mode-clean').classList.toggle('active', s.flash.factory_clean);
+  document.getElementById('btn-mode-upg').classList.toggle('active', !s.flash.factory_clean);
+  const preChk = document.getElementById('single-precfg-chk');
+  if(preChk) preChk.checked = !!s.flash.preconfig;
+  const slowChk = document.getElementById('single-slow-chk');
+  if(slowChk) slowChk.checked = !s.flash.turbo_ram;
+  const preBox = document.getElementById('single-precfg-box');
+  if(preBox) preBox.style.display = s.flash.preconfig ? 'flex' : 'none';
+  document.querySelectorAll('#single-seg-rev button').forEach(b=>b.classList.toggle('active', parseInt(b.dataset.v,10)===s.flash.board_rev));
+  document.querySelectorAll('#single-seg-scr button').forEach(b=>{
+    const v = parseInt(b.dataset.v,10);
+    b.classList.toggle('active', v===s.flash.screen_type);
+    b.disabled = (s.flash.board_rev === 4 && v !== 6);
+  });
+  document.querySelectorAll('#single-seg-boot button').forEach(b=>b.classList.toggle('active', parseInt(b.dataset.v,10)===s.flash.boot_mode));
+  document.getElementById('fel-detail').textContent = s.fel.connected ? `${s.fel.soc} · ${s.fel.raw_version}` : (s.fel.err || '未检测到全志 FEL 设备');
+  document.getElementById('fel-nand').textContent = s.fel.nand || '—';
+  document.getElementById('btn-start-nand').disabled = s.busy || !s.flash.has_fw;
+
+  // Path C: OTA status
+  const ota = s.ota || {};
+  const otaBadge = document.getElementById('ota-path-badge');
+  if(otaBadge){
+    if(s.epm.connected && ota.available){
+      otaBadge.className = 'badge ' + (ota.trial_pending ? 'warn' : 'ok');
+      otaBadge.textContent = ota.trial_pending ? `Slot ${ota.booted_slot} 试运行中（待确认）` : `EPM 就绪 · Slot ${ota.booted_slot}`;
+    } else if(s.epm.connected){
+      otaBadge.className = 'badge info';
+      otaBadge.textContent = 'EPM 已连接';
+    } else {
+      otaBadge.className = 'badge';
+      otaBadge.textContent = '需 EPM 连接';
+    }
+  }
+  const btnOtaEpm = document.getElementById('btn-ota-to-epm');
+  if(btnOtaEpm) btnOtaEpm.style.display = (!s.epm.connected && s.rndis.online) ? 'inline-flex' : 'none';
+  const otaBoot = document.getElementById('ota-booted');
+  if(otaBoot){
+    otaBoot.textContent = ota.available
+      ? `Slot ${ota.booted_slot}（已确认: Slot ${ota.confirmed_slot}${ota.trial_pending ? ` · 剩余试启 ${ota.tries_left} 次` : ''}）`
+      : (s.epm.connected ? '设备已连接（点击刷新读取 A/B 状态）' : '未连接 EPM 设备');
+  }
+  const otaA = document.getElementById('ota-slot-a');
+  if(otaA) otaA.textContent = ota.available ? (ota.slot_a_valid ? (ota.slot_a_tag || 'VALID') : '空') : '—';
+  const otaB = document.getElementById('ota-slot-b');
+  if(otaB) otaB.textContent = ota.available ? (ota.slot_b_valid ? (ota.slot_b_tag || 'VALID') : '空') : '—';
+  const btnOtaUpg = document.getElementById('btn-ota-upgrade');
+  if(btnOtaUpg) btnOtaUpg.disabled = s.busy || !s.epm.connected || !s.flash.has_fw;
+  const btnOtaConf = document.getElementById('btn-ota-confirm');
+  if(btnOtaConf) btnOtaConf.style.display = (ota.available && ota.trial_pending) ? 'inline-flex' : 'none';
+  const btnOtaRb = document.getElementById('btn-ota-rollback');
+  if(btnOtaRb) btnOtaRb.disabled = s.busy || !(s.epm.connected || s.rndis.online);
+
+  const nandBadge = document.getElementById('nand-path-badge');
+  if(nandBadge){
+    if(s.fel.connected){ nandBadge.className = 'badge ok'; nandBadge.textContent = 'FEL 已就绪'; }
+    else if(adb.connected){ nandBadge.className = 'badge warn'; nandBadge.textContent = 'ADB 待进 FEL'; }
+    else { nandBadge.className = 'badge'; nandBadge.textContent = '待连接'; }
+  }
+  const adbBox = document.getElementById('adb-callout');
+  if(adbBox){
+    adbBox.style.display = adb.connected ? 'flex' : 'none';
+    const bTxt = document.getElementById('adb-callout-banner');
+    if(bTxt) bTxt.textContent = adb.banner ? `已识别 ${adb.banner}，点击右侧直接免拆机踢入全志 FEL 模式。` : '无需拆机短接，点击右侧按钮即可通过原生 WinUSB 直接踢入全志 FEL 模式。';
+    const bBtn = document.getElementById('btn-adb-kick');
+    if(bBtn){
+      bBtn.disabled = !!(s.busy || adb.busy);
+      bBtn.textContent = adb.busy ? '正在踢入 FEL...' : '⚡ ADB 一键进 FEL';
+    }
+  }
+
+  // Batch
+  document.querySelectorAll('#seg-rev button').forEach(b=>b.classList.toggle('active', parseInt(b.dataset.v,10)===s.batch.pre_board_rev));
+  document.querySelectorAll('#seg-scr button').forEach(b=>b.classList.toggle('active', parseInt(b.dataset.v,10)===s.batch.pre_screen));
+  document.querySelectorAll('#seg-boot button').forEach(b=>b.classList.toggle('active', parseInt(b.dataset.v,10)===s.batch.pre_boot_mode));
+  document.getElementById('batch-ok').textContent = s.batch.ok;
+  document.getElementById('batch-fail').textContent = s.batch.fail;
+  document.getElementById('batch-status').textContent = s.batch.status;
+  const miniStat = document.getElementById('batch-mini-stat');
+  if(miniStat){
+    miniStat.className = 'badge ' + (s.batch.active ? 'ok' : '');
+    miniStat.textContent = s.batch.active ? `连刷运行中 · 成功 ${s.batch.ok} / 失败 ${s.batch.fail}` : `成功 ${s.batch.ok} / 失败 ${s.batch.fail}`;
+  }
+  const bt = document.getElementById('btn-batch-toggle');
+  bt.textContent = s.batch.active ? '停止批量连刷' : '启动批量自动连刷';
+  bt.className = s.batch.active ? 'danger' : 'primary';
+
+  // SD
+  document.getElementById('sd-summary').textContent = s.sd.summary || s.sd.err || '未加载（支持自动发现 .img.zip / 融合 .zip）';
+  const sdDetail = document.getElementById('sd-card-detail');
+  if(sdDetail) sdDetail.textContent = s.sd.summary || s.sd.err || '未加载 TF 卡镜像（点击顶部「导入固件 / 融合包」）';
+  const sdBadge = document.getElementById('sd-path-badge');
+  if(sdBadge){
+    if(s.sd.has_img && s.sd.disks.length && s.is_admin){ sdBadge.className = 'badge ok'; sdBadge.textContent = '可立即写入'; }
+    else if(s.sd.has_img){ sdBadge.className = 'badge info'; sdBadge.textContent = '镜像已就绪'; }
+    else { sdBadge.className = 'badge'; sdBadge.textContent = '待加载镜像'; }
+  }
+  document.getElementById('sd-admin-warn').style.display = s.is_admin ? 'none' : 'block';
+  const sel = document.getElementById('sd-disk-select');
+  const diskKey = JSON.stringify(s.sd.disks);
+  if(sel.dataset.key !== diskKey){
+    sel.dataset.key = diskKey;
+    sel.innerHTML = '';
+    if(!s.sd.disks.length){
+      const o = document.createElement('option'); o.textContent = '未检测到 USB 可移动磁盘'; sel.appendChild(o);
+    } else {
+      s.sd.disks.forEach((d,i)=>{
+        const o = document.createElement('option'); o.value = i; o.textContent = d.label; sel.appendChild(o);
+      });
+    }
+  }
+  if(s.sd.disks.length) sel.value = String(s.sd.selected);
+  document.getElementById('btn-write-sd').disabled = s.busy || !s.sd.has_img || !s.sd.disks.length;
+
+  // App store
+  document.getElementById('epm-dev-lbl').textContent = s.epm.connected ? `${s.epm.model}` : '未连接 EPM';
+  const btnAppsEpm = document.getElementById('btn-apps-to-epm');
+  if(btnAppsEpm) btnAppsEpm.style.display = (!s.epm.connected && s.rndis.online) ? 'inline-flex' : 'none';
+  const btnUpdAll = document.getElementById('btn-apps-update-all');
+  const outCnt = (s.apps && s.apps.outdated_count) || 0;
+  if(btnUpdAll){
+    btnUpdAll.style.display = outCnt > 0 ? 'inline-flex' : 'none';
+    btnUpdAll.textContent = `⬆ 一键更新全部 (${outCnt})`;
+  }
+  document.getElementById('epm-dst-flash').classList.toggle('active', !s.apps.to_sd);
+  document.getElementById('epm-dst-sd').classList.toggle('active', s.apps.to_sd);
+  renderAppsGrid(s);
+
+  // Dual-branch Cloud Store state (store-apps & store-operators)
+  if(s.store){
+    const st = s.store;
+    lastStoreState = st;
+    const navAppsB = document.getElementById('nav-apps-badge');
+    if(navAppsB){
+      if(outCnt > 0){ navAppsB.className = 'nav-badge badge warn show'; navAppsB.textContent = outCnt + ' 更新'; }
+      else if(st.apps_total > 0){ navAppsB.className = 'nav-badge badge info show'; navAppsB.textContent = '+' + st.apps_total; }
+      else { navAppsB.classList.remove('show'); }
+    }
+    const mnavAppsB = document.getElementById('mnav-apps-badge');
+    if(mnavAppsB){
+      if(outCnt > 0){ mnavAppsB.className = 'mnav-badge warn show'; mnavAppsB.textContent = String(outCnt); }
+      else if(st.apps_total > 0){ mnavAppsB.className = 'mnav-badge show'; mnavAppsB.textContent = '+' + st.apps_total; }
+      else { mnavAppsB.className = 'mnav-badge'; }
+    }
+    const navOpsB = document.getElementById('nav-ops-badge');
+    if(navOpsB){
+      navOpsB.classList.toggle('show', st.ops_total > 0);
+      navOpsB.textContent = st.ops_total > 0 ? String(st.ops_total) : '';
+    }
+    const mnavOpsB = document.getElementById('mnav-ops-badge');
+    if(mnavOpsB){
+      mnavOpsB.classList.toggle('show', st.ops_total > 0);
+      mnavOpsB.textContent = st.ops_total > 0 ? String(st.ops_total) : '';
+    }
+    const appsCloudB = document.getElementById('apps-cloud-badge');
+    const appsCloudD = document.getElementById('apps-cloud-desc');
+    if(appsCloudB && appsCloudD){
+      if(st.refreshing_apps){
+        appsCloudB.className = 'badge info'; appsCloudB.textContent = '同步中...';
+      } else if(st.apps_branch_ready){
+        appsCloudB.className = 'badge ok'; appsCloudB.textContent = `云端 ${st.apps_total} 个 · 已缓存 ${st.apps_cached_count}`;
+        appsCloudD.textContent = `已同步 ${st.repo}@${st.apps_branch}${st.apps_last_checked ? '（' + st.apps_last_checked + '）' : ''}，选中云端应用点击「安装选中」将自动下载校验并热装。`;
+      } else if(st.apps_error){
+        appsCloudB.className = 'badge warn'; appsCloudB.textContent = '云端未就绪';
+        appsCloudD.textContent = st.apps_error;
+      } else {
+        appsCloudB.className = 'badge'; appsCloudB.textContent = '云端未同步';
+      }
+    }
+    const btnAppsSync = document.getElementById('btn-apps-cloud-sync');
+    if(btnAppsSync) btnAppsSync.disabled = !!st.refreshing_apps;
+
+    const appDlBox = document.getElementById('apps-dl-box');
+    const isAppDl = !!st.downloading && (st.download_task || '').startsWith('app:');
+    if(appDlBox){
+      appDlBox.style.display = isAppDl ? 'flex' : 'none';
+      if(isAppDl){
+        document.getElementById('apps-dl-stage').textContent = st.download_stage || '正在下载云端应用...';
+        document.getElementById('apps-dl-pct').textContent = (st.download_pct || 0) + '%';
+        document.getElementById('apps-dl-bar').style.width = (st.download_pct || 0) + '%';
+      }
+    }
+
+    // Operators page sync UI
+    const btnOpsEpm = document.getElementById('btn-ops-to-epm');
+    if(btnOpsEpm) btnOpsEpm.style.display = (!s.epm.connected && s.rndis.online) ? 'inline-flex' : 'none';
+    const opsEpmB = document.getElementById('ops-epm-badge');
+    if(opsEpmB){
+      opsEpmB.className = 'badge ' + (s.epm.connected ? 'ok' : '');
+      opsEpmB.textContent = s.epm.connected ? `EPM: ${s.epm.model}${s.epm.sd_mounted ? ' · TF 就绪' : ''}` : '未连接 EPM';
+    }
+    const opsBrB = document.getElementById('ops-branch-badge');
+    if(opsBrB){
+      if(st.refreshing_ops){ opsBrB.className = 'badge info'; opsBrB.textContent = '同步中...'; }
+      else if(st.ops_branch_ready){ opsBrB.className = 'badge ok'; opsBrB.textContent = `已同步 ${st.ops_total} 位干员`; }
+      else if(st.ops_error){ opsBrB.className = 'badge warn'; opsBrB.textContent = '支线未就绪'; }
+      else { opsBrB.className = 'badge'; opsBrB.textContent = '未同步'; }
+    }
+    const btnOpsSync = document.getElementById('btn-ops-sync');
+    if(btnOpsSync) btnOpsSync.disabled = !!st.refreshing_ops;
+    const opsCacheSum = document.getElementById('ops-cache-summary');
+    if(opsCacheSum){
+      opsCacheSum.textContent = `本地缓存：${st.ops_cached_count || 0} 个 · ${fmtSize(st.ops_cache_bytes || 0)}${st.ops_last_checked ? ' · 同步于 ' + st.ops_last_checked : ''}`;
+    }
+    const opsErr = document.getElementById('ops-err-box');
+    if(opsErr){
+      opsErr.style.display = st.ops_error ? 'block' : 'none';
+      if(st.ops_error) opsErr.textContent = st.ops_error;
+    }
+    const opsDlBox = document.getElementById('ops-dl-box');
+    const isOpDl = !!st.downloading && (st.download_task || '').startsWith('op:');
+    if(opsDlBox){
+      opsDlBox.style.display = isOpDl ? 'flex' : 'none';
+      if(isOpDl){
+        document.getElementById('ops-dl-stage').textContent = st.download_stage || '正在下载干员素材...';
+        document.getElementById('ops-dl-pct').textContent = (st.download_pct || 0) + '%';
+        document.getElementById('ops-dl-bar').style.width = (st.download_pct || 0) + '%';
+      }
+    }
+    const facSeg = document.getElementById('ops-faction-seg');
+    if(facSeg){
+      const fKey = JSON.stringify(st.factions || []);
+      if(facSeg.dataset.key !== fKey){
+        facSeg.dataset.key = fKey;
+        facSeg.innerHTML = '<button data-faction="" onclick="setOpsFaction(\'\')">全部阵营</button>';
+        (st.factions || []).forEach(f=>{
+          const b = document.createElement('button');
+          b.dataset.faction = f;
+          b.textContent = f;
+          b.onclick = ()=>setOpsFaction(f);
+          facSeg.appendChild(b);
+        });
+      }
+      facSeg.querySelectorAll('button').forEach(b=>b.classList.toggle('active', (b.dataset.faction || '') === opsFaction));
+    }
+    const opsGrid = document.getElementById('ops-grid');
+    const opsKey = JSON.stringify({ops: st.operators || [], dl: !!st.downloading, busy: !!s.busy, br: st.operators_branch, err: st.ops_error});
+    if(opsGrid && opsGrid.dataset.key !== opsKey){
+      opsGrid.dataset.key = opsKey;
+      renderOperatorsGrid();
+    }
+
+    // Update Center overview counters
+    const uaBr = document.getElementById('upd-store-apps-br'); if(uaBr) uaBr.textContent = st.apps_branch || 'store-apps';
+    const uoBr = document.getElementById('upd-store-ops-br'); if(uoBr) uoBr.textContent = st.operators_branch || 'store-operators';
+    const uaSt = document.getElementById('upd-store-apps-stat');
+    if(uaSt){
+      uaSt.textContent = st.apps_branch_ready ? `已同步 ${st.apps_total} 个云端应用 · 已缓存 ${st.apps_cached_count}`
+        : (st.apps_error ? '支线尚未创建或暂不可用' : '尚未同步');
+    }
+    const uoSt = document.getElementById('upd-store-ops-stat');
+    if(uoSt){
+      uoSt.textContent = st.ops_branch_ready ? `已同步 ${st.ops_total} 位干员 · 缓存 ${fmtSize(st.ops_cache_bytes || 0)}`
+        : (st.ops_error ? '支线尚未创建或暂不可用' : '尚未同步');
+    }
+  }
+
+  // Bambu
+  const bBadge = document.getElementById('bambu-sess-badge');
+  bBadge.className = 'badge ' + (s.bambu.logged_in ? 'ok' : '');
+  bBadge.textContent = s.bambu.logged_in ? `已登录 (${s.bambu.region.toUpperCase()} · ${s.bambu.uid})` : '未登录';
+  const bFoldBadge = document.getElementById('bambu-fold-badge');
+  if(bFoldBadge){
+    const dcfg0 = s.bambu.device_cfg || {};
+    bFoldBadge.className = 'badge ' + (s.bambu.logged_in || dcfg0.found ? 'ok' : '');
+    bFoldBadge.textContent = s.bambu.logged_in
+      ? `已登录 · ${(s.bambu.devices || []).length} 台`
+      : (dcfg0.found ? `设备已配 ${dcfg0.ip || '云端'}` : '未登录');
+  }
+  if(s.bambu.status) document.getElementById('bambu-status').textContent = s.bambu.status;
+  if(renderState._lastBambuKey !== JSON.stringify(s.bambu.devices)){
+    renderState._lastBambuKey = JSON.stringify(s.bambu.devices);
+    renderPrinters();
+    if(s.bambu.devices && s.bambu.devices.length && !document.getElementById('bambu-ip').value){
+      selectPrinter(0);
+    }
+  }
+  const dcfg = s.bambu.device_cfg || {};
+  const dcfgSum = document.getElementById('bambu-dev-cfg-summary');
+  if(dcfgSum){
+    dcfgSum.textContent = dcfg.found
+      ? `设备已配: ${dcfg.ip || '云端'}${dcfg.camera_host ? ` · camera_host=${dcfg.camera_host}` : ''}`
+      : '';
+  }
+  const btnSyncBr = document.getElementById('btn-bambu-sync-bridge');
+  if(btnSyncBr) btnSyncBr.style.display = s.bambu.camera_host_stale ? 'inline-flex' : 'none';
+  const brBar = document.getElementById('bambu-bridge-bar');
+  if(s.bambu.bridge){
+    const br = s.bambu.bridge;
+    if(brBar){
+      brBar.classList.toggle('running', !!br.running && !s.bambu.camera_host_stale);
+      brBar.classList.toggle('stale', !!s.bambu.camera_host_stale);
+    }
+    const brBadge = document.getElementById('bambu-bridge-badge');
+    if(brBadge){
+      brBadge.className = 'badge ' + (s.bambu.camera_host_stale ? 'warn' : (br.running ? (br.active_conns > 0 ? 'ok' : 'info') : ''));
+      brBadge.textContent = s.bambu.camera_host_stale
+        ? '本机 IP 已变更（建议同步）'
+        : (br.running ? (br.active_conns > 0 ? `推流中 (${br.active_conns})` : `自动运行中 :${br.listen_port}`) : '待机');
+    }
+    const brBtn = document.getElementById('btn-bambu-bridge-toggle');
+    if(brBtn){
+      brBtn.textContent = br.running ? `停止 :${br.listen_port}` : '启动桥接';
+      brBtn.className = br.running ? 'sm danger' : 'sm primary';
+    }
+    const brSt = document.getElementById('bambu-bridge-status');
+    if(brSt) brSt.textContent = br.status || '连接设备或登录拓竹账号后自动托管 :6000 相机桥接';
+    const brIP = document.getElementById('bambu-bridge-ip');
+    if(brIP && !brIP.value && br.printer_ip) brIP.value = br.printer_ip;
+    const brHost = br.host_ip || '<本机局域网IP>';
+    const brPort = br.listen_port || 6000;
+    const snippet = brPort === 6000 ? `camera_host=${brHost}` : `camera_host=${brHost}:${brPort}`;
+    const brSnip = document.getElementById('bambu-bridge-snippet');
+    if(brSnip) brSnip.value = snippet;
+    const brHint = document.getElementById('bambu-bridge-cfg-hint');
+    if(brHint) brHint.textContent = snippet;
+  }
+
+  // Companion: Cast
+  const compBadge = document.getElementById('comp-target-badge');
+  if(compBadge) compBadge.textContent = `目标: ${targetIP} (${linkLabel})`;
+  if(hasCap('cast') && s.cast){
+    const cBadge = document.getElementById('cast-badge');
+    cBadge.className = 'badge ' + (s.cast.running ? 'ok' : '');
+    cBadge.textContent = s.cast.running ? `推流中 ${(Number(s.cast.fps)||0).toFixed(1)} FPS` : '未启动';
+    const cSel = document.getElementById('cast-src');
+    const srcKey = JSON.stringify(s.cast.sources || []);
+    if(cSel.dataset.key !== srcKey){
+      cSel.dataset.key = srcKey;
+      cSel.innerHTML = '';
+      (s.cast.sources||[]).forEach((src,i)=>{
+        const o = document.createElement('option'); o.value = i; o.textContent = src.name; cSel.appendChild(o);
+      });
+    }
+    const cCfg = s.cast.cfg || {};
+    if(s.cast.sources && s.cast.sources.length) cSel.value = String(cCfg.source_idx || 0);
+    document.getElementById('cast-land').classList.toggle('active', !!cCfg.landscape);
+    document.getElementById('cast-port').classList.toggle('active', !cCfg.landscape);
+    document.getElementById('cast-fps30').classList.toggle('active', cCfg.target_fps===30);
+    document.getElementById('cast-fps60').classList.toggle('active', cCfg.target_fps===60);
+    document.getElementById('cast-h264').classList.toggle('active', !!cCfg.use_h264);
+    document.getElementById('cast-tile').classList.toggle('active', !cCfg.use_h264);
+    [0,1,2].forEach(q=>document.getElementById('cast-q'+q).classList.toggle('active', cCfg.quality_preset===q));
+    document.getElementById('cast-cursor').classList.toggle('primary', !!cCfg.show_cursor);
+    document.getElementById('cast-autovdd').classList.toggle('primary', !!cCfg.auto_vdd);
+    document.getElementById('cast-stat').textContent = `${s.cast.status||'就绪'} | ${s.cast.mode||'-'} · ${s.cast.kbps||0} kbps · 虚拟屏: ${(s.vdd&&s.vdd.installed)?(s.vdd.enabled?'已启用':'已安装未启用'):'未安装'}`;
+    const btnCast = document.getElementById('btn-cast-toggle');
+    btnCast.textContent = s.cast.running ? '停止 USB 副屏投屏' : '启动 USB 副屏投屏';
+    btnCast.className = s.cast.running ? 'danger' : 'primary';
+  }
+
+  // PCMon
+  if(hasCap('pcmon') && s.pcmon){
+    const pBadge = document.getElementById('pcmon-badge');
+    pBadge.className = 'badge ' + (s.pcmon.running ? 'ok' : '');
+    pBadge.textContent = s.pcmon.running ? `推送中 (${s.pcmon.hz} Hz · ${s.pcmon.sent} 帧)` : '未启动';
+    const cpuPct = Number(s.pcmon.cpu_pct) || 0;
+    const gpuPct = Number(s.pcmon.gpu_pct) || 0;
+    document.getElementById('m-cpu').textContent = cpuPct.toFixed(1)+'%';
+    document.getElementById('b-cpu').style.width = Math.min(100, cpuPct)+'%';
+    document.getElementById('m-gpu').textContent = gpuPct.toFixed(1)+'%';
+    document.getElementById('b-gpu').style.width = Math.min(100, gpuPct)+'%';
+    document.getElementById('m-ram').textContent = `${s.pcmon.ram_used||0} / ${s.pcmon.ram_total||0} MB`;
+    document.getElementById('b-ram').style.width = s.pcmon.ram_total ? Math.min(100, (s.pcmon.ram_used/s.pcmon.ram_total)*100)+'%' : '0%';
+    document.getElementById('pcmon-hz2').classList.toggle('active', s.pcmon.hz===2);
+    document.getElementById('pcmon-hz4').classList.toggle('active', s.pcmon.hz===4);
+    const btnPc = document.getElementById('btn-pcmon-toggle');
+    btnPc.textContent = s.pcmon.running ? '停止性能推送' : '启动性能推送';
+    btnPc.className = s.pcmon.running ? 'danger' : 'primary';
+  }
+
+  // Tunnel topbar pill
+  const pTun = document.getElementById('pill-tun');
+  if(pTun){
+    pTun.className = 'pill ' + (s.tunnel.running ? 'ok' : '');
+    document.getElementById('pill-tun-txt').textContent = s.tunnel.running ? `隧道活跃(${s.tunnel.active})` : '隧道已停';
+  }
+
+  // Tools env
+  document.getElementById('env-xfel').textContent = s.env.xfel_ok ? '就绪 (xfel + libusb)' : '缺失';
+  document.getElementById('env-zadig').textContent = s.env.zadig_ok ? '就绪 (Drivers/zadig)' : '未找到';
+  document.getElementById('env-vdd').textContent = s.vdd.installed ? (s.vdd.enabled?'已启用':'已安装') : '未安装';
+  document.getElementById('env-admin').textContent = s.is_admin ? '管理员权限' : '标准用户';
+
+  // Software & Firmware Update Center
+  if(s.app_version){
+    const bv = document.getElementById('brand-ver');
+    if(bv) bv.textContent = s.app_version;
+  }
+  const u = s.update;
+  if(u){
+    const tbAvail = !!u.toolbox_update_available;
+    const devFw = u.device_firmware || {};
+    const devAvail = !!devFw.update_available;
+    const fwAvail = !!u.firmware_update_available;
+
+    const pUpd = document.getElementById('pill-update');
+    if(pUpd){
+      if(tbAvail || devAvail){
+        pUpd.style.display = 'inline-flex';
+        document.getElementById('pill-update-txt').textContent = tbAvail
+          ? `工具箱可更新 ${u.toolbox_latest.version}`
+          : `设备固件可升级 ${devFw.remote_version}`;
+      } else {
+        pUpd.style.display = 'none';
+      }
+    }
+    const navUpd = document.getElementById('nav-update-badge');
+    if(navUpd){
+      if(tbAvail || devAvail){
+        navUpd.classList.add('show');
+        navUpd.textContent = tbAvail ? 'NEW' : 'OTA';
+      } else {
+        navUpd.classList.remove('show');
+      }
+    }
+    const otaUpdBadge = document.getElementById('ota-upd-badge');
+    if(otaUpdBadge){
+      if(devAvail){
+        otaUpdBadge.style.display = 'inline-block';
+        otaUpdBadge.textContent = `云端新版 ${devFw.current_version} → ${devFw.remote_version}`;
+      } else {
+        otaUpdBadge.style.display = 'none';
+      }
+    }
+
+    const btnChk = document.getElementById('btn-upd-check');
+    if(btnChk){
+      btnChk.disabled = !!u.checking;
+      btnChk.textContent = u.checking ? '检查中...' : '检查更新';
+    }
+    const mobBtnChk = document.getElementById('btn-mob-ota-check');
+    if(mobBtnChk){
+      mobBtnChk.disabled = !!u.checking;
+      mobBtnChk.textContent = u.checking ? '检查中...' : '检查云端更新';
+    }
+    const uErr = document.getElementById('upd-err');
+    if(uErr){
+      uErr.style.display = u.last_error ? 'block' : 'none';
+      uErr.textContent = u.last_error ? ('更新提示：' + u.last_error) : '';
+    }
+    const mobErr = document.getElementById('mob-upd-err');
+    if(mobErr){
+      mobErr.style.display = u.last_error ? 'block' : 'none';
+      mobErr.textContent = u.last_error ? ('更新提示：' + u.last_error) : '';
+    }
+    const dlBox = document.getElementById('upd-dl-box');
+    const showDl = !!u.downloading || !!u.restart_pending || (!!u.download_stage && u.download_pct > 0);
+    if(dlBox){
+      dlBox.style.display = showDl ? 'flex' : 'none';
+      document.getElementById('upd-dl-stage').textContent = u.download_stage || '';
+      document.getElementById('upd-dl-pct').textContent = (u.download_pct || 0) + '%';
+      document.getElementById('upd-dl-bar').style.width = (u.download_pct || 0) + '%';
+    }
+    const mobDlBox = document.getElementById('mob-upd-dl-box');
+    if(mobDlBox){
+      mobDlBox.style.display = showDl ? 'flex' : 'none';
+      document.getElementById('mob-upd-dl-stage').textContent = u.download_stage || '';
+      document.getElementById('mob-upd-dl-pct').textContent = (u.download_pct || 0) + '%';
+      document.getElementById('mob-upd-dl-bar').style.width = (u.download_pct || 0) + '%';
+    }
+
+    // Device firmware bar (desktop + mobile upgrade tab)
+    const devBar = document.getElementById('upd-dev-bar');
+    const devBadge = document.getElementById('upd-dev-badge');
+    const devBadgeCls = devAvail ? 'badge warn' : (devFw.status === 'up_to_date' ? 'badge ok' : (devFw.status === 'ahead' || devFw.connected ? 'badge info' : 'badge'));
+    const devBadgeTxt = devAvail ? `可升级 ${devFw.current_version} → ${devFw.remote_version}`
+      : (devFw.status === 'up_to_date' ? `最新 ${devFw.current_version}`
+      : (devFw.status === 'ahead' ? `开发版 ${devFw.current_version}`
+      : (devFw.connected ? (devFw.current_version || '已连接') : '未连接 EPM')));
+    if(devBar && devBadge){
+      devBar.className = 'upd-dev-bar ' + (devAvail ? 'avail' : (devFw.status === 'up_to_date' ? 'ok' : ''));
+      devBadge.className = devBadgeCls;
+      devBadge.textContent = devBadgeTxt;
+      document.getElementById('upd-dev-summary').textContent = devFw.summary || '';
+      const btnDevDl = document.getElementById('btn-upd-dev-dl');
+      if(btnDevDl) btnDevDl.style.display = (devAvail && u.manifest_ready && !u.downloading) ? 'inline-flex' : 'none';
+    }
+    const mobDevBadge = document.getElementById('mob-upd-dev-badge');
+    if(mobDevBadge){
+      mobDevBadge.className = devBadgeCls;
+      mobDevBadge.textContent = devBadgeTxt;
+      const mSum = document.getElementById('mob-upd-dev-summary');
+      if(mSum && devFw.summary) mSum.textContent = devFw.summary;
+      const mAct = document.getElementById('mob-upd-dev-act');
+      if(mAct) mAct.style.display = (devAvail && u.manifest_ready && !u.downloading) ? 'flex' : 'none';
+    }
+
+    // Toolbox self-update card
+    document.getElementById('upd-tb-cur').textContent = u.app_version + (u.app_commit ? ` (${u.app_commit})` : '');
+    document.getElementById('upd-tb-lat').textContent = (u.manifest_ready && u.toolbox_latest && u.toolbox_latest.version)
+      ? `${u.toolbox_latest.version}${u.toolbox_latest.size ? ' · ' + fmtSize(u.toolbox_latest.size) : ''}`
+      : '尚未检查';
+    document.getElementById('upd-last-check').textContent = u.last_checked ? ('上次检查 ' + u.last_checked) : '尚未检查';
+    const tbBadge = document.getElementById('upd-tb-badge');
+    if(tbBadge){
+      if(u.restart_pending){ tbBadge.className = 'badge ok'; tbBadge.textContent = '更新完成，重启中...'; }
+      else if(tbAvail){ tbBadge.className = 'badge warn'; tbBadge.textContent = '发现新版本'; }
+      else if(u.manifest_ready){ tbBadge.className = 'badge ok'; tbBadge.textContent = '已是最新'; }
+      else { tbBadge.className = 'badge'; tbBadge.textContent = '待检测'; }
+    }
+    const tbNotes = document.getElementById('upd-tb-notes');
+    if(tbNotes && u.manifest_ready){
+      tbNotes.textContent = (u.toolbox_latest && u.toolbox_latest.notes) || u.firmware_notes || '本次发布未附带额外更新日志。';
+    }
+    const btnSelf = document.getElementById('btn-upd-self');
+    if(btnSelf){
+      const hasUrl = !!(u.toolbox_latest && u.toolbox_latest.url);
+      btnSelf.disabled = !!u.downloading || !!u.restart_pending || !hasUrl || !tbAvail;
+      btnSelf.textContent = u.restart_pending ? '正在自动重启...'
+        : (tbAvail ? (hasUrl ? `一键更新至 ${u.toolbox_latest.version}` : '该版本无独立 exe（请浏览器下载）')
+          : (u.manifest_ready ? '当前已是最新版本' : '请先检查更新'));
+    }
+
+    // Source & Mirror config (hydrate inputs once so user edits are preserved)
+    const cfg = u.config || {};
+    const srcBadge = document.getElementById('upd-src-badge');
+    if(srcBadge){
+      srcBadge.textContent = cfg.custom_manifest ? '自定义清单源'
+        : (cfg.mirror_prefix ? '加速镜像已启用' : 'GitHub 直连');
+    }
+    if(!updateCfgHydrated && cfg.repo){
+      updateCfgHydrated = true;
+      const mi = document.getElementById('upd-mirror-input'); if(mi) mi.value = cfg.mirror_prefix || '';
+      const mmi = document.getElementById('mob-mirror-input'); if(mmi) mmi.value = cfg.mirror_prefix || '';
+      const ri = document.getElementById('upd-repo-input'); if(ri) ri.value = cfg.repo || '';
+      const ab = document.getElementById('upd-apps-branch'); if(ab) ab.value = cfg.apps_branch || 'store-apps';
+      const ob = document.getElementById('upd-ops-branch'); if(ob) ob.value = cfg.operators_branch || 'store-operators';
+      const cm = document.getElementById('upd-custom-manifest'); if(cm) cm.value = cfg.custom_manifest || '';
+      const ac = document.getElementById('upd-autocheck'); if(ac) ac.checked = !!cfg.auto_check;
+    }
+    const syncMirrorSeg = (segId)=>{
+      const seg = document.getElementById(segId);
+      if(!seg || !u.mirror_presets) return;
+      const mKey = JSON.stringify(u.mirror_presets);
+      if(seg.dataset.key !== mKey){
+        seg.dataset.key = mKey;
+        seg.innerHTML = '';
+        u.mirror_presets.forEach(p=>{
+          const b = document.createElement('button');
+          b.dataset.prefix = p.prefix || '';
+          b.textContent = p.label;
+          b.onclick = ()=>selectMirrorPreset(p.prefix || '');
+          seg.appendChild(b);
+        });
+      }
+      const curPref = cfg.mirror_prefix || '';
+      seg.querySelectorAll('button').forEach(b=>b.classList.toggle('active', (b.dataset.prefix || '') === curPref));
+    };
+    syncMirrorSeg('upd-mirror-seg');
+    syncMirrorSeg('mob-mirror-seg');
+
+    // Cloud firmware variants (desktop + compact mobile upgrade card)
+    const fwVerBadge = document.getElementById('upd-fw-ver-badge');
+    const fwVerCls = 'badge ' + (fwAvail ? 'warn' : (u.manifest_ready ? 'ok' : 'info'));
+    const fwVerTxt = u.firmware_latest_version ? `云端 ${u.firmware_latest_version}` : '未获取';
+    if(fwVerBadge){
+      fwVerBadge.className = fwVerCls;
+      fwVerBadge.textContent = fwVerTxt;
+    }
+    const mobFwVerBadge = document.getElementById('mob-upd-fw-ver-badge');
+    if(mobFwVerBadge){
+      mobFwVerBadge.className = fwVerCls;
+      mobFwVerBadge.textContent = fwVerTxt;
+    }
+    const varBox = document.getElementById('upd-fw-variants');
+    if(varBox){
+      const fvs = u.firmware_variants || [];
+      const showSD = hasCap('sd_writer');
+      const fvKey = JSON.stringify({fvs, dl: !!u.downloading, ver: u.firmware_latest_version, showSD});
+      if(varBox.dataset.key !== fvKey){
+        varBox.dataset.key = fvKey;
+        if(!fvs.length){
+          varBox.innerHTML = '<div class="card-sub" style="padding:6px 2px">尚未获取到云端固件列表，请点击右上角「检查更新」。</div>';
+        } else {
+          varBox.innerHTML = '';
+          fvs.forEach(v=>{
+            const card = document.createElement('div');
+            card.className = 'upd-var-card' + ((v.epu_cached || (showSD && v.sd_cached)) ? ' ready' : '');
+            const epuSize = v.epu ? fmtSize(v.epu.size) : '无';
+            const sdSize = v.sdcard ? fmtSize(v.sdcard.size) : '无';
+            const epuStatus = v.epu_cached ? '<span class="badge ok">已缓存</span>' : '<span class="badge">未下载</span>';
+            const sdStatus = v.sd_cached ? '<span class="badge ok">已缓存</span>' : '<span class="badge">未下载</span>';
+            const dis = u.downloading ? 'disabled' : '';
+            const verEsc = escHtml(u.firmware_latest_version || '');
+            const idEsc = escHtml(v.id);
+            const sdRowHtml = showSD ? `<div class="row spread" style="font-size:12px"><span>TF 卡冷启镜像 (.img.zip · ${sdSize})</span>${sdStatus}</div>` : '';
+            const sdBtnHtml = (showSD && v.sdcard) ? `<button class="sm" ${dis} onclick="downloadCloudFW('${idEsc}','sdcard')">${v.sd_cached ? '重新下载 TF 镜像' : '下载 TF 镜像'}</button>` : '';
+            const bothBtnHtml = (showSD && v.epu && v.sdcard) ? `<button class="sm" ${dis} onclick="downloadCloudFW('${idEsc}','both')">下载全套</button>` : '';
+            const goLabel = showSD ? '加载并去刷机' : '加载并去 OTA';
+            card.innerHTML = `
+              <div class="row spread">
+                <div style="font-weight:700;font-size:13.5px">${escHtml(v.label)}</div>
+                <span class="badge info" style="font-family:var(--mono)">${escHtml(v.fw_tag || verEsc)}</span>
+              </div>
+              <div class="card-sub">${escHtml(v.desc || '')}</div>
+              <div class="row spread" style="font-size:12px">
+                <span>板载固件 / OTA (.epu · ${epuSize})</span>${epuStatus}
+              </div>
+              ${sdRowHtml}
+              <div class="row" style="margin-top:4px">
+                ${v.epu ? `<button class="sm primary" ${dis} onclick="downloadCloudFW('${idEsc}','epu')">${v.epu_cached ? '重新下载 .epu' : '下载 .epu'}</button>` : ''}
+                ${sdBtnHtml}
+                ${bothBtnHtml}
+                ${(v.epu_cached || (showSD && v.sd_cached)) ? `<button class="sm success" onclick="activateCachedFW('${verEsc}','${idEsc}')">${goLabel}</button>` : ''}
+              </div>`;
+            varBox.appendChild(card);
+          });
+        }
+      }
+    }
+
+    // Mobile compact .epu variant list inside Upgrade tab
+    const mobVarBox = document.getElementById('mob-upd-fw-variants');
+    if(mobVarBox){
+      const fvs = u.firmware_variants || [];
+      const mfvKey = JSON.stringify({fvs, dl: !!u.downloading, ver: u.firmware_latest_version});
+      if(mobVarBox.dataset.key !== mfvKey){
+        mobVarBox.dataset.key = mfvKey;
+        if(!fvs.length){
+          mobVarBox.innerHTML = '<div class="card-sub">点击右上角「检查云端更新」获取标准版与大屏精简版 .epu 固件。</div>';
+        } else {
+          mobVarBox.innerHTML = '';
+          fvs.forEach(v=>{
+            const card = document.createElement('div');
+            card.className = 'upd-var-card' + (v.epu_cached ? ' ready' : '');
+            const epuSize = v.epu ? fmtSize(v.epu.size) : '无';
+            const epuStatus = v.epu_cached ? '<span class="badge ok">已缓存</span>' : '<span class="badge">未下载</span>';
+            const dis = u.downloading ? 'disabled' : '';
+            const verEsc = escHtml(u.firmware_latest_version || '');
+            const idEsc = escHtml(v.id);
+            card.innerHTML = `
+              <div class="row spread">
+                <div style="font-weight:700;font-size:13.5px">${escHtml(v.label)}</div>
+                ${epuStatus}
+              </div>
+              <div class="card-sub">${escHtml(v.desc || '')} · .epu ${epuSize}</div>
+              <div class="row" style="margin-top:4px">
+                ${v.epu ? `<button class="sm primary" ${dis} onclick="downloadCloudFW('${idEsc}','epu')">${v.epu_cached ? '重新下载 .epu' : '下载 .epu'}</button>` : ''}
+                ${v.epu_cached ? `<button class="sm success" onclick="activateCachedFW('${verEsc}','${idEsc}')">加载此固件</button>` : ''}
+              </div>`;
+            mobVarBox.appendChild(card);
+          });
+        }
+      }
+    }
+
+    // Local cache management (desktop + mobile fold)
+    const fwCacheBytes = u.cache_total_bytes || 0;
+    const opsCacheBytes = (s.store && s.store.ops_cache_bytes) || 0;
+    const cacheBadge = document.getElementById('upd-cache-size-badge');
+    if(cacheBadge) cacheBadge.textContent = fmtSize(fwCacheBytes);
+    const mobCacheBadge = document.getElementById('mob-cache-badge');
+    if(mobCacheBadge) mobCacheBadge.textContent = fmtSize(fwCacheBytes + opsCacheBytes);
+    const mobCacheDetail = document.getElementById('mob-cache-detail');
+    if(mobCacheDetail) mobCacheDetail.textContent = `固件 ${fmtSize(fwCacheBytes)} · 干员 ${fmtSize(opsCacheBytes)}`;
+    const cacheDirEl = document.getElementById('upd-cache-dir');
+    if(cacheDirEl) cacheDirEl.textContent = '缓存目录：' + (u.cache_dir || '—');
+    const cacheList = document.getElementById('upd-cache-list');
+    if(cacheList){
+      const cached = u.cached || [];
+      const cKey = JSON.stringify(cached);
+      if(cacheList.dataset.key !== cKey){
+        cacheList.dataset.key = cKey;
+        if(!cached.length){
+          cacheList.innerHTML = '<div class="card-sub">当前暂无本地缓存固件（从上方按需下载后会自动保存在此处，离线也可重复刷写）。</div>';
+        } else {
+          cacheList.innerHTML = '';
+          cached.forEach(c=>{
+            const row = document.createElement('div');
+            row.className = 'upd-cache-row';
+            const parts = [];
+            if(c.has_epu) parts.push(`.epu (${fmtSize(c.epu_size)})`);
+            if(c.has_sd) parts.push(`TF镜像 (${fmtSize(c.sd_size)})`);
+            row.innerHTML = `
+              <div>
+                <div style="font-weight:700;font-size:13px">${escHtml(c.version)} · ${escHtml(c.label)}</div>
+                <div class="card-sub" style="font-family:var(--mono)">${escHtml(parts.join(' + '))} · 共 ${fmtSize(c.total_bytes)}</div>
+              </div>
+              <button class="sm primary" onclick="activateCachedFW('${escHtml(c.version)}','${escHtml(c.variant)}')">切换使用此版本</button>`;
+            cacheList.appendChild(row);
+          });
+        }
+      }
+    }
+  }
+
+  // Logs incremental
+  if(s.logs && s.logs.length){
+    const body = document.getElementById('log-body');
+    const atBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+    s.logs.forEach(item=>{
+      if(item.seq > logSeq){
+        logSeq = item.seq;
+        logLines.push(item.line);
+      }
+    });
+    if(logLines.length > 500) logLines = logLines.slice(-500);
+    body.textContent = logLines.join('\n');
+    document.getElementById('log-count').textContent = logLines.length + ' 条';
+    const mlc = document.getElementById('mob-log-count');
+    if(mlc) mlc.textContent = logLines.length + ' 条';
+    const mlt = document.getElementById('mob-log-tail');
+    if(mlt) mlt.textContent = logLines.slice(-60).join('\n') || '暂无日志';
+    if(atBottom) body.scrollTop = body.scrollHeight;
+  }
+}
+
+let didAutoSnap = false;
+async function pullState(){
+  try{
+    const s = await apiGet('/api/state?log_since=' + logSeq);
+    renderState(s);
+    if(hasCap('rndis') && s.rndis && s.rndis.online && !didAutoSnap){
+      didAutoSnap = true;
+      snapNow();
+    }
+  }catch(e){}
+}
+
+applyCapabilitiesUI(CAPS);
+
+const initTab = URL_PARAMS.get('tab');
+if(initTab === 'sd'){ go('flash'); if(hasCap('sd_writer')) setFlashTab('sd'); }
+else if(initTab === 'wifi'){ go('wifi'); }
+else if(initTab === 'flash' || initTab === 'ota'){ go('flash'); }
+else if(initTab === 'apps'){ go('apps'); }
+else if(initTab === 'operators'){ go('operators'); }
+else if(initTab === 'companion' || initTab === 'cast'){ go('companion'); }
+else if(initTab === 'update'){ go('update'); }
+else if(initTab === 'tools'){ go('tools'); }
+
+pullState();
+setInterval(pullState, 900);
+</script>
+</body>
+</html>
