@@ -14,24 +14,36 @@ on:
       - ".github/workflows/android-companion.yml"
   release:
     types: [published]
+  workflow_run:
+    workflows: ["Build ArkEPass FreeRTOS Firmware"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       abi_targets:
         description: "gomobile Android ABI targets (e.g. android/arm64,android/arm)"
         required: false
         default: "android/arm64,android/arm"
+      release_tag:
+        description: "Optional existing GitHub Release tag to attach APK to (e.g. v1.3.0)"
+        required: false
+        default: ""
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-android:
     name: Build gomobile AAR & Android Companion APK
     runs-on: ubuntu-24.04
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event != 'pull_request')
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
           fetch-depth: 1
 
       - name: Setup Go 1.24
@@ -70,35 +82,64 @@ jobs:
           go install golang.org/x/mobile/cmd/gobind@v0.0.0-20250305212854-3a7bc9f8a4de
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
+      - name: Compute Android version & release target
+        id: ver
+        shell: bash
+        env:
+          RELEASE_EVENT_TAG: ${{ github.event.release.tag_name }}
+          WORKFLOW_RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          RELEASE_TAG=""
+          if [[ "${GITHUB_EVENT_NAME}" == "release" && -n "${RELEASE_EVENT_TAG}" ]]; then
+            RELEASE_TAG="${RELEASE_EVENT_TAG}"
+          elif [[ "${GITHUB_EVENT_NAME}" == "workflow_run" ]]; then
+            TAG_ARG=()
+            if [[ "${WORKFLOW_RUN_HEAD_BRANCH}" == v* ]]; then
+              TAG_ARG=(--tag "${WORKFLOW_RUN_HEAD_BRANCH}")
+            fi
+            RELEASE_TAG="$(python3 tools/extract_changelog.py --changelog CHANGELOG.md "${TAG_ARG[@]}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag"])')"
+          elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && -n "${INPUT_RELEASE_TAG}" ]]; then
+            RELEASE_TAG="${INPUT_RELEASE_TAG}"
+          elif [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == v* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          fi
+
+          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          BUILD_DATE="$(date -u +%Y-%m-%d)"
+          if [[ -n "${RELEASE_TAG}" ]]; then
+            VER_NAME="${RELEASE_TAG#v}"
+            GO_APP_VER="${RELEASE_TAG}"
+          else
+            VER_NAME="0.0.0-${SHORT_SHA}"
+            GO_APP_VER="v0.0.0-${SHORT_SHA}"
+          fi
+          VER_CODE="${GITHUB_RUN_NUMBER:-1}"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VER_CODE}" >> "$GITHUB_OUTPUT"
+          echo "go_app_version=${GO_APP_VER}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "build_date=${BUILD_DATE}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release_tag=${RELEASE_TAG:-<none>}, version_name=${VER_NAME}, version_code=${VER_CODE}"
+
       - name: Build arkepass_mobile.aar via gomobile bind
         working-directory: tools/flasher_gui
         env:
           ABI_TARGETS: ${{ inputs.abi_targets || 'android/arm64,android/arm' }}
+          GO_APP_VER: ${{ steps.ver.outputs.go_app_version }}
+          SHORT_SHA: ${{ steps.ver.outputs.short_sha }}
+          BUILD_DATE: ${{ steps.ver.outputs.build_date }}
         run: |
           mkdir -p ../../android/app/libs
           gomobile bind -v \
             -target="${ABI_TARGETS}" \
             -androidapi=26 \
             -javapkg=com.arkepass \
-            -ldflags="-s -w" \
+            -ldflags="-s -w -X arkepass-flasher/core.AppVersion=${GO_APP_VER} -X arkepass-flasher/core.AppCommit=${SHORT_SHA} -X arkepass-flasher/core.AppBuildDate=${BUILD_DATE}" \
             -o ../../android/app/libs/arkepass_mobile.aar \
             ./mobile
           ls -lh ../../android/app/libs/arkepass_mobile.aar
-
-      - name: Compute Android version metadata
-        id: ver
-        shell: bash
-        run: |
-          if [[ "${GITHUB_EVENT_NAME}" == "release" && -n "${GITHUB_REF_NAME}" ]]; then
-            VER_NAME="${GITHUB_REF_NAME#v}"
-          elif [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            VER_NAME="${GITHUB_REF_NAME#v}"
-          else
-            VER_NAME="0.0.0-${GITHUB_SHA::7}"
-          fi
-          VER_CODE="${GITHUB_RUN_NUMBER:-1}"
-          echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
-          echo "version_code=${VER_CODE}" >> "$GITHUB_OUTPUT"
 
       - name: Decode optional release keystore
         id: signing
@@ -148,3 +189,29 @@ jobs:
             android/app/build/outputs/apk/debug/*.apk
             android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+      - name: Stage & upload release APK to GitHub Release
+        if: steps.ver.outputs.release_tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.ver.outputs.release_tag }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+        run: |
+          RELEASE_APK="$(find android/app/build/outputs/apk/release -maxdepth 2 -type f -name '*.apk' | head -n 1)"
+          if [[ -z "${RELEASE_APK}" || ! -f "${RELEASE_APK}" ]]; then
+            echo "::error::Release APK not found under android/app/build/outputs/apk/release"
+            exit 1
+          fi
+          mkdir -p dist-android
+          ASSET_APK="dist-android/ArkEPass-Android-Companion-${RELEASE_TAG}.apk"
+          ASSET_SHA="dist-android/ArkEPass-Android-Companion-${RELEASE_TAG}.apk.sha256"
+          cp "${RELEASE_APK}" "${ASSET_APK}"
+          (cd dist-android && sha256sum "$(basename "${ASSET_APK}")" > "$(basename "${ASSET_SHA}")")
+          cat "${ASSET_SHA}"
+          if ! gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "::warning::GitHub Release ${RELEASE_TAG} does not exist yet; skipping release asset upload."
+            exit 0
+          fi
+          echo "Uploading ${ASSET_APK} (signing=${SIGNING_MODE}) to GitHub Release ${RELEASE_TAG}..."
+          gh release upload "${RELEASE_TAG}" "${ASSET_APK}" "${ASSET_SHA}" --clobber

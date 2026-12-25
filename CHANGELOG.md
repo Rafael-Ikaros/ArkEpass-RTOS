@@ -2,6 +2,32 @@
 
 本项目遵循语义化版本号规则，从 **`1.0.0`** 起依次递增发布。GitHub Actions 会自动识别本文件顶部最新版本号与对应日志内容并发布正式版 GitHub Release。
 
+## [1.3.0] - 2026-12-25
+
+### 新增特性
+- **全通路免 FEL A/B OTA 升级（USB RNDIS / Wi-Fi 局域网 HTTP / WinUSB EPM）**：
+  - 板端内置流式 HTTP OTA 接口（`POST /api/ota/upload`、`POST /api/ota/flash`、`GET /api/ota/progress`），采用 4 KiB 缓冲写入与电源防休眠锁保护，彻底摆脱单靠 WinUSB 或拔卡拷包的限制。
+  - 桌面与移动工具箱同步支持按当前连接通道自动选择 HTTP（RNDIS / Wi-Fi 局域网）或 EPM 路径完成 A/B 槽固件升级，并在旧固件上自动回退 RNDIS→EPM、配备 150 秒刷写超时保护。
+- **解耦式更新中心、双分支云端应用商店与干员素材库**：
+  - GitHub Release 同步发布独立轻量工具箱 `ArkEPass-Flasher-<ver>.exe` 与 `update-manifest.json`：支持软件一键原地自更新、GitHub / 国内镜像按需下载并缓存双版固件，不再强绑定数十 MB 固件包。
+  - 新增双分支云端商店索引器与自动化工作流（`update-store-index.yml`），工具箱内置云端 `.epapp` 应用商店与在线干员素材库浏览/一键推送。
+- **Android 配套端（`ArkEPass-Android-Companion`）与跨平台核心重构**：
+  - 将 `tools/flasher_gui` 拆分为极简桌面入口（`main.go`）、共享核心包（`core/`）与 `gomobile` 桥接层（`mobile/`）。
+  - 新增基于 Gradle 9.2.1 / AGP 9.0.1 的 Android 配套端（Android 8.0+），支持 USB OTG WinUSB EPM（`VID 0x1D6B / PID 0x0203`）与局域网 Wi-Fi/RNDIS 管理、Edge-to-Edge 内嵌 WebView、文件上传与可选 Release Keystore 签名，并由 `android-companion.yml` 在发布时自动构建上传 `ArkEPass-Android-Companion-<ver>.apk`。
+- **B0.1 10 寸价签零配置开箱体验**：
+  - 首次全新刷机自动识别 B0.1 硬件并预配置 `SSD2828 LCD10`、默认 `RNDIS` 与跳过硬件向导；初始化顺序调整至挂载 SPI-NAND 之后，彻底规避 `PF0–PF5 (mmc0)` 与 XR819 SDIO Wi-Fi 引脚冲突。
+- **SPI-NAND 伪坏块治理与低层诊断 CLI**：
+  - 新增 `nand scrub_fake_bb`、`nand scan`、`nand oob`、`nand stats` 命令，加固 SPI-NAND 与 MMC 并发访问互斥，快速恢复被误标伪坏块的闪存芯片。
+
+### 修复与优化
+- **XR819 Wi-Fi 冷启稳定性与 USB 模式异步防断流切换**：
+  - XR819 SDIO 初始化与 `HIF_CONFIG_REG` 读取增加 deinit 后自动重试，解决冷启动偶发 `rc=-2` 问题；新增异步延时切换 `usb_service_set_mode_async`，确保 CLI/HTTP 响应完整发出后再触发 USB 重枚举。
+  - 工具箱串行化 EPM CLI 调用、修正 `ota flash 1:/...` 盘符路径，并支持通过 HTTP/EPM 探测 `ota status` / `app list` / `bootapp`，动态禁用未安装应用的快捷启动并校验默认开机应用保存结果。
+- **USB 传输与视频/图片渲染性能全面提速**：
+  - 优化 EPM / MTP 批量 RX 聚合、写合并与超时处理，显著提升大文件传输速度与稳定性；内嵌打补丁版 CherryUSB MUSB 驱动（`port/usb_dc_musb_suniv.c`），消除上游子模块差异导致的构建问题。
+  - DEFE `yflip` 改为双缓冲、对齐视频播放 VSync 节拍并调优高清解复用与 `power_gov` 策略；`displayimg` 大分辨率图片改为流式降采样解码并支持底栏自动隐藏。
+- **统一各屏幕驱动默认红蓝通道配置（`swap_br`）**：跨固件、Bootloader 与桌面工具箱统一各屏驱默认 `swap_br` 策略，并修正 `app/main.c` 中 GPADC 按主板版本初始化逻辑。
+
 ## [1.2.0] - 2026-12-24
 
 ### 新增特性

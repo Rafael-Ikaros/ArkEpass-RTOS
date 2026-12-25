@@ -17,8 +17,9 @@
   - 采用 `SPL A/B` + `bootctrl A/B` + `Bootloader` + `Slot A (8 MiB)` + `Slot B (8 MiB)` 架构；支持屏内或工具箱一键免拆机 OTA 写入非活动槽，3 秒自动确认、3 次试启失败自动回滚。
 - **解耦式动态 `.epapp` 应用生态**：
   - 标准版固件仅内置「快速上手」与「系统维护」2 款核心应用，其余 7 款可重定位 `.epapp` 应用（**`bilibili`** 手机风硬解客户端、**`usb_cast`** 60 FPS H.264 副屏投屏、**`pc_monitor`** 横竖屏电脑性能监控、**`bambu_panel`** 拓竹 3D 打印机副屏与 1080p RTSPS 硬解监控、**`video_player`**、**`image_viewer`**、**`ebook_reader`**）按需在线安装、CRC32 增量更新与卸载。
-- **一体化 WebView2 桌面工具箱（`ArkEPass-Flasher.exe`）**：
-  - 纯 Go (`CGO_ENABLED=0`) 单文件桌面工具箱，通过 `go:embed` **内嵌标准版与 Lite 版双份 `.epu` 固件及 TF 卡 `.img.zip` 镜像**，支持 8 秒 RAM 辅助极速烧录、产测批量预配置连刷、零临时文件流式写 TF 卡、ADB 免拆机进 FEL、一键 A/B OTA、应用商店一键批量更新、Wi-Fi 扫描配网、拓竹 `:6000` 相机自动桥接、60 FPS 副屏投屏（含 Windows CCD / MttVDD 虚拟扩展屏）与免 ICS 反向网络隧道。
+- **一体化 WebView2 桌面工具箱（`ArkEPass-Flasher.exe`）与 Android 配套端**：
+  - 纯 Go (`CGO_ENABLED=0`) 单文件桌面工具箱（解耦为桌面壳 + 共享 `core` + `gomobile` 桥接），支持独立轻量版（内置**软件与固件更新中心**、一键自更新、GitHub/国内镜像按需下载缓存双版固件、**云端 `.epapp` 应用商店**与**干员素材库**）及一体化离线工具包；集成 8 秒 RAM 辅助极速烧录、产测批量预配置连刷、零临时文件流式写 TF 卡、ADB 免拆机进 FEL、**USB RNDIS / Wi-Fi 局域网 HTTP / WinUSB EPM 全通路免 FEL A/B OTA**、Wi-Fi 扫描配网、拓竹 `:6000` 相机自动桥接、60 FPS 副屏投屏（含 Windows CCD / MttVDD 虚拟扩展屏）与免 ICS 反向网络隧道。
+  - 配套 **Android 端（`ArkEPass-Android-Companion`）**：基于 `gomobile` 复用同一套 Go 核心与 WebUI，支持 Android 8.0+ 设备通过 USB OTG（WinUSB EPM）或局域网 Wi-Fi/RNDIS 管理通行证、安装应用与 OTA 升级。
 - **XR819 SDIO Wi-Fi 与多模式 USB**：支持 XR819 SDIO Wi-Fi STA / DHCP / 持久化自动重连与局域网无线控制；USB 支持 **MTP**、**ePass 设备管理器 (WinUSB EPM)**、**RNDIS（内置 `http://192.168.7.1` Web 管理页）** 与 **USB CDC Shell** 实时热切换。
 
 ---
@@ -29,10 +30,12 @@
 
 | 产物 | 用途 | 烧录 / 更新方式 |
 | --- | --- | --- |
-| `ArkEPass-RTOS-[Lite-]Flash-Toolkit-*.zip` | **一体化全能工具包（推荐）**（含 `ArkEPass-Flasher.exe`、`xfel.exe`、`libusb-1.0.dll`、`Drivers/zadig` 以及内嵌的双版 `.epu` 与 TF 卡 `.img.zip`） | 解压运行 `ArkEPass-Flasher.exe`，支持 8 秒 RAM 极速刷写、TF 卡流式写卡、ADB 进 FEL 与批量产测 |
+| `ArkEPass-Flasher-*.exe` | **独立轻量桌面工具箱（日常推荐）**（单文件，内置软件自更新、云端商店、干员素材库与固件按需下载） | 双击运行，支持自动拉取最新固件、RNDIS/Wi-Fi/EPM 全通路免 FEL OTA 与设备管理 |
+| `ArkEPass-Android-Companion-*.apk` | **Android 配套端安装包**（Android 8.0+，复用同一套 Go 核心与 WebUI） | 手机安装后通过 USB OTG 或局域网 Wi-Fi/RNDIS 直连管理通行证 |
+| `ArkEPass-RTOS-[Lite-]Flash-Toolkit-*.zip` | **一体化离线工具包（首次刷机推荐）**（含 `ArkEPass-Flasher.exe`、`xfel.exe`、`libusb-1.0.dll`、`Drivers/zadig` 与同级离线 `.epu` / TF 卡 `.img.zip`） | 解压运行 `ArkEPass-Flasher.exe`，支持 8 秒 RAM 极速刷写、TF 卡流式写卡、ADB 进 FEL 与批量产测 |
 | `ArkEPass-RTOS-[Lite-]Firmware-Bundle-*.zip` | **纯固件融合包**（单包内含 `epass-universal.epu` + `epass-sdcard.img`） | 在桌面工具箱内点一次「导入固件/融合包」即可同时就绪板载刷写与 TF 卡写卡 |
 | `ArkEPass-RTOS-[Lite-]SDCard-*.img.zip` | **TF/SD 卡冷启镜像**（`epass-sdcard.img`，首次启动自动扩容至整卡容量） | 通过工具箱流式写入或 Rufus / BalenaEtcher 写入 TF 卡，插卡即可从 SD0 冷启 |
-| `ArkEPass-RTOS-[Lite-]OTA-*.epu` | **免 FEL A/B 通用更新包** | 通过桌面工具箱「一键 A/B OTA」或经 MTP 拷入 `update/` 在设备端屏内升级 |
+| `ArkEPass-RTOS-[Lite-]OTA-*.epu` | **免 FEL A/B 通用更新包** | 通过桌面/Android 工具箱（RNDIS / Wi-Fi HTTP / EPM）一键 OTA，或经 MTP 拷入 `update/` 在设备端屏内升级 |
 
 ---
 
@@ -94,6 +97,7 @@ python3 tools/package_release.py \
 ## 目录结构
 
 ```text
+├── android/              # Android 配套端工程（Gradle 9 / USB OTG WinUSB EPM / gomobile WebView 壳）
 ├── arch/arm926/          # ARM926EJ-S 启动汇编、MMU、FreeRTOS 移植与链接脚本
 ├── app/                  # RTOS 主入口与 UART0 / USB 维护命令行 Shell
 ├── assets/               # 内嵌字体子集、图标字体与开机 Logo 资源

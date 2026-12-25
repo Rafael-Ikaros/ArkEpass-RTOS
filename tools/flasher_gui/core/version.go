@@ -8,9 +8,9 @@ import (
 )
 
 // Build-time version metadata injected via:
-//   -ldflags "-X main.AppVersion=v1.2.1 -X main.AppCommit=abcdef1 -X main.AppBuildDate=2026-12-25"
+//   -ldflags "-X main.AppVersion=v1.3.0 -X main.AppCommit=abcdef1 -X main.AppBuildDate=2026-12-25"
 var (
-	AppVersion   = "v1.2.0-dev"
+	AppVersion   = "v1.3.0-dev"
 	AppCommit    = ""
 	AppBuildDate = ""
 )

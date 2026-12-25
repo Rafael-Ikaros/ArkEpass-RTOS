@@ -215,8 +215,9 @@ jobs:
             cat build-changelog-notes.md
             echo ""
             echo "### 固件与工具箱产物说明"
-            echo "#### 0. 轻量桌面工具箱（独立单文件 · 支持软件自更新与固件按需下载）"
-            echo "- **独立瘦身工具箱**：\`ArkEPass-Flasher-${REL_TAG}.exe\`（不含大体积固件，体积轻量；内置「软件与固件更新中心」，支持一键原地自更新、GitHub/国内镜像按需下载固件并本地缓存复用）"
+            echo "#### 0. 轻量桌面工具箱与 Android 配套端（独立单文件 · 支持软件自更新与固件按需下载）"
+            echo "- **独立瘦身桌面工具箱**：\`ArkEPass-Flasher-${REL_TAG}.exe\`（不含大体积固件，体积轻量；内置「软件与固件更新中心」、云端应用商店、干员素材库与全通路免 FEL OTA）"
+            echo "- **Android 配套端安装包**：\`ArkEPass-Android-Companion-${REL_TAG}.apk\`（Android 8.0+，支持 USB OTG WinUSB EPM 与局域网 Wi-Fi/RNDIS 管理，由 Android 流水线自动附加至本 Release）"
             echo "- **在线更新清单**：\`update-manifest.json\`（供工具箱自动识别软件与固件新版本及 SHA-256 校验）"
             echo ""
             echo "#### 1. 标准通用版（电子通行证完整生态：含 PRTS / MicroPython / 动态 \`.epapp\` 商店）"
