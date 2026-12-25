@@ -260,9 +260,39 @@ func TestWebUIDiscoverButtonEmbedded(t *testing.T) {
 		`id="btn-comp-discover"`,
 		`async function discoverDevice(btn)`,
 		`/api/device/discover`,
+		`function renderMarkdownSafe(md)`,
+		`function formatDeviceModelDisplay(model, screen, display)`,
+		`面向 ArkEPass 电子通行证与拓展屏设备的跨平台工具`,
+		`input:not([type="checkbox"]):not([type="radio"])`,
+		`body.is-mobile .page-hdr{flex-direction:row;flex-wrap:wrap`,
+		`body.is-mobile .mob-span-2{grid-column:1 / -1}`,
+		`body.is-mobile #ops-faction-seg{flex-wrap:nowrap;overflow-x:auto`,
 	} {
 		if !strings.Contains(html, needle) {
 			t.Errorf("embedded webui/index.html missing expected marker %q", needle)
 		}
+	}
+}
+
+func TestParseRemoteDeviceMetaAndDefaultPreconfig(t *testing.T) {
+	app := newAppState()
+	if !app.singlePreconfig {
+		t.Fatalf("expected singlePreconfig default to be true")
+	}
+
+	m1, k1, a1, s1, d1 := parseRemoteDeviceMeta(
+		"ArkEPass RTOS (F1C200s 64 MiB / ARM926EJ-S)\n  CPU=600 MHz",
+		"SysCfg seq=5 rev=v0.6 screen=laowu swap_br=1 cpu=600MHz",
+	)
+	if m1 != "ArkEPass F1C200s v0.6" || k1 != "ArkEPass RTOS (FreeRTOS)" || a1 != "ARM926EJ-S" || s1 != "360x640" || d1 != "360x640 (laowu)" {
+		t.Fatalf("unexpected F1C200s meta: model=%q kernel=%q arch=%q screen=%q display=%q", m1, k1, a1, s1, d1)
+	}
+
+	m2, k2, a2, s2, d2 := parseRemoteDeviceMeta(
+		"ArkEPass RTOS (F1C200s 64 MiB / ARM926EJ-S)",
+		"SysCfg seq=2 rev=b0.1 screen=lcd10 swap_br=1",
+	)
+	if m2 != "ArkEPass B0.1 (10\" 800×1280)" || k2 != "ArkEPass RTOS (FreeRTOS)" || a2 != "ARM926EJ-S" || s2 != "800x1280" || d2 != "800x1280 (lcd10)" {
+		t.Fatalf("unexpected B0.1 meta: model=%q kernel=%q arch=%q screen=%q display=%q", m2, k2, a2, s2, d2)
 	}
 }
