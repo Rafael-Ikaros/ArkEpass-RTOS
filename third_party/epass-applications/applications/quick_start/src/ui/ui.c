@@ -484,7 +484,7 @@ static void preload_step(tutorial_ui_t *ui)
 
     /* canvas 只是借 lv_draw_image 的力把图解到 buf 里, 不上屏; 它析构不碰 buf */
     lv_obj_t *canvas = lv_canvas_create(ui->root);
-    lv_obj_add_flag(canvas, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(canvas, true);
     lv_canvas_set_draw_buf(canvas, buf);
 
     lv_layer_t layer;

@@ -47,10 +47,10 @@ static void refresh(void)
     if (first < 0) first = 0;
     for (int i = 0; i < FILE_ROWS; i++) {
         int idx = first + i;
-        if (idx >= count) { lv_obj_add_flag(view.row[i], LV_OBJ_FLAG_HIDDEN); continue; }
+        if (idx >= count) { lv_obj_set_hidden(view.row[i], true); continue; }
         bool directory;
         const char *name = filemanager_name(idx, &directory);
-        lv_obj_remove_flag(view.row[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(view.row[i], false);
         hf_row_selected(view.row[i], idx == selected);
         const char *icon = idx ? type_icon(name, directory) : "\uf053";
         if (strcmp(lv_label_get_text(view.icon[i]), icon)) {

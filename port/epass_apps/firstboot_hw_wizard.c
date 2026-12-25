@@ -335,14 +335,14 @@ int app_firstboot_hw_main(void)
     lv_obj_remove_style_all(scr);
     lv_obj_set_style_bg_color(scr, lv_color_hex(FB_BG_MAIN), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
-    lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(scr, false);
 
     lv_obj_t *root = lv_obj_create(scr);
     lv_obj_remove_style_all(root);
     lv_obj_set_size(root, W, H);
     lv_obj_set_style_bg_color(root, lv_color_hex(FB_BG_MAIN), 0);
     lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
-    lv_obj_clear_flag(root, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(root, false);
 
     /* Header */
     lv_obj_t *hdr = lv_obj_create(root);
@@ -354,7 +354,7 @@ int app_firstboot_hw_main(void)
     lv_obj_set_style_border_color(hdr, lv_color_hex(FB_BORDER), 0);
     lv_obj_set_style_border_width(hdr, sc, 0);
     lv_obj_set_style_border_side(hdr, LV_BORDER_SIDE_BOTTOM, 0);
-    lv_obj_clear_flag(hdr, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(hdr, false);
 
     lv_obj_t *ht = add_lbl(hdr, "首次硬件初始化", fb_ftitle(16), FB_ACCENT, 0);
     lv_obj_align(ht, LV_ALIGN_LEFT_MID, pad_x, 0);
@@ -378,7 +378,7 @@ int app_firstboot_hw_main(void)
     lv_obj_set_style_pad_ver(body, 10 * sc, 0);
     lv_obj_set_style_pad_row(body, 8 * sc, 0);
     lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
-    lv_obj_clear_flag(body, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(body, false);
 
     const int cw = W - pad_x * 2;
 
@@ -389,7 +389,7 @@ int app_firstboot_hw_main(void)
     lv_obj_set_style_radius(cal, 8 * sc, 0);
     lv_obj_set_style_clip_corner(cal, true, 0);
     lv_obj_set_flex_flow(cal, LV_FLEX_FLOW_ROW);
-    lv_obj_clear_flag(cal, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(cal, false);
 
     static const struct { const char *txt; uint32_t bg; uint32_t fg; } k_bars[4] = {
         { "红 RED",   0xE53935U, 0xFFFFFFU },
@@ -425,7 +425,7 @@ int app_firstboot_hw_main(void)
         lv_obj_set_style_pad_hor(row, 14 * sc, 0);
         lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollable(row, false);
 
         add_lbl(row, k_labels[i], fb_ftitle(15), FB_TEXT_PRI, 0);
         ctx.vals[i] = add_lbl(row, "", fb_fbody(13), FB_ACCENT, 0);
@@ -443,7 +443,7 @@ int app_firstboot_hw_main(void)
     lv_obj_set_style_radius(nc, 10 * sc, 0);
     lv_obj_set_style_pad_hor(nc, 12 * sc, 0);
     lv_obj_set_style_pad_ver(nc, 10 * sc, 0);
-    lv_obj_clear_flag(nc, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(nc, false);
     ctx.note_lbl = add_lbl(nc, "", fb_fbody(12), FB_TEXT_SEC, cw - 24 * sc);
 
     /* Row 3: Live Panel Preview */
@@ -480,7 +480,7 @@ int app_firstboot_hw_main(void)
     lv_obj_set_style_border_side(ftr, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_flex_flow(ftr, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(ftr, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_clear_flag(ftr, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(ftr, false);
     add_lbl(ftr, "KEY1/2 移动  ·  KEY3 切换/确认  ·  串口可用", fb_fbody(12), FB_TEXT_SEC, 0);
 
     refresh_ui(&ctx);

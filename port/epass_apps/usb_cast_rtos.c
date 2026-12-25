@@ -548,14 +548,14 @@ static void cast_build_ui(usb_cast_ctx_t *c)
     c->root = lv_screen_active();
     lv_obj_set_style_bg_color(c->root, lv_color_hex(CAST_BG_MAIN), 0);
     lv_obj_set_style_bg_opa(c->root, LV_OPA_COVER, 0);
-    lv_obj_clear_flag(c->root, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(c->root, false);
 
     /* Fullscreen RGB565 tile canvas image (hidden unless CAST_MODE_TILE) */
     c->tile_img = lv_image_create(c->root);
     lv_obj_set_pos(c->tile_img, 0, 0);
     lv_obj_set_size(c->tile_img, (int32_t)c->scr_w, (int32_t)c->scr_h);
     lv_image_set_src(c->tile_img, &c->tile_dsc);
-    lv_obj_add_flag(c->tile_img, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(c->tile_img, true);
 
     /* Waiting connection card (responsive 360x640 & 800x1280) */
     const int sc = (c->scr_w >= 640U) ? 2 : 1;
@@ -572,7 +572,7 @@ static void cast_build_ui(usb_cast_ctx_t *c)
     lv_obj_set_style_border_width(c->wait_card, sc, 0);
     lv_obj_set_style_radius(c->wait_card, 12 * sc, 0);
     lv_obj_set_style_pad_all(c->wait_card, 16 * sc, 0);
-    lv_obj_clear_flag(c->wait_card, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(c->wait_card, false);
 
     lv_obj_t *t = lv_label_create(c->wait_card);
     lv_label_set_text(t, "USB 副屏投屏");
@@ -624,7 +624,7 @@ static void cast_build_ui(usb_cast_ctx_t *c)
     lv_obj_set_style_radius(c->hud_pill, 6 * sc, 0);
     lv_obj_set_style_pad_hor(c->hud_pill, 8 * sc, 0);
     lv_obj_set_style_pad_ver(c->hud_pill, 4 * sc, 0);
-    lv_obj_add_flag(c->hud_pill, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(c->hud_pill, true);
 
     c->hud_lbl = lv_label_create(c->hud_pill);
     lv_label_set_text(c->hud_lbl, "CAST");
@@ -691,8 +691,7 @@ int app_usb_cast_main(void)
             } else if (ev.key == HAL_KEY_3) {
                 c->hud_visible = !c->hud_visible;
                 if (last_mode != CAST_MODE_IDLE) {
-                    if (c->hud_visible) lv_obj_clear_flag(c->hud_pill, LV_OBJ_FLAG_HIDDEN);
-                    else lv_obj_add_flag(c->hud_pill, LV_OBJ_FLAG_HIDDEN);
+                    lv_obj_set_hidden(c->hud_pill, !c->hud_visible);
                 }
             } else if (ev.key == HAL_KEY_4) {
                 cast_proto_build_ctrl(ctrl, CAST_ACT_EXIT, 0,
@@ -708,22 +707,20 @@ int app_usb_cast_main(void)
             last_mode = cur_mode;
             if (cur_mode == CAST_MODE_IDLE) {
                 lv_obj_set_style_bg_opa(c->root, LV_OPA_COVER, 0);
-                lv_obj_add_flag(c->tile_img, LV_OBJ_FLAG_HIDDEN);
-                lv_obj_add_flag(c->hud_pill, LV_OBJ_FLAG_HIDDEN);
-                lv_obj_clear_flag(c->wait_card, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_hidden(c->tile_img, true);
+                lv_obj_set_hidden(c->hud_pill, true);
+                lv_obj_set_hidden(c->wait_card, false);
             } else if (cur_mode == CAST_MODE_H264) {
                 /* Transparent LVGL layer lets DEBE Layer 0 hardware H.264 show through */
                 lv_obj_set_style_bg_opa(c->root, LV_OPA_TRANSP, 0);
-                lv_obj_add_flag(c->wait_card, LV_OBJ_FLAG_HIDDEN);
-                lv_obj_add_flag(c->tile_img, LV_OBJ_FLAG_HIDDEN);
-                if (c->hud_visible) lv_obj_clear_flag(c->hud_pill, LV_OBJ_FLAG_HIDDEN);
-                else lv_obj_add_flag(c->hud_pill, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_hidden(c->wait_card, true);
+                lv_obj_set_hidden(c->tile_img, true);
+                lv_obj_set_hidden(c->hud_pill, !c->hud_visible);
             } else if (cur_mode == CAST_MODE_TILE) {
                 lv_obj_set_style_bg_opa(c->root, LV_OPA_COVER, 0);
-                lv_obj_add_flag(c->wait_card, LV_OBJ_FLAG_HIDDEN);
-                lv_obj_clear_flag(c->tile_img, LV_OBJ_FLAG_HIDDEN);
-                if (c->hud_visible) lv_obj_clear_flag(c->hud_pill, LV_OBJ_FLAG_HIDDEN);
-                else lv_obj_add_flag(c->hud_pill, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_hidden(c->wait_card, true);
+                lv_obj_set_hidden(c->tile_img, false);
+                lv_obj_set_hidden(c->hud_pill, !c->hud_visible);
             }
             lv_obj_invalidate(c->root);
         }

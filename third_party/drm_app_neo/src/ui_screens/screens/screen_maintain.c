@@ -75,7 +75,7 @@ static const char *phase_name(sd_format_phase_t phase)
 
 static void show_body(const char *text, int height)
 {
-    lv_obj_remove_flag(ui.scroll, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(ui.scroll, false);
     lv_obj_set_height(ui.scroll, S(height));
     lv_obj_scroll_to_y(ui.scroll, 0, LV_ANIM_OFF);
     lv_label_set_text(ui.body, text);
@@ -83,13 +83,13 @@ static void show_body(const char *text, int height)
 
 static void hide_choices(void)
 {
-    lv_obj_add_flag(ui.row[0], LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(ui.row[1], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(ui.row[0], true);
+    lv_obj_set_hidden(ui.row[1], true);
 }
 
 static void show_choice(int index, int y, const char *text, bool selected)
 {
-    lv_obj_remove_flag(ui.row[index], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(ui.row[index], false);
     lv_obj_set_y(ui.row[index], S(y));
     if (set_text(ui.name[index], text)) hf_center_label(ui.name[index], 10, 22);
     hf_row_selected(ui.row[index], selected);
@@ -98,7 +98,7 @@ static void show_choice(int index, int y, const char *text, bool selected)
 static void set_progress(unsigned percent)
 {
     if (percent > 100U) percent = 100U;
-    lv_obj_remove_flag(ui.bar_track, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(ui.bar_track, false);
     lv_obj_set_width(ui.bar_fill, S((int)percent * 280 / 100));
 }
 
@@ -109,7 +109,7 @@ static void render(void)
         lv_obj_set_style_bg_opa(ui.panel, opaque ? LV_OPA_COVER
                                                  : (lv_opa_t)(ui_theme_is_dark() ? 235 : 245), 0);
     }
-    if (ui.view != VIEW_PROGRESS) lv_obj_add_flag(ui.bar_track, LV_OBJ_FLAG_HIDDEN);
+    if (ui.view != VIEW_PROGRESS) lv_obj_set_hidden(ui.bar_track, true);
     set_text(ui.title, ui.heading);
     if (ui.view == VIEW_PROGRESS) {
         char text[384];
@@ -297,14 +297,16 @@ lv_obj_t *screen_maintain_create(void)
     lv_obj_set_style_text_line_space(ui.body, S(2), 0);
     ui.bar_track = lv_obj_create(panel);
     lv_obj_remove_style_all(ui.bar_track);
-    lv_obj_remove_flag(ui.bar_track, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_scrollable(ui.bar_track, false);
+    lv_obj_set_clickable(ui.bar_track, false);
     lv_obj_set_pos(ui.bar_track, S(16), S(188));
     lv_obj_set_size(ui.bar_track, S(280), S(10));
     lv_obj_set_style_bg_color(ui.bar_track, hf_color(UI_C_MUTED), 0);
     lv_obj_set_style_bg_opa(ui.bar_track, LV_OPA_COVER, 0);
     ui.bar_fill = lv_obj_create(ui.bar_track);
     lv_obj_remove_style_all(ui.bar_fill);
-    lv_obj_remove_flag(ui.bar_fill, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_scrollable(ui.bar_fill, false);
+    lv_obj_set_clickable(ui.bar_fill, false);
     lv_obj_set_size(ui.bar_fill, 0, S(10));
     lv_obj_set_style_bg_color(ui.bar_fill, hf_color(UI_C_INFO), 0);
     lv_obj_set_style_bg_opa(ui.bar_fill, LV_OPA_COVER, 0);

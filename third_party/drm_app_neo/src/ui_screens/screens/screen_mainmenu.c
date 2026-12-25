@@ -45,7 +45,7 @@ static lv_obj_t *container(lv_obj_t *parent, int x, int y, int w, int h)
 {
     lv_obj_t *obj = lv_obj_create(parent);
     lv_obj_remove_style_all(obj);
-    lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(obj, false);
     lv_obj_set_pos(obj, S(x), S(y));
     lv_obj_set_size(obj, S(w), S(h));
     return obj;
@@ -63,14 +63,14 @@ static void create_unread_badge(lv_obj_t *row)
     unread_label = hf_label_unclipped(unread_dot, 0, 0, 20, UI_FONT_META, "");
     lv_obj_set_style_text_color(unread_label, lv_color_white(), 0);
     lv_obj_set_style_text_align(unread_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_add_flag(unread_dot, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(unread_dot, true);
 }
 
 void screen_mainmenu_set_unread(uint32_t count)
 {
     if (!unread_dot || count == displayed_unread) return;
     displayed_unread = count;
-    lv_obj_set_flag(unread_dot, LV_OBJ_FLAG_HIDDEN, !count);
+    lv_obj_set_hidden(unread_dot, !count);
     if (count) {
         int width = count > 99 ? 34 : count > 9 ? 26 : 20;
         lv_obj_set_x(unread_dot, S(164 - width));

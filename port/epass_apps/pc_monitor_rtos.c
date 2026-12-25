@@ -156,7 +156,7 @@ static lv_obj_t *pm_make_card(lv_obj_t *parent, int x, int y, int w, int h)
     lv_obj_set_style_border_width(c, s_pm_scale, 0);
     lv_obj_set_style_radius(c, 10 * s_pm_scale, 0);
     lv_obj_set_style_pad_all(c, 10 * s_pm_scale, 0);
-    lv_obj_clear_flag(c, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(c, false);
     return c;
 }
 
@@ -179,19 +179,11 @@ static lv_obj_t *pm_make_bar(lv_obj_t *parent, int x, int y, int w, int h, uint3
 static void pm_apply_view_visibility(pcmon_ctx_t *ctx)
 {
     bool conn = ctx->connected_ui;
-    if (conn) {
-        lv_obj_add_flag(ctx->wait_card, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_obj_clear_flag(ctx->wait_card, LV_OBJ_FLAG_HIDDEN);
-    }
+    lv_obj_set_hidden(ctx->wait_card, conn);
 
     lv_obj_t *views[PM_VIEW_COUNT] = { ctx->v0_cont, ctx->v1_cont, ctx->v2_cont };
     for (int i = 0; i < PM_VIEW_COUNT; i++) {
-        if (conn && ctx->view == i) {
-            lv_obj_clear_flag(views[i], LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_add_flag(views[i], LV_OBJ_FLAG_HIDDEN);
-        }
+        lv_obj_set_hidden(views[i], !(conn && ctx->view == i));
         bool active = (ctx->view == i);
         lv_obj_set_style_bg_color(ctx->view_pills[i],
                                   lv_color_hex(active ? PM_CYAN : PM_BG_CARD2), 0);
@@ -211,7 +203,7 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
     lv_obj_clean(ctx->root);
     lv_obj_set_style_bg_color(ctx->root, lv_color_hex(PM_BG_MAIN), 0);
     lv_obj_set_style_bg_opa(ctx->root, LV_OPA_COVER, 0);
-    lv_obj_clear_flag(ctx->root, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(ctx->root, false);
 
     uint32_t phys_w = DISP_SAFE_WIDTH, phys_h = DISP_SAFE_HEIGHT;
     bsp_disp_get_safe_size(&phys_w, &phys_h);
@@ -241,7 +233,7 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
         lv_obj_set_style_border_width(hdr, 0, 0);
         lv_obj_set_style_radius(hdr, 0, 0);
         lv_obj_set_style_pad_all(hdr, 0, 0);
-        lv_obj_clear_flag(hdr, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollable(hdr, false);
 
         lv_obj_t *title = lv_label_create(hdr);
         lv_label_set_text(title, "PC 性能监控");
@@ -262,7 +254,7 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
             lv_obj_set_style_radius(pill, 6 * sc, 0);
             lv_obj_set_style_border_width(pill, 0, 0);
             lv_obj_set_style_pad_all(pill, 0, 0);
-            lv_obj_clear_flag(pill, LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_set_scrollable(pill, false);
             lv_obj_t *lbl = lv_label_create(pill);
             lv_label_set_text(lbl, kViewNames[i]);
             lv_obj_set_style_text_font(lbl, pm_font_body(12), 0);
@@ -316,7 +308,7 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
         lv_obj_set_style_bg_opa(ctx->v0_cont, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(ctx->v0_cont, 0, 0);
         lv_obj_set_style_pad_all(ctx->v0_cont, 0, 0);
-        lv_obj_clear_flag(ctx->v0_cont, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollable(ctx->v0_cont, false);
 
         /* Top-Left: CPU */
         lv_obj_t *c_cpu = pm_make_card(ctx->v0_cont, pad, 4 * sc, col_w, top_h);
@@ -424,7 +416,7 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
         lv_obj_set_style_bg_opa(ctx->v1_cont, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(ctx->v1_cont, 0, 0);
         lv_obj_set_style_pad_all(ctx->v1_cont, 0, 0);
-        lv_obj_clear_flag(ctx->v1_cont, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollable(ctx->v1_cont, false);
 
         const int ch_h = body_h - 12 * sc;
         const int w_ch = (W * 68) / 100 - 1;
@@ -469,7 +461,7 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
         lv_obj_set_style_bg_opa(ctx->v2_cont, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(ctx->v2_cont, 0, 0);
         lv_obj_set_style_pad_all(ctx->v2_cont, 0, 0);
-        lv_obj_clear_flag(ctx->v2_cont, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollable(ctx->v2_cont, false);
 
         const int bgap = 11 * sc;
         const int bw = (W - 2 * pad - 2 * bgap) / 3;
@@ -546,7 +538,7 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
         lv_obj_set_style_border_width(hdr, 0, 0);
         lv_obj_set_style_radius(hdr, 0, 0);
         lv_obj_set_style_pad_all(hdr, 0, 0);
-        lv_obj_clear_flag(hdr, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollable(hdr, false);
 
         lv_obj_t *title = lv_label_create(hdr);
         lv_label_set_text(title, "PC 性能监控");
@@ -574,7 +566,7 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
             lv_obj_set_style_radius(pill, 6 * sc, 0);
             lv_obj_set_style_border_width(pill, 0, 0);
             lv_obj_set_style_pad_all(pill, 0, 0);
-            lv_obj_clear_flag(pill, LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_set_scrollable(pill, false);
             lv_obj_t *lbl = lv_label_create(pill);
             lv_label_set_text(lbl, kViewNames[i]);
             lv_obj_set_style_text_font(lbl, pm_font_body(13), 0);
@@ -617,7 +609,7 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
         lv_obj_set_style_bg_opa(ctx->v0_cont, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(ctx->v0_cont, 0, 0);
         lv_obj_set_style_pad_all(ctx->v0_cont, 0, 0);
-        lv_obj_clear_flag(ctx->v0_cont, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollable(ctx->v0_cont, false);
 
         lv_obj_t *c_cpu = pm_make_card(ctx->v0_cont, pad, 4 * sc, cw, 114 * sc);
         lv_obj_t *cpu_t = lv_label_create(c_cpu);
@@ -709,7 +701,7 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
         lv_obj_set_style_bg_opa(ctx->v1_cont, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(ctx->v1_cont, 0, 0);
         lv_obj_set_style_pad_all(ctx->v1_cont, 0, 0);
-        lv_obj_clear_flag(ctx->v1_cont, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollable(ctx->v1_cont, false);
 
         lv_obj_t *c_ch = pm_make_card(ctx->v1_cont, pad, 8 * sc, cw, 340 * sc);
         lv_obj_t *ch_t = lv_label_create(c_ch);
@@ -747,7 +739,7 @@ static void pm_build_ui(pcmon_ctx_t *ctx)
         lv_obj_set_style_bg_opa(ctx->v2_cont, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(ctx->v2_cont, 0, 0);
         lv_obj_set_style_pad_all(ctx->v2_cont, 0, 0);
-        lv_obj_clear_flag(ctx->v2_cont, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollable(ctx->v2_cont, false);
 
         lv_obj_t *b_cpu = pm_make_card(ctx->v2_cont, pad, 8 * sc, cw, 146 * sc);
         lv_obj_t *bt1 = lv_label_create(b_cpu);

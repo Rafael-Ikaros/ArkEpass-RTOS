@@ -81,19 +81,25 @@ int font_registry_init(void)
     if (s_reg.inited) {
         return 0;
     }
+#if defined(LV_USE_FREETYPE) && LV_USE_FREETYPE && (LVGL_VERSION_MAJOR >= 9)
+    // LVGL 9.x lv_init() 已按 LV_FREETYPE_CACHE_FT_GLYPH_CNT 自动初始化 FreeType，避免重复调用触发警告。
+    int glyph_cache = LV_FREETYPE_CACHE_FT_GLYPH_CNT;
+#else
+    int glyph_cache = FONT_REGISTRY_GLYPH_CACHE_CNT;
     // FreeType 可能已被 LVGL 其它模块初始化过 (返回非 OK 即 "already initialized")，
     // 这种情况视为成功，继续按角色建字体即可。
     if (lv_freetype_init(FONT_REGISTRY_GLYPH_CACHE_CNT) != LV_RESULT_OK) {
         log_warn("font_registry: lv_freetype_init returned non-OK (likely already initialized), continuing");
     }
+#endif
     s_reg.count = 0;
     s_reg.inited = true;
 #if defined(FONT_REGISTRY_DIR)
     log_info("font_registry: initialized (dir=%s, glyph_cache=%d)",
-             FONT_REGISTRY_DIR, FONT_REGISTRY_GLYPH_CACHE_CNT);
+             FONT_REGISTRY_DIR, glyph_cache);
 #else
     log_info("font_registry: initialized (dir=%s/%s, glyph_cache=%d)",
-             respath_dir(), RES_FONTS_SUBDIR, FONT_REGISTRY_GLYPH_CACHE_CNT);
+             respath_dir(), RES_FONTS_SUBDIR, glyph_cache);
 #endif
     return 0;
 }
@@ -110,7 +116,9 @@ void font_registry_deinit(void)
         }
     }
     s_reg.count = 0;
+#if !(defined(LV_USE_FREETYPE) && LV_USE_FREETYPE && (LVGL_VERSION_MAJOR >= 9))
     lv_freetype_uninit();
+#endif
     s_reg.inited = false;
 }
 

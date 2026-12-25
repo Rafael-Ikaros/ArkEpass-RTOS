@@ -2844,7 +2844,7 @@ static lv_obj_t *bm_card(lv_obj_t *parent, int x, int y, int w, int h, uint32_t 
     lv_obj_set_style_border_color(c, lv_color_hex(bd), 0);
     lv_obj_set_style_border_width(c, 1, 0);
     lv_obj_set_style_radius(c, 10, 0);
-    lv_obj_clear_flag(c, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(c, false);
     return c;
 }
 
@@ -2856,7 +2856,7 @@ static lv_obj_t *bm_bg_strip(lv_obj_t *parent, int x, int y, int w, int h)
     lv_obj_set_size(o, w, h);
     lv_obj_set_style_bg_color(o, lv_color_hex(BM_BG_MAIN), 0);
     lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
-    lv_obj_clear_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(o, false);
     return o;
 }
 
@@ -2880,8 +2880,7 @@ static void bm_apply_hw_video_ui(bambu_ctx_t *b)
         } else {
             ui_host_set_landscape_top_overlay(0U, 255U);
             if (b->cam_img) {
-                if (hw) lv_obj_add_flag(b->cam_img, LV_OBJ_FLAG_HIDDEN);
-                else    lv_obj_clear_flag(b->cam_img, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_hidden(b->cam_img, hw);
             }
         }
     } else {
@@ -2892,13 +2891,13 @@ static void bm_apply_hw_video_ui(bambu_ctx_t *b)
             uint32_t bar_h = bm_landscape_top_bar_h(b);
             if (!rgb565_ui) {
                 lv_obj_set_style_bg_opa(b->root, LV_OPA_TRANSP, 0);
-                if (b->cam_vpane) lv_obj_add_flag(b->cam_vpane, LV_OBJ_FLAG_HIDDEN);
+                if (b->cam_vpane) lv_obj_set_hidden(b->cam_vpane, true);
             }
             ui_host_set_landscape_top_overlay(bar_h, 255U);
         } else {
             if (!rgb565_ui) {
                 lv_obj_set_style_bg_opa(b->root, LV_OPA_COVER, 0);
-                if (b->cam_vpane) lv_obj_clear_flag(b->cam_vpane, LV_OBJ_FLAG_HIDDEN);
+                if (b->cam_vpane) lv_obj_set_hidden(b->cam_vpane, false);
             }
             ui_host_set_landscape_top_overlay(0U, 255U);
         }
@@ -2914,7 +2913,7 @@ static void bambu_build_ui(bambu_ctx_t *b)
     lv_obj_clean(b->root);
     lv_obj_set_style_bg_color(b->root, lv_color_hex(BM_BG_MAIN), 0);
     lv_obj_set_style_bg_opa(b->root, LV_OPA_COVER, 0);
-    lv_obj_clear_flag(b->root, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(b->root, false);
 
     b->cam_vpane = NULL;
     b->cam_img = NULL;
@@ -3026,7 +3025,7 @@ static void bambu_build_ui(bambu_ctx_t *b)
             lv_obj_set_size(cam_band, W, cam_h);
             lv_obj_set_style_bg_color(cam_band, lv_color_hex(0x000000U), 0);
             lv_obj_set_style_bg_opa(cam_band, LV_OPA_COVER, 0);
-            lv_obj_clear_flag(cam_band, LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_set_scrollable(cam_band, false);
         }
         lv_obj_t *cam_box = bm_card(b->root, cam_x, y, cam_w, cam_h, 0x05080DU, BM_BORDER);
         if (!rgb565_ui) {
@@ -3213,7 +3212,7 @@ static void bambu_build_ui(bambu_ctx_t *b)
         lv_obj_set_size(vpane, W, vh);
         lv_obj_set_style_bg_color(vpane, lv_color_hex(0x05080DU), 0);
         lv_obj_set_style_bg_opa(vpane, LV_OPA_COVER, 0);
-        lv_obj_clear_flag(vpane, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollable(vpane, false);
         b->cam_vpane = vpane;
 
         b->cam_img = lv_image_create(vpane);
@@ -3234,7 +3233,7 @@ static void bambu_build_ui(bambu_ctx_t *b)
         lv_obj_set_size(bar, W, bar_h);
         lv_obj_set_style_bg_color(bar, lv_color_hex(BM_BG_HDR), 0);
         lv_obj_set_style_bg_opa(bar, rgb565_ui ? LV_OPA_COVER : LV_OPA_80, 0);
-        lv_obj_clear_flag(bar, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollable(bar, false);
 
         lv_obj_t *bot_line = lv_obj_create(bar);
         lv_obj_remove_style_all(bot_line);
@@ -3528,10 +3527,10 @@ static void bambu_refresh_widgets(bambu_ctx_t *b)
     if (b->cam_wait_lbl) {
         bool has_frame = (atomic_load(&b->cam_frames) > 0U) || (atomic_load(&b->hw_video_active) != 0);
         if (has_frame) {
-            lv_obj_add_flag(b->cam_wait_lbl, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(b->cam_wait_lbl, true);
         } else {
             lv_label_set_text(b->cam_wait_lbl, cm);
-            lv_obj_clear_flag(b->cam_wait_lbl, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(b->cam_wait_lbl, false);
         }
     }
     if (b->pct_lbl) {
@@ -3782,7 +3781,7 @@ int app_bambu_panel_main(void)
         }
         if (b->toast_until_us > 0ULL && now >= b->toast_until_us && b->toast_pill) {
             b->toast_until_us = 0ULL;
-            lv_obj_add_flag(b->toast_pill, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(b->toast_pill, true);
         }
 
         lv_timer_handler();

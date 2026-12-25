@@ -3,10 +3,8 @@
 #include "utils/stb_image.h"
 #include "utils/cacheassets.h"
 #include "utils/code128.h"
-#include <src/misc/lv_types.h>
+#include <lvgl/lvgl.h>
 #include <string.h>
-#include "lvgl/src/font/lv_font.h"
-#include "lvgl/src/misc/lv_math.h"
 #include "lvgl/src/misc/lv_text_private.h"
 #include "ui_metrics.h"
 

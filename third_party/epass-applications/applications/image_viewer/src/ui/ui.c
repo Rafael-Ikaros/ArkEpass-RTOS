@@ -144,8 +144,7 @@ void iv_ui_handle_key(iv_ui_t *ui, iv_key_t key)
         break;
     case IV_KEY_ENTER:
         ui->status_visible = !ui->status_visible;
-        if(ui->status_visible) lv_obj_remove_flag(ui->status, LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(ui->status, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(ui->status, !ui->status_visible);
         break;
     case IV_KEY_BACK:
         ui->should_exit = true;

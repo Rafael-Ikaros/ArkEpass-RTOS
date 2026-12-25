@@ -113,11 +113,9 @@ static void render(bool focus_changed)
 static void show_detail(bool on)
 {
     ui.detail = on;
-    if (on) lv_obj_remove_flag(ui.scroll, LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_add_flag(ui.scroll, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(ui.scroll, !on);
     for (int i = 0; i < VISIBLE; ++i) {
-        if (on) lv_obj_add_flag(ui.row[i], LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_remove_flag(ui.row[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(ui.row[i], on);
     }
     if (!on) {
         render(true);
@@ -164,9 +162,9 @@ static void enter(lv_event_t *e)
     ui.loaded = false;
     ui.detail = false;
     load_cmdline();
-    lv_obj_add_flag(ui.scroll, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(ui.scroll, true);
     for (int i = 0; i < VISIBLE; ++i)
-        lv_obj_remove_flag(ui.row[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(ui.row[i], false);
     render(true);
 }
 
@@ -193,7 +191,7 @@ lv_obj_t *screen_sysinfo_create(void)
     lv_obj_set_pos(ui.scroll, S(16), S(96));
     lv_obj_set_size(ui.scroll, S(296), S(270));
     lv_obj_set_scrollbar_mode(ui.scroll, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_add_flag(ui.scroll, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(ui.scroll, true);
     ui.body = hf_label(ui.scroll, 0, 0, 296, UI_FONT_BODY, "");
     lv_label_set_long_mode(ui.body, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_line_space(ui.body, S(2), 0);

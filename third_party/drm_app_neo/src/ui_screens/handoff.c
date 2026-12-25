@@ -8,7 +8,8 @@ static lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h)
 {
     lv_obj_t *obj = lv_obj_create(parent);
     lv_obj_remove_style_all(obj);
-    lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_scrollable(obj, false);
+    lv_obj_set_clickable(obj, false);
     lv_obj_set_pos(obj, S(x), S(y));
     lv_obj_set_size(obj, S(w), S(h));
     return obj;
@@ -18,7 +19,7 @@ static lv_obj_t *pattern(lv_obj_t *parent, int w, int h)
 {
     int ph = h < 96 ? h : 96;
     lv_obj_t *img = lv_image_create(parent);
-    lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_clickable(img, false);
     const char *file = ui_theme_is_dark()
         ? (UI_SCALE == 2 ? "sable-tile-2x.png" : "sable-tile-1x.png")
         : (UI_SCALE == 2 ? "lone-tile-2x.png" : "lone-tile-1x.png");
@@ -148,7 +149,7 @@ void hf_row_selected(lv_obj_t *row, bool selected)
 {
     if (lv_obj_has_state(row, LV_STATE_CHECKED) == selected) return;
     lv_obj_set_state(row, LV_STATE_CHECKED, selected);
-    lv_obj_set_flag(lv_obj_get_child(row, 0), LV_OBJ_FLAG_HIDDEN, selected);
+    lv_obj_set_hidden(lv_obj_get_child(row, 0), selected);
 }
 
 static void draw_corner(lv_event_t *event)
@@ -174,7 +175,7 @@ lv_obj_t *hf_corner_icon(lv_obj_t *row, const char *glyph)
     lv_obj_set_style_text_color(icon, ui_color(ui_theme_is_dark() ? UI_C_ON_ACCENT : UI_C_SURFACE), 0);
     lv_obj_set_style_text_align(icon, LV_TEXT_ALIGN_CENTER, 0);
     hf_center_label(icon, 15, 9);
-    lv_obj_add_flag(badge, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(badge, true);
     return badge;
 }
 
@@ -187,7 +188,7 @@ void hf_menu_item_create(hf_menu_item_t *item, lv_obj_t *parent, int x, const ch
     hf_center_label(name, 42, UI_MENU_ROW_HEIGHT / 2);
     item->arrow = hf_label_unclipped(item->row, 172, 0, 20, UI_FONT_HEAD, "›");
     hf_center_label(item->arrow, 172, UI_MENU_ROW_HEIGHT / 2);
-    lv_obj_add_flag(item->arrow, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(item->arrow, true);
 }
 
 void hf_menu_item_place(hf_menu_item_t *item, int y, int number)
@@ -200,7 +201,7 @@ void hf_menu_item_place(hf_menu_item_t *item, int y, int number)
 void hf_menu_item_select(hf_menu_item_t *item, bool selected)
 {
     hf_row_selected(item->row, selected);
-    lv_obj_set_flag(item->arrow, LV_OBJ_FLAG_HIDDEN, !selected);
+    lv_obj_set_hidden(item->arrow, !selected);
 }
 
 lv_obj_t *hf_logo(lv_obj_t *parent, int x, int y, int width)

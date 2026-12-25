@@ -84,7 +84,7 @@ static void show_brief(uint32_t choice)
     if (qr_url && self.qr_img) {
         lv_qrcode_update(self.qr_img, qr_url, (uint32_t)strlen(qr_url));
     }
-    lv_obj_set_flag(self.qr_box, LV_OBJ_FLAG_HIDDEN, qr_url == NULL);
+    lv_obj_set_hidden(self.qr_box, qr_url == NULL);
 }
 
 static void apply_options(void)
@@ -101,13 +101,13 @@ static void apply_options(void)
     int first = dialog_choices_top(count);
     lv_obj_set_height(self.summary, S(summary_height));
     lv_obj_set_y(self.summary, S(first - 12 - summary_height));
-    lv_obj_set_flag(self.hint, LV_OBJ_FLAG_HIDDEN, manual);
+    lv_obj_set_hidden(self.hint, manual);
     int visible = 0;
     for (int i = 0; i < OPTION_COUNT; ++i) {
         uint32_t bit = 1u << options[i].choice;
         bool enabled = (mask & bit) != 0;
-        lv_obj_set_flag(self.items[i].row, LV_OBJ_FLAG_HIDDEN, !enabled);
-        lv_obj_set_flag(self.marks[i], LV_OBJ_FLAG_HIDDEN, !(enabled && (selected & bit)));
+        lv_obj_set_hidden(self.items[i].row, !enabled);
+        lv_obj_set_hidden(self.marks[i], !(enabled && (selected & bit)));
         if (enabled) {
             hf_menu_item_place(&self.items[i], first + visible * UI_MENU_ROW_STEP, visible + 1);
             ++visible;
@@ -133,7 +133,7 @@ static void focus_choices(void)
     lv_obj_t *current = NULL;
     for (int i = 0; i < OPTION_COUNT; ++i) {
         lv_obj_t *row = self.items[i].row;
-        if (lv_obj_has_flag(row, LV_OBJ_FLAG_HIDDEN)) continue;
+        if (lv_obj_is_hidden(row)) continue;
         lv_group_add_obj(group, row);
         if (selected & (1u << options[i].choice)) current = row;
     }
@@ -201,7 +201,8 @@ lv_obj_t *screen_usbselect_create(void)
     lv_label_set_recolor(self.brief_body, true);
     self.qr_box = lv_obj_create(brief);
     lv_obj_remove_style_all(self.qr_box);
-    lv_obj_remove_flag(self.qr_box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_scrollable(self.qr_box, false);
+    lv_obj_set_clickable(self.qr_box, false);
     lv_obj_set_pos(self.qr_box, S(190), S(48));
     lv_obj_set_size(self.qr_box, S(132), S(132));
     lv_obj_set_style_bg_color(self.qr_box, lv_color_white(), 0);
@@ -214,7 +215,7 @@ lv_obj_t *screen_usbselect_create(void)
     lv_qrcode_set_light_color(qr, lv_color_white());
     lv_qrcode_update(qr, EPASS_EPM_URL, (uint32_t)strlen(EPASS_EPM_URL));
     lv_obj_center(qr);
-    lv_obj_add_flag(self.qr_box, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(self.qr_box, true);
 
     apply_options();
     lv_obj_add_event_cb(root, on_enter, LV_EVENT_SCREEN_LOAD_START, NULL);

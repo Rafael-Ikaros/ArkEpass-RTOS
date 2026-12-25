@@ -19,7 +19,7 @@ static struct {
 static void show_footer_briefly(void)
 {
     if (!view.footer) return;
-    lv_obj_remove_flag(view.footer, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(view.footer, false);
     view.footer_show_tick = lv_tick_get();
     view.footer_hidden = false;
 }
@@ -67,10 +67,10 @@ static void update_image(void)
             lv_obj_move_background(view.image);
         }
     }
-    if (loaded) lv_obj_add_flag(view.empty, LV_OBJ_FLAG_HIDDEN);
+    if (loaded) lv_obj_set_hidden(view.empty, true);
     else {
         lv_label_set_text(view.message, *src ? "图片无法读取" : "设备内没有扩列信息图\n请将图片复制到 /dispimg/");
-        lv_obj_remove_flag(view.empty, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(view.empty, false);
     }
     show_footer_briefly();
 }
@@ -120,9 +120,9 @@ void screen_displayimg_tick(void)
         view.revision = revision;
     }
     if (view.footer && !view.footer_hidden && view.image &&
-        lv_obj_has_flag(view.empty, LV_OBJ_FLAG_HIDDEN) &&
+        lv_obj_is_hidden(view.empty) &&
         lv_tick_elaps(view.footer_show_tick) >= DISPIMG_FOOTER_HIDE_MS) {
-        lv_obj_add_flag(view.footer, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(view.footer, true);
         view.footer_hidden = true;
     }
 }

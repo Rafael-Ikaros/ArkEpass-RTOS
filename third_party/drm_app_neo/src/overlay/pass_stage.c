@@ -1,5 +1,5 @@
 #include "overlay/pass_theme.h"
-#include <src/misc/lv_math.h>
+#include <lvgl/lvgl.h>
 #include <stdlib.h>
 
 #define WHITE 0xffffffffu

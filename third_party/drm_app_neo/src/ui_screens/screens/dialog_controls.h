@@ -37,7 +37,7 @@ static inline void dialog_choice_create(hf_menu_item_t *item, lv_obj_t *root,
                                         const char *text, lv_event_cb_t cb, void *data)
 {
     hf_menu_item_create(item, root, UI_MENU_X, text);
-    lv_obj_add_flag(item->row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_clickable(item->row, true);
     lv_obj_add_event_cb(item->row, dialog_choice_focus, LV_EVENT_FOCUSED, item);
     lv_obj_add_event_cb(item->row, dialog_choice_focus, LV_EVENT_DEFOCUSED, item);
     lv_obj_add_event_cb(item->row, cb, LV_EVENT_PRESSED, data);

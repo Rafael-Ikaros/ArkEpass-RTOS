@@ -37,7 +37,8 @@ static lv_obj_t *plain(lv_obj_t *parent, int x, int y, int w, int h)
 {
     lv_obj_t *obj = lv_obj_create(parent);
     lv_obj_remove_style_all(obj);
-    lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_scrollable(obj, false);
+    lv_obj_set_clickable(obj, false);
     lv_obj_set_pos(obj, S(x), S(y));
     lv_obj_set_size(obj, S(w), S(h));
     return obj;
@@ -76,12 +77,12 @@ static void update_layout(void)
     int choice_count = power_menu ? 3 : 2;
     int first = dialog_choices_top(choice_count);
 
-    lv_obj_set_flag(self.cancel.row, LV_OBJ_FLAG_HIDDEN, slide);
-    lv_obj_set_flag(self.proceed.row, LV_OBJ_FLAG_HIDDEN, self.shutdown);
-    lv_obj_set_flag(self.reboot.row, LV_OBJ_FLAG_HIDDEN, !power_menu);
-    lv_obj_set_flag(self.poweroff.row, LV_OBJ_FLAG_HIDDEN, !power_menu);
-    lv_obj_set_flag(self.panel, LV_OBJ_FLAG_HIDDEN, slide);
-    if (self.slide_root) lv_obj_set_flag(self.slide_root, LV_OBJ_FLAG_HIDDEN, !slide);
+    lv_obj_set_hidden(self.cancel.row, slide);
+    lv_obj_set_hidden(self.proceed.row, self.shutdown);
+    lv_obj_set_hidden(self.reboot.row, !power_menu);
+    lv_obj_set_hidden(self.poweroff.row, !power_menu);
+    lv_obj_set_hidden(self.panel, slide);
+    if (self.slide_root) lv_obj_set_hidden(self.slide_root, !slide);
 
     if (power_menu) {
         hf_menu_item_place(&self.cancel, first, 1);
@@ -225,7 +226,7 @@ lv_obj_t *screen_confirm_create(void)
     lv_obj_set_style_text_align(mark, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_line_space(mark, lv_obj_get_style_text_line_space(mark, 0) + S(16), 0);
     lv_obj_align(mark, LV_ALIGN_CENTER, 0, 0);
-    lv_obj_add_flag(self.slide_root, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(self.slide_root, true);
     int first = dialog_choices_top(2);
     hf_menu_item_place(&self.cancel, first, 1);
     hf_menu_item_place(&self.proceed, first + UI_MENU_ROW_STEP, 2);

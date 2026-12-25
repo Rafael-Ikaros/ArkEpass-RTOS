@@ -14,8 +14,8 @@
 #include "utils/cacheassets.h"
 #include "utils/imgscale.h"
 #include "ui/font_registry.h"
+#include <lvgl/lvgl.h>
 #include <src/misc/lv_text_private.h>
-#include <src/misc/lv_math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <unistd.h>

@@ -12,7 +12,7 @@ lv_obj_t *ui_screen_root_bare(void)
     lv_obj_set_size(root, S(UI_BASE_WIDTH), S(UI_BASE_HEIGHT));
     lv_obj_set_style_pad_all(root, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(root, LV_OPA_TRANSP, 0);
-    lv_obj_remove_flag(root, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(root, false);
     return root;
 }
 

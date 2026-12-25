@@ -2,7 +2,7 @@
 #include "overlay/pass_theme.h"
 #include "ui/font_registry.h"
 #include "ui_metrics.h"
-#include <src/misc/lv_math.h>
+#include <lvgl/lvgl.h>
 #include <src/misc/lv_text_private.h>
 #include <stdio.h>
 #include <stdlib.h>

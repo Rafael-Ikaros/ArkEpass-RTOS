@@ -142,7 +142,7 @@ static lv_obj_t *make_card(lv_obj_t *parent, int w, int pad_x, int pad_y, uint32
     lv_obj_set_style_pad_ver(c, pad_y * s_qs_scale, 0);
     lv_obj_set_style_pad_row(c, 6 * s_qs_scale, 0);
     lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
-    lv_obj_clear_flag(c, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(c, false);
     return c;
 }
 
@@ -381,7 +381,7 @@ static void render_page(qs_ctx_t *ctx)
             lv_obj_set_style_pad_hor(row, 12 * sc, 0);
             lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
             lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-            lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_set_scrollable(row, false);
 
             (void)add_lbl(row, labels[i], qs_font_body(14), QS_TEXT_PRI, cw - 78 * sc);
             (void)add_lbl(row, "--", qs_font_title(15), QS_TEXT_MUTED, 0);
@@ -672,14 +672,14 @@ int app_quick_start_main(void)
     lv_obj_remove_style_all(scr);
     lv_obj_set_style_bg_color(scr, lv_color_hex(QS_BG_MAIN), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
-    lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(scr, false);
 
     ctx.root = lv_obj_create(scr);
     lv_obj_remove_style_all(ctx.root);
     lv_obj_set_size(ctx.root, W, H);
     lv_obj_set_style_bg_color(ctx.root, lv_color_hex(QS_BG_MAIN), 0);
     lv_obj_set_style_bg_opa(ctx.root, LV_OPA_COVER, 0);
-    lv_obj_clear_flag(ctx.root, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(ctx.root, false);
 
     /* Top Header */
     lv_obj_t *hdr = lv_obj_create(ctx.root);
@@ -691,7 +691,7 @@ int app_quick_start_main(void)
     lv_obj_set_style_border_color(hdr, lv_color_hex(QS_BORDER), 0);
     lv_obj_set_style_border_width(hdr, sc, 0);
     lv_obj_set_style_border_side(hdr, LV_BORDER_SIDE_BOTTOM, 0);
-    lv_obj_clear_flag(hdr, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(hdr, false);
 
     ctx.hdr_badge = add_lbl(hdr, ctx.first_boot ? "新手教程 · QUICK START" : "快速上手 · QUICK START",
                             qs_font_title(15), QS_ACCENT, 0);
@@ -707,7 +707,7 @@ int app_quick_start_main(void)
     lv_obj_set_size(pbar, cw, 6 * sc);
     lv_obj_set_flex_flow(pbar, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(pbar, 4 * sc, 0);
-    lv_obj_clear_flag(pbar, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(pbar, false);
     const int seg_w = (cw - (QS_PAGE_COUNT - 1) * 4 * sc) / QS_PAGE_COUNT;
     for (int i = 0; i < QS_PAGE_COUNT; i++) {
         lv_obj_t *seg = lv_obj_create(pbar);
@@ -728,7 +728,7 @@ int app_quick_start_main(void)
     lv_obj_set_style_pad_ver(ctx.body, 10 * sc, 0);
     lv_obj_set_style_pad_row(ctx.body, 10 * sc, 0);
     lv_obj_set_flex_flow(ctx.body, LV_FLEX_FLOW_COLUMN);
-    lv_obj_clear_flag(ctx.body, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(ctx.body, false);
 
     /* Bottom Footer Hint Bar */
     lv_obj_t *ftr = lv_obj_create(ctx.root);
@@ -742,7 +742,7 @@ int app_quick_start_main(void)
     lv_obj_set_style_border_side(ftr, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_flex_flow(ftr, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(ftr, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_clear_flag(ftr, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(ftr, false);
 
     ctx.footer_lbl = add_lbl(ftr, "", qs_font_body(13), QS_TEXT_SEC, 0);
 

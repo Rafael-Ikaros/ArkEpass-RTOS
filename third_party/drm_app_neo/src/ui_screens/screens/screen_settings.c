@@ -176,8 +176,8 @@ static void render_list(void)
 #endif
     int focus = selected_item();
     int rows = ui.in_group ? group_size(ui.root_row) : VISIBLE;
-    lv_obj_set_flag(ui.heading, LV_OBJ_FLAG_HIDDEN, !ui.in_group);
-    lv_obj_set_flag(ui.heading_icon, LV_OBJ_FLAG_HIDDEN, !ui.in_group);
+    lv_obj_set_hidden(ui.heading, !ui.in_group);
+    lv_obj_set_hidden(ui.heading_icon, !ui.in_group);
     if (ui.in_group) {
         if (update_text(ui.heading, names[menu[ui.root_row].item]))
             hf_center_label(ui.heading, 50, 34);
@@ -185,19 +185,19 @@ static void render_list(void)
             hf_center_label(ui.heading_icon, 16, 34);
     }
     for (int i = 0; i < VISIBLE; ++i) {
-        lv_obj_set_flag(ui.row[i], LV_OBJ_FLAG_HIDDEN, i >= rows);
+        lv_obj_set_hidden(ui.row[i], i >= rows);
         if (i >= rows) continue;
         lv_obj_set_y(ui.row[i], S((ui.in_group ? 60 : 12) + 44 * i));
         int item = row_item(i);
         char buf[20];
-        lv_obj_set_flag(ui.icon[i], LV_OBJ_FLAG_HIDDEN, ui.in_group);
+        lv_obj_set_hidden(ui.icon[i], ui.in_group);
         if (update_text(ui.name[i], ui.in_group && !i ? "返回设置" : names[item]))
             hf_center_label(ui.name[i], ui.in_group ? 10 : 42, 22);
         bool toggle = item >= LOW_BATTERY && item <= HIDE_OVERLAY;
 #ifdef EPASS_RADIO
         if (item == FLIGHT) toggle = ui.values[item] >= 0;
 #endif
-        lv_obj_set_flag(ui.track[i], LV_OBJ_FLAG_HIDDEN, !toggle);
+        lv_obj_set_hidden(ui.track[i], !toggle);
         int width = S(toggle ? 93 : 128);
         bool resize = lv_obj_get_style_width(ui.value[i], 0) != width;
         if (resize) lv_obj_set_width(ui.value[i], width);
@@ -253,7 +253,7 @@ static void close_editor(bool restore)
 {
     if (ui.preview) {
         if (restore) ui_backend_brightness_apply(ui_backend_brightness_get());
-        lv_obj_remove_flag(ui.panel, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(ui.panel, false);
         ui.preview = false;
     }
     if (ui.editor) { lv_obj_delete(ui.editor); ui.editor = NULL; }
@@ -272,7 +272,7 @@ static void paint_brightness(void)
 
 static void open_brightness(void)
 {
-    lv_obj_add_flag(ui.panel, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(ui.panel, true);
     ui.preview = true;
     ui.editor = hf_panel(ui.root, 12, 524, 336, 104, ui_theme_is_dark() ? 225 : 245);
     hf_label_unclipped(ui.editor, 14, 12, 180, UI_FONT_BODY, "屏幕亮度");
@@ -280,14 +280,16 @@ static void open_brightness(void)
     lv_obj_set_style_text_align(ui.number, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_t *track = lv_obj_create(ui.editor);
     lv_obj_remove_style_all(track);
-    lv_obj_remove_flag(track, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_scrollable(track, false);
+    lv_obj_set_clickable(track, false);
     lv_obj_set_pos(track, S(14), S(46));
     lv_obj_set_size(track, S(BRIGHT_TRACK), S(14));
     lv_obj_set_style_bg_color(track, hf_color(UI_C_MUTED), 0);
     lv_obj_set_style_bg_opa(track, LV_OPA_COVER, 0);
     ui.fill = lv_obj_create(track);
     lv_obj_remove_style_all(ui.fill);
-    lv_obj_remove_flag(ui.fill, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_scrollable(ui.fill, false);
+    lv_obj_set_clickable(ui.fill, false);
     lv_obj_set_height(ui.fill, S(14));
     lv_obj_set_style_bg_color(ui.fill, hf_color(UI_C_INFO), 0);
     lv_obj_set_style_bg_opa(ui.fill, LV_OPA_COVER, 0);
@@ -450,13 +452,15 @@ lv_obj_t *screen_settings_create(void)
         lv_obj_set_style_text_align(ui.value[i], LV_TEXT_ALIGN_RIGHT, 0);
         ui.track[i] = lv_obj_create(ui.row[i]);
         lv_obj_remove_style_all(ui.track[i]);
-        lv_obj_remove_flag(ui.track[i], LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_scrollable(ui.track[i], false);
+        lv_obj_set_clickable(ui.track[i], false);
         lv_obj_set_pos(ui.track[i], S(270), S(15));
         lv_obj_set_size(ui.track[i], S(26), S(14));
         lv_obj_set_style_border_width(ui.track[i], S(1), 0);
         ui.thumb[i] = lv_obj_create(ui.track[i]);
         lv_obj_remove_style_all(ui.thumb[i]);
-        lv_obj_remove_flag(ui.thumb[i], LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_scrollable(ui.thumb[i], false);
+        lv_obj_set_clickable(ui.thumb[i], false);
         lv_obj_set_y(ui.thumb[i], S(2));
         lv_obj_set_size(ui.thumb[i], S(8), S(8));
         lv_obj_set_style_bg_opa(ui.thumb[i], LV_OPA_COVER, 0);

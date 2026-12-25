@@ -101,12 +101,12 @@ static bool set_text(lv_obj_t *obj, const char *text)
 static void set_icon(lv_obj_t *icon, const char *path)
 {
     if (!path || !*path) {
-        lv_obj_add_flag(icon, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(icon, true);
         return;
     }
     const char *old = lv_image_get_src(icon);
     if (!old || strcmp(old, path)) lv_image_set_src(icon, path);
-    lv_obj_remove_flag(icon, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(icon, false);
 }
 
 static lv_obj_t *make_icon(lv_obj_t *parent, int x, int y, int size)
@@ -161,7 +161,7 @@ static void refresh(catalog_t *s, bool animate)
         catalog_slot_t *slot = &s->slots[i];
         entry_t *ep = (idx == s->selected) ? &selected_entry : &row_entry;
         if (idx < 0 || idx >= s->count || !get_entry(s->applications, idx, ep)) {
-            lv_obj_add_flag(slot->row, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(slot->row, true);
             s->states[i] = -1;
             prev_valid = false;
             continue;
@@ -180,7 +180,7 @@ static void refresh(catalog_t *s, bool animate)
         prev_valid = true;
         prev_ext_only = ext_only;
 
-        lv_obj_remove_flag(slot->row, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(slot->row, false);
         set_icon(slot->icon, ep->icon);
         bool selected = (idx == s->selected);
         hf_row_selected(slot->row, selected);
@@ -204,7 +204,7 @@ static void refresh(catalog_t *s, bool animate)
         if (resized) lv_obj_set_width(slot->name, S(name_width));
         if (set_text(slot->name, ep->name) || resized)
             hf_center_label(slot->name, 54, ROW_HEIGHT / 2);
-        lv_obj_set_flag(slot->mark, LV_OBJ_FLAG_HIDDEN, !marked);
+        lv_obj_set_hidden(slot->mark, !marked);
     }
     if (first != old_first || !animate) {
         int32_t offset = lv_obj_get_style_translate_y(s->track, 0) + S((first - old_first) * ROW_STEP);
@@ -279,12 +279,12 @@ lv_obj_t *catalog_create(bool applications)
     lv_obj_t *root = s->root = ui_screen_root_bare();
     lv_obj_t *window = lv_obj_create(root);
     lv_obj_remove_style_all(window);
-    lv_obj_remove_flag(window, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(window, false);
     lv_obj_set_pos(window, S(132), S(72));
     lv_obj_set_size(window, S(216), S(s->visible * ROW_STEP - ROW_GAP));
     s->track = lv_obj_create(window);
     lv_obj_remove_style_all(s->track);
-    lv_obj_remove_flag(s->track, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(s->track, false);
     lv_obj_set_y(s->track, -S(ROW_STEP));
     lv_obj_set_size(s->track, S(216), S((s->visible + 2) * ROW_STEP));
     for (int i = 0; i < s->visible + 2; i++) {
@@ -425,7 +425,7 @@ static void show_dialog(catalog_t *s, const entry_t *entry, bool confirm)
     close_dialog(s);
     s->dialog = lv_obj_create(s->root);
     lv_obj_remove_style_all(s->dialog);
-    lv_obj_remove_flag(s->dialog, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(s->dialog, false);
     lv_obj_set_size(s->dialog, lv_pct(100), lv_pct(100));
     lv_obj_set_style_bg_color(s->dialog, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(s->dialog, LV_OPA_60, 0);
@@ -465,7 +465,7 @@ static void show_dialog(catalog_t *s, const entry_t *entry, bool confirm)
         if (!choice->enabled) {
             lv_obj_set_style_opa(row, LV_OPA_50, 0);
         } else {
-            lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_clickable(row, true);
             lv_obj_add_event_cb(row, choice_clicked, LV_EVENT_CLICKED, s);
         }
     }

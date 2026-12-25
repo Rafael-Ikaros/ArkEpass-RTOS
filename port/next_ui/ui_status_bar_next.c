@@ -80,10 +80,10 @@ void ui_status_bar_next_set_visible(bool visible)
 {
     s_bar_visible = visible;
     if (s_bat_lbl) {
-        lv_obj_set_flag(s_bat_lbl, LV_OBJ_FLAG_HIDDEN, !visible);
+        lv_obj_set_hidden(s_bat_lbl, !visible);
     }
     if (s_clk_lbl) {
-        lv_obj_set_flag(s_clk_lbl, LV_OBJ_FLAG_HIDDEN, !visible);
+        lv_obj_set_hidden(s_clk_lbl, !visible);
     }
 }
 
@@ -98,8 +98,8 @@ static void status_bar_timer_cb(lv_timer_t *t)
     /* 1. Update LVGL lv_layer_top() status bar (visible on all Next menu screens) */
     bool show_bar = s_bar_visible && !app_running && (cur != SCREEN_SPINNER);
     if (s_bat_lbl && s_clk_lbl) {
-        lv_obj_set_flag(s_bat_lbl, LV_OBJ_FLAG_HIDDEN, !show_bar);
-        lv_obj_set_flag(s_clk_lbl, LV_OBJ_FLAG_HIDDEN, !show_bar);
+        lv_obj_set_hidden(s_bat_lbl, !show_bar);
+        lv_obj_set_hidden(s_clk_lbl, !show_bar);
 
         if (show_bar) {
             static const char *const icons[] = {

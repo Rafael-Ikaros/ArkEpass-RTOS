@@ -1409,7 +1409,7 @@ static void bili_dm_clear(bili_ctx_t *b)
 {
     for (int i = 0; i < BILI_DM_POOL_SIZE; i++) {
         b->dm_slots[i].active = false;
-        if (b->dm_slots[i].lbl) lv_obj_add_flag(b->dm_slots[i].lbl, LV_OBJ_FLAG_HIDDEN);
+        if (b->dm_slots[i].lbl) lv_obj_set_hidden(b->dm_slots[i].lbl, true);
     }
     for (int i = 0; i < BILI_DM_LANE_COUNT; i++) b->dm_lane_right[i] = 0;
 }
@@ -1454,7 +1454,7 @@ static void bili_dm_tick(bili_ctx_t *b, uint32_t pos_ms, uint32_t dt_ms, bool pa
         int ix = (int)s->x;
         if (ix + s->est_w < -20) {
             s->active = false;
-            lv_obj_add_flag(s->lbl, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(s->lbl, true);
         } else {
             lv_obj_set_pos(s->lbl, ix, top_y + s->lane * lane_h);
             int right_edge = ix + s->est_w;
@@ -1498,7 +1498,7 @@ static void bili_dm_tick(bili_ctx_t *b, uint32_t pos_ms, uint32_t dt_ms, bool pa
         lv_label_set_text(s->lbl, dm->text);
         lv_obj_set_style_text_color(s->lbl, lv_color_hex(dm->color), 0);
         lv_obj_set_pos(s->lbl, (int)s->x, top_y + best_lane * lane_h);
-        lv_obj_clear_flag(s->lbl, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(s->lbl, false);
         b->dm_lane_right[best_lane] = scr_w + s->est_w;
         spawned++;
     }
@@ -1547,20 +1547,20 @@ static void bili_refresh_play_hud(bili_ctx_t *b, uint64_t now)
 
     if (b->action_toast[0] && now < b->toast_hide_at_us) {
         lv_label_set_text(b->play_toast_lbl, b->action_toast);
-        lv_obj_clear_flag(b->play_toast_lbl, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(b->play_toast_lbl, false);
     } else {
-        lv_obj_add_flag(b->play_toast_lbl, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(b->play_toast_lbl, true);
     }
 
     if (!show_hud) {
-        lv_obj_add_flag(b->play_top_bar, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(b->play_btm_bar, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(b->play_top_bar, true);
+        lv_obj_set_hidden(b->play_btm_bar, true);
         return;
     }
 
     bili_layout_play_hud(b);
-    lv_obj_clear_flag(b->play_top_bar, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clear_flag(b->play_btm_bar, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(b->play_top_bar, false);
+    lv_obj_set_hidden(b->play_btm_bar, false);
 
     char top_buf[160];
     snprintf(top_buf, sizeof(top_buf), "%s  [%s · %s · 弹幕:%s]",
@@ -1602,12 +1602,12 @@ static void bili_refresh_play_hud(bili_ctx_t *b, uint64_t now)
                                       lv_color_hex(sel ? BL_PINK : BL_BG_CARD), 0);
             lv_obj_set_style_border_color(b->play_btns[i],
                                           lv_color_hex(sel ? 0xFFFFFFU : BL_BORDER), 0);
-            lv_obj_clear_flag(b->play_btns[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(b->play_btns[i], false);
         }
     } else {
         lv_label_set_text(b->play_hint_lbl, "KEY1 快退10s · KEY2 快进10s · KEY3 暂停/工具栏 · KEY4 返回");
         for (int i = 0; i < BILI_PLAY_BTN_COUNT; i++) {
-            lv_obj_add_flag(b->play_btns[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(b->play_btns[i], true);
         }
     }
 }
@@ -1631,28 +1631,23 @@ static void bili_refresh_ui(bili_ctx_t *b)
 
     lv_obj_set_style_bg_opa(b->root, is_play ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
     if (is_play) {
-        lv_obj_add_flag(b->hdr_bar, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(b->tab_bar, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(b->footer_lbl, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(b->hdr_bar, true);
+        lv_obj_set_hidden(b->tab_bar, true);
+        lv_obj_set_hidden(b->footer_lbl, true);
     } else {
-        lv_obj_clear_flag(b->hdr_bar, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(b->footer_lbl, LV_OBJ_FLAG_HIDDEN);
-        if (b->scr == BILI_SCR_FEED || b->scr == BILI_SCR_ACCOUNT) {
-            lv_obj_clear_flag(b->tab_bar, LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_add_flag(b->tab_bar, LV_OBJ_FLAG_HIDDEN);
-        }
+        lv_obj_set_hidden(b->hdr_bar, false);
+        lv_obj_set_hidden(b->footer_lbl, false);
+        lv_obj_set_hidden(b->tab_bar, !(b->scr == BILI_SCR_FEED || b->scr == BILI_SCR_ACCOUNT));
     }
 
     lv_obj_t *conts[5] = { b->qr_cont, b->feed_cont, b->acc_cont, b->det_cont, b->dl_cont };
     for (int i = 0; i < 5; i++) {
-        if ((int)b->scr == i) lv_obj_clear_flag(conts[i], LV_OBJ_FLAG_HIDDEN);
-        else                  lv_obj_add_flag(conts[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(conts[i], (int)b->scr != i);
     }
     if (!is_play) {
-        lv_obj_add_flag(b->play_top_bar, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(b->play_btm_bar, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(b->play_toast_lbl, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(b->play_top_bar, true);
+        lv_obj_set_hidden(b->play_btm_bar, true);
+        lv_obj_set_hidden(b->play_toast_lbl, true);
         bili_dm_clear(b);
     }
 
@@ -1672,9 +1667,9 @@ static void bili_refresh_ui(bili_ctx_t *b)
     if (b->scr == BILI_SCR_QR) {
         if (b->qr_url[0]) {
             lv_qrcode_update(b->qr_widget, b->qr_url, (uint32_t)strlen(b->qr_url));
-            lv_obj_clear_flag(b->qr_box, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(b->qr_box, false);
         } else {
-            lv_obj_add_flag(b->qr_box, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(b->qr_box, true);
         }
         lv_label_set_text(b->qr_status_lbl, b->status_msg);
         lv_label_set_text(b->footer_lbl, "KEY2 游客浏览 · KEY3 刷新码 · KEY4 退出");
@@ -1713,7 +1708,7 @@ static void bili_refresh_ui(bili_ctx_t *b)
             if (idx < b->item_count) {
                 const bili_video_item_t *v = &b->items[idx];
                 bool sel = (!b->feed_focus_tabs && idx == b->sel_idx);
-                lv_obj_clear_flag(b->feed_cards[i], LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_hidden(b->feed_cards[i], false);
                 lv_obj_set_style_bg_color(b->feed_cards[i],
                                           lv_color_hex(sel ? BL_BG_SEL : BL_BG_CARD), 0);
                 lv_obj_set_style_border_color(b->feed_cards[i],
@@ -1735,7 +1730,7 @@ static void bili_refresh_ui(bili_ctx_t *b)
                 snprintf(upb, sizeof(upb), "UP %s", v->author[0] ? v->author : "B站");
                 lv_label_set_text(b->feed_authors[i], upb);
             } else {
-                lv_obj_add_flag(b->feed_cards[i], LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_hidden(b->feed_cards[i], true);
             }
         }
 
@@ -1881,7 +1876,7 @@ static void bili_build_ui(bili_ctx_t *b)
     b->root = lv_screen_active();
     lv_obj_set_style_bg_color(b->root, lv_color_hex(BL_BG_MAIN), 0);
     lv_obj_set_style_bg_opa(b->root, LV_OPA_COVER, 0);
-    lv_obj_clear_flag(b->root, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(b->root, false);
 
     /* Header Bar */
     const int hdr_h = 44 * sc;
@@ -1892,7 +1887,7 @@ static void bili_build_ui(bili_ctx_t *b)
     lv_obj_set_style_border_width(b->hdr_bar, 0, 0);
     lv_obj_set_style_radius(b->hdr_bar, 0, 0);
     lv_obj_set_style_pad_all(b->hdr_bar, 0, 0);
-    lv_obj_clear_flag(b->hdr_bar, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(b->hdr_bar, false);
 
     lv_obj_t *ht = lv_label_create(b->hdr_bar);
     lv_label_set_text(ht, "bilibili");
@@ -1916,7 +1911,7 @@ static void bili_build_ui(bili_ctx_t *b)
     lv_obj_set_style_bg_opa(b->tab_bar, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(b->tab_bar, 0, 0);
     lv_obj_set_style_pad_all(b->tab_bar, 0, 0);
-    lv_obj_clear_flag(b->tab_bar, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(b->tab_bar, false);
 
     for (int i = 0; i < BILI_TAB_COUNT; i++) {
         int col = i % 4;
@@ -1929,7 +1924,7 @@ static void bili_build_ui(bili_ctx_t *b)
         lv_obj_set_style_border_width(tb, sc, 0);
         lv_obj_set_style_radius(tb, 6 * sc, 0);
         lv_obj_set_style_pad_all(tb, 0, 0);
-        lv_obj_clear_flag(tb, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollable(tb, false);
 
         lv_obj_t *tl = lv_label_create(tb);
         lv_label_set_text(tl, k_tab_names[i]);
@@ -1947,7 +1942,7 @@ static void bili_build_ui(bili_ctx_t *b)
     lv_obj_set_size(b->qr_cont, W, H - hdr_h - ftr_h - 16 * sc);
     lv_obj_set_style_bg_opa(b->qr_cont, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(b->qr_cont, 0, 0);
-    lv_obj_clear_flag(b->qr_cont, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(b->qr_cont, false);
 
     int qr_box_sz = 240 * sc;
     b->qr_box = lv_obj_create(b->qr_cont);
@@ -1957,14 +1952,14 @@ static void bili_build_ui(bili_ctx_t *b)
     lv_obj_set_style_bg_opa(b->qr_box, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(b->qr_box, 12 * sc, 0);
     lv_obj_set_style_pad_all(b->qr_box, 12 * sc, 0);
-    lv_obj_clear_flag(b->qr_box, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(b->qr_box, false);
 
     b->qr_widget = lv_qrcode_create(b->qr_box);
     lv_qrcode_set_size(b->qr_widget, 212 * sc);
     lv_qrcode_set_dark_color(b->qr_widget, lv_color_hex(0x000000U));
     lv_qrcode_set_light_color(b->qr_widget, lv_color_hex(0xFFFFFFU));
     lv_obj_center(b->qr_widget);
-    lv_obj_add_flag(b->qr_box, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(b->qr_box, true);
 
     b->qr_status_lbl = lv_label_create(b->qr_cont);
     lv_label_set_text(b->qr_status_lbl, "等待 Wi-Fi 网络就绪...");
@@ -1984,7 +1979,7 @@ static void bili_build_ui(bili_ctx_t *b)
     lv_obj_set_style_bg_opa(b->feed_cont, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(b->feed_cont, 0, 0);
     lv_obj_set_style_pad_all(b->feed_cont, 0, 0);
-    lv_obj_clear_flag(b->feed_cont, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(b->feed_cont, false);
 
     b->feed_status_lbl = lv_label_create(b->feed_cont);
     lv_label_set_text(b->feed_status_lbl, "加载中...");
@@ -2015,7 +2010,7 @@ static void bili_build_ui(bili_ctx_t *b)
         lv_obj_set_style_radius(card, 8 * sc, 0);
         lv_obj_set_style_pad_all(card, 0, 0);
         lv_obj_set_style_clip_corner(card, true, 0);
-        lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollable(card, false);
 
         lv_obj_t *img = lv_image_create(card);
         lv_obj_set_pos(img, 0, 0);
@@ -2075,7 +2070,7 @@ static void bili_build_ui(bili_ctx_t *b)
     lv_obj_set_style_border_width(b->feed_more_btn, sc, 0);
     lv_obj_set_style_radius(b->feed_more_btn, 8 * sc, 0);
     lv_obj_set_style_pad_all(b->feed_more_btn, 0, 0);
-    lv_obj_clear_flag(b->feed_more_btn, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(b->feed_more_btn, false);
 
     b->feed_more_lbl = lv_label_create(b->feed_more_btn);
     lv_obj_set_style_text_font(b->feed_more_lbl, bl_font_body(13), 0);
@@ -2089,7 +2084,7 @@ static void bili_build_ui(bili_ctx_t *b)
     lv_obj_set_style_bg_opa(b->acc_cont, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(b->acc_cont, 0, 0);
     lv_obj_set_style_pad_all(b->acc_cont, 0, 0);
-    lv_obj_clear_flag(b->acc_cont, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(b->acc_cont, false);
 
     int pcard_h = 128 * sc;
     lv_obj_t *pcard = lv_obj_create(b->acc_cont);
@@ -2100,7 +2095,7 @@ static void bili_build_ui(bili_ctx_t *b)
     lv_obj_set_style_border_width(pcard, sc, 0);
     lv_obj_set_style_radius(pcard, 10 * sc, 0);
     lv_obj_set_style_pad_all(pcard, 12 * sc, 0);
-    lv_obj_clear_flag(pcard, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(pcard, false);
 
     b->acc_profile_lbl = lv_label_create(pcard);
     lv_obj_set_width(b->acc_profile_lbl, cw - 28 * sc);
@@ -2124,7 +2119,7 @@ static void bili_build_ui(bili_ctx_t *b)
         lv_obj_set_style_border_width(r, sc, 0);
         lv_obj_set_style_radius(r, 8 * sc, 0);
         lv_obj_set_style_pad_all(r, 0, 0);
-        lv_obj_clear_flag(r, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollable(r, false);
 
         lv_obj_t *rl = lv_label_create(r);
         lv_obj_set_style_text_font(rl, bl_font_body(14), 0);
@@ -2141,7 +2136,7 @@ static void bili_build_ui(bili_ctx_t *b)
     lv_obj_set_style_bg_opa(b->det_cont, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(b->det_cont, 0, 0);
     lv_obj_set_style_pad_all(b->det_cont, 0, 0);
-    lv_obj_clear_flag(b->det_cont, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(b->det_cont, false);
 
     int banner_h = (cw * 136) / 336;
     lv_obj_t *bwrap = lv_obj_create(b->det_cont);
@@ -2152,7 +2147,7 @@ static void bili_build_ui(bili_ctx_t *b)
     lv_obj_set_style_radius(bwrap, 8 * sc, 0);
     lv_obj_set_style_pad_all(bwrap, 0, 0);
     lv_obj_set_style_clip_corner(bwrap, true, 0);
-    lv_obj_clear_flag(bwrap, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(bwrap, false);
 
     b->det_banner_img = lv_image_create(bwrap);
     lv_obj_set_pos(b->det_banner_img, 0, 0);
@@ -2182,7 +2177,7 @@ static void bili_build_ui(bili_ctx_t *b)
     lv_obj_set_style_border_width(dcard, sc, 0);
     lv_obj_set_style_radius(dcard, 8 * sc, 0);
     lv_obj_set_style_pad_all(dcard, 8 * sc, 0);
-    lv_obj_clear_flag(dcard, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(dcard, false);
 
     b->det_title_lbl = lv_label_create(dcard);
     lv_obj_set_width(b->det_title_lbl, cw - 20 * sc);
@@ -2225,7 +2220,7 @@ static void bili_build_ui(bili_ctx_t *b)
         lv_obj_set_style_border_width(btn, sc, 0);
         lv_obj_set_style_radius(btn, 8 * sc, 0);
         lv_obj_set_style_pad_all(btn, 0, 0);
-        lv_obj_clear_flag(btn, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollable(btn, false);
 
         lv_obj_t *bl = lv_label_create(btn);
         lv_obj_set_style_text_font(bl, bl_font_body(14), 0);
@@ -2244,7 +2239,7 @@ static void bili_build_ui(bili_ctx_t *b)
     lv_obj_set_style_border_width(b->dl_cont, sc, 0);
     lv_obj_set_style_radius(b->dl_cont, 12 * sc, 0);
     lv_obj_set_style_pad_all(b->dl_cont, 16 * sc, 0);
-    lv_obj_clear_flag(b->dl_cont, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(b->dl_cont, false);
 
     b->dl_title_lbl = lv_label_create(b->dl_cont);
     lv_label_set_long_mode(b->dl_title_lbl, LV_LABEL_LONG_WRAP);
@@ -2277,7 +2272,7 @@ static void bili_build_ui(bili_ctx_t *b)
         lv_obj_set_style_radius(dl, 4 * sc, 0);
         lv_obj_set_style_pad_hor(dl, 5 * sc, 0);
         lv_obj_set_style_pad_ver(dl, sc, 0);
-        lv_obj_add_flag(dl, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(dl, true);
         b->dm_slots[i].lbl = dl;
     }
 
@@ -2288,8 +2283,8 @@ static void bili_build_ui(bili_ctx_t *b)
     lv_obj_set_style_border_width(b->play_top_bar, 0, 0);
     lv_obj_set_style_radius(b->play_top_bar, 0, 0);
     lv_obj_set_style_pad_all(b->play_top_bar, 0, 0);
-    lv_obj_clear_flag(b->play_top_bar, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(b->play_top_bar, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_scrollable(b->play_top_bar, false);
+    lv_obj_set_hidden(b->play_top_bar, true);
 
     b->play_top_lbl = lv_label_create(b->play_top_bar);
     lv_label_set_long_mode(b->play_top_lbl, LV_LABEL_LONG_DOT);
@@ -2304,8 +2299,8 @@ static void bili_build_ui(bili_ctx_t *b)
     lv_obj_set_style_border_width(b->play_btm_bar, 0, 0);
     lv_obj_set_style_radius(b->play_btm_bar, 0, 0);
     lv_obj_set_style_pad_all(b->play_btm_bar, 0, 0);
-    lv_obj_clear_flag(b->play_btm_bar, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(b->play_btm_bar, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_scrollable(b->play_btm_bar, false);
+    lv_obj_set_hidden(b->play_btm_bar, true);
 
     b->play_prog_bar = lv_bar_create(b->play_btm_bar);
     lv_bar_set_range(b->play_prog_bar, 0, 1000);
@@ -2327,8 +2322,8 @@ static void bili_build_ui(bili_ctx_t *b)
         lv_obj_set_style_border_width(pb, sc, 0);
         lv_obj_set_style_radius(pb, 6 * sc, 0);
         lv_obj_set_style_pad_all(pb, 0, 0);
-        lv_obj_clear_flag(pb, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_add_flag(pb, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_scrollable(pb, false);
+        lv_obj_set_hidden(pb, true);
 
         lv_obj_t *pl = lv_label_create(pb);
         lv_obj_set_style_text_font(pl, bl_font_body(12), 0);
@@ -2346,7 +2341,7 @@ static void bili_build_ui(bili_ctx_t *b)
     lv_obj_set_style_radius(b->play_toast_lbl, 8 * sc, 0);
     lv_obj_set_style_pad_hor(b->play_toast_lbl, 14 * sc, 0);
     lv_obj_set_style_pad_ver(b->play_toast_lbl, 8 * sc, 0);
-    lv_obj_add_flag(b->play_toast_lbl, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(b->play_toast_lbl, true);
 
     /* Footer */
     b->footer_lbl = lv_label_create(b->root);

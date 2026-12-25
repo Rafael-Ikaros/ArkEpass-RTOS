@@ -329,7 +329,7 @@ vp_ui_t *vp_ui_create(vp_platform_t *platform, mediaplayer_t *mp)
     scr = lv_screen_active();
     lv_obj_set_style_bg_color(scr, lv_color_hex(0x1c1e24), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
-    lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(scr, false);
 
     pad = platform->bar_height / 12;
 
@@ -356,7 +356,7 @@ vp_ui_t *vp_ui_create(vp_platform_t *platform, mediaplayer_t *mp)
 
     ui->slider = lv_slider_create(scr);
     lv_slider_set_range(ui->slider, 0, 1000);
-    lv_obj_remove_flag(ui->slider, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_clickable(ui->slider, false);
     lv_obj_set_size(ui->slider, platform->bar_width - 2 * pad - 8,
                     platform->bar_height / 11);
     lv_obj_align(ui->slider, LV_ALIGN_CENTER, 0, platform->bar_height / 8);
