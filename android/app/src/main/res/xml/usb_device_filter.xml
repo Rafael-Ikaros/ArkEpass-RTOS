@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- ArkEPass F1C200s WebUSB / EPM Vendor Bulk interface (VID=0x1D6B / 7531, PID=0x0203 / 515) -->
+    <usb-device vendor-id="7531" product-id="515" />
+</resources>

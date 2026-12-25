@@ -1,0 +1,150 @@
+name: Build ArkEPass Android Companion APK
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "tools/flasher_gui/**"
+      - "android/**"
+      - ".github/workflows/android-companion.yml"
+  pull_request:
+    paths:
+      - "tools/flasher_gui/**"
+      - "android/**"
+      - ".github/workflows/android-companion.yml"
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      abi_targets:
+        description: "gomobile Android ABI targets (e.g. android/arm64,android/arm)"
+        required: false
+        default: "android/arm64,android/arm"
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    name: Build gomobile AAR & Android Companion APK
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup Go 1.24
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: true
+          cache-dependency-path: tools/flasher_gui/go.sum
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+          cache: "gradle"
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK platform-35, build-tools & NDK
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
+          echo "ANDROID_HOME=${ANDROID_SDK_ROOT:-$ANDROID_HOME}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Run Go unit tests (core + mobile)
+        working-directory: tools/flasher_gui
+        run: |
+          go vet ./...
+          go test -v -count=1 ./...
+
+      - name: Install gomobile & gobind
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20250305212854-3a7bc9f8a4de
+          go install golang.org/x/mobile/cmd/gobind@v0.0.0-20250305212854-3a7bc9f8a4de
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Build arkepass_mobile.aar via gomobile bind
+        working-directory: tools/flasher_gui
+        env:
+          ABI_TARGETS: ${{ inputs.abi_targets || 'android/arm64,android/arm' }}
+        run: |
+          mkdir -p ../../android/app/libs
+          gomobile bind -v \
+            -target="${ABI_TARGETS}" \
+            -androidapi=26 \
+            -javapkg=com.arkepass \
+            -ldflags="-s -w" \
+            -o ../../android/app/libs/arkepass_mobile.aar \
+            ./mobile
+          ls -lh ../../android/app/libs/arkepass_mobile.aar
+
+      - name: Compute Android version metadata
+        id: ver
+        shell: bash
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "release" && -n "${GITHUB_REF_NAME}" ]]; then
+            VER_NAME="${GITHUB_REF_NAME#v}"
+          elif [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            VER_NAME="${GITHUB_REF_NAME#v}"
+          else
+            VER_NAME="0.0.0-${GITHUB_SHA::7}"
+          fi
+          VER_CODE="${GITHUB_RUN_NUMBER:-1}"
+          echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VER_CODE}" >> "$GITHUB_OUTPUT"
+
+      - name: Decode optional release keystore
+        id: signing
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -n "${KEYSTORE_B64}" && -n "${KEYSTORE_PASS}" && -n "${KEY_ALIAS}" && -n "${KEY_PASS}" ]]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/arkepass-release.keystore"
+            printf '%s' "${KEYSTORE_B64}" | tr -d '\r\n' | base64 --decode > "${KEYSTORE_FILE}"
+            chmod 600 "${KEYSTORE_FILE}"
+            echo "ANDROID_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+            echo "mode=release-keystore" >> "$GITHUB_OUTPUT"
+            echo "Release keystore decoded; formal release signing enabled."
+          else
+            echo "mode=debug-fallback" >> "$GITHUB_OUTPUT"
+            echo "Release keystore secrets not configured; falling back to debug signing."
+          fi
+
+      - name: Build Android Companion APKs (Debug + Release)
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleDebug :app:assembleRelease \
+            -PappVersionName="${{ steps.ver.outputs.version_name }}" \
+            -PappVersionCode="${{ steps.ver.outputs.version_code }}" \
+            --stacktrace
+          ls -lh app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk
+
+      - name: Clean up temporary release keystore
+        if: always() && env.ANDROID_KEYSTORE_PATH != ''
+        shell: bash
+        run: rm -f "${ANDROID_KEYSTORE_PATH}"
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ArkEPass-Android-Companion-APKs
+          path: |
+            android/app/build/outputs/apk/debug/*.apk
+            android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error

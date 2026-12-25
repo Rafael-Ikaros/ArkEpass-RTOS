@@ -29,3 +29,16 @@ promo_video/
 
 # Local reference checkout
 /GunmuOS/
+
+# Android companion app build outputs & generated gomobile AAR
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/libs/*.aar
+android/app/libs/*.jar
+*.apk
+*.aab
+*.keystore
+*.jks
+
