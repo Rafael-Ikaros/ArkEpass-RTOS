@@ -35,6 +35,12 @@ type URLOpener interface {
 	OpenURL(url string)
 }
 
+// APKInstaller allows the Android host shell to launch the system package installer
+// for a verified local APK downloaded by the Go updater.
+type APKInstaller interface {
+	InstallAPK(apkPath string) error
+}
+
 // androidTransportHub serializes access to the single Android UsbDeviceConnection
 // across EPMClient sessions opened by core.OpenEPMClient().
 type androidTransportHub struct {
@@ -205,19 +211,27 @@ func (s *androidEPMSession) Close() error {
 // ---- Global mobile server lifecycle exported to Kotlin ----
 
 var (
-	srvMu     sync.Mutex
-	srvCancel context.CancelFunc
-	srvDone   <-chan struct{}
-	srvURL    string
-	srvApp    *core.AppState
-	srvHub    *androidTransportHub
-	urlOpener URLOpener
+	srvMu        sync.Mutex
+	srvCancel    context.CancelFunc
+	srvDone      <-chan struct{}
+	srvURL       string
+	srvApp       *core.AppState
+	srvHub       *androidTransportHub
+	urlOpener    URLOpener
+	apkInstaller APKInstaller
 )
 
 // SetURLOpener registers a callback used to launch external URLs in the mobile browser.
 func SetURLOpener(opener URLOpener) {
 	srvMu.Lock()
 	urlOpener = opener
+	srvMu.Unlock()
+}
+
+// SetAPKInstaller registers a callback used to invoke Android's package installer for verified APKs.
+func SetAPKInstaller(installer APKInstaller) {
+	srvMu.Lock()
+	apkInstaller = installer
 	srvMu.Unlock()
 }
 
@@ -241,6 +255,18 @@ func StartServer(dataDir string, transport BulkTransport) (string, error) {
 	core.SetEPMTransportOpener(hub.openSession)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	var installFn func(string) error
+	if apkInstaller != nil {
+		installFn = func(apkPath string) error {
+			srvMu.Lock()
+			cb := apkInstaller
+			srvMu.Unlock()
+			if cb == nil {
+				return errors.New("android apk installer is not registered")
+			}
+			return cb.InstallAPK(apkPath)
+		}
+	}
 	url, done, app, err := core.StartMobileServer(ctx, core.AppStateOptions{
 		DataDir: dataDir,
 		OpenURL: func(rawURL string) {
@@ -251,6 +277,7 @@ func StartServer(dataDir string, transport BulkTransport) (string, error) {
 				cb.OpenURL(rawURL)
 			}
 		},
+		InstallAPK: installFn,
 	})
 	if err != nil {
 		cancel()

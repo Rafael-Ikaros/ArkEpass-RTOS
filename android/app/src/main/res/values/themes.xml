@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.ArkEPassCompanion" parent="Theme.AppCompat.DayNight.NoActionBar">
-        <item name="android:windowBackground">@color/ark_bg</item>
-        <item name="android:statusBarColor">@color/ark_bg</item>
-        <item name="android:navigationBarColor">@color/ark_bg</item>
+        <item name="android:windowBackground">@color/ark_topbar</item>
+        <item name="android:statusBarColor">@color/ark_topbar</item>
+        <item name="android:navigationBarColor">@color/ark_nav</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
 
-    <color name="ark_bg">#0D1117</color>
+    <color name="ark_bg">#0B0F17</color>
+    <color name="ark_topbar">#111827</color>
+    <color name="ark_nav">#0D1320</color>
 </resources>

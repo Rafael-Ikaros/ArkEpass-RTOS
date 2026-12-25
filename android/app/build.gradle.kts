@@ -14,6 +14,12 @@ val releaseKeyAlias = (project.findProperty("androidKeyAlias") as String?)
 val releaseKeyPassword = (project.findProperty("androidKeyPassword") as String?)
     ?.takeIf { it.isNotBlank() }
     ?: System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+val abiFilterList = (project.findProperty("appAbiFilters") as String?)
+    ?.split(",")
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?.takeIf { it.isNotEmpty() }
+    ?: listOf("arm64-v8a")
 
 val releaseKeystoreFile = releaseKeystorePath?.let { file(it) }
 val hasReleaseSigning = releaseKeystoreFile != null &&
@@ -43,8 +49,13 @@ android {
         versionName = (project.findProperty("appVersionName") as String?) ?: "1.0.0"
 
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            abiFilters += abiFilterList
         }
+    }
+
+    androidResources {
+        // Strip unused AppCompat translations; keep Chinese & English only.
+        localeFilters += listOf("zh", "zh-rCN", "en")
     }
 
     signingConfigs {
@@ -62,7 +73,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -87,7 +99,18 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = false
+            // Compress libgojni.so inside the APK to cut Go native payload by ~60-65%.
+            useLegacyPackaging = true
+        }
+        resources {
+            excludes += setOf(
+                "DebugProbesKt.bin",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "kotlin-tooling-metadata.json"
+            )
         }
     }
 }

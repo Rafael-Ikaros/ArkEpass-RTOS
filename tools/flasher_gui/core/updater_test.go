@@ -1,15 +1,20 @@
 package core
 
 import (
+	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestSemVerParsingAndComparison(t *testing.T) {
@@ -311,5 +316,231 @@ func TestLocalAndCacheFirmwarePrecedence(t *testing.T) {
 	variantsAfter := LoadLocalFirmwareVariants(baseDir, cacheDir)
 	if len(variantsAfter) != 1 || variantsAfter[0].Source != "offline" || variantsAfter[0].Version != "v1.2.0" {
 		t.Fatalf("expected offline v1.2.0 fallback after cache clear, got %+v", variantsAfter)
+	}
+}
+
+func TestStreamlined4AssetManifestFallbackAndUnpackAndAndroidAPK(t *testing.T) {
+	// 1. Build synthetic Desktop Win64 ZIP, Firmware Bundle ZIP, and Android APK
+	var deskBuf bytes.Buffer
+	dzw := zip.NewWriter(&deskBuf)
+	wExe, _ := dzw.Create("ArkEPass-Flasher.exe")
+	_, _ = wExe.Write([]byte("new-desktop-flasher-v1.4.0"))
+	wXfel, _ := dzw.Create("xfel.exe")
+	_, _ = wXfel.Write([]byte("xfel-bin"))
+	_ = dzw.Close()
+	deskBytes := deskBuf.Bytes()
+	deskSum := sha256.Sum256(deskBytes)
+	deskHash := hex.EncodeToString(deskSum[:])
+
+	var fwBuf bytes.Buffer
+	fzw := zip.NewWriter(&fwBuf)
+	wEpu, _ := fzw.Create("epass-universal.epu")
+	_, _ = wEpu.Write([]byte("synthetic-epu-v1.4.0"))
+	wImg, _ := fzw.Create("epass-sdcard.img")
+	_, _ = wImg.Write([]byte("synthetic-sdcard-img-v1.4.0"))
+	_ = fzw.Close()
+	fwBytes := fwBuf.Bytes()
+	fwSum := sha256.Sum256(fwBytes)
+	fwHash := hex.EncodeToString(fwSum[:])
+
+	apkBytes := []byte("PK\x03\x04synthetic-android-apk-v1.4.0")
+	apkSum := sha256.Sum256(apkBytes)
+	apkHash := hex.EncodeToString(apkSum[:])
+
+	var apkHits int32
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/update-manifest.json"):
+			http.NotFound(w, r)
+		case strings.HasSuffix(r.URL.Path, "/repos/test/repo/releases/latest"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"tag_name":     "v1.4.0",
+				"html_url":     "https://github.com/test/repo/releases/tag/v1.4.0",
+				"published_at": "2026-12-25T12:00:00Z",
+				"body":         "Streamlined 4-asset release",
+				"assets": []map[string]any{
+					{
+						"name":                 "ArkEPass-Desktop-Win64-v1.4.0.zip",
+						"size":                 len(deskBytes),
+						"browser_download_url": srv.URL + "/dl/desktop.zip",
+					},
+					{
+						"name":                 "ArkEPass-Android-v1.4.0.apk",
+						"size":                 len(apkBytes),
+						"browser_download_url": srv.URL + "/dl/android.apk",
+					},
+					{
+						"name":                 "ArkEPass-RTOS-Firmware-Standard-v1.4.0.zip",
+						"size":                 len(fwBytes),
+						"browser_download_url": srv.URL + "/dl/fw-std.zip",
+					},
+					{
+						"name":                 "ArkEPass-RTOS-Firmware-Lite-v1.4.0.zip",
+						"size":                 len(fwBytes),
+						"browser_download_url": srv.URL + "/dl/fw-lite.zip",
+					},
+					{
+						"name":                 "SHA256SUMS",
+						"size":                 256,
+						"browser_download_url": srv.URL + "/dl/SHA256SUMS",
+					},
+				},
+			})
+		case strings.HasSuffix(r.URL.Path, "/dl/SHA256SUMS"):
+			_, _ = w.Write([]byte(
+				deskHash + "  ArkEPass-Desktop-Win64-v1.4.0.zip\n" +
+					apkHash + "  ArkEPass-Android-v1.4.0.apk\n" +
+					fwHash + "  ArkEPass-RTOS-Firmware-Standard-v1.4.0.zip\n" +
+					fwHash + "  ArkEPass-RTOS-Firmware-Lite-v1.4.0.zip\n",
+			))
+		case strings.HasSuffix(r.URL.Path, "/dl/desktop.zip"):
+			_, _ = w.Write(deskBytes)
+		case strings.HasSuffix(r.URL.Path, "/dl/android.apk"):
+			atomic.AddInt32(&apkHits, 1)
+			_, _ = w.Write(apkBytes)
+		case strings.HasSuffix(r.URL.Path, "/dl/fw-std.zip"), strings.HasSuffix(r.URL.Path, "/dl/fw-lite.zip"):
+			_, _ = w.Write(fwBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	mgr := NewUpdateManager(filepath.Join(tmp, "cfg.json"), filepath.Join(tmp, "fw_cache"), filepath.Join(tmp, "updates"))
+	mgr.overrideGitHubBase = srv.URL
+	mgr.overrideAPIBase = srv.URL
+	mgr.httpClient = srv.Client()
+	_ = mgr.UpdateConfig(UpdaterConfig{Repo: "test/repo"})
+
+	m, err := mgr.CheckNow(nil)
+	if err != nil {
+		t.Fatalf("CheckNow failed: %v", err)
+	}
+	if m.Toolbox.Asset != "ArkEPass-Desktop-Win64-v1.4.0.zip" || m.Toolbox.SHA256 != deskHash {
+		t.Fatalf("unexpected toolbox asset: %+v", m.Toolbox)
+	}
+	if m.Android.Asset != "ArkEPass-Android-v1.4.0.apk" || m.Android.SHA256 != apkHash || m.Android.Version != "v1.4.0" {
+		t.Fatalf("unexpected android asset: %+v", m.Android)
+	}
+	if len(m.Firmware.Variants) != 2 || m.Firmware.Variants[0].Bundle == nil || m.Firmware.Variants[1].Bundle == nil {
+		t.Fatalf("expected 2 firmware variants with bundle assets: %+v", m.Firmware.Variants)
+	}
+
+	snap := mgr.Snapshot("v1.3.0", OTAStatusInfo{}, "")
+	if !snap.ToolboxUpdateAvail || !snap.AndroidUpdateAvail {
+		t.Fatalf("expected both toolbox and android updates available: tb=%v and=%v", snap.ToolboxUpdateAvail, snap.AndroidUpdateAvail)
+	}
+
+	// 2. Test firmware bundle download: epu-only mode (mobile) should only cache .epu
+	epuDone := make(chan string, 1)
+	if err := mgr.DownloadFirmwareAsync("standard", "epu", func(variantID, part, filePath string) {
+		epuDone <- filePath
+	}, nil); err != nil {
+		t.Fatalf("DownloadFirmwareAsync(epu) failed: %v", err)
+	}
+	select {
+	case p := <-epuDone:
+		raw, _ := os.ReadFile(p)
+		if string(raw) != "synthetic-epu-v1.4.0" {
+			t.Fatalf("unexpected extracted epu: %q", string(raw))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for epu bundle unpack")
+	}
+	sdNotYet := CachedFirmwareFilePath(mgr.CacheRoot(), "v1.4.0", "standard", "sdcard")
+	if _, err := os.Stat(sdNotYet); !os.IsNotExist(err) {
+		t.Fatal("epu-only download must not unpack SD card image")
+	}
+
+	// 3. Test firmware bundle download: both mode (desktop) should unpack .epu + zero-recompress .img.zip
+	bothDone := make(chan struct{}, 1)
+	if err := mgr.DownloadFirmwareAsync("standard", "both", func(variantID, part, filePath string) {
+		bothDone <- struct{}{}
+	}, nil); err != nil {
+		t.Fatalf("DownloadFirmwareAsync(both) failed: %v", err)
+	}
+	select {
+	case <-bothDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for full bundle unpack")
+	}
+	zr, err := zip.OpenReader(sdNotYet)
+	if err != nil {
+		t.Fatalf("expected cached SD .img.zip readable: %v", err)
+	}
+	if len(zr.File) != 1 || zr.File[0].Name != "epass-sdcard.img" {
+		_ = zr.Close()
+		t.Fatalf("unexpected entries in cached SD zip: %+v", zr.File)
+	}
+	rc, _ := zr.File[0].Open()
+	imgData, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	_ = zr.Close()
+	if string(imgData) != "synthetic-sdcard-img-v1.4.0" {
+		t.Fatalf("unexpected SD img payload: %q", string(imgData))
+	}
+
+	// 4. Test Desktop ZIP self-update extraction + companion xfel.exe seeding
+	appDir := filepath.Join(tmp, "desktop_app")
+	_ = os.MkdirAll(appDir, 0755)
+	curExe := filepath.Join(appDir, "ArkEPass-Flasher.exe")
+	_ = os.WriteFile(curExe, []byte("old-flasher-v1.3.0"), 0755)
+	swapDone := make(chan string, 1)
+	if err := mgr.DownloadToolboxUpdateAsync(curExe, func(exePath, newVer string) {
+		swapDone <- newVer
+	}, nil); err != nil {
+		t.Fatalf("DownloadToolboxUpdateAsync(zip) failed: %v", err)
+	}
+	select {
+	case v := <-swapDone:
+		if v != "v1.4.0" {
+			t.Fatalf("unexpected swapped version: %q", v)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for desktop zip self-update")
+	}
+	gotExe, _ := os.ReadFile(curExe)
+	if string(gotExe) != "new-desktop-flasher-v1.4.0" {
+		t.Fatalf("expected swapped exe from zip, got %q", string(gotExe))
+	}
+	gotXfel, _ := os.ReadFile(filepath.Join(appDir, "xfel.exe"))
+	if string(gotXfel) != "xfel-bin" {
+		t.Fatalf("expected missing xfel.exe seeded from desktop zip, got %q", string(gotXfel))
+	}
+
+	// 5. Test Android APK download, SHA-256 verification, and instant cache reuse on second tap
+	apkReady := make(chan string, 2)
+	if err := mgr.DownloadAndroidAPKAsync(func(apkPath, newVer string) error {
+		apkReady <- apkPath
+		return nil
+	}, nil); err != nil {
+		t.Fatalf("DownloadAndroidAPKAsync first call failed: %v", err)
+	}
+	select {
+	case p := <-apkReady:
+		raw, _ := os.ReadFile(p)
+		if string(raw) != string(apkBytes) {
+			t.Fatalf("unexpected APK content: %q", string(raw))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Android APK download")
+	}
+	// Wait briefly for goroutine defer to clear downloading flag
+	time.Sleep(50 * time.Millisecond)
+	if err := mgr.DownloadAndroidAPKAsync(func(apkPath, newVer string) error {
+		apkReady <- apkPath
+		return nil
+	}, nil); err != nil {
+		t.Fatalf("DownloadAndroidAPKAsync second call failed: %v", err)
+	}
+	select {
+	case <-apkReady:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for cached Android APK callback")
+	}
+	if got := atomic.LoadInt32(&apkHits); got != 1 {
+		t.Fatalf("expected Android APK HTTP download count = 1 (second tap hits verified cache), got %d", got)
 	}
 }

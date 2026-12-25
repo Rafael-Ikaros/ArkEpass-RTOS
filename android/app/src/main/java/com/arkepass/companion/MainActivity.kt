@@ -18,11 +18,14 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
@@ -38,6 +41,7 @@ class MainActivity : AppCompatActivity() {
 
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var lastBackPressMs: Long = 0L
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -68,25 +72,36 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // Enable consistent edge-to-edge across Android 8–15 & OEM ROMs so system bar insets
+        // are applied exactly once by rootContainer and never double-padded by WebView.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+
         rootContainer = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#0D1117"))
+            setBackgroundColor(Color.parseColor("#111827"))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
 
-        // Respect system bars & IME insets (required for Android 15 edge-to-edge)
+        // Consume system bars & IME insets once here so WebView safe-area-inset-* stays 0
         ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
             )
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            insets
+            WindowInsetsCompat.CONSUMED
         }
 
         webView = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#0D1117"))
+            setBackgroundColor(Color.parseColor("#0B0F17"))
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -161,11 +176,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         statusOverlay = TextView(this).apply {
-            text = "正在启动 ArkEPass 本地服务..."
+            text = "正在启动 EP设备管理器..."
             setTextColor(Color.parseColor("#C9D1D9"))
             textSize = 15f
             gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#0D1117"))
+            setBackgroundColor(Color.parseColor("#0B0F17"))
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -184,11 +199,35 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView.canGoBack()) {
-                    webView.goBack()
-                } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
+                if (statusOverlay.visibility == View.VISIBLE) {
+                    finish()
+                    return
+                }
+                webView.evaluateJavascript(
+                    "(function(){try{return window.__epHandleBack?window.__epHandleBack():'none';}catch(e){return 'none';}})()"
+                ) { raw ->
+                    val action = raw?.trim()?.trim('"') ?: "none"
+                    when (action) {
+                        "handled" -> Unit
+                        "exit" -> finish()
+                        else -> {
+                            if (webView.canGoBack()) {
+                                webView.goBack()
+                            } else {
+                                val now = System.currentTimeMillis()
+                                if (now - lastBackPressMs < 2000L) {
+                                    finish()
+                                } else {
+                                    lastBackPressMs = now
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "再按一次退出 EP设备管理器",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
+                    }
                 }
             }
         })
@@ -210,7 +249,7 @@ class MainActivity : AppCompatActivity() {
                 Log.e(TAG, "Failed to start Go backend", e)
                 runOnUiThread {
                     statusOverlay.visibility = View.VISIBLE
-                    statusOverlay.text = "ArkEPass 后端启动失败:\n${e.message ?: e.javaClass.simpleName}"
+                    statusOverlay.text = "EP设备管理器 后端启动失败:\n${e.message ?: e.javaClass.simpleName}"
                 }
             }
         }

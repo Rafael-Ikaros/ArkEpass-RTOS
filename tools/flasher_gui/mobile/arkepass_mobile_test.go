@@ -164,8 +164,18 @@ func TestMobileServerAndBulkBridge(t *testing.T) {
 		t.Fatalf("unexpected status %d", resp.StatusCode)
 	}
 	html := string(htmlBytes)
-	if !strings.Contains(html, `id="mob-dev-seg-wrap"`) || !strings.Contains(html, `id="mob-ota-cloud-card"`) {
-		t.Fatalf("embedded mobile 4-tab HTML missing expected elements")
+	for _, needle := range []string{
+		`id="mob-dev-seg-wrap"`,
+		`id="mob-res-seg-wrap"`,
+		`id="mob-ota-cloud-card"`,
+		`id="mob-status-pill"`,
+		`id="page-about"`,
+		`EP设备管理器`,
+		`__epHandleBack`,
+	} {
+		if !strings.Contains(html, needle) {
+			t.Fatalf("embedded mobile 4-tab HTML missing expected element %s", needle)
+		}
 	}
 
 	// Verify /api/state responds cleanly

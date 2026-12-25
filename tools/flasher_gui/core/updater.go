@@ -1,6 +1,7 @@
 package core
 
 import (
+	"archive/zip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -88,7 +89,7 @@ type AssetInfo struct {
 	SHA256 string `json:"sha256"`
 }
 
-// ToolboxUpdateInfo describes the latest desktop toolbox executable.
+// ToolboxUpdateInfo describes the latest desktop toolbox package (.zip or legacy .exe).
 type ToolboxUpdateInfo struct {
 	Version string `json:"version"`
 	Asset   string `json:"asset"`
@@ -98,12 +99,24 @@ type ToolboxUpdateInfo struct {
 	Notes   string `json:"notes"`
 }
 
+// AndroidUpdateInfo describes the latest Android companion APK.
+type AndroidUpdateInfo struct {
+	Version     string `json:"version"`
+	VersionCode int    `json:"version_code,omitempty"`
+	Asset       string `json:"asset"`
+	URL         string `json:"url"`
+	Size        int64  `json:"size"`
+	SHA256      string `json:"sha256"`
+	Notes       string `json:"notes"`
+}
+
 // FirmwareVariantManifest describes one firmware variant (standard / lite) in the cloud manifest.
 type FirmwareVariantManifest struct {
 	ID     string     `json:"id"`
 	Label  string     `json:"label"`
 	Desc   string     `json:"desc"`
 	FWTag  string     `json:"fw_tag"`
+	Bundle *AssetInfo `json:"bundle,omitempty"`
 	EPU    *AssetInfo `json:"epu,omitempty"`
 	SDCard *AssetInfo `json:"sdcard,omitempty"`
 }
@@ -122,6 +135,7 @@ type UpdateManifest struct {
 	ReleaseURL  string             `json:"release_url"`
 	Source      string             `json:"source,omitempty"` // "manifest" | "github_api_fallback"
 	Toolbox     ToolboxUpdateInfo  `json:"toolbox"`
+	Android     AndroidUpdateInfo  `json:"android,omitempty"`
 	Firmware    FirmwareUpdateInfo `json:"firmware"`
 }
 
@@ -142,47 +156,50 @@ type CachedFirmwareEntry struct {
 
 // RemoteVariantView enriches FirmwareVariantManifest with local cache status for UI rendering.
 type RemoteVariantView struct {
-	ID          string     `json:"id"`
-	Label       string     `json:"label"`
-	Desc        string     `json:"desc"`
-	FWTag       string     `json:"fw_tag"`
-	EPU         *AssetInfo `json:"epu,omitempty"`
-	SDCard      *AssetInfo `json:"sdcard,omitempty"`
-	EPUCached   bool       `json:"epu_cached"`
-	SDCached    bool       `json:"sd_cached"`
-	EPUPath     string     `json:"epu_path,omitempty"`
-	SDPath      string     `json:"sd_path,omitempty"`
+	ID        string     `json:"id"`
+	Label     string     `json:"label"`
+	Desc      string     `json:"desc"`
+	FWTag     string     `json:"fw_tag"`
+	Bundle    *AssetInfo `json:"bundle,omitempty"`
+	EPU       *AssetInfo `json:"epu,omitempty"`
+	SDCard    *AssetInfo `json:"sdcard,omitempty"`
+	EPUCached bool       `json:"epu_cached"`
+	SDCached  bool       `json:"sd_cached"`
+	EPUPath   string     `json:"epu_path,omitempty"`
+	SDPath    string     `json:"sd_path,omitempty"`
 }
 
 // UpdateSnapshot is serialized into /api/state for the WebUI.
 type UpdateSnapshot struct {
-	AppVersion        string                `json:"app_version"`
-	AppCommit         string                `json:"app_commit,omitempty"`
-	Config            UpdaterConfig         `json:"config"`
-	MirrorPresets     []BuiltinMirrorPreset `json:"mirror_presets"`
-	Checking          bool                  `json:"checking"`
-	Downloading       bool                  `json:"downloading"`
-	DownloadTask      string                `json:"download_task"`
-	DownloadPct       int                   `json:"download_pct"`
-	DownloadSpeedKB   int                   `json:"download_speed_kb"`
-	DownloadStage     string                `json:"download_stage"`
-	LastChecked       string                `json:"last_checked"`
-	LastError         string                `json:"last_error"`
-	ManifestReady     bool                  `json:"manifest_ready"`
-	ManifestSource    string                `json:"manifest_source"`
-	PublishedAt       string                `json:"published_at"`
-	ReleaseURL        string                `json:"release_url"`
-	ToolboxUpdateAvail bool                 `json:"toolbox_update_available"`
-	ToolboxLatest     ToolboxUpdateInfo     `json:"toolbox_latest"`
-	FirmwareLatestVer string                `json:"firmware_latest_version"`
-	FirmwareNotes     string                `json:"firmware_notes"`
-	FirmwareVariants  []RemoteVariantView   `json:"firmware_variants"`
-	FirmwareUpdateAvail bool                `json:"firmware_update_available"`
-	DeviceFirmware    DeviceFirmwareStatus  `json:"device_firmware"`
-	Cached            []CachedFirmwareEntry `json:"cached"`
-	CacheDir          string                `json:"cache_dir"`
-	CacheTotalBytes   int64                 `json:"cache_total_bytes"`
-	RestartPending    bool                  `json:"restart_pending"`
+	AppVersion          string                `json:"app_version"`
+	AppCommit           string                `json:"app_commit,omitempty"`
+	Config              UpdaterConfig         `json:"config"`
+	MirrorPresets       []BuiltinMirrorPreset `json:"mirror_presets"`
+	Checking            bool                  `json:"checking"`
+	Downloading         bool                  `json:"downloading"`
+	DownloadTask        string                `json:"download_task"`
+	DownloadPct         int                   `json:"download_pct"`
+	DownloadSpeedKB     int                   `json:"download_speed_kb"`
+	DownloadStage       string                `json:"download_stage"`
+	LastChecked         string                `json:"last_checked"`
+	LastError           string                `json:"last_error"`
+	ManifestReady       bool                  `json:"manifest_ready"`
+	ManifestSource      string                `json:"manifest_source"`
+	PublishedAt         string                `json:"published_at"`
+	ReleaseURL          string                `json:"release_url"`
+	ToolboxUpdateAvail  bool                  `json:"toolbox_update_available"`
+	ToolboxLatest       ToolboxUpdateInfo     `json:"toolbox_latest"`
+	AndroidUpdateAvail  bool                  `json:"android_update_available"`
+	AndroidLatest       AndroidUpdateInfo     `json:"android_latest"`
+	FirmwareLatestVer   string                `json:"firmware_latest_version"`
+	FirmwareNotes       string                `json:"firmware_notes"`
+	FirmwareVariants    []RemoteVariantView   `json:"firmware_variants"`
+	FirmwareUpdateAvail bool                  `json:"firmware_update_available"`
+	DeviceFirmware      DeviceFirmwareStatus  `json:"device_firmware"`
+	Cached              []CachedFirmwareEntry `json:"cached"`
+	CacheDir            string                `json:"cache_dir"`
+	CacheTotalBytes     int64                 `json:"cache_total_bytes"`
+	RestartPending      bool                  `json:"restart_pending"`
 }
 
 // updateHTTPClient respects system/environment HTTP proxies (unlike deviceHTTPClient
@@ -364,11 +381,29 @@ func BuildManifestFromGitHubRelease(rawJSON []byte, sha256Text string) (*UpdateM
 			SHA256: sums[a.Name],
 		}
 		switch {
-		case strings.HasSuffix(low, ".exe") && strings.Contains(low, "flasher"):
+		case strings.HasSuffix(low, ".zip") && strings.Contains(low, "desktop") && strings.Contains(low, "win"):
 			m.Toolbox.Asset = a.Name
 			m.Toolbox.URL = a.BrowserDownloadURL
 			m.Toolbox.Size = a.Size
 			m.Toolbox.SHA256 = sums[a.Name]
+		case strings.HasSuffix(low, ".exe") && strings.Contains(low, "flasher") && m.Toolbox.URL == "":
+			m.Toolbox.Asset = a.Name
+			m.Toolbox.URL = a.BrowserDownloadURL
+			m.Toolbox.Size = a.Size
+			m.Toolbox.SHA256 = sums[a.Name]
+		case strings.HasSuffix(low, ".apk") && (strings.Contains(low, "arkepass") || strings.Contains(low, "android") || strings.Contains(low, "companion")):
+			m.Android = AndroidUpdateInfo{
+				Version: ver,
+				Asset:   a.Name,
+				URL:     a.BrowserDownloadURL,
+				Size:    a.Size,
+				SHA256:  sums[a.Name],
+				Notes:   truncateNotes(rel.Body, 1200),
+			}
+		case strings.HasSuffix(low, ".zip") && strings.Contains(low, "firmware") && strings.Contains(low, "lite"):
+			liteVar.Bundle = info
+		case strings.HasSuffix(low, ".zip") && strings.Contains(low, "firmware"):
+			stdVar.Bundle = info
 		case strings.HasSuffix(low, ".epu") && strings.Contains(low, "lite"):
 			liteVar.EPU = info
 		case strings.HasSuffix(low, ".epu"):
@@ -380,10 +415,10 @@ func BuildManifestFromGitHubRelease(rawJSON []byte, sha256Text string) (*UpdateM
 		}
 	}
 
-	if stdVar.EPU != nil || stdVar.SDCard != nil {
+	if stdVar.Bundle != nil || stdVar.EPU != nil || stdVar.SDCard != nil {
 		m.Firmware.Variants = append(m.Firmware.Variants, stdVar)
 	}
-	if liteVar.EPU != nil || liteVar.SDCard != nil {
+	if liteVar.Bundle != nil || liteVar.EPU != nil || liteVar.SDCard != nil {
 		m.Firmware.Variants = append(m.Firmware.Variants, liteVar)
 	}
 	return m, nil
@@ -485,13 +520,23 @@ func parseUpdateManifestBytes(raw []byte, repo string) (*UpdateManifest, error) 
 	if m.Schema <= 0 {
 		return nil, errors.New("update-manifest.json 缺少有效的 schema 字段")
 	}
-	if m.Toolbox.Version == "" && m.Firmware.Version == "" {
+	if m.Toolbox.Version == "" && m.Android.Version == "" && m.Firmware.Version == "" {
 		return nil, errors.New("update-manifest.json 未包含软件或固件版本信息")
+	}
+	if m.Android.Version != "" && m.Android.Notes == "" {
+		if m.Firmware.Notes != "" {
+			m.Android.Notes = m.Firmware.Notes
+		} else {
+			m.Android.Notes = m.Toolbox.Notes
+		}
 	}
 	if m.ReleaseURL == "" && repo != "" {
 		tag := m.Firmware.Version
 		if tag == "" {
 			tag = m.Toolbox.Version
+		}
+		if tag == "" {
+			tag = m.Android.Version
 		}
 		if tag != "" {
 			m.ReleaseURL = fmt.Sprintf("https://github.com/%s/releases/tag/%s", repo, tag)
@@ -839,6 +884,231 @@ func copyFileExact(src, dst string, perm os.FileMode) error {
 	return out.Close()
 }
 
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return strings.ToLower(hex.EncodeToString(h.Sum(nil))), nil
+}
+
+// ExtractToolboxExeFromZip extracts ArkEPass-Flasher.exe from a Windows Desktop ZIP package.
+func ExtractToolboxExeFromZip(zipPath, outExePath string) error {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return fmt.Errorf("打开桌面更新包失败: %w", err)
+	}
+	defer zr.Close()
+
+	var target *zip.File
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		base := strings.ToLower(filepath.Base(strings.ReplaceAll(f.Name, "\\", "/")))
+		if base == "arkepass-flasher.exe" {
+			target = f
+			break
+		}
+		if target == nil && strings.HasSuffix(base, ".exe") && strings.Contains(base, "flasher") {
+			target = f
+		}
+	}
+	if target == nil {
+		return errors.New("桌面更新 ZIP 中未找到 ArkEPass-Flasher.exe")
+	}
+	if err := os.MkdirAll(filepath.Dir(outExePath), 0755); err != nil {
+		return err
+	}
+	rc, err := target.Open()
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+
+	part := outExePath + ".part"
+	_ = os.Remove(part)
+	out, err := os.OpenFile(part, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
+	if err != nil {
+		return err
+	}
+	n, err := io.Copy(out, io.LimitReader(rc, 256*1024*1024))
+	if err != nil {
+		_ = out.Close()
+		_ = os.Remove(part)
+		return fmt.Errorf("解压新版程序失败: %w", err)
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(part)
+		return err
+	}
+	if n == 0 {
+		_ = os.Remove(part)
+		return errors.New("解压出的新版程序为空文件")
+	}
+	_ = os.Remove(outExePath)
+	return os.Rename(part, outExePath)
+}
+
+// seedDesktopCompanionTools copies missing xfel.exe / libusb-1.0.dll / Drivers/zadig*
+// from a Desktop ZIP into targetDir on a best-effort basis (never overwrites existing files).
+func seedDesktopCompanionTools(zipPath, targetDir string) {
+	if targetDir == "" {
+		return
+	}
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		norm := strings.TrimPrefix(strings.ReplaceAll(f.Name, "\\", "/"), "/")
+		if strings.Contains(norm, "..") {
+			continue
+		}
+		low := strings.ToLower(norm)
+		want := low == "xfel.exe" || low == "libusb-1.0.dll" || strings.HasPrefix(low, "drivers/zadig")
+		if !want {
+			continue
+		}
+		dst := filepath.Join(targetDir, filepath.FromSlash(norm))
+		if _, err := os.Stat(dst); err == nil {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			continue
+		}
+		part := dst + ".part"
+		out, err := os.OpenFile(part, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
+		if err == nil {
+			_, cerr := io.Copy(out, io.LimitReader(rc, 64*1024*1024))
+			_ = out.Close()
+			if cerr == nil {
+				_ = os.Rename(part, dst)
+			} else {
+				_ = os.Remove(part)
+			}
+		}
+		_ = rc.Close()
+	}
+}
+
+// UnpackFirmwareBundleToCache extracts `.epu` and/or wraps `.img` (via zero-recompression zip copy)
+// from a unified ArkEPass-RTOS-Firmware-<variant>-<ver>.zip into the deterministic cache layout.
+func UnpackFirmwareBundleToCache(bundleZipPath, cacheRoot, version, variantID string, includeEPU, includeSD bool) (string, string, error) {
+	zr, err := zip.OpenReader(bundleZipPath)
+	if err != nil {
+		return "", "", fmt.Errorf("打开固件包 ZIP 失败: %w", err)
+	}
+	defer zr.Close()
+
+	var epuEntry, imgEntry *zip.File
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		low := strings.ToLower(filepath.Base(strings.ReplaceAll(f.Name, "\\", "/")))
+		if epuEntry == nil && strings.HasSuffix(low, ".epu") {
+			epuEntry = f
+		}
+		if imgEntry == nil && strings.HasSuffix(low, ".img") {
+			imgEntry = f
+		}
+	}
+
+	var epuPath, sdPath string
+	if includeEPU {
+		if epuEntry == nil {
+			return "", "", errors.New("固件包中未找到 .epu 板载固件")
+		}
+		dst := CachedFirmwareFilePath(cacheRoot, version, variantID, "epu")
+		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+			return "", "", err
+		}
+		rc, err := epuEntry.Open()
+		if err != nil {
+			return "", "", err
+		}
+		part := dst + ".part"
+		_ = os.Remove(part)
+		out, err := os.Create(part)
+		if err != nil {
+			_ = rc.Close()
+			return "", "", err
+		}
+		_, cerr := io.Copy(out, io.LimitReader(rc, 128*1024*1024))
+		_ = rc.Close()
+		if cerr != nil {
+			_ = out.Close()
+			_ = os.Remove(part)
+			return "", "", fmt.Errorf("提取 .epu 失败: %w", cerr)
+		}
+		if err := out.Close(); err != nil {
+			_ = os.Remove(part)
+			return "", "", err
+		}
+		_ = os.Remove(dst)
+		if err := os.Rename(part, dst); err != nil {
+			_ = os.Remove(part)
+			return "", "", err
+		}
+		epuPath = dst
+	}
+
+	if includeSD {
+		if imgEntry == nil {
+			return epuPath, "", errors.New("固件包中未找到 epass-sdcard.img 镜像")
+		}
+		dst := CachedFirmwareFilePath(cacheRoot, version, variantID, "sdcard")
+		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+			return epuPath, "", err
+		}
+		part := dst + ".part"
+		_ = os.Remove(part)
+		out, err := os.Create(part)
+		if err != nil {
+			return epuPath, "", err
+		}
+		zw := zip.NewWriter(out)
+		// Copy raw compressed stream directly without decompress/recompress overhead.
+		if err := zw.Copy(imgEntry); err != nil {
+			_ = zw.Close()
+			_ = out.Close()
+			_ = os.Remove(part)
+			return epuPath, "", fmt.Errorf("缓存 TF 卡镜像失败: %w", err)
+		}
+		if err := zw.Close(); err != nil {
+			_ = out.Close()
+			_ = os.Remove(part)
+			return epuPath, "", err
+		}
+		if err := out.Close(); err != nil {
+			_ = os.Remove(part)
+			return epuPath, "", err
+		}
+		_ = os.Remove(dst)
+		if err := os.Rename(part, dst); err != nil {
+			_ = os.Remove(part)
+			return epuPath, "", err
+		}
+		sdPath = dst
+	}
+
+	return epuPath, sdPath, nil
+}
+
 // UpdateManager coordinates manifest checking, on-demand firmware caching, and toolbox self-update.
 type UpdateManager struct {
 	mu sync.Mutex
@@ -1001,14 +1271,15 @@ func (m *UpdateManager) findManifestVariant(variantID string) (string, *Firmware
 	return "", nil, fmt.Errorf("云端清单中未找到固件分支: %s", variantID)
 }
 
-// DownloadFirmwareAsync downloads `.epu`, `.img.zip`, or both for a cloud firmware variant into local cache.
+// DownloadFirmwareAsync downloads a unified firmware bundle (`.zip`) or legacy `.epu` / `.img.zip`
+// for a cloud firmware variant into local cache.
 func (m *UpdateManager) DownloadFirmwareAsync(variantID, part string, onReady func(variantID, part, filePath string), onLog func(string)) error {
 	variantID = strings.ToLower(strings.TrimSpace(variantID))
 	part = strings.ToLower(strings.TrimSpace(part))
 	if part == "" {
 		part = "epu"
 	}
-	if part != "epu" && part != "sdcard" && part != "both" {
+	if part != "epu" && part != "sdcard" && part != "both" && part != "bundle" {
 		return fmt.Errorf("不支持的下载类型: %s", part)
 	}
 
@@ -1017,23 +1288,41 @@ func (m *UpdateManager) DownloadFirmwareAsync(variantID, part string, onReady fu
 		return err
 	}
 
+	// Determine whether to pull the streamlined unified bundle ZIP or legacy separate assets.
+	useBundle := false
+	if vman.Bundle != nil && vman.Bundle.URL != "" {
+		switch part {
+		case "bundle", "both":
+			useBundle = true
+		case "epu":
+			useBundle = (vman.EPU == nil || vman.EPU.URL == "")
+		case "sdcard":
+			useBundle = (vman.SDCard == nil || vman.SDCard.URL == "")
+		}
+	}
+
 	type dlItem struct {
 		part  string
 		label string
 		asset *AssetInfo
 	}
 	var items []dlItem
-	if part == "epu" || part == "both" {
-		if vman.EPU == nil || vman.EPU.URL == "" {
-			return fmt.Errorf("%s 缺少板载固件 (.epu) 下载地址", vman.Label)
+	if !useBundle {
+		if part == "epu" || part == "both" {
+			if vman.EPU == nil || vman.EPU.URL == "" {
+				return fmt.Errorf("%s 缺少板载固件 (.epu) 下载地址", vman.Label)
+			}
+			items = append(items, dlItem{part: "epu", label: "板载固件 (.epu)", asset: vman.EPU})
 		}
-		items = append(items, dlItem{part: "epu", label: "板载固件 (.epu)", asset: vman.EPU})
-	}
-	if part == "sdcard" || part == "both" {
-		if vman.SDCard == nil || vman.SDCard.URL == "" {
-			return fmt.Errorf("%s 缺少 TF 卡镜像 (.img.zip) 下载地址", vman.Label)
+		if part == "sdcard" || part == "both" {
+			if vman.SDCard == nil || vman.SDCard.URL == "" {
+				return fmt.Errorf("%s 缺少 TF 卡镜像 (.img.zip) 下载地址", vman.Label)
+			}
+			items = append(items, dlItem{part: "sdcard", label: "TF 卡镜像 (.img.zip)", asset: vman.SDCard})
 		}
-		items = append(items, dlItem{part: "sdcard", label: "TF 卡镜像 (.img.zip)", asset: vman.SDCard})
+		if len(items) == 0 {
+			return fmt.Errorf("%s 缺少可用的固件包下载地址", vman.Label)
+		}
 	}
 
 	m.mu.Lock()
@@ -1060,22 +1349,19 @@ func (m *UpdateManager) DownloadFirmwareAsync(variantID, part string, onReady fu
 
 		dlClient := updateHTTPClient(0)
 		var lastFile string
-		for idx, it := range items {
-			dst := CachedFirmwareFilePath(m.cacheRoot, ver, variantID, it.part)
-			dlURL := ApplyMirrorURL(it.asset.URL, cfg.MirrorPrefix)
+
+		if useBundle {
+			tmpBundle := filepath.Join(m.updateDir, fmt.Sprintf("fw-%s-%s.bundle.zip", sanitizePathSegment(ver), sanitizePathSegment(variantID)))
+			dlURL := ApplyMirrorURL(vman.Bundle.URL, cfg.MirrorPrefix)
 			if onLog != nil {
-				onLog(fmt.Sprintf("[固件下载] (%d/%d) 开始下载 %s %s -> %s", idx+1, len(items), ver, it.label, filepath.Base(dst)))
+				onLog(fmt.Sprintf("[固件下载] 开始下载融合固件包 %s %s (%s)...", ver, vman.Label, vman.Bundle.Name))
 			}
-			_, hash, derr := DownloadFileVerified(dlClient, dlURL, dst, it.asset.SHA256, it.asset.Size, func(done, total int64, pct, spd int) {
-				overall := pct
-				if len(items) > 1 {
-					overall = (idx*100 + pct) / len(items)
-				}
+			_, hash, derr := DownloadFileVerified(dlClient, dlURL, tmpBundle, vman.Bundle.SHA256, vman.Bundle.Size, func(done, total int64, pct, spd int) {
 				m.mu.Lock()
-				m.downloadPct = overall
+				m.downloadPct = minInt(pct, 96)
 				m.downloadSpeedKB = spd
-				m.downloadStage = fmt.Sprintf("正在下载 %s %s (%.1f / %.1f MB · %d KB/s)",
-					ver, it.label, float64(done)/(1024*1024), float64(total)/(1024*1024), spd)
+				m.downloadStage = fmt.Sprintf("正在下载 %s 固件包 (%.1f / %.1f MB · %d KB/s)",
+					ver, float64(done)/(1024*1024), float64(total)/(1024*1024), spd)
 				m.mu.Unlock()
 			})
 			if derr != nil {
@@ -1088,9 +1374,66 @@ func (m *UpdateManager) DownloadFirmwareAsync(variantID, part string, onReady fu
 				}
 				return
 			}
-			lastFile = dst
+			m.mu.Lock()
+			m.downloadPct = 98
+			m.downloadStage = "SHA-256 校验通过，正在提取固件至本地缓存..."
+			m.mu.Unlock()
+
+			includeEPU := true
+			includeSD := part != "epu"
+			epuPath, sdPath, uerr := UnpackFirmwareBundleToCache(tmpBundle, m.cacheRoot, ver, variantID, includeEPU, includeSD)
+			_ = os.Remove(tmpBundle)
+			if uerr != nil {
+				m.mu.Lock()
+				m.lastErr = uerr.Error()
+				m.downloadStage = "解包失败: " + uerr.Error()
+				m.mu.Unlock()
+				if onLog != nil {
+					onLog("[固件下载] 解包失败: " + uerr.Error())
+				}
+				return
+			}
+			if epuPath != "" {
+				lastFile = epuPath
+			} else {
+				lastFile = sdPath
+			}
 			if onLog != nil {
-				onLog(fmt.Sprintf("[固件下载] 校验通过: %s (SHA-256: %s...)", it.label, hash[:12]))
+				onLog(fmt.Sprintf("[固件下载] 校验并提取完成 (SHA-256: %s...)", hash[:minInt(12, len(hash))]))
+			}
+		} else {
+			for idx, it := range items {
+				dst := CachedFirmwareFilePath(m.cacheRoot, ver, variantID, it.part)
+				dlURL := ApplyMirrorURL(it.asset.URL, cfg.MirrorPrefix)
+				if onLog != nil {
+					onLog(fmt.Sprintf("[固件下载] (%d/%d) 开始下载 %s %s -> %s", idx+1, len(items), ver, it.label, filepath.Base(dst)))
+				}
+				_, hash, derr := DownloadFileVerified(dlClient, dlURL, dst, it.asset.SHA256, it.asset.Size, func(done, total int64, pct, spd int) {
+					overall := pct
+					if len(items) > 1 {
+						overall = (idx*100 + pct) / len(items)
+					}
+					m.mu.Lock()
+					m.downloadPct = overall
+					m.downloadSpeedKB = spd
+					m.downloadStage = fmt.Sprintf("正在下载 %s %s (%.1f / %.1f MB · %d KB/s)",
+						ver, it.label, float64(done)/(1024*1024), float64(total)/(1024*1024), spd)
+					m.mu.Unlock()
+				})
+				if derr != nil {
+					m.mu.Lock()
+					m.lastErr = derr.Error()
+					m.downloadStage = "下载失败: " + derr.Error()
+					m.mu.Unlock()
+					if onLog != nil {
+						onLog("[固件下载] 失败: " + derr.Error())
+					}
+					return
+				}
+				lastFile = dst
+				if onLog != nil {
+					onLog(fmt.Sprintf("[固件下载] 校验通过: %s (SHA-256: %s...)", it.label, hash[:minInt(12, len(hash))]))
+				}
 			}
 		}
 
@@ -1107,8 +1450,9 @@ func (m *UpdateManager) DownloadFirmwareAsync(variantID, part string, onReady fu
 	return nil
 }
 
-// DownloadToolboxUpdateAsync downloads the latest ArkEPass-Flasher.exe, verifies SHA-256,
-// swaps the current executable safely, and invokes onSwapReady to trigger relaunch.
+// DownloadToolboxUpdateAsync downloads the latest Windows desktop package (.zip or legacy .exe),
+// verifies SHA-256, extracts ArkEPass-Flasher.exe if zipped, swaps the current executable safely,
+// and invokes onSwapReady to trigger relaunch.
 func (m *UpdateManager) DownloadToolboxUpdateAsync(currentExe string, onSwapReady func(exePath, newVer string), onLog func(string)) error {
 	m.mu.Lock()
 	if m.downloading {
@@ -1117,7 +1461,7 @@ func (m *UpdateManager) DownloadToolboxUpdateAsync(currentExe string, onSwapRead
 	}
 	if m.manifest == nil || m.manifest.Toolbox.URL == "" {
 		m.mu.Unlock()
-		return errors.New("当前云端清单未提供独立工具箱 exe 下载地址，请前往 GitHub Release 页面下载")
+		return errors.New("当前云端清单未提供桌面工具箱安装包地址，请前往 GitHub Release 页面下载")
 	}
 	tb := m.manifest.Toolbox
 	cfg := m.cfg
@@ -1138,8 +1482,13 @@ func (m *UpdateManager) DownloadToolboxUpdateAsync(currentExe string, onSwapRead
 
 		assetName := tb.Asset
 		if assetName == "" {
-			assetName = "ArkEPass-Flasher-" + sanitizePathSegment(tb.Version) + ".exe"
+			if strings.HasSuffix(strings.ToLower(tb.URL), ".zip") {
+				assetName = "ArkEPass-Desktop-Win64-" + sanitizePathSegment(tb.Version) + ".zip"
+			} else {
+				assetName = "ArkEPass-Flasher-" + sanitizePathSegment(tb.Version) + ".exe"
+			}
 		}
+		isZip := strings.HasSuffix(strings.ToLower(assetName), ".zip") || strings.HasSuffix(strings.ToLower(tb.URL), ".zip")
 		stagedPath := filepath.Join(m.updateDir, assetName)
 		dlURL := ApplyMirrorURL(tb.URL, cfg.MirrorPrefix)
 		if onLog != nil {
@@ -1165,13 +1514,37 @@ func (m *UpdateManager) DownloadToolboxUpdateAsync(currentExe string, onSwapRead
 			return
 		}
 		if onLog != nil {
-			onLog(fmt.Sprintf("[软件更新] 下载并校验通过 (SHA-256: %s...)，正在替换可执行文件...", hash[:12]))
+			onLog(fmt.Sprintf("[软件更新] 下载并校验通过 (SHA-256: %s...)，正在准备替换程序...", hash[:minInt(12, len(hash))]))
 		}
+
+		swapSrc := stagedPath
+		extractedExe := ""
+		if isZip {
+			m.mu.Lock()
+			m.downloadStage = "SHA-256 校验通过，正在解压新版 ArkEPass-Flasher.exe..."
+			m.mu.Unlock()
+			extractedExe = filepath.Join(m.updateDir, "ArkEPass-Flasher-"+sanitizePathSegment(tb.Version)+".extracted.exe")
+			if err := ExtractToolboxExeFromZip(stagedPath, extractedExe); err != nil {
+				_ = os.Remove(stagedPath)
+				m.mu.Lock()
+				m.lastErr = err.Error()
+				m.downloadStage = "解压更新包失败: " + err.Error()
+				m.mu.Unlock()
+				if onLog != nil {
+					onLog("[软件更新] 解压失败: " + err.Error())
+				}
+				return
+			}
+			seedDesktopCompanionTools(stagedPath, filepath.Dir(currentExe))
+			swapSrc = extractedExe
+		}
+
 		m.mu.Lock()
 		m.downloadStage = "SHA-256 校验通过，正在原地替换程序..."
 		m.mu.Unlock()
 
-		if _, err := SwapExecutableFile(currentExe, stagedPath); err != nil {
+		if _, err := SwapExecutableFile(currentExe, swapSrc); err != nil {
+			_ = os.Remove(extractedExe)
 			m.mu.Lock()
 			m.lastErr = err.Error()
 			m.downloadStage = "替换失败: " + err.Error()
@@ -1182,6 +1555,9 @@ func (m *UpdateManager) DownloadToolboxUpdateAsync(currentExe string, onSwapRead
 			return
 		}
 		_ = os.Remove(stagedPath)
+		if extractedExe != "" {
+			_ = os.Remove(extractedExe)
+		}
 
 		m.mu.Lock()
 		m.restartPending = true
@@ -1195,6 +1571,119 @@ func (m *UpdateManager) DownloadToolboxUpdateAsync(currentExe string, onSwapRead
 		if onSwapReady != nil {
 			onSwapReady(currentExe, tb.Version)
 		}
+	}()
+	return nil
+}
+
+// DownloadAndroidAPKAsync downloads the latest Android APK with mirror acceleration & SHA-256
+// verification (reusing an already-verified local APK if present) and invokes onAPKReady to
+// launch the Android system package installer.
+func (m *UpdateManager) DownloadAndroidAPKAsync(onAPKReady func(apkPath, newVer string) error, onLog func(string)) error {
+	m.mu.Lock()
+	if m.downloading {
+		m.mu.Unlock()
+		return errors.New("正在执行其他下载任务，请稍候")
+	}
+	if m.manifest == nil || m.manifest.Android.URL == "" {
+		m.mu.Unlock()
+		return errors.New("当前云端清单暂未包含新版 APK 下载地址（若刚发版请等待 Android 流水线完成，或点击「下载页」查看）")
+	}
+	apk := m.manifest.Android
+	cfg := m.cfg
+	m.downloading = true
+	m.downloadTask = "android_apk"
+	m.downloadPct = 0
+	m.downloadSpeedKB = 0
+	m.downloadStage = fmt.Sprintf("准备下载 Android 新版 %s...", apk.Version)
+	m.lastErr = ""
+	m.mu.Unlock()
+
+	go func() {
+		defer func() {
+			m.mu.Lock()
+			m.downloading = false
+			m.mu.Unlock()
+		}()
+
+		assetName := apk.Asset
+		if assetName == "" {
+			assetName = "ArkEPass-Android-" + sanitizePathSegment(apk.Version) + ".apk"
+		}
+		if !strings.HasSuffix(strings.ToLower(assetName), ".apk") {
+			assetName += ".apk"
+		}
+		stagedPath := filepath.Join(m.updateDir, assetName)
+
+		// Reuse already-downloaded APK if its SHA-256 matches (e.g. user returns after granting unknown-sources permission)
+		needDownload := true
+		if wantHash := strings.ToLower(strings.TrimSpace(apk.SHA256)); wantHash != "" {
+			if gotHash, err := fileSHA256(stagedPath); err == nil && gotHash == wantHash {
+				needDownload = false
+				if onLog != nil {
+					onLog(fmt.Sprintf("[应用更新] 命中已校验本地 APK 缓存: %s", assetName))
+				}
+			}
+		}
+
+		if needDownload {
+			// Remove stale APKs in updateDir so private storage stays clean
+			if entries, err := os.ReadDir(m.updateDir); err == nil {
+				for _, e := range entries {
+					if !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".apk") && e.Name() != assetName {
+						_ = os.Remove(filepath.Join(m.updateDir, e.Name()))
+					}
+				}
+			}
+			dlURL := ApplyMirrorURL(apk.URL, cfg.MirrorPrefix)
+			if onLog != nil {
+				onLog(fmt.Sprintf("[应用更新] 开始下载 Android 新版 %s (%s)...", apk.Version, assetName))
+			}
+			dlClient := updateHTTPClient(0)
+			_, hash, err := DownloadFileVerified(dlClient, dlURL, stagedPath, apk.SHA256, apk.Size, func(done, total int64, pct, spd int) {
+				m.mu.Lock()
+				m.downloadPct = pct
+				m.downloadSpeedKB = spd
+				m.downloadStage = fmt.Sprintf("正在下载新版 APK %s (%.1f / %.1f MB · %d KB/s)",
+					apk.Version, float64(done)/(1024*1024), float64(total)/(1024*1024), spd)
+				m.mu.Unlock()
+			})
+			if err != nil {
+				m.mu.Lock()
+				m.lastErr = err.Error()
+				m.downloadStage = "APK 下载失败: " + err.Error()
+				m.mu.Unlock()
+				if onLog != nil {
+					onLog("[应用更新] APK 下载失败: " + err.Error())
+				}
+				return
+			}
+			if onLog != nil {
+				onLog(fmt.Sprintf("[应用更新] APK 校验通过 (SHA-256: %s...)，正在拉起系统安装界面...", hash[:minInt(12, len(hash))]))
+			}
+		}
+
+		m.mu.Lock()
+		m.downloadPct = 100
+		m.downloadStage = "SHA-256 校验通过，正在拉起系统安装器..."
+		m.mu.Unlock()
+
+		if onAPKReady != nil {
+			if err := onAPKReady(stagedPath, apk.Version); err != nil {
+				m.mu.Lock()
+				m.lastErr = err.Error()
+				m.downloadStage = err.Error()
+				m.mu.Unlock()
+				if onLog != nil {
+					onLog("[应用更新] 拉起安装提示: " + err.Error())
+				}
+				return
+			}
+		}
+
+		m.mu.Lock()
+		m.downloadPct = 100
+		m.downloadStage = fmt.Sprintf("已拉起系统安装界面（%s），请在系统弹窗确认更新", apk.Version)
+		m.mu.Unlock()
 	}()
 	return nil
 }
@@ -1230,7 +1719,9 @@ func (m *UpdateManager) Snapshot(localAppVer string, ota OTAStatusInfo, activeFW
 		snap.PublishedAt = m.manifest.PublishedAt
 		snap.ReleaseURL = m.manifest.ReleaseURL
 		snap.ToolboxLatest = m.manifest.Toolbox
-		snap.ToolboxUpdateAvail = IsNewerVersion(localAppVer, m.manifest.Toolbox.Version)
+		snap.ToolboxUpdateAvail = m.manifest.Toolbox.Version != "" && IsNewerVersion(localAppVer, m.manifest.Toolbox.Version)
+		snap.AndroidLatest = m.manifest.Android
+		snap.AndroidUpdateAvail = m.manifest.Android.Version != "" && IsNewerVersion(localAppVer, m.manifest.Android.Version)
 		snap.FirmwareLatestVer = m.manifest.Firmware.Version
 		snap.FirmwareNotes = m.manifest.Firmware.Notes
 		if activeFWTag != "" && IsNewerVersion(activeFWTag, m.manifest.Firmware.Version) {
@@ -1253,6 +1744,7 @@ func (m *UpdateManager) Snapshot(localAppVer string, ota OTAStatusInfo, activeFW
 				Label:  v.Label,
 				Desc:   v.Desc,
 				FWTag:  v.FWTag,
+				Bundle: v.Bundle,
 				EPU:    v.EPU,
 				SDCard: v.SDCard,
 			}

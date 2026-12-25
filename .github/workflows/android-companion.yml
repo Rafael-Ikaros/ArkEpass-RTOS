@@ -20,9 +20,9 @@ on:
   workflow_dispatch:
     inputs:
       abi_targets:
-        description: "gomobile Android ABI targets (e.g. android/arm64,android/arm)"
+        description: "gomobile Android ABI targets (default: android/arm64; e.g. android/arm64,android/arm)"
         required: false
-        default: "android/arm64,android/arm"
+        default: "android/arm64"
       release_tag:
         description: "Optional existing GitHub Release tag to attach APK to (e.g. v1.3.0)"
         required: false
@@ -163,7 +163,7 @@ jobs:
       - name: Build arkepass_mobile.aar via gomobile bind
         working-directory: tools/flasher_gui
         env:
-          ABI_TARGETS: ${{ inputs.abi_targets || 'android/arm64,android/arm' }}
+          ABI_TARGETS: ${{ inputs.abi_targets || 'android/arm64' }}
           GO_APP_VER: ${{ steps.ver.outputs.go_app_version }}
           SHORT_SHA: ${{ steps.ver.outputs.short_sha }}
           BUILD_DATE: ${{ steps.ver.outputs.build_date }}
@@ -202,14 +202,29 @@ jobs:
       - name: Build Android Companion APKs (Debug + Release)
         working-directory: android
         env:
+          ABI_TARGETS: ${{ inputs.abi_targets || 'android/arm64' }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          ABI_FILTERS=()
+          IFS=',' read -ra TARGET_ARR <<< "${ABI_TARGETS}"
+          for t in "${TARGET_ARR[@]}"; do
+            case "${t// /}" in
+              android/arm64) ABI_FILTERS+=("arm64-v8a") ;;
+              android/arm)   ABI_FILTERS+=("armeabi-v7a") ;;
+              android/amd64) ABI_FILTERS+=("x86_64") ;;
+              android/386)   ABI_FILTERS+=("x86") ;;
+            esac
+          done
+          APP_ABI_FILTERS="$(IFS=','; echo "${ABI_FILTERS[*]}")"
+          APP_ABI_FILTERS="${APP_ABI_FILTERS:-arm64-v8a}"
+          echo "Gradle appAbiFilters=${APP_ABI_FILTERS} (from ABI_TARGETS=${ABI_TARGETS})"
           chmod +x ./gradlew
           ./gradlew :app:assembleDebug :app:assembleRelease \
             -PappVersionName="${{ steps.ver.outputs.version_name }}" \
             -PappVersionCode="${{ steps.ver.outputs.version_code }}" \
+            -PappAbiFilters="${APP_ABI_FILTERS}" \
             --stacktrace
           ls -lh app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk
 
@@ -227,12 +242,13 @@ jobs:
             android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
-      - name: Stage & upload release APK to GitHub Release
+      - name: Stage & upload release APK to GitHub Release (and patch update-manifest.json)
         if: steps.ver.outputs.release_tag != ''
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.ver.outputs.release_tag }}
+          VERSION_CODE: ${{ steps.ver.outputs.version_code }}
           SIGNING_MODE: ${{ steps.signing.outputs.mode }}
         run: |
           RELEASE_APK=""
@@ -249,14 +265,40 @@ jobs:
             exit 1
           fi
           mkdir -p dist-android
-          ASSET_APK="dist-android/ArkEPass-Android-Companion-${RELEASE_TAG}.apk"
-          ASSET_SHA="dist-android/ArkEPass-Android-Companion-${RELEASE_TAG}.apk.sha256"
+          ASSET_APK="dist-android/ArkEPass-Android-${RELEASE_TAG}.apk"
           cp "${RELEASE_APK}" "${ASSET_APK}"
-          (cd dist-android && sha256sum "$(basename "${ASSET_APK}")" > "$(basename "${ASSET_SHA}")")
-          cat "${ASSET_SHA}"
           if ! gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
             echo "::warning::GitHub Release ${RELEASE_TAG} does not exist yet; skipping release asset upload."
             exit 0
           fi
-          echo "Uploading ${ASSET_APK} (signing=${SIGNING_MODE}) to GitHub Release ${RELEASE_TAG}..."
-          gh release upload "${RELEASE_TAG}" "${ASSET_APK}" "${ASSET_SHA}" --clobber
+
+          # Fetch existing manifest & SHA256SUMS from the release so we can patch android metadata & merge checksums cleanly
+          gh release download "${RELEASE_TAG}" -p "update-manifest.json" -D dist-android --clobber || true
+          gh release download "${RELEASE_TAG}" -p "SHA256SUMS" -D dist-android --clobber || true
+
+          python3 tools/gen_update_manifest.py \
+            --patch-manifest dist-android/update-manifest.json \
+            --version "${RELEASE_TAG}" \
+            --android-version "${RELEASE_TAG}" \
+            --android-version-code "${VERSION_CODE}" \
+            --android-apk "${ASSET_APK}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --sha256sums dist-android/SHA256SUMS
+
+          python3 -c '
+          import json
+          with open("dist-android/update-manifest.json", encoding="utf-8") as f:
+              m = json.load(f)
+          a = m.get("android", {})
+          assert a.get("asset", "").endswith(".apk"), f"Invalid android asset: {a}"
+          assert len(a.get("sha256", "")) == 64, f"Invalid android sha256: {a}"
+          print("Patched manifest android entry verified:", a["version"], a["asset"], a["size"])
+          '
+          cat dist-android/SHA256SUMS
+
+          echo "Uploading ${ASSET_APK}, update-manifest.json & merged SHA256SUMS (signing=${SIGNING_MODE}) to GitHub Release ${RELEASE_TAG}..."
+          gh release upload "${RELEASE_TAG}" \
+            "${ASSET_APK}" \
+            dist-android/update-manifest.json \
+            dist-android/SHA256SUMS \
+            --clobber

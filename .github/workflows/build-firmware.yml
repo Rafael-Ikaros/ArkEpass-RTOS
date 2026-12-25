@@ -139,55 +139,60 @@ jobs:
           find build-arm/xfel-win -iname 'xfel.exe' | grep -q .
           find build-arm/xfel-win -iname 'libusb-1.0.dll' | grep -q .
 
-      - name: Package Flash Toolkit, SD Card Image, and OTA EPU (Full + BigScreen Lite)
+      - name: Package Streamlined Release Deliverables (Desktop Win64 + Standard/Lite Firmware Bundles)
         run: |
           python3 tools/package_release.py \
             --images-dir build-arm/images \
             --tools-dir tools \
             --out-dir dist \
             --version "${{ steps.ver.outputs.tag }}" \
-            --xfel-dir build-arm/xfel-win \
-            --gui-exe build-arm/ArkEPass-Flasher.exe
+            --variant Standard
           python3 tools/package_release.py \
             --images-dir build-arm-lite/images \
             --tools-dir tools \
             --out-dir dist \
             --version "${{ steps.ver.outputs.tag }}" \
             --variant Lite \
-            --append-sha256sums \
+            --append-sha256sums
+          python3 tools/package_release.py \
+            --tools-dir tools \
+            --out-dir dist \
+            --version "${{ steps.ver.outputs.tag }}" \
             --xfel-dir build-arm/xfel-win \
-            --gui-exe build-arm/ArkEPass-Flasher.exe
+            --gui-exe build-arm/ArkEPass-Flasher.exe \
+            --append-sha256sums
           python3 tools/gen_update_manifest.py \
             --dist-dir dist \
             --version "${{ steps.ver.outputs.tag }}" \
             --repo "${{ github.repository }}" \
-            --gui-exe build-arm/ArkEPass-Flasher.exe \
             --notes-file build-changelog-notes.md \
             --fw-tag "${{ steps.fwtag.outputs.fw_tag }}" \
             --fw-tag-lite "${{ steps.fwtag.outputs.fw_tag_lite }}" \
             --append-sha256sums
           python3 -c '
           import glob, json, zipfile
-          zpaths = sorted(glob.glob("dist/ArkEPass-RTOS-*Flash-Toolkit-*.zip"))
-          assert len(zpaths) == 2, f"Expected 2 toolkit zips, got {zpaths}"
-          for zpath in zpaths:
-              with zipfile.ZipFile(zpath) as zf:
-                  names = zf.namelist()
-                  print(f"Toolkit ZIP contents ({zpath}):", names)
-                  for req in ("ArkEPass-Flasher.exe", "xfel.exe", "libusb-1.0.dll", "epass-universal.epu", "Firmware/epass-sdcard.img.zip"):
-                      assert req in names, f"Missing {req} in {zpath}"
-          bpaths = sorted(glob.glob("dist/ArkEPass-RTOS-*Firmware-Bundle-*.zip"))
+          dpaths = sorted(glob.glob("dist/ArkEPass-Desktop-Win64-*.zip"))
+          assert len(dpaths) == 1, f"Expected 1 desktop zip, got {dpaths}"
+          with zipfile.ZipFile(dpaths[0]) as zf:
+              names = zf.namelist()
+              print(f"Desktop ZIP contents ({dpaths[0]}):", names)
+              for req in ("ArkEPass-Flasher.exe", "xfel.exe", "libusb-1.0.dll", "SHA256SUMS"):
+                  assert req in names, f"Missing {req} in {dpaths[0]}"
+          bpaths = sorted(glob.glob("dist/ArkEPass-RTOS-Firmware-*.zip"))
           assert len(bpaths) == 2, f"Expected 2 firmware bundle zips, got {bpaths}"
           for bpath in bpaths:
               with zipfile.ZipFile(bpath) as zf:
                   names = zf.namelist()
-                  for req in ("epass-universal.epu", "epass-sdcard.img"):
+                  print(f"Firmware ZIP contents ({bpath}):", names)
+                  for req in ("epass-universal.epu", "epass-sdcard.img", "SHA256SUMS"):
                       assert req in names, f"Missing {req} in {bpath}"
           with open("dist/update-manifest.json", encoding="utf-8") as mf:
               m = json.load(mf)
               assert m["schema"] == 1
-              assert m["toolbox"]["asset"].endswith(".exe") and len(m["toolbox"]["sha256"]) == 64
+              assert m["toolbox"]["asset"].endswith(".zip") and len(m["toolbox"]["sha256"]) == 64
               assert len(m["firmware"]["variants"]) == 2
+              for v in m["firmware"]["variants"]:
+                  assert v["bundle"]["name"].endswith(".zip") and len(v["bundle"]["sha256"]) == 64
               print("Manifest verified:", m["toolbox"]["version"], [v["id"] for v in m["firmware"]["variants"]])
           '
           cat dist/SHA256SUMS
@@ -197,9 +202,8 @@ jobs:
         with:
           name: arkepass-rtos-firmware-${{ steps.ver.outputs.tag }}
           path: |
-            dist/ArkEPass-RTOS-*.zip
-            dist/ArkEPass-RTOS-*.epu
-            dist/ArkEPass-Flasher-*.exe
+            dist/ArkEPass-Desktop-Win64-*.zip
+            dist/ArkEPass-RTOS-Firmware-*.zip
             dist/update-manifest.json
             dist/SHA256SUMS
           if-no-files-found: error
@@ -214,23 +218,18 @@ jobs:
             echo ""
             cat build-changelog-notes.md
             echo ""
-            echo "### 固件与工具箱产物说明"
-            echo "#### 0. 轻量桌面工具箱与 Android 配套端（独立单文件 · 支持软件自更新与固件按需下载）"
-            echo "- **独立瘦身桌面工具箱**：\`ArkEPass-Flasher-${REL_TAG}.exe\`（不含大体积固件，体积轻量；内置「软件与固件更新中心」、云端应用商店、干员素材库与全通路免 FEL OTA）"
-            echo "- **Android 配套端安装包**：\`ArkEPass-Android-Companion-${REL_TAG}.apk\`（Android 8.0+，支持 USB OTG WinUSB EPM 与局域网 Wi-Fi/RNDIS 管理，由 Android 流水线自动附加至本 Release）"
-            echo "- **在线更新清单**：\`update-manifest.json\`（供工具箱自动识别软件与固件新版本及 SHA-256 校验）"
+            echo "### 发布产物说明（极简 4 主文件 + 清单）"
+            echo "#### 1. 客户端软件（推荐优先下载 · 内置软件自更新与固件按需下载）"
+            echo "- **Windows 轻量桌面版**：\`ArkEPass-Desktop-Win64-${REL_TAG}.zip\`（含 \`ArkEPass-Flasher.exe\` + \`xfel.exe\` + \`libusb-1.0.dll\` + \`Drivers/zadig\`；不含大体积固件，内置「更新中心」、应用商店、干员素材库与全通路免 FEL OTA）"
+            echo "- **Android 配套端（EP设备管理器）**：\`ArkEPass-Android-${REL_TAG}.apk\`（Android 8.0+，支持 USB OTG WinUSB EPM 与局域网 Wi-Fi/RNDIS 管理及应用内检查/下载更新，由 Android 流水线自动构建附加）"
             echo ""
-            echo "#### 1. 标准通用版（电子通行证完整生态：含 PRTS / MicroPython / 动态 \`.epapp\` 商店）"
-            echo "- **一体化离线工具包（开箱即刷）**：\`ArkEPass-RTOS-Flash-Toolkit-${REL_TAG}.zip\`（内置 \`ArkEPass-Flasher.exe\`、\`xfel.exe\` + \`libusb-1.0.dll\` + \`Drivers/zadig\` 与同级离线板载固件 \`.epu\` / TF 卡镜像 \`.img.zip\`，解压即自动识别）"
-            echo "- **纯固件融合包（工具箱单文件导入）**：\`ArkEPass-RTOS-Firmware-Bundle-${REL_TAG}.zip\`（同包内含 \`.epu\` + \`epass-sdcard.img\`，在工具箱点一次「导入固件/融合包」即可同时就绪板载刷写与 TF 卡写卡）"
-            echo "- **TF/SD 卡冷启镜像（独立包）**：\`ArkEPass-RTOS-SDCard-${REL_TAG}.img.zip\`（\`epass-sdcard.img\`）"
-            echo "- **免 FEL A/B OTA 通用更新包**：\`ArkEPass-RTOS-OTA-${REL_TAG}.epu\`"
+            echo "#### 2. 板端固件包（含板载 \`.epu\` + TF 卡 \`epass-sdcard.img\`，可由客户端在线按需拉取或手动导入）"
+            echo "- **标准完整版固件包**：\`ArkEPass-RTOS-Firmware-Standard-${REL_TAG}.zip\`（含完整中文字库、PRTS、MicroPython 与动态 \`.epapp\` 商店，推荐电子通行证使用）"
+            echo "- **大屏精简版固件包（BigScreen Lite）**：\`ArkEPass-RTOS-Firmware-Lite-${REL_TAG}.zip\`（专为 B0.1 10 寸价签 / 拓竹副屏与 USB 投屏优化，释放更大 DMA 池）"
             echo ""
-            echo "#### 2. 大屏精简版（BigScreen Lite：专为 B0.1 10 寸价签 / 拓竹副屏与 USB 投屏优化，释放更大 DMA 池）"
-            echo "- **一体化全能工具包（推荐）**：\`ArkEPass-RTOS-Lite-Flash-Toolkit-${REL_TAG}.zip\`"
-            echo "- **纯固件融合包**：\`ArkEPass-RTOS-Lite-Firmware-Bundle-${REL_TAG}.zip\`"
-            echo "- **TF/SD 卡冷启镜像（独立包）**：\`ArkEPass-RTOS-Lite-SDCard-${REL_TAG}.img.zip\`"
-            echo "- **免 FEL A/B OTA 通用更新包**：\`ArkEPass-RTOS-Lite-OTA-${REL_TAG}.epu\`"
+            echo "#### 3. 校验与在线更新清单"
+            echo "- \`update-manifest.json\`（供桌面端与 Android 端自动识别软件/固件更新及 SHA-256 校验）"
+            echo "- \`SHA256SUMS\`（全部发布产物的统一 SHA-256 校验文件）"
             echo ""
             echo "### SHA-256 校验"
             echo '```text'
@@ -258,8 +257,7 @@ jobs:
           make_latest: true
           body_path: dist/RELEASE_NOTES.md
           files: |
-            dist/ArkEPass-RTOS-*.zip
-            dist/ArkEPass-RTOS-*.epu
-            dist/ArkEPass-Flasher-*.exe
+            dist/ArkEPass-Desktop-Win64-*.zip
+            dist/ArkEPass-RTOS-Firmware-*.zip
             dist/update-manifest.json
             dist/SHA256SUMS

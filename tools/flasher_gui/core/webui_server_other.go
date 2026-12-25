@@ -38,7 +38,7 @@ func (a *AppState) platformCapabilities() AppCapabilities {
 		PCMon:       false,
 		VDD:         false,
 		Tunnel:      !isMobile,
-		SelfUpdate:  false,
+		SelfUpdate:  a.installAPKFn != nil,
 		FileDialog:  false,
 		FileUpload:  true,
 	}
@@ -133,5 +133,28 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/pkg/pick", unsupported("当前平台请通过文件上传选择固件包"))
 	mux.HandleFunc("/api/flash/pick-fw", unsupported("当前平台请通过文件上传选择固件"))
 	mux.HandleFunc("/api/flash/start", unsupported("当前平台不支持 FEL 底层线刷，请使用免拆机 A/B OTA"))
-	mux.HandleFunc("/api/update/self-update", unsupported("移动端请通过 GitHub Releases 下载新版 APK 更新"))
+	mux.HandleFunc("/api/update/self-update", func(w http.ResponseWriter, r *http.Request) {
+		if a.updater == nil {
+			writeJSON(w, map[string]any{"error": "更新服务未初始化"})
+			return
+		}
+		if a.installAPKFn == nil {
+			writeJSON(w, map[string]any{"error": "当前环境未注册 APK 安装器，请点击「下载页」前往 GitHub Releases 手动下载"})
+			return
+		}
+		a.mu.Lock()
+		busy := a.busy
+		a.mu.Unlock()
+		if busy {
+			writeJSON(w, map[string]any{"error": "当前有设备传输或升级任务正在进行，请完成后再更新应用"})
+			return
+		}
+		if err := a.updater.DownloadAndroidAPKAsync(func(apkPath, newVer string) error {
+			return a.installAPKFn(apkPath)
+		}, a.appendLog); err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"message": "开始下载新版 APK 并校验 SHA-256，完成后将自动拉起系统安装界面..."})
+	})
 }

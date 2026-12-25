@@ -8,12 +8,15 @@
 - **全通路免 FEL A/B OTA 升级（USB RNDIS / Wi-Fi 局域网 HTTP / WinUSB EPM）**：
   - 板端内置流式 HTTP OTA 接口（`POST /api/ota/upload`、`POST /api/ota/flash`、`GET /api/ota/progress`），采用 4 KiB 缓冲写入与电源防休眠锁保护，彻底摆脱单靠 WinUSB 或拔卡拷包的限制。
   - 桌面与移动工具箱同步支持按当前连接通道自动选择 HTTP（RNDIS / Wi-Fi 局域网）或 EPM 路径完成 A/B 槽固件升级，并在旧固件上自动回退 RNDIS→EPM、配备 150 秒刷写超时保护。
-- **解耦式更新中心、双分支云端应用商店与干员素材库**：
-  - GitHub Release 同步发布独立轻量工具箱 `ArkEPass-Flasher-<ver>.exe` 与 `update-manifest.json`：支持软件一键原地自更新、GitHub / 国内镜像按需下载并缓存双版固件，不再强绑定数十 MB 固件包。
+- **极简 4 主文件发布体系、解耦式更新中心、双分支云端商店与干员素材库**：
+  - 将 GitHub Release 产物从 13 个分散文件精简为 **4 主文件 + 2 校验清单**：Windows 轻量桌面版 `ArkEPass-Desktop-Win64-<ver>.zip`（含 `ArkEPass-Flasher.exe` + `xfel.exe` + `libusb-1.0.dll` + `Drivers/zadig`，不含大体积固件）、Android 端 `ArkEPass-Android-<ver>.apk`、标准/精简双版融合固件包 `ArkEPass-RTOS-Firmware-{Standard,Lite}-<ver>.zip`（单包同时含 `.epu` + `epass-sdcard.img`），配合 `update-manifest.json` 与统一 `SHA256SUMS`。
+  - 桌面端与移动端更新引擎全面兼容新旧清单及 GitHub API 降级路径：支持桌面 `.zip` 原地解压热替换并自动补齐缺失的 `xfel`/驱动文件、融合固件包按端拆包（移动端仅解 `.epu`，桌面端 `zip.Writer.Copy` 零重压缓存 `.img.zip`）与国内镜像加速。
   - 新增双分支云端商店索引器与自动化工作流（`update-store-index.yml`），工具箱内置云端 `.epapp` 应用商店与在线干员素材库浏览/一键推送。
-- **Android 配套端（`ArkEPass-Android-Companion`）与跨平台核心重构**：
+- **Android 配套端「EP设备管理器」与应用内 APK 自更新闭环**：
   - 将 `tools/flasher_gui` 拆分为极简桌面入口（`main.go`）、共享核心包（`core/`）与 `gomobile` 桥接层（`mobile/`）。
-  - 新增基于 Gradle 9.2.1 / AGP 9.0.1 的 Android 配套端（Android 8.0+），支持 USB OTG WinUSB EPM（`VID 0x1D6B / PID 0x0203`）与局域网 Wi-Fi/RNDIS 管理、Edge-to-Edge 内嵌 WebView、文件上传与可选 Release Keystore 签名，并由 `android-companion.yml` 在发布时自动构建上传 `ArkEPass-Android-Companion-<ver>.apk`。
+  - 新增基于 Gradle 9.2.1 / AGP 9.0.1 的 Android 配套端 **EP设备管理器**（Android 8.0+），支持 USB OTG WinUSB EPM（`VID 0x1D6B / PID 0x0203`）与局域网 Wi-Fi/RNDIS 管理、跨 Android 8–15 统一 Edge-to-Edge 深色主题、移动端 4-Tab 紧凑布局、定制品牌 Logo、前端返回键拦截与双击退出、文件上传与可选 Release Keystore 签名。
+  - 完整打通 Android 应用内自更新链路：`android-companion.yml` 构建上传 `ArkEPass-Android-<ver>.apk` 后自动回填 Release 中的 `update-manifest.json`（`android` 字段）与合并 `SHA256SUMS`；App 内「关于」页支持版本检测、镜像加速下载、SHA-256 校验与本地缓存复用，并通过 `REQUEST_INSTALL_PACKAGES` + `FileProvider` 自动引导授权并拉起系统安装界面。
+  - 开启 Android Release APK 瘦身构建：`packaging.jniLibs.useLegacyPackaging = true` 压缩 `libgojni.so`、默认仅打包 `arm64-v8a`（支持 `-PappAbiFilters` 与 CI `abi_targets` 联动覆写），并开启 R8 代码混淆、资源裁剪与中英文 `localeFilters`，同步补全 `proguard-rules.pro` 保活 `gomobile` JNI 胶水与回调接口。
 - **B0.1 10 寸价签零配置开箱体验**：
   - 首次全新刷机自动识别 B0.1 硬件并预配置 `SSD2828 LCD10`、默认 `RNDIS` 与跳过硬件向导；初始化顺序调整至挂载 SPI-NAND 之后，彻底规避 `PF0–PF5 (mmc0)` 与 XR819 SDIO Wi-Fi 引脚冲突。
 - **SPI-NAND 伪坏块治理与低层诊断 CLI**：

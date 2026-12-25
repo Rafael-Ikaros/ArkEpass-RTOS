@@ -30,12 +30,10 @@
 
 | 产物 | 用途 | 烧录 / 更新方式 |
 | --- | --- | --- |
-| `ArkEPass-Flasher-*.exe` | **独立轻量桌面工具箱（日常推荐）**（单文件，内置软件自更新、云端商店、干员素材库与固件按需下载） | 双击运行，支持自动拉取最新固件、RNDIS/Wi-Fi/EPM 全通路免 FEL OTA 与设备管理 |
-| `ArkEPass-Android-Companion-*.apk` | **Android 配套端安装包**（Android 8.0+，复用同一套 Go 核心与 WebUI） | 手机安装后通过 USB OTG 或局域网 Wi-Fi/RNDIS 直连管理通行证 |
-| `ArkEPass-RTOS-[Lite-]Flash-Toolkit-*.zip` | **一体化离线工具包（首次刷机推荐）**（含 `ArkEPass-Flasher.exe`、`xfel.exe`、`libusb-1.0.dll`、`Drivers/zadig` 与同级离线 `.epu` / TF 卡 `.img.zip`） | 解压运行 `ArkEPass-Flasher.exe`，支持 8 秒 RAM 极速刷写、TF 卡流式写卡、ADB 进 FEL 与批量产测 |
-| `ArkEPass-RTOS-[Lite-]Firmware-Bundle-*.zip` | **纯固件融合包**（单包内含 `epass-universal.epu` + `epass-sdcard.img`） | 在桌面工具箱内点一次「导入固件/融合包」即可同时就绪板载刷写与 TF 卡写卡 |
-| `ArkEPass-RTOS-[Lite-]SDCard-*.img.zip` | **TF/SD 卡冷启镜像**（`epass-sdcard.img`，首次启动自动扩容至整卡容量） | 通过工具箱流式写入或 Rufus / BalenaEtcher 写入 TF 卡，插卡即可从 SD0 冷启 |
-| `ArkEPass-RTOS-[Lite-]OTA-*.epu` | **免 FEL A/B 通用更新包** | 通过桌面/Android 工具箱（RNDIS / Wi-Fi HTTP / EPM）一键 OTA，或经 MTP 拷入 `update/` 在设备端屏内升级 |
+| `ArkEPass-Desktop-Win64-*.zip` | **Windows 轻量桌面版（推荐）**（含 `ArkEPass-Flasher.exe`、`xfel.exe`、`libusb-1.0.dll` 与 `Drivers/zadig`，不含大体积固件） | 解压运行 `ArkEPass-Flasher.exe`，内置软件一键自更新、按需下载双版固件、8 秒 RAM 极速刷写、TF 卡写卡与全通路免 FEL OTA |
+| `ArkEPass-Android-*.apk` | **Android 配套端（EP设备管理器）**（Android 8.0+，复用同一套 Go 核心与 WebUI） | 手机安装后支持 USB OTG / Wi-Fi / RNDIS 管理通行证、在线拉取 `.epu` 免拆机 OTA 及应用内检测/下载安装新版 APK |
+| `ArkEPass-RTOS-Firmware-Standard-*.zip` | **标准完整版固件包**（单包同时含板载 `epass-universal.epu` + TF 卡冷启镜像 `epass-sdcard.img`） | 桌面/Android 客户端可直接在「更新中心 / 升级」页按需拉取，也可下载后在工具箱一键导入 |
+| `ArkEPass-RTOS-Firmware-Lite-*.zip` | **大屏精简版固件包（BigScreen Lite）**（同上，专为 B0.1 10 寸价签 / 拓竹副屏与 USB 投屏优化） | 同上，支持工具箱一键导入或免 FEL A/B OTA 升级 |
 
 ---
 

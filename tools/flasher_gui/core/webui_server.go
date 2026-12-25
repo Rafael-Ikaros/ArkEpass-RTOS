@@ -78,9 +78,10 @@ type AppCapabilities struct {
 
 // AppStateOptions configures platform-injected paths and callbacks (used by Android/gomobile host).
 type AppStateOptions struct {
-	DataDir string
-	OpenURL func(string)
-	OnQuit  func()
+	DataDir    string
+	OpenURL    func(string)
+	InstallAPK func(string) error
+	OnQuit     func()
 }
 
 type AppState struct {
@@ -92,6 +93,7 @@ type AppState struct {
 	progressStage string
 	dataDir       string
 	openURLFn     func(string)
+	installAPKFn  func(string) error
 
 	// Cross-platform services
 	biliTunnel *BiliTunnel
@@ -174,6 +176,7 @@ func newAppStateWithOptions(opts AppStateOptions) *AppState {
 	a := &AppState{
 		dataDir:         dataDir,
 		openURLFn:       opts.OpenURL,
+		installAPKFn:    opts.InstallAPK,
 		onQuit:          opts.OnQuit,
 		biliTunnel:      &BiliTunnel{},
 		appStore:        NewAppStoreService(),
