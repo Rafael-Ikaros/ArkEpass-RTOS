@@ -4,8 +4,17 @@ package core
 
 import (
 	"net/http"
+	"os"
 	"runtime"
 )
+
+func readARPNeighborsPlatform() []arpNeighbor {
+	data, err := os.ReadFile("/proc/net/arp")
+	if err != nil || len(data) == 0 {
+		return nil
+	}
+	return parseARPTable(string(data))
+}
 
 func openURLInDefaultBrowser(rawURL string) {
 	// On Android/mobile, AppStateOptions.OpenURL should be supplied by the host shell.

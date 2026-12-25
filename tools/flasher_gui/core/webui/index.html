@@ -604,6 +604,7 @@ body.is-mobile .mobile-nav{
               </div>
               <div class="row mob-hide" id="ov-link-row" style="margin-top:2px">
                 <span style="font-size:12px;color:var(--muted)">连接通道：</span>
+                <button class="sm" id="btn-ov-discover" onclick="discoverDevice(this)" title="自动扫描本机 RNDIS 网卡与 ARP 邻居表并切换 ArkEPass 目标 IP">自动发现</button>
                 <button class="sm" id="btn-ov-back-rndis" style="display:none" onclick="applyTargetIP('192.168.7.1')">恢复 USB RNDIS</button>
                 <button class="sm primary" id="btn-ov-use-wifi" style="display:none" onclick="useWifiIP()">切到 wl0</button>
                 <button class="sm" onclick="go('wifi')">Wi-Fi 无线配网</button>
@@ -706,6 +707,7 @@ body.is-mobile .mobile-nav{
               <div class="row">
                 <button class="sm primary mob-hide" id="btn-wifi-use-ip" onclick="useWifiIP()" disabled>切工具箱到此 Wi-Fi IP</button>
                 <button class="sm mob-hide" id="btn-wifi-back-rndis" style="display:none" onclick="applyTargetIP('192.168.7.1')">切回 RNDIS (192.168.7.1)</button>
+                <button class="sm mob-hide" id="btn-wifi-discover" onclick="discoverDevice(this)" title="自动扫描本机 RNDIS 网卡与 ARP 邻居表并切换 ArkEPass 目标 IP">自动发现</button>
                 <button class="sm danger" id="btn-wifi-disc" onclick="wifiDisconnect()">断开 Wi-Fi</button>
                 <button class="sm" id="btn-wifi-clear" onclick="wifiClear()">清除已存配置</button>
               </div>
@@ -1245,6 +1247,7 @@ body.is-mobile .mobile-nav{
           </div>
           <div class="row">
             <span class="badge info" id="comp-target-badge">目标: 192.168.7.1</span>
+            <button class="sm" id="btn-comp-discover" onclick="discoverDevice(this)" title="自动扫描本机 RNDIS 网卡与 ARP 邻居表并切换 ArkEPass 目标 IP">自动发现</button>
           </div>
         </div>
 
@@ -1726,6 +1729,9 @@ function applyCapabilitiesUI(caps){
   setCapHidden('pill-adb', !CAPS.adb);
   setCapHidden('pill-fel', !CAPS.fel);
   setCapHidden('pill-rndis', !CAPS.rndis);
+  setCapHidden('btn-ov-discover', !CAPS.rndis);
+  setCapHidden('btn-wifi-discover', !CAPS.rndis);
+  setCapHidden('btn-comp-discover', !CAPS.rndis);
   setCapHidden('pill-admin', !CAPS.sd_writer);
   setCapHidden('pill-tun', !CAPS.tunnel);
 
@@ -2317,6 +2323,37 @@ async function applyTargetIP(overrideIP){
   if(j && j.ok && inp){
     inp.value = j.ip;
     didAutoSnap = false;
+  }
+}
+
+let discoveringDevice = false;
+async function discoverDevice(btn){
+  if(discoveringDevice) return null;
+  discoveringDevice = true;
+  const btns = ['btn-ov-discover', 'btn-wifi-discover', 'btn-comp-discover']
+    .map(id => document.getElementById(id))
+    .filter(Boolean);
+  if(btn && !btns.includes(btn)) btns.push(btn);
+  const origTexts = new Map();
+  btns.forEach(b => {
+    origTexts.set(b, b.textContent);
+    b.disabled = true;
+    b.textContent = '发现中...';
+  });
+  try{
+    const j = await apiPost('/api/device/discover', {});
+    if(j && j.ok){
+      const inp = document.getElementById('target-ip-input');
+      if(inp && j.ip) inp.value = j.ip;
+      if(j.discovered) didAutoSnap = false;
+    }
+    return j;
+  } finally {
+    discoveringDevice = false;
+    btns.forEach(b => {
+      b.disabled = false;
+      b.textContent = origTexts.get(b) || '自动发现';
+    });
   }
 }
 

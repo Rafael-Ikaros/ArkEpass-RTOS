@@ -4,6 +4,7 @@ package core
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -26,7 +27,65 @@ var (
 	procDeleteObject     = modGdi32.NewProc("DeleteObject")
 	modComdlg32          = syscall.NewLazyDLL("comdlg32.dll")
 	procGetOpenFileNameW = modComdlg32.NewProc("GetOpenFileNameW")
+	procGetIpNetTable    = modIphlpapi.NewProc("GetIpNetTable")
 )
+
+type mibIpNetRow struct {
+	Index       uint32
+	PhysAddrLen uint32
+	PhysAddr    [8]byte
+	Addr        [4]byte
+	Type        uint32
+}
+
+func readARPNeighborsPlatform() []arpNeighbor {
+	var sz uint32
+	_, _, _ = procGetIpNetTable.Call(0, uintptr(unsafe.Pointer(&sz)), 0)
+	if sz < 4 || sz > 4*1024*1024 {
+		return nil
+	}
+	buf := make([]byte, sz+256)
+	bufLen := uint32(len(buf))
+	r, _, _ := procGetIpNetTable.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&bufLen)), 0)
+	if r != 0 {
+		return nil
+	}
+	count := *(*uint32)(unsafe.Pointer(&buf[0]))
+	rowSz := unsafe.Sizeof(mibIpNetRow{})
+	out := make([]arpNeighbor, 0, count)
+	for i := uint32(0); i < count; i++ {
+		off := uintptr(4) + uintptr(i)*rowSz
+		if off+rowSz > uintptr(len(buf)) {
+			break
+		}
+		row := (*mibIpNetRow)(unsafe.Pointer(&buf[off]))
+		// Only accept dynamic (3) and static (4) ARP entries with 6-byte Ethernet MACs.
+		if (row.Type != 3 && row.Type != 4) || row.PhysAddrLen != 6 {
+			continue
+		}
+		ip := net.IPv4(row.Addr[0], row.Addr[1], row.Addr[2], row.Addr[3])
+		if !isUsableDeviceCandidateIP(ip) {
+			continue
+		}
+		mac := normalizeMAC(fmt.Sprintf("%02x:%02x:%02x:%02x:%02x:%02x",
+			row.PhysAddr[0], row.PhysAddr[1], row.PhysAddr[2],
+			row.PhysAddr[3], row.PhysAddr[4], row.PhysAddr[5]))
+		if mac == "" {
+			continue
+		}
+		status := "dynamic"
+		if row.Type == 4 {
+			status = "static"
+		}
+		out = append(out, arpNeighbor{
+			IP:     ip.String(),
+			MAC:    mac,
+			Iface:  fmt.Sprintf("if%d", row.Index),
+			Status: status,
+		})
+	}
+	return out
+}
 
 type rect struct {
 	Left, Top, Right, Bottom int32

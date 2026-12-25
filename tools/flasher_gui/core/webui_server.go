@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -26,17 +27,35 @@ type logEntry struct {
 }
 
 // deviceHTTPClient creates a direct-connect HTTP client that explicitly bypasses
-// system/environment HTTP proxies so RNDIS (192.168.7.1) and local LAN
-// Wi-Fi device requests are never hijacked by local proxy software.
+// system/environment HTTP proxies and binds to the matching local LAN/RNDIS NIC
+// so RNDIS (192.168.7.1) and local LAN Wi-Fi device requests are never hijacked
+// by local proxy TUN adapters (e.g. 198.18.0.0/15).
 func deviceHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
 			Proxy: nil,
-			DialContext: (&net.Dialer{
-				Timeout:   timeout,
-				KeepAlive: 15 * time.Second,
-			}).DialContext,
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				d := &net.Dialer{
+					Timeout:   timeout,
+					KeepAlive: 15 * time.Second,
+				}
+				if host, _, err := net.SplitHostPort(addr); err == nil {
+					if targetIP := net.ParseIP(host); targetIP != nil {
+						if localIP := findLocalLANIP(targetIP); localIP != nil {
+							localDialer := &net.Dialer{
+								Timeout:   timeout,
+								KeepAlive: 15 * time.Second,
+								LocalAddr: &net.TCPAddr{IP: localIP},
+							}
+							if conn, derr := localDialer.DialContext(ctx, network, addr); derr == nil {
+								return conn, nil
+							}
+						}
+					}
+				}
+				return d.DialContext(ctx, network, addr)
+			},
 			DisableKeepAlives: true,
 		},
 	}
@@ -102,8 +121,14 @@ type AppState struct {
 	cloudStore *CloudStoreManager
 
 	// Device discovery & dynamic target IP (default 192.168.7.1 RNDIS, or wl0 LAN IP)
-	targetIP string
-	rndis    rndisStatus
+	targetIP        string
+	rndis           rndisStatus
+	rndisFailStreak int
+	rndisProbing    bool
+
+	// Optional test hooks for deterministic unit testing of RNDIS/ARP auto-discovery
+	deviceProbeFn        func(ip string, timeout time.Duration) (string, bool)
+	discoverCandidatesFn func(excludeIP string) []string
 
 	// On-device XR819 Wi-Fi state
 	wifiStatus   WifiStatus
@@ -508,6 +533,483 @@ func (a *AppState) getTargetIP() string {
 	return ip
 }
 
+const (
+	// ArkEPass device & host RNDIS/Wi-Fi MAC OUI prefix (02:e5:50:...)
+	arkEPassMACPrefix = "02:e5:50"
+	// Consecutive background probe failures before an explicit Wi-Fi IP falls back to auto-discovery
+	wifiFallbackFailThreshold = 3
+	// Upper bound on candidate IPs probed per discovery cycle to keep latency low
+	maxDiscoveryCandidates = 12
+)
+
+type arpNeighbor struct {
+	IP     string
+	MAC    string
+	Iface  string
+	Status string
+}
+
+type netIfaceSnapshot struct {
+	Name  string
+	Flags net.Flags
+	MAC   string
+	Addrs []string
+}
+
+func normalizeMAC(raw string) string {
+	s := strings.TrimSpace(strings.ToLower(raw))
+	if s == "" {
+		return ""
+	}
+	sep := ":"
+	if strings.Contains(s, "-") && !strings.Contains(s, ":") {
+		sep = "-"
+	}
+	parts := strings.Split(s, sep)
+	if len(parts) != 6 {
+		return ""
+	}
+	var b [6]byte
+	allZero := true
+	allFF := true
+	for i, p := range parts {
+		if len(p) == 0 || len(p) > 2 {
+			return ""
+		}
+		v, err := strconv.ParseUint(p, 16, 8)
+		if err != nil {
+			return ""
+		}
+		b[i] = byte(v)
+		if b[i] != 0x00 {
+			allZero = false
+		}
+		if b[i] != 0xff {
+			allFF = false
+		}
+	}
+	// Reject unspecified, broadcast, and multicast MAC addresses (LSB of first byte set)
+	if allZero || allFF || (b[0]&0x01) != 0 {
+		return ""
+	}
+	return fmt.Sprintf("%02x:%02x:%02x:%02x:%02x:%02x", b[0], b[1], b[2], b[3], b[4], b[5])
+}
+
+func isArkEPassMAC(mac string) bool {
+	nm := normalizeMAC(mac)
+	return nm != "" && strings.HasPrefix(nm, arkEPassMACPrefix+":")
+}
+
+func isUsableDeviceCandidateIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	v4 := ip.To4()
+	if v4 == nil || !v4.IsGlobalUnicast() {
+		return false
+	}
+	// Reject APIPA link-local (169.254.0.0/16) and Clash/Mihomo TUN fake-ip (198.18.0.0/15)
+	if v4[0] == 169 && v4[1] == 254 {
+		return false
+	}
+	if v4[0] == 198 && (v4[1] == 18 || v4[1] == 19) {
+		return false
+	}
+	// Only probe RFC1918 private LAN/RNDIS ranges
+	isRFC1918 := v4[0] == 10 ||
+		(v4[0] == 172 && v4[1] >= 16 && v4[1] <= 31) ||
+		(v4[0] == 192 && v4[1] == 168)
+	if !isRFC1918 {
+		return false
+	}
+	// Reject common /24 network and broadcast addresses
+	if v4[3] == 0 || v4[3] == 255 {
+		return false
+	}
+	return true
+}
+
+func parseARPTable(raw string) []arpNeighbor {
+	var out []arpNeighbor
+	curIface := ""
+	for _, rawLine := range strings.Split(raw, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		lower := strings.ToLower(line)
+		// Windows arp -a header: "Interface: 192.168.7.2 --- 0x12" or "接口: 192.168.7.2 --- 0x12"
+		if strings.HasPrefix(lower, "interface:") || strings.HasPrefix(line, "接口:") {
+			if idx := strings.IndexAny(line, ":："); idx >= 0 {
+				rest := strings.TrimSpace(line[idx+1:])
+				fields := strings.Fields(rest)
+				if len(fields) > 0 {
+					curIface = fields[0]
+				}
+			}
+			continue
+		}
+		// macOS / BSD arp -a format: "? (192.168.7.1) at 2:e5:50:0:1:1 on en7 ifscope [ethernet]"
+		if strings.Contains(line, "(") && strings.Contains(line, ") at ") {
+			lpar := strings.IndexByte(line, '(')
+			rpar := strings.IndexByte(line, ')')
+			if lpar >= 0 && rpar > lpar+1 {
+				ipStr := strings.TrimSpace(line[lpar+1 : rpar])
+				if ip := net.ParseIP(ipStr); isUsableDeviceCandidateIP(ip) {
+					afterAt := strings.TrimSpace(line[rpar+1:])
+					if strings.HasPrefix(strings.ToLower(afterAt), "at ") {
+						fields := strings.Fields(afterAt[3:])
+						if len(fields) > 0 {
+							mac := normalizeMAC(fields[0])
+							if mac != "" {
+								iface := curIface
+								for i := 1; i+1 < len(fields); i++ {
+									if fields[i] == "on" {
+										iface = fields[i+1]
+										break
+									}
+								}
+								out = append(out, arpNeighbor{
+									IP:     ip.To4().String(),
+									MAC:    mac,
+									Iface:  iface,
+									Status: "dynamic",
+								})
+							}
+						}
+					}
+				}
+			}
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		ip := net.ParseIP(fields[0])
+		if !isUsableDeviceCandidateIP(ip) {
+			continue
+		}
+		// Linux /proc/net/arp format: IP HWtype Flags HWaddress Mask Device
+		if len(fields) >= 6 && strings.HasPrefix(strings.ToLower(fields[1]), "0x") && strings.HasPrefix(strings.ToLower(fields[2]), "0x") {
+			if strings.EqualFold(fields[2], "0x0") {
+				continue
+			}
+			mac := normalizeMAC(fields[3])
+			if mac == "" {
+				continue
+			}
+			out = append(out, arpNeighbor{
+				IP:     ip.To4().String(),
+				MAC:    mac,
+				Iface:  fields[5],
+				Status: fields[2],
+			})
+			continue
+		}
+		// Windows arp -a row: 192.168.7.1  02-e5-50-00-01-01  dynamic/动态/static/静态
+		mac := normalizeMAC(fields[1])
+		if mac == "" {
+			continue
+		}
+		status := ""
+		if len(fields) >= 3 {
+			status = strings.ToLower(fields[2])
+			if status == "invalid" || status == "无效" {
+				continue
+			}
+		}
+		out = append(out, arpNeighbor{
+			IP:     ip.To4().String(),
+			MAC:    mac,
+			Iface:  curIface,
+			Status: status,
+		})
+	}
+	return out
+}
+
+func isLikelyRNDISInterface(iface netIfaceSnapshot, ipv4 net.IP) bool {
+	if isArkEPassMAC(iface.MAC) {
+		return true
+	}
+	if ipv4 != nil {
+		v4 := ipv4.To4()
+		if v4 != nil && v4[0] == 192 && v4[1] == 168 && v4[2] == 7 {
+			return true
+		}
+	}
+	name := strings.ToLower(iface.Name)
+	for _, kw := range []string{"rndis", "arkepass", "remote ndis", "usb", "ncm"} {
+		if strings.Contains(name, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func snapshotNetInterfaces() []netIfaceSnapshot {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	out := make([]netIfaceSnapshot, 0, len(ifaces))
+	for _, iface := range ifaces {
+		snap := netIfaceSnapshot{
+			Name:  iface.Name,
+			Flags: iface.Flags,
+			MAC:   normalizeMAC(iface.HardwareAddr.String()),
+		}
+		if addrs, aerr := iface.Addrs(); aerr == nil {
+			for _, a := range addrs {
+				snap.Addrs = append(snap.Addrs, a.String())
+			}
+		}
+		out = append(out, snap)
+	}
+	return out
+}
+
+func extractRNDISCandidatesFromInterfaces(ifaces []netIfaceSnapshot) (peerIPs []string, rndisSubnets []*net.IPNet, localIPs map[string]bool) {
+	localIPs = make(map[string]bool)
+	seenPeer := make(map[string]bool)
+	for _, iface := range ifaces {
+		if (iface.Flags&net.FlagUp) == 0 || (iface.Flags&net.FlagLoopback) != 0 {
+			continue
+		}
+		for _, cidr := range iface.Addrs {
+			ip, ipNet, err := net.ParseCIDR(cidr)
+			if err != nil {
+				ip = net.ParseIP(cidr)
+				if ip != nil {
+					if v4 := ip.To4(); v4 != nil {
+						localIPs[v4.String()] = true
+					}
+				}
+				continue
+			}
+			v4 := ip.To4()
+			if v4 == nil {
+				continue
+			}
+			localIPs[v4.String()] = true
+			if !isUsableDeviceCandidateIP(v4) {
+				continue
+			}
+			if !isLikelyRNDISInterface(iface, v4) {
+				continue
+			}
+			rndisSubnets = append(rndisSubnets, ipNet)
+			ones, bits := ipNet.Mask.Size()
+			if bits != 32 || ones < 16 || ones > 30 {
+				continue
+			}
+			netBase := v4.Mask(ipNet.Mask).To4()
+			if netBase == nil {
+				continue
+			}
+			baseU32 := uint32(netBase[0])<<24 | uint32(netBase[1])<<16 | uint32(netBase[2])<<8 | uint32(netBase[3])
+			hostCount := uint32(1) << uint(32-ones)
+			// Derive common RNDIS peer addresses (.1 and .2 relative to subnet base)
+			for _, offset := range []uint32{1, 2} {
+				if offset >= hostCount-1 {
+					continue
+				}
+				candU32 := baseU32 + offset
+				candIP := net.IPv4(byte(candU32>>24), byte(candU32>>16), byte(candU32>>8), byte(candU32))
+				candStr := candIP.String()
+				if candStr == v4.String() || !isUsableDeviceCandidateIP(candIP) || seenPeer[candStr] {
+					continue
+				}
+				seenPeer[candStr] = true
+				peerIPs = append(peerIPs, candStr)
+			}
+		}
+	}
+	return peerIPs, rndisSubnets, localIPs
+}
+
+func buildRNDISCandidateIPs(ifaces []netIfaceSnapshot, neighbors []arpNeighbor, excludeIP string) []string {
+	peerIPs, rndisSubnets, localIPs := extractRNDISCandidatesFromInterfaces(ifaces)
+	inRNDISSubnet := func(ipStr string) bool {
+		ip := net.ParseIP(ipStr)
+		if ip == nil {
+			return false
+		}
+		for _, sn := range rndisSubnets {
+			if sn.Contains(ip) {
+				return true
+			}
+		}
+		return false
+	}
+
+	var out []string
+	seen := make(map[string]bool)
+	add := func(raw string) {
+		if len(out) >= maxDiscoveryCandidates {
+			return
+		}
+		ip := net.ParseIP(strings.TrimSpace(raw))
+		if !isUsableDeviceCandidateIP(ip) {
+			return
+		}
+		s := ip.To4().String()
+		if s == excludeIP || localIPs[s] || seen[s] {
+			return
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+
+	// Priority 1a: ARP neighbors with ArkEPass MAC (02:e5:50:...) inside an RNDIS subnet
+	for _, nb := range neighbors {
+		if isArkEPassMAC(nb.MAC) && inRNDISSubnet(nb.IP) {
+			add(nb.IP)
+		}
+	}
+	// Priority 1b: ARP neighbors with ArkEPass MAC (02:e5:50:...) on any LAN/Wi-Fi subnet
+	for _, nb := range neighbors {
+		if isArkEPassMAC(nb.MAC) {
+			add(nb.IP)
+		}
+	}
+	// Priority 2: Peer IPs derived from local RNDIS / 02:e5:50 / 192.168.7.x interfaces
+	for _, p := range peerIPs {
+		add(p)
+	}
+	// Priority 3: Other ARP neighbors inside detected RNDIS subnets
+	for _, nb := range neighbors {
+		if inRNDISSubnet(nb.IP) {
+			add(nb.IP)
+		}
+	}
+	// Priority 4: Default RNDIS IP fallback
+	add(DefaultDeviceIP)
+	return out
+}
+
+func discoverRNDISCandidateIPs(excludeIP string) []string {
+	return buildRNDISCandidateIPs(snapshotNetInterfaces(), readARPNeighborsPlatform(), excludeIP)
+}
+
+func isArkEPassProbeResponse(statusCode int, contentType string, body string) bool {
+	if statusCode != http.StatusOK {
+		return false
+	}
+	trimmed := strings.TrimSpace(body)
+	if trimmed == "" {
+		return false
+	}
+	ctLower := strings.ToLower(contentType)
+	lower := strings.ToLower(trimmed)
+	if strings.Contains(ctLower, "text/html") ||
+		strings.HasPrefix(lower, "<") ||
+		strings.Contains(lower, "<html") ||
+		strings.Contains(lower, "<!doctype") {
+		return false
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(trimmed), &obj); err == nil {
+			if dev, ok := obj["device"].(string); ok && strings.Contains(strings.ToLower(dev), "arkepass") {
+				return true
+			}
+			_, hasBootApp := obj["boot_app"]
+			_, hasUptime := obj["uptime_ms"]
+			if hasBootApp && hasUptime {
+				return true
+			}
+			_, hasOpCount := obj["op_count"]
+			_, hasBatMV := obj["bat_mv"]
+			if hasOpCount && hasBatMV {
+				return true
+			}
+			return false
+		}
+	}
+	if strings.Contains(lower, "arkepass") ||
+		strings.Contains(lower, "f1c200s") ||
+		strings.Contains(lower, "f1c100s") ||
+		strings.Contains(lower, "epass") {
+		return true
+	}
+	if strings.Contains(lower, "freertos") &&
+		(strings.Contains(lower, "cpu") || strings.Contains(lower, "uptime") || strings.Contains(lower, "heap")) {
+		return true
+	}
+	return false
+}
+
+func parseDeviceModel(txt, tag string) string {
+	lower := strings.ToLower(txt)
+	if strings.Contains(lower, "b0.1") || strings.Contains(lower, "lcd10") || strings.Contains(lower, "800x1280") {
+		return "ArkEPass B0.1 (10\" 800×1280)"
+	}
+	if strings.Contains(lower, "f1c200s") {
+		return "ArkEPass F1C200s"
+	}
+	if strings.Contains(lower, "f1c100s") {
+		return "ArkEPass F1C100s"
+	}
+	return "ArkEPass (" + tag + ")"
+}
+
+func probeDeviceBaseURL(baseURL string, tag string, timeout time.Duration) (string, bool) {
+	cli := deviceHTTPClient(timeout)
+	cli.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	base := strings.TrimRight(baseURL, "/")
+	var txt string
+	matched := false
+	for _, path := range []string{"/api/info", "/api/cmd?c=info"} {
+		resp, err := cli.Get(base + path)
+		if err != nil {
+			continue
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		ct := resp.Header.Get("Content-Type")
+		code := resp.StatusCode
+		resp.Body.Close()
+		s := strings.TrimSpace(string(body))
+		if isArkEPassProbeResponse(code, ct, s) {
+			txt = s
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return "", false
+	}
+	if resp2, err2 := cli.Get(base + "/api/cmd?c=syscfg"); err2 == nil {
+		if resp2.StatusCode == http.StatusOK {
+			b2, _ := io.ReadAll(io.LimitReader(resp2.Body, 1024))
+			txt += " " + string(b2)
+		}
+		resp2.Body.Close()
+	}
+	return parseDeviceModel(txt, tag), true
+}
+
+func (a *AppState) probeSingleDeviceIP(ip string, timeout time.Duration) (string, bool) {
+	if a.deviceProbeFn != nil {
+		return a.deviceProbeFn(ip, timeout)
+	}
+	tag := "RNDIS"
+	if ip != DefaultDeviceIP {
+		tag = "Wi-Fi"
+	}
+	return probeDeviceBaseURL("http://"+ip, tag, timeout)
+}
+
+func (a *AppState) getDiscoveryCandidates(excludeIP string) []string {
+	if a.discoverCandidatesFn != nil {
+		return a.discoverCandidatesFn(excludeIP)
+	}
+	return discoverRNDISCandidateIPs(excludeIP)
+}
+
 func (a *AppState) setTargetIP(raw string) (string, error) {
 	ip, err := ValidateDeviceIP(raw)
 	if err != nil {
@@ -516,6 +1018,7 @@ func (a *AppState) setTargetIP(raw string) (string, error) {
 	a.mu.Lock()
 	prev := a.targetIP
 	a.targetIP = ip
+	a.rndisFailStreak = 0
 	if prev != ip {
 		a.rndis.Online = false
 		a.rndis.IP = ip
@@ -535,71 +1038,117 @@ func (a *AppState) setTargetIP(raw string) (string, error) {
 			_ = a.biliTunnel.Start(fmt.Sprintf("%s:%d", ip, TunnelTCPPort), a.appendLog)
 		}
 	}
-	a.probeRndisAsync(true)
+	// Probe the newly selected IP directly without immediately overriding user selection.
+	a.probeDeviceAsync(true, false)
 	return ip, nil
 }
 
-func (a *AppState) probeRndisAsync(verbose bool) {
-	go func() {
-		ip := a.getTargetIP()
-		isWifiIP := ip != DefaultDeviceIP
-		tag := "RNDIS"
-		if isWifiIP {
-			tag = "Wi-Fi"
+func (a *AppState) tryDiscoverAndSwitchDevice(failedIP string) (newIP, model string, candidates []string, switched bool) {
+	candidates = a.getDiscoveryCandidates(failedIP)
+	for _, cand := range candidates {
+		if a.getTargetIP() != failedIP {
+			return "", "", candidates, false
 		}
-		cli := deviceHTTPClient(900 * time.Millisecond)
-		resp, err := cli.Get("http://" + ip + "/api/info")
-		if err != nil {
-			// Fallback: probe /api/cmd?c=info
-			resp, err = cli.Get("http://" + ip + "/api/cmd?c=info")
-		}
-		if err != nil {
-			a.mu.Lock()
-			if a.targetIP == ip {
-				a.rndis.Online = false
-				a.rndis.IP = ip
-			}
-			a.mu.Unlock()
-			if verbose {
-				a.appendLog(fmt.Sprintf("[%s] 未检测到 %s 设备", tag, ip))
-			}
-			return
-		}
-		defer resp.Body.Close()
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		txt := strings.TrimSpace(string(body))
-		if resp2, err2 := cli.Get("http://" + ip + "/api/cmd?c=syscfg"); err2 == nil {
-			b2, _ := io.ReadAll(io.LimitReader(resp2.Body, 1024))
-			resp2.Body.Close()
-			txt += " " + string(b2)
-		}
-		lower := strings.ToLower(txt)
-		model := "ArkEPass (" + tag + ")"
-		if strings.Contains(lower, "b0.1") || strings.Contains(lower, "lcd10") || strings.Contains(lower, "800x1280") {
-			model = "ArkEPass B0.1 (10\" 800×1280)"
-		} else if strings.Contains(lower, "f1c200s") {
-			model = "ArkEPass F1C200s"
-		} else if strings.Contains(lower, "f1c100s") {
-			model = "ArkEPass F1C100s"
+		m, ok := a.probeSingleDeviceIP(cand, 550*time.Millisecond)
+		if !ok {
+			continue
 		}
 		a.mu.Lock()
-		wasOnline := a.rndis.Online
-		wifiEmpty := a.wifiStatus.UpdatedAt == ""
-		metaEmpty := !a.httpOTA.Available || len(a.remoteApps) == 0 || a.remoteBootApp == ""
-		if a.targetIP == ip {
-			a.rndis = rndisStatus{Online: true, IP: ip, Model: model}
+		if a.targetIP != failedIP {
+			a.mu.Unlock()
+			return "", "", candidates, false
+		}
+		a.targetIP = cand
+		a.rndis = rndisStatus{Online: true, IP: cand, Model: m}
+		a.rndisFailStreak = 0
+		a.mu.Unlock()
+
+		a.onTargetIPChangedPlatform(cand, cand != failedIP)
+		if a.biliTunnel != nil && a.biliTunnel.IsRunning() {
+			a.biliTunnel.Stop()
+			_ = a.biliTunnel.Start(fmt.Sprintf("%s:%d", cand, TunnelTCPPort), a.appendLog)
+		}
+		a.appendLog(fmt.Sprintf("[RNDIS] 自动发现设备 IP: %s (%s)，已自动切换目标地址", cand, m))
+		a.refreshWifiStatusAsync(false)
+		a.refreshDeviceMetaAsync()
+		return cand, m, candidates, true
+	}
+	return "", "", candidates, false
+}
+
+func (a *AppState) probeRndisAsync(verbose bool) {
+	a.probeDeviceAsync(verbose, true)
+}
+
+func (a *AppState) probeDeviceAsync(verbose bool, allowFallback bool) {
+	a.mu.Lock()
+	if !verbose && a.rndisProbing {
+		a.mu.Unlock()
+		return
+	}
+	a.rndisProbing = true
+	a.mu.Unlock()
+
+	go func() {
+		defer func() {
+			a.mu.Lock()
+			a.rndisProbing = false
+			a.mu.Unlock()
+		}()
+		a.probeDeviceSync(verbose, allowFallback)
+	}()
+}
+
+func (a *AppState) probeDeviceSync(verbose bool, allowFallback bool) (online bool, ip string, model string, discovered bool) {
+	ip = a.getTargetIP()
+	isWifiIP := ip != DefaultDeviceIP
+	tag := "RNDIS"
+	if isWifiIP {
+		tag = "Wi-Fi"
+	}
+	m, ok := a.probeSingleDeviceIP(ip, 900*time.Millisecond)
+	if !ok {
+		a.mu.Lock()
+		sameTarget := a.targetIP == ip
+		failStreak := 0
+		if sameTarget {
+			a.rndis.Online = false
+			a.rndis.IP = ip
+			a.rndisFailStreak++
+			failStreak = a.rndisFailStreak
 		}
 		a.mu.Unlock()
+
+		if sameTarget && allowFallback && (!isWifiIP || verbose || failStreak >= wifiFallbackFailThreshold) {
+			if newIP, newModel, _, switched := a.tryDiscoverAndSwitchDevice(ip); switched {
+				return true, newIP, newModel, true
+			}
+		}
 		if verbose {
-			a.appendLog(fmt.Sprintf("[%s] 设备在线: http://%s (%s)", tag, ip, model))
+			a.appendLog(fmt.Sprintf("[%s] 未检测到 %s 设备", tag, ip))
 		}
-		if verbose || !wasOnline || wifiEmpty {
-			a.refreshWifiStatusAsync(false)
-		}
-		if verbose || !wasOnline || metaEmpty {
-			a.refreshDeviceMetaAsync()
-		}
-	}()
+		return false, ip, "", false
+	}
+
+	a.mu.Lock()
+	wasOnline := a.rndis.Online
+	wifiEmpty := a.wifiStatus.UpdatedAt == ""
+	metaEmpty := !a.httpOTA.Available || len(a.remoteApps) == 0 || a.remoteBootApp == ""
+	if a.targetIP == ip {
+		a.rndis = rndisStatus{Online: true, IP: ip, Model: m}
+		a.rndisFailStreak = 0
+	}
+	a.mu.Unlock()
+	if verbose {
+		a.appendLog(fmt.Sprintf("[%s] 设备在线: http://%s (%s)", tag, ip, m))
+	}
+	if verbose || !wasOnline || wifiEmpty {
+		a.refreshWifiStatusAsync(false)
+	}
+	if verbose || !wasOnline || metaEmpty {
+		a.refreshDeviceMetaAsync()
+	}
+	return true, ip, m, false
 }
 
 func (a *AppState) refreshDeviceMetaAsync() {
@@ -1522,6 +2071,25 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			"ok":      true,
 			"ip":      ip,
 			"message": "已切换目标设备 IP 为 " + ip,
+		})
+	})
+
+	// Manual trigger for RNDIS NIC & ARP neighbor auto-discovery
+	mux.HandleFunc("/api/device/discover", func(w http.ResponseWriter, r *http.Request) {
+		online, ip, model, discovered := a.probeDeviceSync(true, true)
+		msg := "未发现可用的 ArkEPass 设备"
+		if discovered {
+			msg = fmt.Sprintf("已自动发现并切换目标设备 IP 为 %s (%s)", ip, model)
+		} else if online {
+			msg = fmt.Sprintf("当前目标设备 %s 在线 (%s)", ip, model)
+		}
+		writeJSON(w, map[string]any{
+			"ok":         online,
+			"online":     online,
+			"discovered": discovered,
+			"ip":         ip,
+			"model":      model,
+			"message":    msg,
 		})
 	})
 
