@@ -109,12 +109,16 @@ static void status_bar_timer_cb(lv_timer_t *t)
                 UI_ICON_BATTERY_THREE_QUARTERS,
                 UI_ICON_BATTERY_FULL,
             };
-            s_bars = battery_bars(s_last_bat.percent, s_bars);
             char btxt[32];
-            if (s_last_bat.charging) {
-                snprintf(btxt, sizeof(btxt), "%s%s", UI_ICON_BOLT, icons[s_bars]);
+            if (!s_last_bat.present) {
+                btxt[0] = '\0';
             } else {
-                snprintf(btxt, sizeof(btxt), "%s", icons[s_bars]);
+                s_bars = battery_bars(s_last_bat.percent, s_bars);
+                if (s_last_bat.charging) {
+                    snprintf(btxt, sizeof(btxt), "%s%s", UI_ICON_BOLT, icons[s_bars]);
+                } else {
+                    snprintf(btxt, sizeof(btxt), "%s", icons[s_bars]);
+                }
             }
             if (strcmp(lv_label_get_text(s_bat_lbl), btxt) != 0) {
                 lv_label_set_text(s_bat_lbl, btxt);
@@ -122,8 +126,9 @@ static void status_bar_timer_cb(lv_timer_t *t)
             lv_obj_set_style_text_color(
                 s_bat_lbl,
                 s_last_bat.charging ? lv_color_hex(0x66EE99U)
-                                    : (s_last_bat.percent < 15 ? lv_color_hex(0xFF5555U)
-                                                               : lv_color_white()),
+                                    : ((s_last_bat.present && s_last_bat.percent < 15)
+                                           ? lv_color_hex(0xFF5555U)
+                                           : lv_color_white()),
                 0);
 
             char hm[16];

@@ -167,9 +167,13 @@ static void add_kv_row(lv_obj_t *parent, const char *k, const char *v, uint32_t 
     lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(row, 8 * s_qs_scale, 0);
 
-    (void)add_lbl(row, k, qs_font_body(14), QS_TEXT_SEC, 0);
-    (void)add_lbl(row, v, qs_font_body(14), vcolor, 0);
+    (void)add_lbl(row, k, qs_font_body(13), QS_TEXT_SEC, 0);
+    lv_obj_t *vl = add_lbl(row, v, qs_font_body(13), vcolor, 0);
+    lv_obj_set_flex_grow(vl, 1);
+    lv_obj_set_style_text_align(vl, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_label_set_long_mode(vl, LV_LABEL_LONG_DOT);
 }
 
 static void update_finish_buttons(qs_ctx_t *ctx)
@@ -192,7 +196,7 @@ static void update_finish_buttons(qs_ctx_t *ctx)
 static void update_key_test_visuals(qs_ctx_t *ctx)
 {
     static const char *const k_names[5] = {
-        "KEY0  电源 / 短按回主屏 · 长按电源菜单",
+        "KEY0  电源键（长按 0.8 秒弹出电源菜单）",
         "KEY1  左 / 上翻 · 切干员列表",
         "KEY2  右 / 下翻 · 切干员列表",
         "KEY3  确认 / 打开主菜单",
@@ -363,7 +367,7 @@ static void render_page(qs_ctx_t *ctx)
         ctx->key_test_banner = add_lbl(ctx->body, "", qs_font_body(13), QS_ACCENT, cw);
 
         static const char *const labels[5] = {
-            "KEY0  电源键（短按回主屏 / 长按弹窗）",
+            "KEY0  电源键（长按弹窗）",
             "KEY1  左 / 上（切换上项）",
             "KEY2  右 / 下（切换下项）",
             "KEY3  确认 / 主菜单",
@@ -418,8 +422,8 @@ static void render_page(qs_ctx_t *ctx)
         add_lbl(ctx->body, "电源键与安全开关机", qs_font_title(20), QS_TEXT_PRI, cw);
 
         lv_obj_t *c1 = make_card(ctx->body, cw, 14, 14, QS_BG_CARD, QS_BORDER);
-        add_lbl(c1, "短按 KEY0  ·  快速回到通行证", qs_font_title(16), QS_ACCENT, cw - 28 * sc);
-        add_lbl(c1, "在主菜单、干员列表或设置页中，轻按一下电源键即可立刻收起界面回到通行证主播放画面。",
+        add_lbl(c1, "短按 KEY0  ·  取消电源弹窗", qs_font_title(16), QS_ACCENT, cw - 28 * sc);
+        add_lbl(c1, "为防止日常误触，菜单界面短按电源键不再直接跳转主屏；仅在电源弹窗打开时短按可快速取消。",
                 qs_font_body(14), QS_TEXT_SEC, cw - 28 * sc);
 
         lv_obj_t *c2 = make_card(ctx->body, cw, 14, 14, QS_ACCENT_DIM, QS_ACCENT);
@@ -479,6 +483,22 @@ static void render_page(qs_ctx_t *ctx)
         snprintf(op_s, sizeof(op_s), "%d 位已载入", g_prts.operator_count);
 
         add_kv_row(diag, "SPI-NAND", nand_s, vst.nand_mounted ? QS_GREEN : QS_AMBER);
+        {
+            char bb_s[40];
+            const spinand_info_t *ni = bsp_spinand_get_info();
+            int bad_cnt = bsp_spinand_get_bad_block_count();
+            uint32_t bb_col = QS_GREEN;
+            if (bad_cnt >= 0 && ni && ni->num_blocks > 0U) {
+                snprintf(bb_s, sizeof(bb_s), "%d / %lu 块%s",
+                         bad_cnt, (unsigned long)ni->num_blocks,
+                         bad_cnt == 0 ? " (健康)" : "");
+                if (bad_cnt > 20) bb_col = QS_AMBER;
+            } else {
+                snprintf(bb_s, sizeof(bb_s), "未检测到");
+                bb_col = QS_TEXT_MUTED;
+            }
+            add_kv_row(diag, "Flash 坏块", bb_s, bb_col);
+        }
         {
             lv_obj_t *r = lv_obj_create(diag);
             lv_obj_remove_style_all(r);
@@ -725,10 +745,11 @@ int app_quick_start_main(void)
     lv_obj_set_pos(ctx.body, 0, body_y);
     lv_obj_set_size(ctx.body, W, body_h);
     lv_obj_set_style_pad_hor(ctx.body, pad_x, 0);
-    lv_obj_set_style_pad_ver(ctx.body, 10 * sc, 0);
-    lv_obj_set_style_pad_row(ctx.body, 10 * sc, 0);
+    lv_obj_set_style_pad_ver(ctx.body, 8 * sc, 0);
+    lv_obj_set_style_pad_row(ctx.body, 8 * sc, 0);
     lv_obj_set_flex_flow(ctx.body, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_scrollable(ctx.body, false);
+    lv_obj_set_scrollable(ctx.body, true);
+    lv_obj_set_scrollbar_mode(ctx.body, LV_SCROLLBAR_MODE_AUTO);
 
     /* Bottom Footer Hint Bar */
     lv_obj_t *ftr = lv_obj_create(ctx.root);

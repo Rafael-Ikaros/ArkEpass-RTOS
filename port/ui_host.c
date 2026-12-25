@@ -510,7 +510,7 @@ static void ui_task_entry(void *arg)
         cfg->board_rev = rev;
         cfg->screen_type = scr;
         cfg->swap_br = 1U;
-        cfg->usb_mode = 2U; /* B0.1 has no physical buttons: default to USB RNDIS (192.168.7.1) remote control */
+        cfg->usb_mode = 5U; /* Default to USB_SVC_MODE_EPASS (EPM) across all devices */
         cfg->hw_configured = 1U;
         cfg->onboarding_done = 1U;
         (void)vfs_save_syscfg();
@@ -638,9 +638,9 @@ static void ui_task_entry(void *arg)
 #endif
     mpy_app_host_init();
 
-    uint32_t init_usb_raw = cfg ? cfg->usb_mode : (uint32_t)USB_SVC_MODE_MTP;
+    uint32_t init_usb_raw = cfg ? cfg->usb_mode : (uint32_t)USB_SVC_MODE_EPASS;
     usb_svc_mode_t init_usb = (init_usb_raw <= (uint32_t)USB_SVC_MODE_EPASS)
-        ? (usb_svc_mode_t)init_usb_raw : USB_SVC_MODE_MTP;
+        ? (usb_svc_mode_t)init_usb_raw : USB_SVC_MODE_EPASS;
     usb_service_init(init_usb, on_usb_storage_dirty);
 
     /* Play custom user boot animation only if placed in boot-animation/; otherwise keep
@@ -889,9 +889,11 @@ static void ui_task_entry(void *arg)
 #ifdef EPASS_BIGSCREEN_LITE
         bool ui_busy = s_usb_dirty_pending;
 #else
-        bool ui_busy = (g_prts.state != PRTS_STATE_IDLE) ||
+        bool ui_busy = (cur != SCREEN_SPINNER) ||
+                       (g_prts.state != PRTS_STATE_IDLE) ||
                        overlay_opinfo_is_animating(&g_overlay) ||
                        s_usb_dirty_pending ||
+                       usb_service_is_transfer_active() ||
                        mediaplayer_is_high_load(&g_mediaplayer);
 #endif
         power_gov_tick(ui_busy);

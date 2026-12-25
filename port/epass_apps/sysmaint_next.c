@@ -301,17 +301,6 @@ static void scan_ota_packages(sm_ctx_t *ctx)
 
 static void refresh_hw_focus(sm_ctx_t *ctx)
 {
-    for (int i = 0; i < SM_HW_ROW_COUNT; i++) {
-        bool is_save_reboot = (i == 3);
-        bool sel = (i == ctx->hw_idx);
-        if (is_save_reboot) {
-            style_row_sel(ctx->hw_rows[i], sel, 0x123850U, SM_ACCENT, 0x81D4FAU);
-            lv_obj_t *lbl = lv_obj_get_child(ctx->hw_rows[i], 0);
-            if (lbl) lv_obj_set_style_text_color(lbl, lv_color_hex(sel ? 0x06101AU : SM_TEXT_PRI), 0);
-        } else {
-            style_row_sel(ctx->hw_rows[i], sel, SM_BG_CARD, SM_BG_SEL, SM_ACCENT);
-        }
-    }
     if (ctx->hw_vals[0]) {
         char rb[16];
         snprintf(rb, sizeof(rb), "v%s", syscfg_board_rev_name(ctx->draft_rev));
@@ -320,12 +309,9 @@ static void refresh_hw_focus(sm_ctx_t *ctx)
     if (ctx->hw_vals[1]) {
         lv_label_set_text(ctx->hw_vals[1], screen_label_pretty(ctx->draft_screen));
     }
-    if (ctx->hw_vals[2]) {
-        lv_label_set_text(ctx->hw_vals[2], ctx->draft_swap_br ? "开启 (即时预览)" : "关闭 (即时预览)");
-    }
     if (ctx->hw_note) {
-        char nb[192];
-        snprintf(nb, sizeof(nb), "%s\n%s",
+        char nb[224];
+        snprintf(nb, sizeof(nb), "%s\n%s\n\n硬件与屏幕参数已由出厂预设固化（只读）。如需更换硬件配置，请使用桌面工具箱 FEL 重新刷写。",
                  rev_hw_note(ctx->draft_rev), screen_hw_note(ctx->draft_screen));
         lv_label_set_text(ctx->hw_note, nb);
     }
@@ -430,7 +416,7 @@ static void render_view(sm_ctx_t *ctx)
 #endif
 
         const char *titles[SM_MENU_COUNT] = {
-            "硬件与屏幕版本切换",
+            "硬件与屏幕信息",
             "固件更新 (A/B 槽)",
             "系统与存储总览",
             "同步存储与刷新干员",
@@ -476,17 +462,19 @@ static void render_view(sm_ctx_t *ctx)
     }
 
     case SM_VIEW_HW_SCREEN: {
-        lv_label_set_text(ctx->hdr_title, "硬件与屏幕切换");
-        const char *labels[3] = {
+        lv_label_set_text(ctx->hdr_title, "硬件与屏幕信息");
+        const char *labels[2] = {
             "主板版本",
             "屏幕驱动",
-            "红蓝反转",
         };
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 2; i++) {
             lv_obj_t *row = lv_obj_create(ctx->body);
             lv_obj_remove_style_all(row);
             lv_obj_set_size(row, cw, 58 * sc);
+            lv_obj_set_style_bg_color(row, lv_color_hex(SM_BG_CARD), 0);
             lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+            lv_obj_set_style_border_color(row, lv_color_hex(SM_BORDER), 0);
+            lv_obj_set_style_border_width(row, sc, 0);
             lv_obj_set_style_radius(row, 10 * sc, 0);
             lv_obj_set_style_pad_hor(row, 14 * sc, 0);
             lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
@@ -497,34 +485,13 @@ static void render_view(sm_ctx_t *ctx)
             ctx->hw_vals[i] = add_lbl(row, "", sm_fbody(13), SM_ACCENT, 0);
             ctx->hw_rows[i] = row;
         }
+        ctx->hw_vals[2] = NULL;
 
-        lv_obj_t *note_card = make_card(ctx->body, cw, 12, 12, SM_BG_CARD_ALT, SM_BORDER);
-        ctx->hw_note = add_lbl(note_card, "", sm_fbody(13), SM_TEXT_SEC, cw - 24 * sc);
-
-        /* Row 3: Save & Reboot (primary) */
-        lv_obj_t *btn_sr = lv_obj_create(ctx->body);
-        lv_obj_remove_style_all(btn_sr);
-        lv_obj_set_size(btn_sr, cw, 54 * sc);
-        lv_obj_set_style_bg_opa(btn_sr, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(btn_sr, 11 * sc, 0);
-        lv_obj_set_flex_flow(btn_sr, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(btn_sr, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        add_lbl(btn_sr, "保存配置并安全重启生效", sm_ftitle(15), SM_TEXT_PRI, 0);
-        ctx->hw_rows[3] = btn_sr;
-
-        /* Row 4: Save Only */
-        lv_obj_t *btn_so = lv_obj_create(ctx->body);
-        lv_obj_remove_style_all(btn_so);
-        lv_obj_set_size(btn_so, cw, 48 * sc);
-        lv_obj_set_style_bg_opa(btn_so, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(btn_so, 11 * sc, 0);
-        lv_obj_set_flex_flow(btn_so, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(btn_so, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        add_lbl(btn_so, "仅保存配置（稍后手动重启）", sm_fbody(13), SM_TEXT_SEC, 0);
-        ctx->hw_rows[4] = btn_so;
+        lv_obj_t *note_card = make_card(ctx->body, cw, 14, 14, SM_BG_CARD_ALT, SM_BORDER);
+        ctx->hw_note = add_lbl(note_card, "", sm_fbody(13), SM_TEXT_SEC, cw - 28 * sc);
 
         refresh_hw_focus(ctx);
-        lv_label_set_text(ctx->footer_lbl, "KEY1/2 移动  ·  KEY3 切换/保存  ·  KEY4 取消");
+        lv_label_set_text(ctx->footer_lbl, "KEY3 / KEY4 返回系统维护");
         break;
     }
 
@@ -927,56 +894,9 @@ static void handle_key(sm_ctx_t *ctx, hal_key_t k)
         break;
 
     case SM_VIEW_HW_SCREEN:
-        if (k == HAL_KEY_1) {
-            ctx->hw_idx = (ctx->hw_idx + SM_HW_ROW_COUNT - 1) % SM_HW_ROW_COUNT;
-            refresh_hw_focus(ctx);
-        } else if (k == HAL_KEY_2) {
-            ctx->hw_idx = (ctx->hw_idx + 1) % SM_HW_ROW_COUNT;
-            refresh_hw_focus(ctx);
-        } else if (k == HAL_KEY_4) {
-            /* Restore original swap_br preview on cancel */
-            bsp_disp_set_swap_br(ctx->orig_swap_br);
+        if (k == HAL_KEY_3 || k == HAL_KEY_4) {
             ctx->view = SM_VIEW_MENU;
             render_view(ctx);
-        } else if (k == HAL_KEY_3) {
-            if (ctx->hw_idx == 0) {
-                ctx->draft_rev = (ctx->draft_rev + 1U) % 5U;
-                refresh_hw_focus(ctx);
-            } else if (ctx->hw_idx == 1) {
-                ctx->draft_screen = (ctx->draft_screen + 1U) % 7U;
-                ctx->draft_swap_br = syscfg_default_swap_br(ctx->draft_screen);
-                bsp_disp_set_swap_br(ctx->draft_swap_br != 0U);
-                refresh_hw_focus(ctx);
-            } else if (ctx->hw_idx == 2) {
-                ctx->draft_swap_br = ctx->draft_swap_br ? 0U : 1U;
-                bsp_disp_set_swap_br(ctx->draft_swap_br != 0U);
-                refresh_hw_focus(ctx);
-            } else if (ctx->hw_idx == 3 || ctx->hw_idx == 4) {
-                syscfg_data_t *cfg = vfs_get_syscfg();
-                if (!cfg) {
-                    show_message(ctx, "保存失败", "syscfg 不可用。", SM_RED_BG, SM_RED, SM_VIEW_MENU);
-                    break;
-                }
-                cfg->board_rev = ctx->draft_rev;
-                cfg->screen_type = ctx->draft_screen;
-                cfg->swap_br = ctx->draft_swap_br;
-                if (vfs_save_syscfg() != 0) {
-                    show_message(ctx, "保存失败", "写入 SPI-NAND syscfg A/B 失败。",
-                                 SM_RED_BG, SM_RED, SM_VIEW_MENU);
-                    break;
-                }
-                if (ctx->hw_idx == 3) {
-                    epass_safe_reboot();
-                    return;
-                }
-                char msg[192];
-                snprintf(msg, sizeof(msg),
-                         "已保存至 syscfg A/B：\n主板: v%s\n屏幕: %s\n红蓝反转: %s\n\n重启设备后主板与屏幕驱动即刻生效。",
-                         syscfg_board_rev_name(cfg->board_rev),
-                         screen_label_pretty(cfg->screen_type),
-                         cfg->swap_br ? "开启" : "关闭");
-                show_message(ctx, "硬件配置已保存", msg, SM_GREEN_BG, SM_GREEN, SM_VIEW_MENU);
-            }
         }
         break;
 

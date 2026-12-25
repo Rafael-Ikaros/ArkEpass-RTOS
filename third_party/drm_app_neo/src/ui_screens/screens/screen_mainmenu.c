@@ -207,12 +207,12 @@ lv_obj_t *screen_about_create(void)
     lv_obj_t *root = ui_screen_root();
     lv_obj_t *panel = hf_panel(root, 16, 148, 328, 344, 240);
     hf_logo(panel, 20, 12, 150);
-    hf_label(panel, 20, 88, 286, UI_FONT_TITLE, "电子通行证播放程序");
-    hf_label(panel, 20, 126, 286, UI_FONT_BODY, "ePass Contributers (c) 2026");
-    lv_obj_t *link = hf_label(panel, 20, 156, 286, UI_FONT_BODY, "github.com/rhodesepass");
+    hf_label(panel, 20, 88, 286, UI_FONT_TITLE, "ArkEPass RTOS");
+    hf_label(panel, 20, 126, 286, UI_FONT_BODY, "ArkEPass RTOS Contributors (c) 2026");
+    lv_obj_t *link = hf_label(panel, 20, 156, 286, UI_FONT_BODY, "github.com/Rafael-Ikaros/ArkEpass-RTOS");
     lv_obj_set_style_text_color(link, ui_color(UI_C_INFO), 0);
     lv_obj_t *statement = hf_label(panel, 20, 184, 286, UI_FONT_BODY,
-        "本项目是开源的自由硬件项目，按“原样”提供。作者不从本项目获取利润，不提供任何保证，亦不对使用本项目产生的后果承担责任。");
+        "面向电子通行证与拓展屏设备的开源 FreeRTOS 实时系统固件，支持 60fps 硬解与 A/B 无损升级。按“原样”提供，不附带任何保证。");
     lv_obj_set_style_text_line_space(statement, S(2), 0);
     lv_obj_t *back = hf_row(panel, 20, 284, 286, 44);
     hf_row_selected(back, true);

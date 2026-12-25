@@ -173,9 +173,13 @@ void ui_backend_init(void *prts, void *apps)
     bsp_pwm0_set_brightness_level((int)ui_backend_brightness_get());
 }
 
+#ifndef EPASS_VERSION_STR
+#define EPASS_VERSION_STR "1.3.0"
+#endif
+
 const char *ui_backend_version(void)
 {
-    return "ArkEPass-RTOS-1.1";
+    return "ArkEPass-RTOS-" EPASS_VERSION_STR;
 }
 
 /* ---- Brightness (1..9) ---- */
@@ -284,11 +288,17 @@ void ui_backend_device_read(ui_device_info_t *info)
 
     syscfg_data_t *c = cfg_ptr();
     snprintf(info->value[UI_DEVICE_BMC], sizeof(info->value[0]), "无独立 BMC (GPADC)");
-    snprintf(info->value[UI_DEVICE_POWER], sizeof(info->value[0]), "%s",
-             bi.charging ? "USB 供电 / 充电中" : "电池供电");
-    snprintf(info->value[UI_DEVICE_CHARGE], sizeof(info->value[0]), "%d%%", bi.percent);
-    snprintf(info->value[UI_DEVICE_VOLTAGE], sizeof(info->value[0]), "%lu mV",
-             (unsigned long)bi.voltage_mv);
+    if (!bi.present) {
+        snprintf(info->value[UI_DEVICE_POWER], sizeof(info->value[0]), "USB 供电中");
+        snprintf(info->value[UI_DEVICE_CHARGE], sizeof(info->value[0]), "--");
+        snprintf(info->value[UI_DEVICE_VOLTAGE], sizeof(info->value[0]), "--");
+    } else {
+        snprintf(info->value[UI_DEVICE_POWER], sizeof(info->value[0]), "%s",
+                 bi.charging ? "USB 供电 / 充电中" : "电池供电");
+        snprintf(info->value[UI_DEVICE_CHARGE], sizeof(info->value[0]), "%d%%", bi.percent);
+        snprintf(info->value[UI_DEVICE_VOLTAGE], sizeof(info->value[0]), "%lu mV",
+                 (unsigned long)bi.voltage_mv);
+    }
     snprintf(info->value[UI_DEVICE_VERSION], sizeof(info->value[0]), "%s", ui_backend_version());
     snprintf(info->value[UI_DEVICE_CRC], sizeof(info->value[0]), "EPFW CRC OK");
     snprintf(info->value[UI_DEVICE_BUILD], sizeof(info->value[0]), "%s %s", __DATE__, __TIME__);

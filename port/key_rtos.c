@@ -222,7 +222,7 @@ static void key_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
             if (ev.pressed) {
                 extern void ui_battery_notify_key_activity(void);
                 ui_battery_notify_key_activity();
-                power_gov_notify_event();
+                power_gov_boost_now();
                 if (ev.key == EPASS_LV_KEY_PWR_LONG) {
                     screens_power_long();
                 } else {
@@ -235,7 +235,7 @@ static void key_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
         } else if (ev.pressed) {
             extern void ui_battery_notify_key_activity(void);
             ui_battery_notify_key_activity();
-            power_gov_notify_event();
+            power_gov_boost_now();
             if (screens_handle_key(ev.key)) {
                 /* Consumed directly by Next screen custom key handler */
                 s_consumed = true;

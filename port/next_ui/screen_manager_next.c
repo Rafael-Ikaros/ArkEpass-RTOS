@@ -374,21 +374,11 @@ void screens_restore_after_app(screen_id_t target)
 void screens_power_short(void)
 {
     if (ui_plane_fade_active() || screen_maintain_busy()) return;
+    /* Short-press power key only dismisses an open shutdown dialog;
+     * do NOT jump back to main/playback screen from menus. */
     if (screen_confirm_is_shutdown()) {
         screen_confirm_shutdown_cancel();
-        return;
     }
-#ifdef EPASS_BIGSCREEN_LITE
-    if (current != SCREEN_MAINMENU) {
-        screen_show(SCREEN_MAINMENU);
-    }
-#else
-    /* Do NOT open Main Menu on power short-press from playback screen;
-     * only collapse open UI overlays/menus back to the pass playback screen. */
-    if (current != SCREEN_SPINNER) {
-        screen_show(SCREEN_SPINNER);
-    }
-#endif
 }
 
 void screens_power_double(void)
