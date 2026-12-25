@@ -645,15 +645,21 @@ void spl_main(void)
 
     bool key_held = spl_bootloader_trigger_held();
     bool want_bl = key_held;
-    /* Also honor one-shot 'reboot bootloader' in SPI-NAND bootctrl even when a TF card is inserted */
-    if (!want_bl && bsp_spinand_init(true) == 0) {
+    /* Check SPI-NAND bootctrl one-shot flags:
+     *  - BOOT_MODE_SKIP_BL_KEY: post-FEL flash reboot -> ignore LRADC hotkey once so we boot straight to Slot A
+     *  - BOOT_MODE_BOOTLOADER:  explicit 'reboot bootloader' -> enter Bootloader even with TF card inserted */
+    if (bsp_spinand_init(true) == 0) {
         const spinand_info_t *ninfo = bsp_spinand_get_info();
         if (ninfo && ninfo->page_size == 2048U) {
             epass_bootctrl_t ba, bb, bc;
             bool va = spl_read_bootctrl_bank(ninfo, EPASS_NAND_BOOTCTRL_BLOCK_A, &ba);
             bool vb = spl_read_bootctrl_bank(ninfo, EPASS_NAND_BOOTCTRL_BLOCK_B, &bb);
             (void)bootctrl_select(va ? &ba : NULL, vb ? &bb : NULL, &bc, NULL);
-            if (bootctrl_consume_bootloader_request(&bc)) {
+            if (bootctrl_consume_skip_bl_key(&bc)) {
+                spl_puts("[SPL] Post-FEL one-shot skip-BL-hotkey active -> direct normal boot\n");
+                (void)spl_write_bootctrl(ninfo, &bc);
+                want_bl = false;
+            } else if (!want_bl && bootctrl_consume_bootloader_request(&bc)) {
                 spl_puts("[SPL] One-shot Bootloader request in bootctrl\n");
                 (void)spl_write_bootctrl(ninfo, &bc);
                 want_bl = true;

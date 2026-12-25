@@ -74,6 +74,7 @@ _Static_assert(sizeof(epass_fw_hdr_t) == 64U, "epass_fw_hdr_t must be 64 bytes")
 
 #define EPASS_BOOT_MODE_NORMAL       0U
 #define EPASS_BOOT_MODE_BOOTLOADER   1U /* One-shot: SPL enters Standalone Bootloader and clears flag */
+#define EPASS_BOOT_MODE_SKIP_BL_KEY  2U /* One-shot: SPL skips LRADC hotkey after FEL flash reboot */
 
 typedef struct {
     uint32_t magic;          /* EPASS_BOOTCTRL_MAGIC */

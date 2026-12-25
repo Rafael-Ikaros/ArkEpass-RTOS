@@ -50,7 +50,7 @@
 // ========== PRTS Configuration ==========
 #define PRTS_OPERATORS_MAX 256
 #define PRTS_TIMER_MAX 64
-#define PRTS_OPERATOR_PARSE_LOG "/root/.epass/asset.log"
+#define PRTS_OPERATOR_PARSE_LOG "/mnt/epass-data/log/asset.log"
 #define PRTS_ORDER_FILE "/root/.epass/epass_oporder.txt"
 #define PRTS_ASSET_VERSION_NUMBER 3
 #define PRTS_ASSET_CONFIG_FILENAME "epconfig.json"

@@ -42,6 +42,7 @@ static spinand_stats_t s_stats;
 static bool s_present = false;
 static bool s_read_only = true;
 static uint32_t s_active_die = 0xFFFFFFFFUL;
+static int s_bad_block_count_cache = -1;
 
 static void spinand_record_err(uint32_t op, uint32_t page, int rc, uint8_t st)
 {
@@ -458,6 +459,24 @@ int bsp_spinand_is_bad_block(uint32_t block)
         return 1;
     }
     return (bbm[0] != 0xFFU) ? 1 : 0;
+}
+
+int bsp_spinand_get_bad_block_count(void)
+{
+    if (!s_present || s_info.num_blocks == 0U) {
+        return -1;
+    }
+    if (s_bad_block_count_cache >= 0) {
+        return s_bad_block_count_cache;
+    }
+    int cnt = 0;
+    for (uint32_t blk = 0U; blk < s_info.num_blocks; blk++) {
+        if (bsp_spinand_is_bad_block(blk)) {
+            cnt++;
+        }
+    }
+    s_bad_block_count_cache = cnt;
+    return cnt;
 }
 
 int bsp_spinand_erase_block(uint32_t block)

@@ -430,6 +430,7 @@ int vfs_storage_mount_sd(void)
         (void)f_mkdir("0:/apps");
         (void)f_mkdir("0:/dispimg");
         (void)f_mkdir("0:/import-log");
+        (void)f_mkdir("0:/log");
         (void)f_mkdir("0:/boot-animation");
         (void)f_mkdir("0:/themes");
         (void)f_mkdir("0:/update");
@@ -481,6 +482,7 @@ static void vfs_nand_ensure_dirs(void)
     (void)f_mkdir("1:/apps");
     (void)f_mkdir("1:/dispimg");
     (void)f_mkdir("1:/import-log");
+    (void)f_mkdir("1:/log");
     (void)f_mkdir("1:/boot-animation");
     (void)f_mkdir("1:/themes");
     (void)f_mkdir("1:/update");
@@ -677,11 +679,11 @@ int vfs_storage_init(bool nand_read_only)
         if (!s_syscfg.hw_configured ||
             s_syscfg.board_rev != EPASS_BOARD_REV_B0_1 ||
             s_syscfg.screen_type != EPASS_SCREEN_LCD10_SSD2828) {
-            printf("[vfs] Auto-configuring ArkEPass B0.1 (SSD2828 LCD10, RNDIS, skip HW wizard)\n");
+            printf("[vfs] Auto-configuring ArkEPass B0.1 (SSD2828 LCD10, EPM, skip HW wizard)\n");
             s_syscfg.board_rev = EPASS_BOARD_REV_B0_1;
             s_syscfg.screen_type = EPASS_SCREEN_LCD10_SSD2828;
             s_syscfg.swap_br = 1U;
-            s_syscfg.usb_mode = 2U; /* USB_SVC_MODE_RNDIS */
+            s_syscfg.usb_mode = 5U; /* USB_SVC_MODE_EPASS */
             s_syscfg.hw_configured = 1U;
             s_syscfg.onboarding_done = 1U;
             (void)vfs_save_syscfg();

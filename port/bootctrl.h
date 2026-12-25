@@ -46,6 +46,12 @@ void     bootctrl_request_bootloader(epass_bootctrl_t *bc);
 /* Consume one-shot bootloader request: returns true and clears boot_mode if requested. */
 bool     bootctrl_consume_bootloader_request(epass_bootctrl_t *bc);
 
+/* Request one-shot skip of LRADC bootloader hotkey on next boot (e.g. post-FEL flash). */
+void     bootctrl_request_skip_bl_key(epass_bootctrl_t *bc);
+
+/* Consume one-shot skip-hotkey flag: returns true and clears boot_mode if set. */
+bool     bootctrl_consume_skip_bl_key(epass_bootctrl_t *bc);
+
 /* Finalize seq++ & CRC32 right before writing to bank = (bc->seq & 1). */
 int      bootctrl_seal_next(epass_bootctrl_t *bc);
 

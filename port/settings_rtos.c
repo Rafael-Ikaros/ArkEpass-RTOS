@@ -20,7 +20,7 @@ void settings_init(settings_t *settings)
     settings->brightness = c ? c->brightness : 6;
     settings->switch_interval = c ? (sw_interval_t)c->switch_interval : sw_interval_t_SW_INTERVAL_3MIN;
     settings->switch_mode = c ? (sw_mode_t)c->switch_mode : sw_mode_t_SW_MODE_SEQUENCE;
-    settings->usb_mode = c ? (usb_mode_t)c->usb_mode : usb_mode_t_MTP;
+    settings->usb_mode = c ? (usb_mode_t)c->usb_mode : (usb_mode_t)5; /* USB_SVC_MODE_EPASS */
     if (c) {
         settings->ctrl_word.lowbat_trip = (c->ctrl_word & (1U << 0)) ? 1U : 0U;
         settings->ctrl_word.no_intro_block = (c->ctrl_word & (1U << 1)) ? 1U : 0U;

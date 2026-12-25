@@ -449,18 +449,28 @@ static void handle_devinfo(epm_responder_t *r, uint32_t req_id)
     snprintf(sd_free_buf,    sizeof(sd_free_buf),    "%llu", (unsigned long long)si.sd_free_bytes);
 
     const char *model_str = "ArkEPass F1C200s v0.6";
+    const char *screen_str = "360x640";
+    char disp_buf[48] = "360x640 (suniv)";
 #ifndef EPASS_HOST_TEST
     const syscfg_data_t *scfg = vfs_get_syscfg();
-    if (scfg && scfg->board_rev == EPASS_BOARD_REV_B0_1) {
-        model_str = "ArkEPass B0.1 (10\" 800x1280)";
+    if (scfg) {
+        if (scfg->board_rev == EPASS_BOARD_REV_B0_1) {
+            model_str = "ArkEPass B0.1 (10\" 800x1280)";
+            screen_str = "800x1280";
+        }
+        snprintf(disp_buf, sizeof(disp_buf), "%s rev=%u scr=%u",
+                 screen_str, (unsigned)scfg->board_rev, (unsigned)scfg->screen_type);
     }
 #endif
 
-    epm_kv_out_t kvs[11] = {
+#ifndef EPASS_VERSION_STR
+#define EPASS_VERSION_STR "1.3.0"
+#endif
+    epm_kv_out_t kvs[13] = {
         { "model",            model_str },
         { "kernel",           "FreeRTOS 11.3.3" },
-        { "rootfs",           "NAME=\"ArkEPass RTOS\"\nVERSION=\"RTOS-1.1\"\nID=epass-rtos\n" },
-        { "app",              "ArkEPass-RTOS-1.1" },
+        { "rootfs",           "NAME=\"ArkEPass RTOS\"\nVERSION=\"RTOS-" EPASS_VERSION_STR "\"\nID=epass-rtos\n" },
+        { "app",              "ArkEPass-RTOS-" EPASS_VERSION_STR },
         { "sd_mounted",       sd_mounted_buf },
         { "nand_total_bytes", nand_tot_buf },
         { "nand_free_bytes",  nand_free_buf },
@@ -468,8 +478,10 @@ static void handle_devinfo(epm_responder_t *r, uint32_t req_id)
         { "sd_free_bytes",    sd_free_buf },
         { "platform",         "suniv-freertos" },
         { "arch",             "armv5tejl" },
+        { "screen",           screen_str },
+        { "display",          disp_buf },
     };
-    send_kv(r, EPM_MSG_DEVINFO, req_id, kvs, 11U);
+    send_kv(r, EPM_MSG_DEVINFO, req_id, kvs, 13U);
 }
 
 typedef struct {

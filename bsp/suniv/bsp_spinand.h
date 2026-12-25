@@ -47,6 +47,7 @@ void bsp_spinand_reset_stats(void);
 int bsp_spinand_read_page(uint32_t page, uint32_t col, void *buf, size_t len, uint8_t *ecc_status);
 int bsp_spinand_read_oob(uint32_t page, uint32_t col, void *buf, size_t len);
 int bsp_spinand_is_bad_block(uint32_t block);
+int bsp_spinand_get_bad_block_count(void);
 int bsp_spinand_erase_block(uint32_t block);
 int bsp_spinand_program_page(uint32_t page, uint32_t col, const void *buf, size_t len);
 int bsp_spinand_mark_bad_block(uint32_t block);

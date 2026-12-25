@@ -790,12 +790,13 @@ static int bl_execute_ramflash_job(const epass_ramflash_job_t *job)
         if (rc != 0) return rc - 40;
     }
 
-    /* 5. Write clean bootctrl (Slot A active & confirmed) */
+    /* 5. Write clean bootctrl (Slot A active & confirmed, skip BL hotkey once on reboot) */
     epass_bootctrl_t bc;
     bootctrl_init_default(&bc);
     bc.active_slot = 0U;
     bc.confirmed_slot = 0U;
     bc.slot_a_crc = ent->epfw_crc32;
+    bootctrl_request_skip_bl_key(&bc);
     (void)save_bootctrl(&bc);
 
     /* 6. Optional Pre-Configuration (format clean FAT on 1: + write syscfg) */
@@ -832,6 +833,7 @@ static int bl_execute_ramflash_job(const epass_ramflash_job_t *job)
                     (void)f_mkdir("1:/apps");
                     (void)f_mkdir("1:/dispimg");
                     (void)f_mkdir("1:/import-log");
+                    (void)f_mkdir("1:/log");
                     (void)f_mkdir("1:/boot-animation");
                     (void)f_mkdir("1:/themes");
                     (void)f_mkdir("1:/update");
@@ -851,7 +853,7 @@ static int bl_execute_ramflash_job(const epass_ramflash_job_t *job)
                 if (cfg.board_rev == EPASS_BOARD_REV_B0_1) {
                     cfg.screen_type = EPASS_SCREEN_LCD10_SSD2828;
                     cfg.swap_br = 1U;
-                    cfg.usb_mode = 2U; /* USB RNDIS */
+                    cfg.usb_mode = 5U; /* USB_SVC_MODE_EPASS (default EPM for all devices) */
                     cfg.hw_configured = 1U;
                     cfg.onboarding_done = 1U;
                 }
@@ -1655,7 +1657,7 @@ int main(void)
         s_cfg.board_rev = EPASS_BOARD_REV_B0_1;
         s_cfg.screen_type = EPASS_SCREEN_LCD10_SSD2828;
         s_cfg.swap_br = 1U;
-        s_cfg.usb_mode = 2U;
+        s_cfg.usb_mode = 5U; /* USB_SVC_MODE_EPASS */
         s_cfg.hw_configured = 1U;
         s_cfg.onboarding_done = 1U;
     }

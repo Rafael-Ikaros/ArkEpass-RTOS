@@ -191,7 +191,22 @@ static const char *s_str_mtp[]   = { "\x09\x04", "Rhodes Island", "ArkEPass MTP"
 static const char *s_str_cdc[]   = { "\x09\x04", "Rhodes Island", "ArkEPass Shell", "EPASS-RTOS-0002", "CDC" };
 static const char *s_str_rndis[] = { "\x09\x04", "Rhodes Island", "ArkEPass RNDIS", "EPASS-RTOS-0003", "RNDIS" };
 static const char *s_str_msc[]   = { "\x09\x04", "Rhodes Island", "ArkEPass Disk",  "EPASS-RTOS-0004", "MSC" };
-static const char *s_str_epass[] = { "\x09\x04", "Rhodes Island", "Electric Pass",  "EPASS-RTOS-0203", "ePass USB Responder" };
+static char s_epass_serial_buf[24] = "EPASS-RTOS-0203";
+static const char *s_str_epass[] = { "\x09\x04", "Rhodes Island", "ArkEpass RTOS",  s_epass_serial_buf, "ePass USB Responder" };
+
+static void usb_service_refresh_epass_serial(void)
+{
+    uint32_t sid[4] = {0};
+    /* Allwinner F1C200s SID base 0x01C23800 (4x32-bit unique chip ID) */
+    const volatile uint32_t *reg = (const volatile uint32_t *)(uintptr_t)0x01C23800UL;
+    for (int i = 0; i < 4; i++) {
+        sid[i] = reg[i];
+    }
+    uint32_t h = sid[0] ^ (sid[1] * 2654435761U) ^ (sid[2] * 2246822519U) ^ (sid[3] * 3266489917U);
+    if ((sid[0] | sid[1] | sid[2] | sid[3]) != 0U) {
+        snprintf(s_epass_serial_buf, sizeof(s_epass_serial_buf), "EP-0203-%08lX", (unsigned long)h);
+    }
+}
 
 static const uint8_t *dev_desc_cb(uint8_t speed)
 {
@@ -881,6 +896,7 @@ static void start_mode_locked(usb_svc_mode_t mode)
         s_ep_in_desc.ep_addr = USB_EP_IN;
         s_ep_in_desc.ep_cb = epm_ep_in_cb;
 
+        usb_service_refresh_epass_serial();
         usbd_desc_register(0, &s_usb_desc_epass);
         usbd_add_interface(0, &s_intf0);
         usbd_add_endpoint(0, &s_ep_out_desc);

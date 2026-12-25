@@ -1334,11 +1334,13 @@ int bsp_disp_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
         dclk_div = 4U; /* 305.142 MHz / 4 = 76.2857 MHz */
         clk_delay = 30U; /* min(vtotal - vact - 2, 30) */
     } else if (screen_type == EPASS_SCREEN_HG4274) {
-        /* HG4274 G6 (srgn,hg4274-rot): 21 MHz, 360x640, 528x663 (~59.99 Hz), scanout-yflip */
+        /* HG4274 G6 (srgn,hg4274-rot): 21 MHz, 360x640, 528x663 (~59.99 Hz), scanout-yflip.
+         * Vertical blanking is 23 lines (663-640); clamp start_delay to vtotal-vact-2 = 21. */
         hact = 360U; vact = 640U;
         htotal = 360U + 78U + 6U + 84U; hbp = 84U + 6U; hsync = 6U;
         vtotal = 640U + 16U + 2U + 5U;  vbp = 5U + 2U;  vsync = 2U;
         dclk_div = 16U; /* 336 MHz / 16 = 21.000 MHz */
+        clk_delay = 21U;
         s_yflip = true;
     } else if (screen_type == EPASS_SCREEN_BOE_035) {
         hact = 720U; vact = 1280U;
@@ -1390,7 +1392,7 @@ int bsp_disp_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
     REG32(TCON0_FRM_TBL1) = 0x15151111UL;
     REG32(TCON0_FRM_TBL2) = 0x57575555UL;
     REG32(TCON0_FRM_TBL3) = 0x7F7F7777UL;
-    REG32(TCON_FRM_CTL) = is_lcd10 ? 0UL : (BIT(31) | BIT(6) | BIT(4));
+    REG32(TCON_FRM_CTL) = (is_lcd10 || screen_type == EPASS_SCREEN_HG4274) ? 0UL : (BIT(31) | BIT(6) | BIT(4));
 
     REG32(TCON0_DCLK) = (0xFUL << 28) | dclk_div;
 
