@@ -59,16 +59,53 @@ jobs:
           distribution: "temurin"
           java-version: "21"
           cache: "gradle"
+          cache-dependency-path: |
+            android/**/*.gradle*
+            android/gradle/wrapper/gradle-wrapper.properties
 
-      - name: Setup Android SDK & NDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK platform-35, build-tools & NDK
+      - name: Setup Android SDK platform-35, build-tools & NDK (preinstalled runner SDK)
+        shell: bash
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
-          echo "ANDROID_HOME=${ANDROID_SDK_ROOT:-$ANDROID_HOME}" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [[ ! -d "${SDK_ROOT}" ]]; then
+            echo "::error::Android SDK root not found at ${SDK_ROOT}"
+            exit 1
+          fi
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [[ -z "${SDKMANAGER}" ]]; then
+            for cand in \
+              "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" \
+              "${SDK_ROOT}"/cmdline-tools/*/bin/sdkmanager; do
+              if [[ -x "${cand}" ]]; then
+                SDKMANAGER="${cand}"
+                break
+              fi
+            done
+          fi
+          if [[ -z "${SDKMANAGER}" ]]; then
+            echo "::error::sdkmanager not found under ${SDK_ROOT}"
+            exit 1
+          fi
+          echo "Using Android SDK at ${SDK_ROOT} (sdkmanager=${SDKMANAGER})"
+          echo "$(dirname "${SDKMANAGER}")" >> "$GITHUB_PATH"
+          echo "${SDK_ROOT}/platform-tools" >> "$GITHUB_PATH"
+          yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null || true
+          "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;28.2.13676358"
+          NDK_DIR="${SDK_ROOT}/ndk/28.2.13676358"
+          if [[ ! -d "${NDK_DIR}" ]]; then
+            echo "::error::Expected NDK directory missing: ${NDK_DIR}"
+            exit 1
+          fi
+          {
+            echo "ANDROID_HOME=${SDK_ROOT}"
+            echo "ANDROID_SDK_ROOT=${SDK_ROOT}"
+            echo "ANDROID_NDK_HOME=${NDK_DIR}"
+            echo "ANDROID_NDK_ROOT=${NDK_DIR}"
+          } >> "$GITHUB_ENV"
 
       - name: Run Go unit tests (core + mobile)
         working-directory: tools/flasher_gui
@@ -198,7 +235,15 @@ jobs:
           RELEASE_TAG: ${{ steps.ver.outputs.release_tag }}
           SIGNING_MODE: ${{ steps.signing.outputs.mode }}
         run: |
-          RELEASE_APK="$(find android/app/build/outputs/apk/release -maxdepth 2 -type f -name '*.apk' | head -n 1)"
+          RELEASE_APK=""
+          if [[ -f "android/app/build/outputs/apk/release/app-release.apk" ]]; then
+            RELEASE_APK="android/app/build/outputs/apk/release/app-release.apk"
+          else
+            mapfile -t FOUND_APKS < <(find android/app/build/outputs/apk/release -maxdepth 2 -type f -name '*.apk' | sort)
+            if [[ ${#FOUND_APKS[@]} -gt 0 ]]; then
+              RELEASE_APK="${FOUND_APKS[0]}"
+            fi
+          fi
           if [[ -z "${RELEASE_APK}" || ! -f "${RELEASE_APK}" ]]; then
             echo "::error::Release APK not found under android/app/build/outputs/apk/release"
             exit 1
