@@ -782,6 +782,17 @@ func (s *AppStoreService) SetTargetSD(toSD bool) {
 	s.mu.Unlock()
 }
 
+// MarkDisconnected clears cached EPM device info when the device switches away from EPM mode
+// or falls back to another transport (e.g., RNDIS / Wi-Fi HTTP).
+func (s *AppStoreService) MarkDisconnected(reason string) {
+	s.mu.Lock()
+	s.devInfo = EPMDeviceInfo{}
+	if strings.TrimSpace(reason) != "" {
+		s.status = reason
+	}
+	s.mu.Unlock()
+}
+
 // ExecCommandTimeout executes a board CLI command over USB EPM with ioMu serialization and Hello handshake.
 func (s *AppStoreService) ExecCommandTimeout(cmd string, timeoutMs uint32) (string, error) {
 	s.ioMu.Lock()

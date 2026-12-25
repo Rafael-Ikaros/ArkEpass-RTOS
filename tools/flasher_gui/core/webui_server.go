@@ -31,25 +31,33 @@ type logEntry struct {
 // so RNDIS (192.168.7.1) and local LAN Wi-Fi device requests are never hijacked
 // by local proxy TUN adapters (e.g. 198.18.0.0/15).
 func deviceHTTPClient(timeout time.Duration) *http.Client {
+	dialTimeout := timeout
+	if dialTimeout <= 0 || dialTimeout > 1500*time.Millisecond {
+		dialTimeout = 1500 * time.Millisecond
+	}
 	return &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
 			Proxy: nil,
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				d := &net.Dialer{
-					Timeout:   timeout,
+					Timeout:   dialTimeout,
 					KeepAlive: 15 * time.Second,
 				}
 				if host, _, err := net.SplitHostPort(addr); err == nil {
 					if targetIP := net.ParseIP(host); targetIP != nil {
 						if localIP := findLocalLANIP(targetIP); localIP != nil {
 							localDialer := &net.Dialer{
-								Timeout:   timeout,
+								Timeout:   dialTimeout,
 								KeepAlive: 15 * time.Second,
 								LocalAddr: &net.TCPAddr{IP: localIP},
 							}
-							if conn, derr := localDialer.DialContext(ctx, network, addr); derr == nil {
+							conn, derr := localDialer.DialContext(ctx, network, addr)
+							if derr == nil {
 								return conn, nil
+							}
+							if ne, ok := derr.(net.Error); ok && ne.Timeout() {
+								return nil, derr
 							}
 						}
 					}
@@ -125,14 +133,16 @@ type AppState struct {
 	cloudStore *CloudStoreManager
 
 	// Device discovery & dynamic target IP (default 192.168.7.1 RNDIS, or wl0 LAN IP)
-	targetIP        string
-	rndis           rndisStatus
-	rndisFailStreak int
-	rndisProbing    bool
+	targetIP           string
+	rndis              rndisStatus
+	rndisFailStreak    int
+	rndisProbing       bool
+	rndisSuppressUntil time.Time
 
-	// Optional test hooks for deterministic unit testing of RNDIS/ARP auto-discovery
+	// Optional test hooks for deterministic unit testing of RNDIS/ARP auto-discovery & remote HTTP
 	deviceProbeFn        func(ip string, timeout time.Duration) (string, bool)
 	discoverCandidatesFn func(excludeIP string) []string
+	remoteHTTPBaseURLFn  func(ip string) string
 
 	// On-device XR819 Wi-Fi state
 	wifiStatus   WifiStatus
@@ -497,6 +507,7 @@ func (a *AppState) probeEpmAsync(verbose bool) {
 		}
 		if err == nil && dev != nil && dev.Connected {
 			a.mu.Lock()
+			a.clearUSBRndisOnlineLocked(0)
 			needRead := !a.bambuDeviceCfg.Found
 			a.mu.Unlock()
 			if needRead {
@@ -535,6 +546,32 @@ func (a *AppState) getTargetIP() string {
 		return DefaultDeviceIP
 	}
 	return ip
+}
+
+const usbRNDISSwitchSuppressWindow = 2 * time.Second
+
+func isUSBRNDISIP(ip string) bool {
+	return ip == "" || ip == DefaultDeviceIP
+}
+
+// clearUSBRndisOnlineLocked clears stale USB RNDIS online state when the device
+// switches away from USB RNDIS (e.g. to EPM/MTP) or is confirmed on USB EPM.
+// Wi-Fi LAN target IPs are unaffected because Wi-Fi can coexist with USB modes.
+func (a *AppState) clearUSBRndisOnlineLocked(suppressFor time.Duration) {
+	if !isUSBRNDISIP(a.targetIP) {
+		return
+	}
+	a.rndis.Online = false
+	if suppressFor > 0 {
+		until := time.Now().Add(suppressFor)
+		if until.After(a.rndisSuppressUntil) {
+			a.rndisSuppressUntil = until
+		}
+	}
+}
+
+func (a *AppState) isUSBRndisSuppressedLocked(ip string) bool {
+	return isUSBRNDISIP(ip) && time.Now().Before(a.rndisSuppressUntil)
 }
 
 const (
@@ -1087,6 +1124,7 @@ func (a *AppState) setTargetIP(raw string) (string, error) {
 	prev := a.targetIP
 	a.targetIP = ip
 	a.rndisFailStreak = 0
+	a.rndisSuppressUntil = time.Time{}
 	if prev != ip {
 		a.rndis.Online = false
 		a.rndis.IP = ip
@@ -1122,7 +1160,7 @@ func (a *AppState) tryDiscoverAndSwitchDevice(failedIP string) (newIP, model str
 			continue
 		}
 		a.mu.Lock()
-		if a.targetIP != failedIP {
+		if a.targetIP != failedIP || a.isUSBRndisSuppressedLocked(cand) {
 			a.mu.Unlock()
 			return "", "", candidates, false
 		}
@@ -1169,6 +1207,12 @@ func (a *AppState) probeDeviceAsync(verbose bool, allowFallback bool) {
 
 func (a *AppState) probeDeviceSync(verbose bool, allowFallback bool) (online bool, ip string, model string, discovered bool) {
 	ip = a.getTargetIP()
+	a.mu.Lock()
+	if a.isUSBRndisSuppressedLocked(ip) {
+		a.mu.Unlock()
+		return false, ip, "", false
+	}
+	a.mu.Unlock()
 	isWifiIP := ip != DefaultDeviceIP
 	tag := "RNDIS"
 	if isWifiIP {
@@ -1199,6 +1243,10 @@ func (a *AppState) probeDeviceSync(verbose bool, allowFallback bool) (online boo
 	}
 
 	a.mu.Lock()
+	if a.isUSBRndisSuppressedLocked(ip) {
+		a.mu.Unlock()
+		return false, ip, "", false
+	}
 	wasOnline := a.rndis.Online
 	wifiEmpty := a.wifiStatus.UpdatedAt == ""
 	metaEmpty := !a.httpOTA.Available || len(a.remoteApps) == 0 || a.remoteBootApp == "" || a.rndis.Screen == "" || a.rndis.Arch == ""
@@ -1362,8 +1410,8 @@ func (a *AppState) refreshBambuDevices() {
 	a.appendLog(fmt.Sprintf("[拓竹账号] 已识别 %d 台打印机。", len(devs)))
 }
 
-// execRemoteCommand sends a CLI command over HTTP (RNDIS or Wi-Fi LAN IP) first,
-// then falls back to USB EPM.
+// execRemoteCommand sends a CLI command over the active transport (USB EPM or HTTP RNDIS/Wi-Fi)
+// and transparently falls back to the secondary transport without blocking EPM on dead HTTP IPs.
 func (a *AppState) execRemoteCommand(cmd string) (string, string, error) {
 	return a.execRemoteCommandTimeout(cmd, 5000*time.Millisecond)
 }
@@ -1377,20 +1425,39 @@ func (a *AppState) execRemoteCommandTimeout(cmd string, timeout time.Duration) (
 		timeout = 5000 * time.Millisecond
 	}
 
-	ip := a.getTargetIP()
+	a.mu.Lock()
+	rndisOnline := a.rndis.Online
+	ip := a.targetIP
+	remoteHTTPBaseURLFn := a.remoteHTTPBaseURLFn
+	a.mu.Unlock()
+	if ip == "" {
+		ip = DefaultDeviceIP
+	}
 	via := "RNDIS"
 	if ip != DefaultDeviceIP {
 		via = "Wi-Fi"
 	}
 
-	// 1. Try device HTTP (<targetIP>/api/cmd?c=...)
-	cli := deviceHTTPClient(timeout)
-	u := "http://" + ip + "/api/cmd?c=" + url.QueryEscape(cmd)
-	if resp, err := cli.Get(u); err == nil {
+	_, epmDev, _, _, _ := a.appStore.Snapshot()
+	epmConnected := epmDev.Connected
+
+	tryHTTP := func() (string, string, error) {
+		cli := deviceHTTPClient(timeout)
+		baseURL := "http://" + ip
+		if remoteHTTPBaseURLFn != nil {
+			if custom := strings.TrimRight(strings.TrimSpace(remoteHTTPBaseURLFn(ip)), "/"); custom != "" {
+				baseURL = custom
+			}
+		}
+		u := baseURL + "/api/cmd?c=" + url.QueryEscape(cmd)
+		resp, err := cli.Get(u)
+		if err != nil {
+			return "", "", err
+		}
 		defer resp.Body.Close()
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 16384))
 		a.mu.Lock()
-		if a.targetIP == ip {
+		if a.targetIP == ip && !a.isUSBRndisSuppressedLocked(ip) {
 			a.rndis.Online = true
 			a.rndis.IP = ip
 		}
@@ -1398,12 +1465,44 @@ func (a *AppState) execRemoteCommandTimeout(cmd string, timeout time.Duration) (
 		return string(body), via, nil
 	}
 
-	// 2. Fallback: USB EPM ExecCommand (serialized with appStore.ioMu + Hello handshake)
-	out, err := a.appStore.ExecCommandTimeout(cmd, uint32(timeout.Milliseconds()))
-	if err != nil {
+	tryEPM := func() (string, string, error) {
+		out, err := a.appStore.ExecCommandTimeout(cmd, uint32(timeout.Milliseconds()))
+		if err != nil {
+			return "", "", err
+		}
+		return out, "EPM", nil
+	}
+
+	// Only prefer HTTP first when RNDIS/Wi-Fi HTTP is confirmed online and EPM is not active.
+	// Otherwise try EPM first (fails in <2ms when unplugged), avoiding 5s~22s HTTP stalls on EPM devices.
+	if rndisOnline && !epmConnected {
+		if out, v, err := tryHTTP(); err == nil {
+			return out, v, nil
+		}
+		out, v, err := tryEPM()
+		if err == nil {
+			a.mu.Lock()
+			if a.targetIP == ip {
+				a.rndis.Online = false
+			}
+			a.mu.Unlock()
+			return out, v, nil
+		}
 		return "", "", fmt.Errorf("未检测到 %s (%s) 或 USB EPM 设备（%v）", via, ip, err)
 	}
-	return out, "EPM", nil
+
+	out, v, err := tryEPM()
+	if err == nil {
+		a.mu.Lock()
+		a.clearUSBRndisOnlineLocked(0)
+		a.mu.Unlock()
+		return out, v, nil
+	}
+	if outH, vH, errH := tryHTTP(); errH == nil {
+		a.appStore.MarkDisconnected("当前通过 " + vH + " 通信（ePass WebUSB 未连接）")
+		return outH, vH, nil
+	}
+	return "", "", fmt.Errorf("未检测到 %s (%s) 或 USB EPM 设备（%v）", via, ip, err)
 }
 
 type otaProgressReader struct {
@@ -1507,6 +1606,9 @@ func (a *AppState) startSmartOTAUpgrade(pkg *FirmwarePackage, autoReboot bool) {
 					_, _ = io.ReadAll(io.LimitReader(r2.Body, 256))
 					r2.Body.Close()
 				}
+				a.mu.Lock()
+				a.clearUSBRndisOnlineLocked(usbRNDISSwitchSuppressWindow)
+				a.mu.Unlock()
 				epmReady := false
 				for i := 0; i < 20; i++ {
 					time.Sleep(500 * time.Millisecond)
@@ -2155,11 +2257,31 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 				a.remoteApps = apps
 				a.mu.Unlock()
 			}
-		} else if trimmedCmd == "usb mode epm" {
-			go func() {
-				time.Sleep(2200 * time.Millisecond)
-				a.probeEpmAsync(true)
-			}()
+		} else if fields := strings.Fields(trimmedCmd); len(fields) >= 3 && fields[0] == "usb" && fields[1] == "mode" && !strings.Contains(out, "Unknown USB mode") {
+			targetMode := fields[2]
+			if targetMode == "epm" || targetMode == "epass" {
+				a.mu.Lock()
+				a.clearUSBRndisOnlineLocked(usbRNDISSwitchSuppressWindow)
+				a.mu.Unlock()
+				go func() {
+					time.Sleep(2200 * time.Millisecond)
+					a.probeEpmAsync(true)
+				}()
+			} else if targetMode == "rndis" {
+				a.mu.Lock()
+				a.rndisSuppressUntil = time.Time{}
+				a.mu.Unlock()
+				a.appStore.MarkDisconnected("设备已切换 USB 模式至 RNDIS，ePass WebUSB 已断开")
+				go func() {
+					time.Sleep(2500 * time.Millisecond)
+					a.probeDeviceAsync(true, true)
+				}()
+			} else {
+				a.mu.Lock()
+				a.clearUSBRndisOnlineLocked(usbRNDISSwitchSuppressWindow)
+				a.mu.Unlock()
+				a.appStore.MarkDisconnected("设备已切换 USB 模式至 " + strings.ToUpper(targetMode) + "，ePass WebUSB 已断开")
+			}
 		}
 		a.appendLog(fmt.Sprintf("[遥控:%s] %s", via, req.Cmd))
 		writeJSON(w, map[string]any{"via": via, "output": out})
