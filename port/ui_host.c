@@ -21,6 +21,7 @@
 #include "mpy_app_host.h"
 #include "operator_catalog.h"
 #include "ota_updater.h"
+#include "overlay/opinfo.h"
 #include "overlay/overlay.h"
 #include "power_gov.h"
 #include "prts/operators.h"
@@ -889,6 +890,7 @@ static void ui_task_entry(void *arg)
         bool ui_busy = s_usb_dirty_pending;
 #else
         bool ui_busy = (g_prts.state != PRTS_STATE_IDLE) ||
+                       overlay_opinfo_is_animating(&g_overlay) ||
                        s_usb_dirty_pending ||
                        mediaplayer_is_high_load(&g_mediaplayer);
 #endif

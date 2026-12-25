@@ -75,12 +75,28 @@ void bsp_disp_hwc_battery_get(bool *enabled, int *percent, bool *charging,
 void bsp_disp_panic_screen(const char *title, const char *detail);
 void bsp_disp_panic_preview(uint32_t duration_ms);
 
+/* Pure ST12 right-black-bar detector & aspect-cover crop calculator (host-testable) */
+uint32_t bsp_disp_detect_st12_right_bar(const uint8_t *y_plane,
+                                        uint32_t src_w, uint32_t src_h,
+                                        uint32_t tiled_stride);
+void bsp_disp_calc_cover_crop(uint32_t src_w, uint32_t src_h,
+                              uint32_t dst_w, uint32_t dst_h,
+                              uint32_t *out_cx, uint32_t *out_cy,
+                              uint32_t *out_cw, uint32_t *out_ch);
+
 /* Display Engine Front-End (DEFE) video scanout -> DEBE Layer 0 (zpos 0) */
 int  bsp_disp_video_set_fb(uint32_t src_w, uint32_t src_h,
                            uint32_t dst_x, uint32_t dst_y,
                            uint32_t dst_w, uint32_t dst_h,
                            uint32_t tiled_stride,
                            const void *y_dma, const void *uv_dma);
+int  bsp_disp_video_set_fb_crop(uint32_t buf_w, uint32_t buf_h,
+                                uint32_t crop_x, uint32_t crop_y,
+                                uint32_t crop_w, uint32_t crop_h,
+                                uint32_t dst_x, uint32_t dst_y,
+                                uint32_t dst_w, uint32_t dst_h,
+                                uint32_t tiled_stride,
+                                const void *y_dma, const void *uv_dma);
 void bsp_disp_video_enable(bool enable);
 void bsp_disp_video_release_scratch(void);
 bool bsp_disp_video_get_state(uint32_t *src_w, uint32_t *src_h,

@@ -22,13 +22,13 @@ uint32_t power_gov_policy_eval(power_gov_policy_t *p,
         return POWER_GOV_HIGH_MHZ;
     }
 
+    bool held = busy || ((uint32_t)(now_tick - p->last_event) < POWER_GOV_EVENT_HOLD_MS);
     uint32_t dt = now_tick - p->last_sample;
-    if (busy || (uint32_t)(now_tick - p->last_event) < POWER_GOV_EVENT_HOLD_MS) {
-        p->quiet = 0U;
-        return POWER_GOV_HIGH_MHZ;
-    }
-
     if (dt < POWER_GOV_SAMPLE_MIN_MS) {
+        if (held) {
+            p->quiet = 0U;
+            return POWER_GOV_HIGH_MHZ;
+        }
         return p->mhz;
     }
 
@@ -44,6 +44,11 @@ uint32_t power_gov_policy_eval(power_gov_policy_t *p,
 
     uint32_t idle_pct = (free_ticks * 100U) / dt;
     p->last_idle_pct = idle_pct;
+
+    if (held) {
+        p->quiet = 0U;
+        return POWER_GOV_HIGH_MHZ;
+    }
 
     if (free_ticks * 100U < dt * POWER_GOV_RAMP_IDLE_PCT) {
         p->quiet = 0U;
@@ -197,6 +202,8 @@ void power_gov_tick(bool ui_busy)
     s_last_busy = mask;
 
     if (s_mode == POWER_GOV_MODE_LOCKED) {
+        /* Keep last_idle_pct live for CLI/status telemetry without altering CPU clock */
+        (void)power_gov_policy_eval(&s_pol, now, s_idle_ticks, false, true);
         return;
     }
 

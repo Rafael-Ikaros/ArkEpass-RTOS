@@ -90,6 +90,7 @@ typedef struct {
 } opinfo_engine_t;
 
 static opinfo_engine_t s_engine;
+static atomic_bool s_opinfo_animating = false;
 
 static const lv_font_t* el_font(const olopinfo_element_t* el){
     return font_get((font_role_t)el->font_role, el->font_size);
@@ -845,6 +846,7 @@ static bool engine_compose(opinfo_engine_t* d){
 static void engine_cleanup(opinfo_engine_t* d, bool keep_final_state){
     overlay_t* overlay = d->overlay;
     d->active = false;
+    atomic_store(&s_opinfo_animating, false);
     prts_timer_cancel(overlay->overlay_timer_handle);
     if(!keep_final_state){
         free(d->st);
@@ -875,6 +877,22 @@ static void engine_worker(void* userdata, int skipped_frames){
     if(engine_compose(d)){
         log_debug("opinfo engine worker: all elements finished");
         engine_cleanup(d, true);
+    } else if(d->has_loop &&
+              d->curr_frame >= (int)(OPINFO_PASS_DURATION_US / OVERLAY_ANIMATION_STEP_TIME)){
+        bool intro_done = true;
+        for(int i = 0; i < d->count; i++){
+            opinfo_anim_t a = d->els[i].anim;
+            bool is_loop = (a == OPINFO_ANIM_SCROLL || a == OPINFO_ANIM_BLINK ||
+                            a == OPINFO_ANIM_SPRITE || a == OPINFO_ANIM_SWAY) &&
+                           d->els[i].end_frame == 0;
+            if(!is_loop && !d->st[i].done){
+                intro_done = false;
+                break;
+            }
+        }
+        if(intro_done){
+            atomic_store(&s_opinfo_animating, false);
+        }
     }
 }
 
@@ -965,6 +983,7 @@ static bool show_elements(overlay_t* overlay, olopinfo_params_t* params, bool ha
     overlay->request_abort = 0;
     overlay->overlay_used = 1;
     d->active = true;
+    atomic_store(&s_opinfo_animating, true);
 
     // 第 0 帧（静态模板部分）同步画好再入场，与旧 init_template 语义一致
     engine_compose(d);
@@ -1514,6 +1533,7 @@ bool overlay_opinfo_start_exit(overlay_t *overlay){
         a->params = NULL;
         a->start_us = get_mono_us();
         a->exit_generation = overlay->foreground_generation;
+        atomic_store(&s_opinfo_animating, true);
     }
     pthread_mutex_unlock(&overlay->foreground_lock);
     return start;
@@ -1525,6 +1545,7 @@ static void pass_stop_locked(overlay_t *overlay){
     overlay->overlay_used = 0;
     pass_card_release(&current_pass->card);
     current_pass = NULL;
+    atomic_store(&s_opinfo_animating, false);
     pthread_cond_broadcast(&overlay->worker_done);
 }
 
@@ -1566,6 +1587,9 @@ static void pass_worker(void *userdata, int skipped_frames){
     int prev = LV_MIN(a->elapsed_us / 1000, PASS_END_MS);
     a->elapsed_us = get_mono_us() - a->start_us;
     pass_draw(a, prev);
+    if(a->elapsed_us >= OPINFO_PASS_DURATION_US){
+        atomic_store(&s_opinfo_animating, false);
+    }
 }
 
 static void pass_timer_cb(void *userdata, bool is_last){
@@ -1600,7 +1624,10 @@ static bool show_pass(overlay_t *overlay, olopinfo_params_t *params, bool handof
     if(!pass_start_timer_locked(overlay)){
         overlay->overlay_timer_handle = 0;
         scan->elapsed_us = OPINFO_PASS_DURATION_US;
+        atomic_store(&s_opinfo_animating, false);
         log_warn("通行证定时器创建失败，直接显示完整信息");
+    } else {
+        atomic_store(&s_opinfo_animating, true);
     }
     pass_draw(scan, -1);
     bool ok = handoff ? overlay_handoff_reveal_locked(overlay)
@@ -1619,6 +1646,14 @@ void overlay_opinfo_forget_locked(overlay_t *overlay){
         free(s_engine.st);
         s_engine.st = NULL;
     }
+    if(!current_pass && !s_engine.active){
+        atomic_store(&s_opinfo_animating, false);
+    }
+}
+
+bool overlay_opinfo_is_animating(const overlay_t *overlay){
+    if(overlay && overlay->ui_owned) return false;
+    return atomic_load(&s_opinfo_animating);
 }
 
 void overlay_opinfo_show(overlay_t *overlay, olopinfo_params_t *params){
@@ -1657,6 +1692,9 @@ bool overlay_opinfo_restore_locked(overlay_t *overlay){
         pass_draw(current_pass, -1);
         bool ok = overlay_handoff_reveal_locked(overlay);
         current_pass->start_us = get_mono_us() - current_pass->elapsed_us;
+        if(ok && current_pass->elapsed_us < OPINFO_PASS_DURATION_US){
+            atomic_store(&s_opinfo_animating, true);
+        }
         return ok;
     } else if(d->shadow){
         fbdraw_copy_rect(&d->shadow_fb, &dst, &full, &full);

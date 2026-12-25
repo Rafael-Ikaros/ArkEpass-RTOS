@@ -108,8 +108,9 @@ static void vp_present_slot(mediaplayer_t *mp, vp_mp_priv_t *p, int slot)
     uint32_t disp_stride = p->cedrus.cap_stride;
     uint32_t disp_uv_off = p->cedrus.cap_uv_offset;
 
-    bool yflip = bsp_disp_get_yflip();
-    if (angle != 0 || yflip) {
+    /* Panel yflip is handled centrally in bsp_disp_video_set_fb() via hardware VE SDROT;
+     * only run app-level SDROT here when a non-zero rotation angle is requested. */
+    if (angle != 0) {
         uint32_t out_w = (angle == 90 || angle == 270) ? p->cedrus.height : p->cedrus.width;
         uint32_t out_h = (angle == 90 || angle == 270) ? p->cedrus.width : p->cedrus.height;
         uint32_t r_stride = 0, r_uv = 0, r_sz = 0;
@@ -125,7 +126,7 @@ static void vp_present_slot(mediaplayer_t *mp, vp_mp_priv_t *p, int slot)
             void *dst = p->rot_bufs[p->rot_toggle & 1];
             p->rot_toggle ^= 1;
             if (bsp_cedrus_sdrot(src_buf, dst, p->cedrus.width, p->cedrus.height,
-                                 (uint32_t)angle, false, yflip && (angle == 0 || angle == 180)) == 0) {
+                                 (uint32_t)angle, false, false) == 0) {
                 disp_buf = (const uint8_t *)dst;
                 disp_w = out_w;
                 disp_h = out_h;

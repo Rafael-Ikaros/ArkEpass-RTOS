@@ -235,11 +235,23 @@ static const char *str_desc_cb(uint8_t speed, uint8_t idx)
     }
 }
 
+/* Minimal USB 2.0 BOS descriptor (5B BOS header + 7B USB 2.0 Extension, bmAttributes=0: no LPM) */
+static const uint8_t s_bos_desc_bytes[] = {
+    USB_BOS_HEADER_DESCRIPTOR_INIT(0x000C, 0x01),
+    0x07, USB_DESCRIPTOR_TYPE_DEVICE_CAPABILITY, 0x02, 0x00, 0x00, 0x00, 0x00,
+};
+
+static const struct usb_bos_descriptor s_bos_desc = {
+    .string = s_bos_desc_bytes,
+    .string_len = sizeof(s_bos_desc_bytes),
+};
+
 static struct usb_descriptor s_usb_desc_mtp = {
     .device_descriptor_callback = dev_desc_cb,
     .config_descriptor_callback = cfg_desc_cb,
     .device_quality_descriptor_callback = qual_desc_cb,
     .string_descriptor_callback = str_desc_cb,
+    .bos_descriptor = &s_bos_desc,
     .msosv1_descriptor = &s_msosv1_mtp,
 };
 
@@ -248,6 +260,7 @@ static struct usb_descriptor s_usb_desc_epass = {
     .config_descriptor_callback = cfg_desc_cb,
     .device_quality_descriptor_callback = qual_desc_cb,
     .string_descriptor_callback = str_desc_cb,
+    .bos_descriptor = &s_bos_desc,
     .msosv1_descriptor = &s_msosv1_epass,
 };
 
@@ -256,6 +269,7 @@ static struct usb_descriptor s_usb_desc_std = {
     .config_descriptor_callback = cfg_desc_cb,
     .device_quality_descriptor_callback = qual_desc_cb,
     .string_descriptor_callback = str_desc_cb,
+    .bos_descriptor = &s_bos_desc,
 };
 
 /* ============================================================================

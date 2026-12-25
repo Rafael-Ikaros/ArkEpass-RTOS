@@ -9,3 +9,4 @@ uint32_t bsp_ccu_get_periph_hz(void);
 uint32_t bsp_ccu_get_ahb_hz(void);
 uint32_t bsp_ccu_get_apb_hz(void);
 void bsp_dram_qos_init(void);
+void bsp_dram_qos_set_for_panel(uint32_t panel_w);

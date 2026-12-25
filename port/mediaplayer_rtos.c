@@ -27,7 +27,39 @@ typedef struct {
     bool                 video_plane_parked;
     atomic_bool          background_covered;
     int                  cap_count;
+    /* VE 0x501 secondary 1/2 hardware downscale buffers (1:1 with DPB cap slots) */
+    atomic_bool          sd_half_active;
+    uint32_t             sd_width;
+    uint32_t             sd_height;
+    uint32_t             sd_stride;
+    uint32_t             sd_uv_offset;
+    uint32_t             sd_buf_size;
+    void                *sd_bufs[BSP_CEDRUS_MAX_CAP_BUFS];
+    /* Runtime right-side black bar detection (384->360, 768->720, etc.) */
+    uint32_t             active_w;
+    uint32_t             crop_checks;
+    uint32_t             decoded_frames;
 } mp_rtos_priv_t;
+
+static void mp_free_sd_bufs(mp_rtos_priv_t *p)
+{
+    if (!p) {
+        return;
+    }
+    bsp_cedrus_h264_set_secondary_out(&p->cedrus, NULL, 0U, 0U);
+    for (uint32_t i = 0U; i < BSP_CEDRUS_MAX_CAP_BUFS; i++) {
+        if (p->sd_bufs[i]) {
+            bsp_dma_pool_free(p->sd_bufs[i]);
+            p->sd_bufs[i] = NULL;
+        }
+    }
+    atomic_store(&p->sd_half_active, false);
+    p->sd_width = 0U;
+    p->sd_height = 0U;
+    p->sd_stride = 0U;
+    p->sd_uv_offset = 0U;
+    p->sd_buf_size = 0U;
+}
 
 static inline void *slot_to_userdata(mediaplayer_t *mp, int slot)
 {
@@ -59,11 +91,36 @@ static drm_warpper_queue_item_t *mp_make_frame_item(mediaplayer_t *mp, int slot)
     if (!item) {
         return NULL;
     }
-    const uint8_t *y = (const uint8_t *)p->cedrus.cap_bufs[slot];
+    bool use_sd = (atomic_load(&p->sd_half_active) && p->sd_bufs[slot] != NULL);
+    const uint8_t *y = use_sd ? (const uint8_t *)p->sd_bufs[slot]
+                              : (const uint8_t *)p->cedrus.cap_bufs[slot];
+    uint32_t uv_off = use_sd ? p->sd_uv_offset : p->cedrus.cap_uv_offset;
+    uint32_t buf_w  = use_sd ? p->sd_width     : p->cedrus.width;
+    uint32_t buf_h  = use_sd ? p->sd_height    : p->cedrus.height;
+    uint32_t stride = use_sd ? p->sd_stride    : p->cedrus.cap_stride;
+
+    /* Lazily detect baked-in right-side black bar on first bright frame + spot-check 3 more */
+    if (p->active_w == 0U || (p->crop_checks < 4U && (p->decoded_frames % 15U) == 0U)) {
+        uint32_t det = bsp_disp_detect_st12_right_bar(y, buf_w, buf_h, stride);
+        if (det > 0U) {
+            p->crop_checks++;
+            if (det > p->active_w) {
+                p->active_w = det;
+                if (det < buf_w) {
+                    log_info("mediaplayer: detected right black bar %ux%u -> active_w=%u",
+                             buf_w, buf_h, det);
+                }
+            }
+        }
+    }
+    p->decoded_frames++;
+    uint32_t send_active_w = (p->active_w > 0U && p->active_w <= buf_w) ? p->active_w : buf_w;
+
     item->mount.type = DRM_SRGN_ATOMIC_COMMIT_MOUNT_FB_YUV;
+    item->mount.layer_id = (send_active_w < buf_w) ? send_active_w : 0U;
     item->mount.arg0 = (uint32_t)(uintptr_t)y;
-    item->mount.arg1 = (uint32_t)(uintptr_t)(y + p->cedrus.cap_uv_offset);
-    item->mount.arg2 = ((uint32_t)p->cedrus.height << 16) | (uint32_t)p->cedrus.width;
+    item->mount.arg1 = (uint32_t)(uintptr_t)(y + uv_off);
+    item->mount.arg2 = ((uint32_t)buf_h << 16) | (uint32_t)buf_w;
     item->userdata = slot_to_userdata(mp, slot);
     item->on_heap = false;
     item->is_real_content_frame = true;
@@ -84,7 +141,7 @@ static bool mp_pace_wait(mediaplayer_t *mp, f1_pacer *pacer)
         if (stop) {
             return false;
         }
-        uint32_t slice = (wait_us > 20000U) ? 20000U : wait_us;
+        uint32_t slice = (wait_us > 10000U) ? 10000U : wait_us;
         usleep((useconds_t)slice);
         wait_us -= slice;
     }
@@ -263,6 +320,12 @@ static void *mp_decode_thread(void *param)
                 goto exit_thread;
             }
 
+            if (atomic_load(&p->sd_half_active) && p->sd_bufs[slot] != NULL) {
+                bsp_cedrus_h264_set_secondary_out(&p->cedrus, p->sd_bufs[slot],
+                                                  p->sd_uv_offset, 0x00000501U);
+            } else {
+                bsp_cedrus_h264_set_secondary_out(&p->cedrus, NULL, 0U, 0U);
+            }
             if (bsp_cedrus_h264_decode_slice(&p->cedrus, slot, ts,
                                              vcl.data, vcl.size, &ctrls, true) != 0) {
                 h264_dpb_abort_frame(&p->dpb);
@@ -334,12 +397,18 @@ static int mp_open_and_spawn_locked(mediaplayer_t *mp)
         if (cap_count > 14) cap_count = 14;
     }
 
+    uint32_t safe_w = DISP_SAFE_WIDTH, safe_h = DISP_SAFE_HEIGHT;
+    bsp_disp_get_safe_size(&safe_w, &safe_h);
+    bool want_half = (p->demux.width >= safe_w * 2U && p->demux.height >= safe_h * 2U &&
+                      p->demux.width >= 64U && p->demux.height >= 64U);
+
     bool can_reuse = p->cedrus.active &&
                      p->cedrus.width == p->demux.width &&
                      p->cedrus.height == p->demux.height &&
                      p->cedrus.cap_count >= (uint32_t)cap_count &&
                      p->cedrus.max_nal_size >= p->demux.max_sample_size + 64U;
     if (!can_reuse) {
+        mp_free_sd_bufs(p);
         if (p->cedrus.active) {
             bsp_cedrus_session_close(&p->cedrus);
         }
@@ -365,6 +434,41 @@ static int mp_open_and_spawn_locked(mediaplayer_t *mp)
     }
 
     p->cap_count = (int)p->cedrus.cap_count;
+    if (want_half) {
+        uint32_t sd_w = (p->demux.width >> 1) & ~1U;
+        uint32_t sd_h = (p->demux.height >> 1) & ~1U;
+        uint32_t sd_stride = 0U, sd_uv = 0U, sd_sz = 0U;
+        bsp_cedrus_st12_layout(sd_w, sd_h, &sd_stride, &sd_uv, &sd_sz);
+        if (!atomic_load(&p->sd_half_active) || p->sd_width != sd_w || p->sd_height != sd_h ||
+            p->sd_buf_size < sd_sz) {
+            mp_free_sd_bufs(p);
+            bool ok = (sd_sz > 0U && p->cap_count <= (int)BSP_CEDRUS_MAX_CAP_BUFS);
+            for (int i = 0; ok && i < p->cap_count; i++) {
+                p->sd_bufs[i] = bsp_dma_pool_alloc(sd_sz, 4096U);
+                if (!p->sd_bufs[i]) {
+                    ok = false;
+                }
+            }
+            if (ok) {
+                p->sd_width = sd_w;
+                p->sd_height = sd_h;
+                p->sd_stride = sd_stride;
+                p->sd_uv_offset = sd_uv;
+                p->sd_buf_size = sd_sz;
+                atomic_store(&p->sd_half_active, true);
+                log_info("mediaplayer: VE 0x501 1/2 scale enabled (%ux%u -> %ux%u, %d bufs)",
+                         p->demux.width, p->demux.height, sd_w, sd_h, p->cap_count);
+            } else {
+                mp_free_sd_bufs(p);
+            }
+        }
+    } else if (atomic_load(&p->sd_half_active)) {
+        mp_free_sd_bufs(p);
+    }
+
+    p->active_w = 0U;
+    p->crop_checks = 0U;
+    p->decoded_frames = 0U;
     int max_fnum = sps ? (1 << (sps->log2_max_frame_num_minus4 + 4)) : 16;
     h264_dpb_init(&p->dpb, p->cap_count, max_ref, max_fnum, reorder);
 
@@ -441,6 +545,7 @@ int mediaplayer_destroy(mediaplayer_t *mp)
     mediaplayer_stop(mp);
     mp_rtos_priv_t *p = (mp_rtos_priv_t *)mp->priv;
     if (p) {
+        mp_free_sd_bufs(p);
         if (p->cedrus.active) {
             bsp_cedrus_session_close(&p->cedrus);
         }
@@ -509,8 +614,11 @@ void mediaplayer_release_dma(mediaplayer_t *mp)
     pthread_mutex_lock(&mp->state_mutex);
     mp_stop_locked(mp);
     mp_rtos_priv_t *p = (mp_rtos_priv_t *)mp->priv;
-    if (p && p->cedrus.active) {
-        bsp_cedrus_session_close(&p->cedrus);
+    if (p) {
+        mp_free_sd_bufs(p);
+        if (p->cedrus.active) {
+            bsp_cedrus_session_close(&p->cedrus);
+        }
     }
     pthread_mutex_unlock(&mp->state_mutex);
 }
@@ -624,12 +732,13 @@ bool mediaplayer_is_high_load(const mediaplayer_t *mp)
     if (atomic_load(&p->background_covered)) {
         return false;
     }
-    if (bsp_disp_get_yflip()) {
-        return true;
-    }
-    if (p->cedrus.active &&
-        ((uint32_t)p->cedrus.width * (uint32_t)p->cedrus.height > (512U * 512U))) {
-        return true;
+    if (p->cedrus.active) {
+        bool sd_active = atomic_load(&p->sd_half_active);
+        uint32_t eff_w = sd_active ? p->sd_width  : p->cedrus.width;
+        uint32_t eff_h = sd_active ? p->sd_height : p->cedrus.height;
+        if (eff_w * eff_h > (512U * 512U)) {
+            return true;
+        }
     }
     return false;
 }

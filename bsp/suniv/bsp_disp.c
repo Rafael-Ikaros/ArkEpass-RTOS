@@ -163,11 +163,125 @@ void bsp_hwc_battery_render_bitmap(uint32_t pat[DISP_HWC_WORDS],
     }
 }
 
+/* ---------- Pure ST12 Right Black-Bar Detector & Cover Crop (host-testable) ---------- */
+static inline uint8_t st12_luma_at(const uint8_t *y_plane, uint32_t tiles_x, uint32_t x, uint32_t y)
+{
+    uint32_t tile_idx = (y >> 5) * tiles_x + (x >> 5);
+    return y_plane[(tile_idx << 10) + ((y & 31U) << 5) + (x & 31U)];
+}
+
+uint32_t bsp_disp_detect_st12_right_bar(const uint8_t *y_plane,
+                                        uint32_t src_w, uint32_t src_h,
+                                        uint32_t tiled_stride)
+{
+    if (!y_plane || src_w < 64U || src_h < 64U ||
+        tiled_stride < 32U || (tiled_stride & 31U) != 0U || src_w > tiled_stride) {
+        return src_w;
+    }
+
+    uint32_t tiles_x = tiled_stride >> 5;
+
+    /* 1. Verify frame is bright enough (avoid misclassifying black fade-in frames). */
+    uint32_t max_y = 0U;
+    uint32_t bright_cnt = 0U;
+    uint32_t x_lo = src_w / 8U;
+    uint32_t x_hi = (src_w * 3U) / 4U;
+    if (x_hi <= x_lo) {
+        x_lo = 0U;
+        x_hi = src_w;
+    }
+    for (uint32_t r = 0U; r < 16U; r++) {
+        uint32_t y = ((r * 2U + 1U) * src_h) / 32U;
+        for (uint32_t c = 0U; c < 16U; c++) {
+            uint32_t x = x_lo + ((c * (x_hi - x_lo)) / 16U);
+            uint8_t luma = st12_luma_at(y_plane, tiles_x, x, y);
+            if (luma > max_y) max_y = luma;
+            if (luma >= 36U) bright_cnt++;
+        }
+    }
+    if (max_y < 40U || bright_cnt < 16U) {
+        return 0U; /* Dark/fade-in frame: defer detection to a later frame */
+    }
+
+    /* 2. Scan contiguous solid-black columns from the right edge inward (max 1/6 width). */
+    uint32_t max_crop = src_w / 6U;
+    uint32_t min_x = src_w - max_crop;
+    uint32_t bar_w = 0U;
+    for (uint32_t step = 0U; step < max_crop; step++) {
+        uint32_t x = src_w - 1U - step;
+        if (x < min_x) {
+            break;
+        }
+        bool col_black = true;
+        for (uint32_t r = 0U; r < 32U; r++) {
+            uint32_t y = ((r * 2U + 1U) * src_h) / 64U;
+            if (st12_luma_at(y_plane, tiles_x, x, y) > 24U) {
+                col_black = false;
+                break;
+            }
+        }
+        if (!col_black) {
+            break;
+        }
+        bar_w++;
+    }
+
+    /* Snap known Arknights Pass legacy widths (384->360, 768->720) to absorb 1-2px ringing. */
+    if (src_w == 384U && bar_w >= 20U && bar_w <= 28U) {
+        return 360U;
+    }
+    if (src_w == 768U && bar_w >= 42U && bar_w <= 54U) {
+        return 720U;
+    }
+    if (bar_w >= 16U) {
+        uint32_t active = (src_w - bar_w + 1U) & ~1U;
+        if (active >= 32U && active < src_w) {
+            return active;
+        }
+    }
+    return src_w;
+}
+
+void bsp_disp_calc_cover_crop(uint32_t src_w, uint32_t src_h,
+                              uint32_t dst_w, uint32_t dst_h,
+                              uint32_t *out_cx, uint32_t *out_cy,
+                              uint32_t *out_cw, uint32_t *out_ch)
+{
+    uint32_t cx = 0U, cy = 0U, cw = src_w, ch = src_h;
+    if (src_w >= 16U && src_h >= 16U && dst_w > 0U && dst_h > 0U) {
+        uint64_t lhs = (uint64_t)src_w * (uint64_t)dst_h;
+        uint64_t rhs = (uint64_t)dst_w * (uint64_t)src_h;
+        if (lhs > rhs) {
+            /* Source is wider than destination aspect: center-crop horizontally */
+            cw = (uint32_t)((rhs + dst_h / 2U) / dst_h);
+            cw &= ~1U;
+            if (cw < 16U) cw = 16U;
+            if (cw > src_w) cw = src_w;
+            cx = ((src_w - cw) / 2U) & ~1U;
+        } else if (lhs < rhs) {
+            /* Source is taller than destination aspect: center-crop vertically */
+            ch = (uint32_t)((lhs + dst_w / 2U) / dst_w);
+            ch &= ~1U;
+            if (ch < 16U) ch = 16U;
+            if (ch > src_h) ch = src_h;
+            cy = ((src_h - ch) / 2U) & ~1U;
+        }
+    }
+    if (out_cx) *out_cx = cx;
+    if (out_cy) *out_cy = cy;
+    if (out_cw) *out_cw = cw;
+    if (out_ch) *out_ch = ch;
+}
+
 #ifndef EPASS_HOST_TEST
 
 #include "FreeRTOS.h"
 #include "semphr.h"
 #include "task.h"
+#include "bsp_ccu.h"
+#ifndef EPASS_BOOTLOADER_BUILD
+#include "bsp_cedrus.h"
+#endif
 #include "bsp_dma_pool.h"
 #include "bsp_intc.h"
 #include "bsp_timer.h"
@@ -1161,6 +1275,7 @@ int bsp_disp_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
         s_panel_w = 800U;
         s_panel_h = 1280U;
         s_yflip = false;
+        bsp_dram_qos_set_for_panel(s_panel_w);
         memset(s_layers, 0, sizeof(s_layers));
 
         /* Quiet existing DEBE layers atomically at VBlank without resetting TCON0/SSD2828 */
@@ -1238,6 +1353,7 @@ int bsp_disp_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
     }
     s_panel_w = hact;
     s_panel_h = vact;
+    bsp_dram_qos_set_for_panel(s_panel_w);
     memset(s_layers, 0, sizeof(s_layers));
 
     /* 2. Init DEBE (0x01E60000) — match ref_b01 0023 & sun4i_backend: disable autoload
@@ -1691,6 +1807,7 @@ static const uint32_t s_defe_bt601_coef[12] = {
 static bool s_defe_inited = false;
 static bool s_defe_streaming = false;
 static uint32_t s_defe_last_sw = 0, s_defe_last_sh = 0;
+static uint32_t s_defe_last_cx = 0xFFFFFFFFU, s_defe_last_cy = 0xFFFFFFFFU;
 static uint32_t s_defe_last_dx = 0xFFFFFFFFU, s_defe_last_dy = 0xFFFFFFFFU;
 static uint32_t s_defe_last_dw = 0, s_defe_last_dh = 0;
 static uint32_t s_defe_last_stride = 0;
@@ -1784,14 +1901,28 @@ static void mb32_plane_yflip(const uint8_t *src, uint8_t *dst, uint32_t tiles_x,
     }
 }
 
-int bsp_disp_video_set_fb(uint32_t src_w, uint32_t src_h,
-                          uint32_t dst_x, uint32_t dst_y,
-                          uint32_t dst_w, uint32_t dst_h,
-                          uint32_t tiled_stride,
-                          const void *y_dma, const void *uv_dma)
+int bsp_disp_video_set_fb_crop(uint32_t buf_w, uint32_t buf_h,
+                               uint32_t crop_x, uint32_t crop_y,
+                               uint32_t crop_w, uint32_t crop_h,
+                               uint32_t dst_x, uint32_t dst_y,
+                               uint32_t dst_w, uint32_t dst_h,
+                               uint32_t tiled_stride,
+                               const void *y_dma, const void *uv_dma)
 {
-    if (!y_dma || !uv_dma || src_w == 0U || src_h == 0U ||
-        dst_w == 0U || dst_h == 0U || tiled_stride < 32U) {
+    if (!y_dma || !uv_dma || buf_w == 0U || buf_h == 0U ||
+        crop_w == 0U || crop_h == 0U ||
+        dst_w == 0U || dst_h == 0U || tiled_stride < 32U || (tiled_stride & 31U) != 0U) {
+        return -1;
+    }
+
+    /* Sanitize crop rectangle to even YUV420 coordinates inside buffer bounds */
+    crop_x &= ~1U;
+    crop_y &= ~1U;
+    if (crop_x >= buf_w) crop_x = 0U;
+    if (crop_y >= buf_h) crop_y = 0U;
+    if (crop_x + crop_w > buf_w) crop_w = buf_w - crop_x;
+    if (crop_y + crop_h > buf_h) crop_h = buf_h - crop_y;
+    if (crop_w < 2U || crop_h < 2U) {
         return -1;
     }
 
@@ -1807,40 +1938,95 @@ int bsp_disp_video_set_fb(uint32_t src_w, uint32_t src_h,
 
     const void *feed_y = y_dma;
     const void *feed_uv = uv_dma;
+    uint32_t eff_crop_x = crop_x;
+    uint32_t eff_crop_y = crop_y;
+    uint32_t eff_stride = tiled_stride;
+
     if (s_yflip) {
-        uint32_t tiles_x = tiled_stride / 32U;
-        uint32_t y_tiles_y = (src_h + 31U) / 32U;
-        uint32_t uv_rows = (src_h + 1U) / 2U;
-        uint32_t uv_tiles_y = (uv_rows + 31U) / 32U;
-        size_t y_sz = (size_t)tiles_x * y_tiles_y * 1024U;
-        size_t uv_sz = (size_t)tiles_x * uv_tiles_y * 1024U;
-        size_t need = y_sz + uv_sz;
-        if (need > s_defe_yflip_cap) {
-            for (int i = 0; i < 2; i++) {
-                if (s_defe_yflip_buf[i]) {
-                    bsp_dma_pool_free(s_defe_yflip_buf[i]);
-                    s_defe_yflip_buf[i] = NULL;
+        bool hw_flipped = false;
+#ifndef EPASS_BOOTLOADER_BUILD
+        /* Fast path: VE MPEG SDROT hardware vertical mirror (~1.5 ms vs 25-45 ms CPU memcpy) */
+        if (buf_w >= 16U && buf_h >= 16U) {
+            uint32_t st_stride = 0U, st_uv_off = 0U, st_sz = 0U;
+            bsp_cedrus_st12_layout(buf_w, buf_h, &st_stride, &st_uv_off, &st_sz);
+            if (tiled_stride == st_stride &&
+                (const uint8_t *)uv_dma == (const uint8_t *)y_dma + st_uv_off &&
+                st_sz > 0U) {
+                if (st_sz > s_defe_yflip_cap) {
+                    for (int i = 0; i < 2; i++) {
+                        if (s_defe_yflip_buf[i]) {
+                            bsp_dma_pool_free(s_defe_yflip_buf[i]);
+                            s_defe_yflip_buf[i] = NULL;
+                        }
+                    }
+                    s_defe_yflip_cap = 0U;
+                    s_defe_yflip_idx = 0U;
+                    s_defe_yflip_buf[0] = (uint8_t *)bsp_dma_pool_alloc(st_sz, 4096U);
+                    if (s_defe_yflip_buf[0]) {
+                        s_defe_yflip_buf[1] = (uint8_t *)bsp_dma_pool_alloc(st_sz, 4096U);
+                        s_defe_yflip_cap = st_sz;
+                    }
+                }
+                uint8_t *dst_buf = s_defe_yflip_buf[s_defe_yflip_idx];
+                if (!dst_buf) {
+                    dst_buf = s_defe_yflip_buf[0];
+                }
+                if (dst_buf &&
+                    bsp_cedrus_sdrot(y_dma, dst_buf, buf_w, buf_h, 0U, false, true) == 0) {
+                    uint32_t sdrot_h = (buf_h + 15U) & ~15U;
+                    feed_y = dst_buf;
+                    feed_uv = dst_buf + st_uv_off;
+                    eff_stride = st_stride;
+                    if (sdrot_h >= crop_y + crop_h) {
+                        eff_crop_y = (sdrot_h - (crop_y + crop_h)) & ~1U;
+                    }
+                    if (s_defe_yflip_buf[1]) {
+                        s_defe_yflip_idx ^= 1U;
+                    }
+                    hw_flipped = true;
                 }
             }
-            s_defe_yflip_cap = 0U;
-            s_defe_yflip_idx = 0U;
-            s_defe_yflip_buf[0] = (uint8_t *)bsp_dma_pool_alloc(need, 4096U);
-            if (s_defe_yflip_buf[0]) {
-                s_defe_yflip_buf[1] = (uint8_t *)bsp_dma_pool_alloc(need, 4096U);
-                s_defe_yflip_cap = need;
+        }
+#endif
+        if (!hw_flipped) {
+            /* Fallback: CPU tile-row mirror (used in bootloader or non-contiguous UV) */
+            uint32_t tiles_x = tiled_stride / 32U;
+            uint32_t y_tiles_y = (buf_h + 31U) / 32U;
+            uint32_t uv_rows = (buf_h + 1U) / 2U;
+            uint32_t uv_tiles_y = (uv_rows + 31U) / 32U;
+            size_t y_sz = (size_t)tiles_x * y_tiles_y * 1024U;
+            size_t uv_sz = (size_t)tiles_x * uv_tiles_y * 1024U;
+            size_t need = y_sz + uv_sz;
+            if (need > s_defe_yflip_cap) {
+                for (int i = 0; i < 2; i++) {
+                    if (s_defe_yflip_buf[i]) {
+                        bsp_dma_pool_free(s_defe_yflip_buf[i]);
+                        s_defe_yflip_buf[i] = NULL;
+                    }
+                }
+                s_defe_yflip_cap = 0U;
+                s_defe_yflip_idx = 0U;
+                s_defe_yflip_buf[0] = (uint8_t *)bsp_dma_pool_alloc(need, 4096U);
+                if (s_defe_yflip_buf[0]) {
+                    s_defe_yflip_buf[1] = (uint8_t *)bsp_dma_pool_alloc(need, 4096U);
+                    s_defe_yflip_cap = need;
+                }
             }
-        }
-        uint8_t *dst_buf = s_defe_yflip_buf[s_defe_yflip_idx];
-        if (!dst_buf) {
-            dst_buf = s_defe_yflip_buf[0];
-        }
-        if (dst_buf) {
-            mb32_plane_yflip((const uint8_t *)y_dma, dst_buf, tiles_x, src_h);
-            mb32_plane_yflip((const uint8_t *)uv_dma, dst_buf + y_sz, tiles_x, uv_rows);
-            feed_y = dst_buf;
-            feed_uv = dst_buf + y_sz;
-            if (s_defe_yflip_buf[1]) {
-                s_defe_yflip_idx ^= 1U;
+            uint8_t *dst_buf = s_defe_yflip_buf[s_defe_yflip_idx];
+            if (!dst_buf) {
+                dst_buf = s_defe_yflip_buf[0];
+            }
+            if (dst_buf) {
+                mb32_plane_yflip((const uint8_t *)y_dma, dst_buf, tiles_x, buf_h);
+                mb32_plane_yflip((const uint8_t *)uv_dma, dst_buf + y_sz, tiles_x, uv_rows);
+                feed_y = dst_buf;
+                feed_uv = dst_buf + y_sz;
+                if (buf_h >= crop_y + crop_h) {
+                    eff_crop_y = (buf_h - (crop_y + crop_h)) & ~1U;
+                }
+                if (s_defe_yflip_buf[1]) {
+                    s_defe_yflip_idx ^= 1U;
+                }
             }
         }
         if (dst_y + dst_h <= s_panel_h) {
@@ -1848,11 +2034,12 @@ int bsp_disp_video_set_fb(uint32_t src_w, uint32_t src_h,
         }
     }
 
-    bool geom_changed = (src_w != s_defe_last_sw || src_h != s_defe_last_sh ||
+    bool geom_changed = (crop_w != s_defe_last_sw || crop_h != s_defe_last_sh ||
                          dst_w != s_defe_last_dw || dst_h != s_defe_last_dh);
-    bool stride_changed = (src_w != s_defe_last_sw || tiled_stride != s_defe_last_stride);
+    bool stride_changed = (crop_w != s_defe_last_sw || eff_stride != s_defe_last_stride ||
+                           eff_crop_x != s_defe_last_cx || eff_crop_y != s_defe_last_cy);
 
-    /* Allwinner suniv DEFE wedges to black if INSIZE/OUTSIZE/LINESTRD are altered
+    /* Allwinner suniv DEFE wedges to black if INSIZE/OUTSIZE/LINESTRD/TB_OFF are altered
      * while FRM_START is streaming (e.g. switching 360x640 <-> 384x640 videos).
      * Quiet DEBE Layer 0 for one VSync and cleanly reset DEFE before reprogramming. */
     if (s_defe_inited && (geom_changed || stride_changed)) {
@@ -1865,6 +2052,8 @@ int bsp_disp_video_set_fb(uint32_t src_w, uint32_t src_h,
         s_defe_streaming = false;
         s_defe_last_sw = 0U;
         s_defe_last_sh = 0U;
+        s_defe_last_cx = 0xFFFFFFFFU;
+        s_defe_last_cy = 0xFFFFFFFFU;
         s_defe_last_dw = 0U;
         s_defe_last_dh = 0U;
         s_defe_last_dx = 0xFFFFFFFFU;
@@ -1878,40 +2067,52 @@ int bsp_disp_video_set_fb(uint32_t src_w, uint32_t src_h,
     s_defe_last_y_dma = y_dma;
     s_defe_last_uv_dma = uv_dma;
 
-    uintptr_t y_phys = (uintptr_t)feed_y;
-    uintptr_t uv_phys = (uintptr_t)feed_uv;
+    uint32_t tiles_x = eff_stride >> 5;
+    uint32_t y_tile_off = ((eff_crop_y >> 5) * tiles_x + (eff_crop_x >> 5)) * 1024U;
+    uint32_t uv_y = eff_crop_y >> 1;
+    uint32_t uv_tile_off = ((uv_y >> 5) * tiles_x + (eff_crop_x >> 5)) * 1024U;
+
+    uintptr_t y_phys = (uintptr_t)feed_y + y_tile_off;
+    uintptr_t uv_phys = (uintptr_t)feed_uv + uv_tile_off;
     uint32_t y_rel = (y_phys >= 0x80000000UL) ? (uint32_t)(y_phys - 0x80000000UL) : (uint32_t)y_phys;
     uint32_t uv_rel = (uv_phys >= 0x80000000UL) ? (uint32_t)(uv_phys - 0x80000000UL) : (uint32_t)uv_phys;
 
     if (stride_changed) {
-        uint32_t linestrd = (tiled_stride - 31U) * 32U;
-        uint32_t x1_off = (src_w - 1U) & 31U;
+        uint32_t linestrd = (eff_stride - 31U) * 32U;
+        uint32_t y_x0 = eff_crop_x & 31U;
+        uint32_t y_y0 = eff_crop_y & 31U;
+        uint32_t y_x1 = (eff_crop_x + crop_w - 1U) & 31U;
+        uint32_t uv_x0 = eff_crop_x & 31U;
+        uint32_t uv_y0 = uv_y & 31U;
+        uint32_t uv_x1 = (eff_crop_x + ((crop_w + 1U) & ~1U) - 1U) & 31U;
         REG32(DEFE_LINESTRD0_REG) = linestrd;
         REG32(DEFE_LINESTRD1_REG) = linestrd;
-        REG32(DEFE_TB_OFF0_REG) = x1_off << 16;
-        REG32(DEFE_TB_OFF1_REG) = x1_off << 16;
-        s_defe_last_stride = tiled_stride;
+        REG32(DEFE_TB_OFF0_REG) = (y_x1 << 16) | (y_y0 << 8) | y_x0;
+        REG32(DEFE_TB_OFF1_REG) = (uv_x1 << 16) | (uv_y0 << 8) | uv_x0;
+        s_defe_last_stride = eff_stride;
+        s_defe_last_cx = eff_crop_x;
+        s_defe_last_cy = eff_crop_y;
     }
 
     REG32(DEFE_BUF_ADDR0_REG) = y_rel;
     REG32(DEFE_BUF_ADDR1_REG) = uv_rel;
 
     if (geom_changed) {
-        uint32_t cw = (src_w + 1U) / 2U;
-        uint32_t ch = (src_h + 1U) / 2U;
+        uint32_t cw = (crop_w + 1U) / 2U;
+        uint32_t ch = (crop_h + 1U) / 2U;
 
-        REG32(DEFE_CH0_INSIZE_REG)   = ((src_h - 1U) << 16) | (src_w - 1U);
+        REG32(DEFE_CH0_INSIZE_REG)   = ((crop_h - 1U) << 16) | (crop_w - 1U);
         REG32(DEFE_CH1_INSIZE_REG)   = ((ch - 1U) << 16) | (cw - 1U);
         REG32(DEFE_CH0_OUTSIZE_REG)  = ((dst_h - 1U) << 16) | (dst_w - 1U);
         REG32(DEFE_CH1_OUTSIZE_REG)  = ((dst_h - 1U) << 16) | (dst_w - 1U);
-        REG32(DEFE_CH0_HORZFACT_REG) = (src_w << 16) / dst_w;
+        REG32(DEFE_CH0_HORZFACT_REG) = (crop_w << 16) / dst_w;
         REG32(DEFE_CH1_HORZFACT_REG) = (cw << 16) / dst_w;
-        REG32(DEFE_CH0_VERTFACT_REG) = (src_h << 16) / dst_h;
+        REG32(DEFE_CH0_VERTFACT_REG) = (crop_h << 16) / dst_h;
         REG32(DEFE_CH1_VERTFACT_REG) = (ch << 16) / dst_h;
 
         REG32(DEBE_LAYSIZE(0)) = ((dst_h - 1U) << 16) | (dst_w - 1U);
-        s_defe_last_sw = src_w;
-        s_defe_last_sh = src_h;
+        s_defe_last_sw = crop_w;
+        s_defe_last_sh = crop_h;
         s_defe_last_dw = dst_w;
         s_defe_last_dh = dst_h;
     }
@@ -1946,6 +2147,18 @@ int bsp_disp_video_set_fb(uint32_t src_w, uint32_t src_h,
     return 0;
 }
 
+int bsp_disp_video_set_fb(uint32_t src_w, uint32_t src_h,
+                          uint32_t dst_x, uint32_t dst_y,
+                          uint32_t dst_w, uint32_t dst_h,
+                          uint32_t tiled_stride,
+                          const void *y_dma, const void *uv_dma)
+{
+    return bsp_disp_video_set_fb_crop(src_w, src_h,
+                                      0U, 0U, src_w, src_h,
+                                      dst_x, dst_y, dst_w, dst_h,
+                                      tiled_stride, y_dma, uv_dma);
+}
+
 void bsp_disp_video_enable(bool enable)
 {
     bsp_disp_layer_enable(0, enable);
@@ -1964,6 +2177,8 @@ void bsp_disp_video_release_scratch(void)
         s_defe_streaming = false;
         s_defe_last_sw = 0U;
         s_defe_last_sh = 0U;
+        s_defe_last_cx = 0xFFFFFFFFU;
+        s_defe_last_cy = 0xFFFFFFFFU;
         s_defe_last_dw = 0U;
         s_defe_last_dh = 0U;
         s_defe_last_dx = 0xFFFFFFFFU;

@@ -217,3 +217,4 @@ void overlay_opinfo_forget_locked(overlay_t *overlay);
 // 返回 true 后即可卸载旧素材。新转场接管共享前景之前必须结束尚在运行的退场。
 bool overlay_opinfo_start_exit(overlay_t *overlay);
 void overlay_opinfo_finish_exit(overlay_t *overlay);
+bool overlay_opinfo_is_animating(const overlay_t *overlay);

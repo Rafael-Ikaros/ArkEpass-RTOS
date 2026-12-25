@@ -567,7 +567,7 @@ int mp4_open(struct mp4_demux *m, const char *path)
 #endif
     {
         bool is_hd = ((uint32_t)m->width * (uint32_t)m->height) > (512U * 512U);
-        uint32_t target_win = is_hd ? (256U * 1024U) : (64U * 1024U);
+        uint32_t target_win = is_hd ? (96U * 1024U) : (64U * 1024U);
         uint32_t cap = m->max_sample_size;
         if (cap < target_win && m->samples_count > 1U) {
             uint64_t want = (m->map_size < (uint64_t)target_win) ? m->map_size : (uint64_t)target_win;
@@ -653,12 +653,12 @@ int mp4_read_sample(struct mp4_demux *m, unsigned int index,
     if (s->size > m->sample_buf_cap) {
         return MP4_ERR_RANGE;
     }
-    /* Coalesce adjacent video samples (<= 256 KiB for HD, <= 64 KiB for SD) to slash FatFS/SD reads. */
+    /* Coalesce adjacent video samples (<= 96 KiB for HD to bound SPI-NAND/SD stall, <= 64 KiB for SD). */
     uint32_t rel = f1_window_hit(&m->window, s->offset, s->size);
     if (rel == UINT32_MAX) {
         bool is_hd = ((uint32_t)m->width * (uint32_t)m->height) > (512U * 512U);
-        uint32_t max_win = is_hd ? (256U * 1024U) : (64U * 1024U);
-        unsigned int max_coalesce = is_hd ? 16U : 8U;
+        uint32_t max_win = is_hd ? (96U * 1024U) : (64U * 1024U);
+        unsigned int max_coalesce = 8U;
         uint32_t bytes = s->size;
         for (unsigned int k = 1U; k < max_coalesce && k < m->samples_count - index; k++) {
             const struct mp4_sample *next = s + k;

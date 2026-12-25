@@ -93,6 +93,23 @@ static void test_eco_and_wifi_busy_override(void)
     idle += 100U;
     assert(power_gov_policy_eval(&p, t, idle, true, true) == POWER_GOV_HIGH_MHZ);
     assert(p.quiet == 0U);
+    p.mhz = POWER_GOV_HIGH_MHZ;
+    p.last_switch = t;
+
+    /* Busy periods >= 500 ms still refresh last_idle_pct and advance the sample window */
+    t += 400U; /* total dt = 500 ms since last sample */
+    idle += 280U; /* total free_ticks = 380 / 500 = 76% */
+    assert(power_gov_policy_eval(&p, t, idle, true, true) == POWER_GOV_HIGH_MHZ);
+    assert(p.quiet == 0U);
+    assert(p.last_idle_pct == 76U);
+    assert(p.last_sample == t);
+
+    /* Clearing busy resumes clean sampling without a spurious dt > 1200 ms stall */
+    t += 500U;
+    idle += 420U; /* 84% idle */
+    assert(power_gov_policy_eval(&p, t, idle, true, false) == POWER_GOV_HIGH_MHZ);
+    assert(p.last_idle_pct == 84U);
+    assert(p.quiet == 1U);
 }
 
 static void test_stall_and_wraparound(void)

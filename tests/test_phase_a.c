@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "bsp_lradc.h"
@@ -149,11 +150,96 @@ static void test_cedrus_sdrot_logic(void)
     printf("[PASS] test_cedrus_sdrot_logic\n");
 }
 
+static void st12_set_px(uint8_t *y_plane, uint32_t tiled_stride, uint32_t x, uint32_t y, uint8_t v)
+{
+    uint32_t tiles_x = tiled_stride >> 5;
+    uint32_t tile_idx = (y >> 5) * tiles_x + (x >> 5);
+    y_plane[(tile_idx << 10) + ((y & 31U) << 5) + (x & 31U)] = v;
+}
+
+static void st12_fill_rect(uint8_t *y_plane, uint32_t tiled_stride,
+                           uint32_t x0, uint32_t y0, uint32_t w, uint32_t h, uint8_t v)
+{
+    for (uint32_t y = y0; y < y0 + h; y++) {
+        for (uint32_t x = x0; x < x0 + w; x++) {
+            st12_set_px(y_plane, tiled_stride, x, y, v);
+        }
+    }
+}
+
+static void test_st12_right_bar_and_cover_crop(void)
+{
+    /* 1. 384x640 buffer (stride=384, 20 tile rows = 245760 bytes) */
+    uint32_t stride384 = 384U;
+    size_t sz384 = (size_t)stride384 * 640U;
+    uint8_t *y384 = (uint8_t *)malloc(sz384);
+    assert(y384 != NULL);
+
+    /* Dark fade-in frame (all Y=16) -> must return 0 (undecided) */
+    memset(y384, 0x10, sz384);
+    assert(bsp_disp_detect_st12_right_bar(y384, 384U, 640U, stride384) == 0U);
+
+    /* Legacy 384x640 with 24px right black bar [360..383] -> detect 360 */
+    st12_fill_rect(y384, stride384, 0U, 0U, 360U, 640U, 140U);
+    assert(bsp_disp_detect_st12_right_bar(y384, 384U, 640U, stride384) == 360U);
+
+    /* Legacy 384x640 with 2px H.264 ringing at x=360..361 -> still snaps to 360 */
+    st12_fill_rect(y384, stride384, 360U, 0U, 2U, 640U, 32U);
+    assert(bsp_disp_detect_st12_right_bar(y384, 384U, 640U, stride384) == 360U);
+
+    /* Full-frame 384x640 (content all the way to x=383) -> must NOT crop */
+    st12_fill_rect(y384, stride384, 360U, 0U, 24U, 640U, 128U);
+    assert(bsp_disp_detect_st12_right_bar(y384, 384U, 640U, stride384) == 384U);
+    free(y384);
+
+    /* 2. 768x1280 buffer with 48px right black bar [720..767] -> detect 720 */
+    uint32_t stride768 = 768U;
+    size_t sz768 = (size_t)stride768 * 1280U;
+    uint8_t *y768 = (uint8_t *)malloc(sz768);
+    assert(y768 != NULL);
+    memset(y768, 0x10, sz768);
+    st12_fill_rect(y768, stride768, 0U, 0U, 720U, 1280U, 150U);
+    assert(bsp_disp_detect_st12_right_bar(y768, 768U, 1280U, stride768) == 720U);
+    st12_fill_rect(y768, stride768, 720U, 0U, 48U, 1280U, 150U);
+    assert(bsp_disp_detect_st12_right_bar(y768, 768U, 1280U, stride768) == 768U);
+    free(y768);
+
+    /* 3. Generic 400x640 with 24px right black bar (stride=416) -> detect 376 */
+    uint32_t stride416 = 416U;
+    size_t sz416 = (size_t)stride416 * 640U;
+    uint8_t *y416 = (uint8_t *)malloc(sz416);
+    assert(y416 != NULL);
+    memset(y416, 0x10, sz416);
+    st12_fill_rect(y416, stride416, 0U, 0U, 376U, 640U, 130U);
+    assert(bsp_disp_detect_st12_right_bar(y416, 400U, 640U, stride416) == 376U);
+    free(y416);
+
+    /* 4. Cover crop aspect calculations */
+    uint32_t cx = 99U, cy = 99U, cw = 0U, ch = 0U;
+    bsp_disp_calc_cover_crop(360U, 640U, 360U, 640U, &cx, &cy, &cw, &ch);
+    assert(cx == 0U && cy == 0U && cw == 360U && ch == 640U);
+
+    bsp_disp_calc_cover_crop(720U, 1280U, 360U, 640U, &cx, &cy, &cw, &ch);
+    assert(cx == 0U && cy == 0U && cw == 720U && ch == 1280U);
+
+    bsp_disp_calc_cover_crop(384U, 640U, 360U, 640U, &cx, &cy, &cw, &ch);
+    assert(cx == 12U && cy == 0U && cw == 360U && ch == 640U);
+
+    bsp_disp_calc_cover_crop(768U, 1280U, 720U, 1280U, &cx, &cy, &cw, &ch);
+    assert(cx == 24U && cy == 0U && cw == 720U && ch == 1280U);
+
+    bsp_disp_calc_cover_crop(360U, 640U, 800U, 1280U, &cx, &cy, &cw, &ch);
+    assert(cx == 0U && cy == 32U && cw == 360U && ch == 576U);
+
+    printf("[PASS] test_st12_right_bar_and_cover_crop\n");
+}
+
 int main(void)
 {
     test_battery_ocv_and_charging();
     test_hwc_battery_bitmap();
     test_cedrus_sdrot_logic();
+    test_st12_right_bar_and_cover_crop();
     printf("ALL PHASE A HOST TESTS PASSED\n");
     return 0;
 }

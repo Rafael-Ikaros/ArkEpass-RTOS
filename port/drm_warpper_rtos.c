@@ -69,22 +69,33 @@ static void apply_layer_fb(drm_warpper_t *w, int layer_id, drm_warpper_queue_ite
             hs->enabled = false;
             return;
         }
-        uint32_t src_w = item->mount.arg2 ? (item->mount.arg2 & 0xFFFFU) : VIDEO_WIDTH;
-        uint32_t src_h = item->mount.arg2 ? (item->mount.arg2 >> 16) : VIDEO_HEIGHT;
-        uint32_t stride = (src_w + 31U) & ~31U;
+        uint32_t buf_w = item->mount.arg2 ? (item->mount.arg2 & 0xFFFFU) : VIDEO_WIDTH;
+        uint32_t buf_h = item->mount.arg2 ? (item->mount.arg2 >> 16) : VIDEO_HEIGHT;
+        uint32_t stride = (buf_w + 31U) & ~31U;
+        uint32_t active_w = (item->mount.layer_id >= 32U && item->mount.layer_id <= buf_w)
+                            ? item->mount.layer_id : buf_w;
         uint32_t safe_w = DISP_SAFE_WIDTH, safe_h = DISP_SAFE_HEIGHT;
         uint32_t panel_w = DISP_PANEL_WIDTH, panel_h = DISP_PANEL_HEIGHT;
         bsp_disp_get_safe_size(&safe_w, &safe_h);
         bsp_disp_get_panel_size(&panel_w, &panel_h);
-        uint32_t dst_w = (src_w == DISP_PANEL_WIDTH && panel_w >= DISP_PANEL_WIDTH &&
-                          safe_w == DISP_SAFE_WIDTH) ? DISP_PANEL_WIDTH : safe_w;
-        uint32_t dst_x = (dst_w == DISP_PANEL_WIDTH) ? 0U : bsp_disp_get_safe_offset_x();
+        bool use_overscan = (active_w == DISP_PANEL_WIDTH && panel_w >= DISP_PANEL_WIDTH &&
+                             safe_w == DISP_SAFE_WIDTH);
+        uint32_t dst_w = use_overscan ? DISP_PANEL_WIDTH : safe_w;
+        uint32_t dst_x = use_overscan ? 0U : bsp_disp_get_safe_offset_x();
+        uint32_t crop_x = 0U, crop_y = 0U, crop_w = active_w, crop_h = buf_h;
+        /* If active content is still wider than destination aspect (e.g. full-content 384x640
+         * on 360x640 HG4274), center-crop horizontally via DEFE to avoid horizontal squishing. */
+        if ((uint64_t)active_w * (uint64_t)safe_h > (uint64_t)dst_w * (uint64_t)buf_h) {
+            bsp_disp_calc_cover_crop(active_w, buf_h, dst_w, safe_h,
+                                     &crop_x, &crop_y, &crop_w, &crop_h);
+        }
 
-        bsp_disp_video_set_fb(src_w, src_h,
-                              dst_x, 0U, dst_w, safe_h,
-                              stride,
-                              (const void *)(uintptr_t)item->mount.arg0,
-                              (const void *)(uintptr_t)item->mount.arg1);
+        bsp_disp_video_set_fb_crop(buf_w, buf_h,
+                                   crop_x, crop_y, crop_w, crop_h,
+                                   dst_x, 0U, dst_w, safe_h,
+                                   stride,
+                                   (const void *)(uintptr_t)item->mount.arg0,
+                                   (const void *)(uintptr_t)item->mount.arg1);
         hs->enabled = true;
     } else if (item->mount.type == DRM_SRGN_ATOMIC_COMMIT_MOUNT_FB_NORMAL) {
         disp_pixfmt_t fmt = (l->mode == DRM_WARPPER_LAYER_MODE_ARGB8888)

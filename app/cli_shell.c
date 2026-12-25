@@ -960,17 +960,25 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                                    g_prts.operators[g_prts.operator_index])
                 ? g_prts.operators[g_prts.operator_index]->operator_name : "-";
             cli_printf(out, ctx,
-                       "PRTS: state=%d ops=%d cur=%d (%s) fallback=%d | mp_status=%d in_flight=%d dur=%luus\n",
+                       "PRTS: state=%d ops=%d cur=%d (%s) fallback=%d | mp_status=%d in_flight=%d dur=%luus frames=%lu\n",
                        (int)g_prts.state, g_prts.operator_count, g_prts.operator_index, op_name,
                        g_prts.using_fallback ? 1 : 0,
                        (int)mediaplayer_get_status(&g_mediaplayer),
                        g_mediaplayer.items_in_flight,
-                       (unsigned long)g_mediaplayer.frame_duration_us);
+                       (unsigned long)g_mediaplayer.frame_duration_us,
+                       (unsigned long)mediaplayer_get_presented_frames(&g_mediaplayer));
             uint32_t defe_a0 = REG32(SUNIV_DEFE_BASE + 0x020);
             uint32_t ymin = 255U, ymax = 0U, ynonblk = 0U;
-            if (defe_a0 >= 0x03000000UL && defe_a0 < 0x03F80000UL) {
-                const uint8_t *yb = (const uint8_t *)(0x80000000UL + defe_a0);
-                for (uint32_t i = 0; i < 384U * 640U; i += 64U) {
+            uintptr_t pool_base = bsp_dma_pool_base();
+            size_t pool_total = bsp_dma_pool_total();
+            uintptr_t y_va = 0x80000000UL + (uintptr_t)defe_a0;
+            const uint32_t sample_bytes = 360U * 640U;
+            if (defe_a0 != 0U &&
+                pool_total > sample_bytes &&
+                y_va >= pool_base &&
+                (y_va - pool_base) <= (pool_total - sample_bytes)) {
+                const uint8_t *yb = (const uint8_t *)y_va;
+                for (uint32_t i = 0; i < sample_bytes; i += 64U) {
                     uint8_t v = yb[i];
                     if (v < ymin) ymin = v;
                     if (v > ymax) ymax = v;

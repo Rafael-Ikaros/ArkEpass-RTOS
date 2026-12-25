@@ -159,3 +159,17 @@ void bsp_dram_qos_init(void)
     REG32(SUNIV_DRAMC_BASE + 0x118) = 0x3000F000UL; /* DEBE: QoS=3, ACS=15 */
     REG32(SUNIV_DRAMC_BASE + 0x120) = 0x00000000UL; /* VE:   QoS=0, ACS=0  */
 }
+
+void bsp_dram_qos_set_for_panel(uint32_t panel_w)
+{
+    REG32(SUNIV_DRAMC_BASE + 0x11C) = 0x3000F000UL; /* DEFE: QoS=3, ACS=15 */
+    REG32(SUNIV_DRAMC_BASE + 0x118) = 0x3000F000UL; /* DEBE: QoS=3, ACS=15 */
+    if (panel_w > 0U && panel_w < 720U) {
+        /* 360x640 / 384x640 small panels run at 21-24 MHz PCLK with ample DRAM
+         * headroom; raise VE priority to QoS=1, ACS=4 to cut 720p decode + SDROT latency. */
+        REG32(SUNIV_DRAMC_BASE + 0x120) = 0x10004000UL;
+    } else {
+        /* Wide >=720p/800p panels (40-76.3 MHz): keep VE at QoS=0, ACS=0. */
+        REG32(SUNIV_DRAMC_BASE + 0x120) = 0x00000000UL;
+    }
+}
