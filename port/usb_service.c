@@ -9,10 +9,12 @@
 #include "task.h"
 
 #include "bsp_mmc.h"
+#include "bsp_spinand.h"
 #include "bsp_timer.h"
 #include "bsp_usb.h"
 #include "cli_shell.h"
 #include "net_service.h"
+#include "plat_soc.h"
 #include "suniv_regs.h"
 #include "usbd_core.h"
 #include "usb_mtp.h"
@@ -194,17 +196,47 @@ static const char *s_str_msc[]   = { "\x09\x04", "Rhodes Island", "ArkEPass Disk
 static char s_epass_serial_buf[24] = "EPASS-RTOS-0203";
 static const char *s_str_epass[] = { "\x09\x04", "Rhodes Island", "ArkEpass RTOS",  s_epass_serial_buf, "ePass USB Responder" };
 
+static uint32_t usb_fnv1a32(const uint8_t *data, size_t len)
+{
+    uint32_t h = 2166136261UL;
+    for (size_t i = 0; i < len; i++) {
+        h ^= data[i];
+        h *= 16777619UL;
+    }
+    return h ? h : 0xA55A0203UL;
+}
+
 static void usb_service_refresh_epass_serial(void)
 {
-    uint32_t sid[4] = {0};
-    /* Allwinner F1C200s SID base 0x01C23800 (4x32-bit unique chip ID) */
-    const volatile uint32_t *reg = (const volatile uint32_t *)(uintptr_t)0x01C23800UL;
-    for (int i = 0; i < 4; i++) {
-        sid[i] = reg[i];
-    }
-    uint32_t h = sid[0] ^ (sid[1] * 2654435761U) ^ (sid[2] * 2246822519U) ^ (sid[3] * 3266489917U);
-    if ((sid[0] | sid[1] | sid[2] | sid[3]) != 0U) {
+    /* 1. SPI-NAND factory OTP Unique ID (F1C100s/F1C200s has no hardware SID peripheral) */
+    uint8_t uid[16];
+    if (bsp_spinand_get_unique_id(uid)) {
+        uint32_t h = usb_fnv1a32(uid, sizeof(uid));
         snprintf(s_epass_serial_buf, sizeof(s_epass_serial_buf), "EP-0203-%08lX", (unsigned long)h);
+        return;
+    }
+
+    /* 2. Fallback for SD-only boards without SPI-NAND: 128-bit SD card hardware CID */
+    const mmc_card_info_t *mmc = bsp_mmc_get_info();
+    if (mmc && mmc->present && (mmc->cid[0] | mmc->cid[1] | mmc->cid[2] | mmc->cid[3]) != 0U) {
+        uint32_t h = usb_fnv1a32((const uint8_t *)mmc->cid, sizeof(mmc->cid));
+        snprintf(s_epass_serial_buf, sizeof(s_epass_serial_buf), "EP-0203-%08lX", (unsigned long)h);
+        return;
+    }
+
+    /* 3. Non-suniv SoCs (e.g. D1s) with real hardware SID at 0x01C23800 */
+    const plat_soc_info_t *soc = plat_soc_get_info();
+    if (soc && soc->soc_id != EPASS_SOC_SUNIV_F1C100S && soc->soc_id != EPASS_SOC_SUNIV_F1C200S) {
+        uint32_t sid[4] = {0};
+        const volatile uint32_t *reg = (const volatile uint32_t *)(uintptr_t)0x01C23800UL;
+        for (int i = 0; i < 4; i++) {
+            sid[i] = reg[i];
+        }
+        if ((sid[0] | sid[1] | sid[2] | sid[3]) != 0U) {
+            uint32_t h = usb_fnv1a32((const uint8_t *)sid, sizeof(sid));
+            snprintf(s_epass_serial_buf, sizeof(s_epass_serial_buf), "EP-0203-%08lX", (unsigned long)h);
+            return;
+        }
     }
 }
 
@@ -905,12 +937,13 @@ static void start_mode_locked(usb_svc_mode_t mode)
 
     (void)usbd_initialize(0, SUNIV_MUSB_BASE, usb_event_cb);
     s_stack_active = true;
-    printf("[usb] mode -> %s (VID=0x%04X PID=0x%04X)\n",
+    printf("[usb] mode -> %s (VID=0x%04X PID=0x%04X serial=%s)\n",
            usb_service_mode_name(mode), EPASS_USB_VID,
            mode == USB_SVC_MODE_MTP ? EPASS_PID_MTP :
            mode == USB_SVC_MODE_SERIAL ? EPASS_PID_CDC :
            mode == USB_SVC_MODE_RNDIS ? EPASS_PID_RNDIS :
-           mode == USB_SVC_MODE_EPASS ? EPASS_PID_EPASS : EPASS_PID_MSC);
+           mode == USB_SVC_MODE_EPASS ? EPASS_PID_EPASS : EPASS_PID_MSC,
+           usb_service_get_serial());
 }
 
 void usb_service_init(usb_svc_mode_t initial_mode, usb_dirty_notify_fn_t dirty_cb)
@@ -1077,6 +1110,18 @@ int usb_service_poll_frame_link(void)
         }
     }
     return 0;
+}
+
+const char *usb_service_get_serial(void)
+{
+    switch (s_mode) {
+        case USB_SVC_MODE_MTP:    return s_str_mtp[3];
+        case USB_SVC_MODE_SERIAL: return s_str_cdc[3];
+        case USB_SVC_MODE_RNDIS:  return s_str_rndis[3];
+        case USB_SVC_MODE_MSC:    return s_str_msc[3];
+        case USB_SVC_MODE_EPASS:  return s_epass_serial_buf;
+        default:                  return "";
+    }
 }
 
 const char *usb_service_mode_name(usb_svc_mode_t mode)

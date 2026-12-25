@@ -41,6 +41,7 @@ bool bsp_spinand_is_read_only(void);
 void bsp_spinand_set_read_only(bool ro);
 void bsp_spinand_set_speed(uint32_t speed_hz);
 const spinand_info_t *bsp_spinand_get_info(void);
+bool bsp_spinand_get_unique_id(uint8_t out_uid[16]);
 void bsp_spinand_get_stats(spinand_stats_t *out);
 void bsp_spinand_reset_stats(void);
 

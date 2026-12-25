@@ -26,6 +26,7 @@
 #define REG_CONFIG              0xB0U
 #define REG_STATUS              0xC0U
 
+#define CFG_OTP_ENABLE          0x40U
 #define CFG_ECC_ENABLE          0x10U
 #define CFG_WINBOND_BUF_READ    0x08U
 
@@ -43,6 +44,10 @@ static bool s_present = false;
 static bool s_read_only = true;
 static uint32_t s_active_die = 0xFFFFFFFFUL;
 static int s_bad_block_count_cache = -1;
+#if !defined(EPASS_SPL_BUILD)
+static uint8_t s_uid[16];
+static bool    s_uid_valid = false;
+#endif
 
 static void spinand_record_err(uint32_t op, uint32_t page, int rc, uint8_t st)
 {
@@ -195,6 +200,69 @@ static void spinand_unlock_and_config(void)
     }
 }
 
+#if !defined(EPASS_SPL_BUILD)
+/* Read factory-programmed 16-byte Unique ID from OTP Page 0x00 (Winbond W25N/W25M
+ * and compatible SPI-NAND parts store 16B UID followed by 16B bitwise complement).
+ * Always restores REG_CONFIG before returning so normal array reads are never affected. */
+static void spinand_probe_unique_id(void)
+{
+    uint8_t orig_cfg = 0;
+    uint8_t raw[32];
+    uint8_t page_cmd[4] = { CMD_PAGE_READ, 0x00U, 0x00U, 0x00U };
+    uint8_t cache_cmd[4] = { CMD_READ_FROM_CACHE, 0x00U, 0x00U, 0x00U };
+
+    s_uid_valid = false;
+    memset(s_uid, 0, sizeof(s_uid));
+
+    if (s_info.has_die_select && spinand_select_die_for_page(0U) != 0) {
+        return;
+    }
+    if (spinand_get_feature(REG_CONFIG, &orig_cfg) != 0) {
+        return;
+    }
+
+    uint8_t otp_cfg = (uint8_t)((orig_cfg | CFG_OTP_ENABLE) & (uint8_t)~CFG_ECC_ENABLE);
+    if (!s_info.is_macronix) {
+        otp_cfg |= CFG_WINBOND_BUF_READ;
+    }
+    if (spinand_set_feature(REG_CONFIG, otp_cfg) != 0) {
+        return;
+    }
+
+    memset(raw, 0, sizeof(raw));
+    int rc = bsp_spi0_cmd_write(page_cmd, 4, NULL, 0);
+    if (rc == 0) {
+        rc = spinand_wait_ready(NULL, 50000U);
+    }
+    if (rc == 0) {
+        rc = bsp_spi0_cmd_read(cache_cmd, 4, raw, sizeof(raw));
+    }
+
+    /* Unconditionally restore REG_CONFIG (clears OTP-E back to normal array mode) */
+    (void)spinand_set_feature(REG_CONFIG, orig_cfg);
+
+    if (rc != 0) {
+        return;
+    }
+
+    bool all_zero = true;
+    bool all_ff = true;
+    for (int i = 0; i < 16; i++) {
+        if ((uint8_t)(raw[i] ^ raw[16 + i]) != 0xFFU) {
+            return;
+        }
+        if (raw[i] != 0x00U) all_zero = false;
+        if (raw[i] != 0xFFU) all_ff = false;
+    }
+    if (all_zero || all_ff) {
+        return;
+    }
+
+    memcpy(s_uid, raw, sizeof(s_uid));
+    s_uid_valid = true;
+}
+#endif
+
 int bsp_spinand_init(bool read_only)
 {
     uint8_t rst = CMD_RESET;
@@ -300,6 +368,11 @@ int bsp_spinand_init(bool read_only)
 
     s_present = true;
 
+#if !defined(EPASS_SPL_BUILD)
+    /* Probe OTP Unique ID while SPI0 is still at the conservative 20 MHz probe clock */
+    spinand_probe_unique_id();
+#endif
+
     /* Raise SPI0 bus clock to 50 MHz (AHB 200 / 4, mid-window zero-adjustment) after ID probe */
     bsp_spi0_set_speed(50000000UL);
     s_stats.spi_hz = 50000000UL;
@@ -346,6 +419,22 @@ void bsp_spinand_set_speed(uint32_t speed_hz)
 const spinand_info_t *bsp_spinand_get_info(void)
 {
     return s_present ? &s_info : NULL;
+}
+
+bool bsp_spinand_get_unique_id(uint8_t out_uid[16])
+{
+#if !defined(EPASS_SPL_BUILD)
+    if (!s_uid_valid) {
+        return false;
+    }
+    if (out_uid) {
+        memcpy(out_uid, s_uid, sizeof(s_uid));
+    }
+    return true;
+#else
+    (void)out_uid;
+    return false;
+#endif
 }
 
 void bsp_spinand_get_stats(spinand_stats_t *out)

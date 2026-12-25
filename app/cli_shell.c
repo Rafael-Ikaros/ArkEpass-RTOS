@@ -423,6 +423,15 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                    (unsigned long)ni->page_size, (unsigned long)ni->oob_size,
                    (unsigned long)ni->pages_per_block, (unsigned long)ni->num_blocks,
                    bsp_spinand_is_read_only() ? 1 : 0);
+        {
+            uint8_t uid[16];
+            if (bsp_spinand_get_unique_id(uid)) {
+                cli_printf(out, ctx,
+                           "  UID=%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x\n",
+                           uid[0], uid[1], uid[2], uid[3], uid[4], uid[5], uid[6], uid[7],
+                           uid[8], uid[9], uid[10], uid[11], uid[12], uid[13], uid[14], uid[15]);
+            }
+        }
         if (argc >= 2 && strcmp(argv[1], "stats") == 0 && argc >= 3 && strcmp(argv[2], "reset") == 0) {
             bsp_spinand_reset_stats();
             diskio_rtos_reset_nand_stats();
@@ -1214,9 +1223,10 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             int rc = usb_service_set_mode_async(m, 200U);
             cli_printf(out, ctx, "USB mode -> %s (rc=%d)\n", usb_service_mode_name(m), rc);
         } else {
-            cli_printf(out, ctx, "USB: mode=%s configured=%d\n",
+            cli_printf(out, ctx, "USB: mode=%s configured=%d serial=%s\n",
                        usb_service_mode_name(usb_service_get_mode()),
-                       usb_service_is_configured() ? 1 : 0);
+                       usb_service_is_configured() ? 1 : 0,
+                       usb_service_get_serial());
         }
     } else if (strcmp(argv[0], "net") == 0) {
         char sbuf[256];
