@@ -1077,6 +1077,12 @@ static int xr819_hif_init_impl(const uint8_t mac_addr[6])
     for (int init_try = 0; init_try < 2; init_try++) {
         rc = bsp_sdio_init();
         if (rc != 0) {
+            printf("[xr819] bsp_sdio_init failed (rc=%d, try=%d/2)\n", rc, init_try + 1);
+            bsp_sdio_deinit();
+            if (init_try == 0) {
+                vTaskDelay(pdMS_TO_TICKS(100));
+                continue;
+            }
             return rc;
         }
 
@@ -1084,7 +1090,12 @@ static int xr819_hif_init_impl(const uint8_t mac_addr[6])
         cfg = 0U;
         rc = hif_reg_read32(HIF_CONFIG_REG_ID, &cfg);
         if (rc != 0) {
-            printf("[xr819] failed to read HIF_CONFIG_REG (rc=%d)\n", rc);
+            printf("[xr819] failed to read HIF_CONFIG_REG (rc=%d, try=%d/2)\n", rc, init_try + 1);
+            bsp_sdio_deinit();
+            if (init_try == 0) {
+                vTaskDelay(pdMS_TO_TICKS(100));
+                continue;
+            }
             return -2;
         }
         if (((cfg >> 24) & 0x4UL) != 0x4UL) {

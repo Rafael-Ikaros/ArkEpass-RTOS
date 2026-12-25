@@ -22,6 +22,7 @@ typedef void (*usb_dirty_notify_fn_t)(void);
 
 void usb_service_init(usb_svc_mode_t initial_mode, usb_dirty_notify_fn_t dirty_cb);
 int  usb_service_set_mode(usb_svc_mode_t mode);
+int  usb_service_set_mode_async(usb_svc_mode_t mode, uint32_t delay_ms);
 usb_svc_mode_t usb_service_get_mode(void);
 int  usb_service_enter_temp_rndis(usb_svc_mode_t *saved_mode);
 void usb_service_restore_temp_mode(usb_svc_mode_t saved_mode);

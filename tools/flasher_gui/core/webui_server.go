@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -109,6 +110,11 @@ type AppState struct {
 	wifiLastErr  string
 	wifiLastScan string
 	wifiProbeRaw string
+
+	// On-device remote metadata (works over RNDIS / Wi-Fi / EPM)
+	httpOTA       OTAStatusInfo
+	remoteApps    []string
+	remoteBootApp string
 
 	// Firmware & OTA bundle state
 	variants        []*FirmwareVariant
@@ -464,6 +470,7 @@ func (a *AppState) probeEpmAsync(verbose bool) {
 			if needRead {
 				_, _ = a.syncBambuFromDevice(false)
 			}
+			a.refreshDeviceMetaAsync()
 		}
 	}()
 }
@@ -575,6 +582,7 @@ func (a *AppState) probeRndisAsync(verbose bool) {
 		a.mu.Lock()
 		wasOnline := a.rndis.Online
 		wifiEmpty := a.wifiStatus.UpdatedAt == ""
+		metaEmpty := !a.httpOTA.Available || len(a.remoteApps) == 0 || a.remoteBootApp == ""
 		if a.targetIP == ip {
 			a.rndis = rndisStatus{Online: true, IP: ip, Model: model}
 		}
@@ -584,6 +592,36 @@ func (a *AppState) probeRndisAsync(verbose bool) {
 		}
 		if verbose || !wasOnline || wifiEmpty {
 			a.refreshWifiStatusAsync(false)
+		}
+		if verbose || !wasOnline || metaEmpty {
+			a.refreshDeviceMetaAsync()
+		}
+	}()
+}
+
+func (a *AppState) refreshDeviceMetaAsync() {
+	go func() {
+		if out, _, err := a.execRemoteCommandTimeout("ota status", 4*time.Second); err == nil {
+			st := ParseOTAStatusOutput(out)
+			if st.Available {
+				a.mu.Lock()
+				a.httpOTA = st
+				a.mu.Unlock()
+			}
+		}
+		if out, _, err := a.execRemoteCommandTimeout("app list", 3*time.Second); err == nil {
+			if apps := ParseAppListOutput(out); len(apps) > 0 {
+				a.mu.Lock()
+				a.remoteApps = apps
+				a.mu.Unlock()
+			}
+		}
+		if out, _, err := a.execRemoteCommandTimeout("bootapp", 3*time.Second); err == nil {
+			if ba := ParseBootAppOutput(out); ba != "" {
+				a.mu.Lock()
+				a.remoteBootApp = ba
+				a.mu.Unlock()
+			}
 		}
 	}()
 }
@@ -673,7 +711,7 @@ func (a *AppState) refreshBambuDevices() {
 // execRemoteCommand sends a CLI command over HTTP (RNDIS or Wi-Fi LAN IP) first,
 // then falls back to USB EPM.
 func (a *AppState) execRemoteCommand(cmd string) (string, string, error) {
-	return a.execRemoteCommandTimeout(cmd, 2500*time.Millisecond)
+	return a.execRemoteCommandTimeout(cmd, 5000*time.Millisecond)
 }
 
 func (a *AppState) execRemoteCommandTimeout(cmd string, timeout time.Duration) (string, string, error) {
@@ -682,7 +720,7 @@ func (a *AppState) execRemoteCommandTimeout(cmd string, timeout time.Duration) (
 		return "", "", fmt.Errorf("命令为空")
 	}
 	if timeout <= 0 {
-		timeout = 2500 * time.Millisecond
+		timeout = 5000 * time.Millisecond
 	}
 
 	ip := a.getTargetIP()
@@ -706,17 +744,243 @@ func (a *AppState) execRemoteCommandTimeout(cmd string, timeout time.Duration) (
 		return string(body), via, nil
 	}
 
-	// 2. Fallback: USB EPM ExecCommand
-	epm, err := OpenEPMClient()
+	// 2. Fallback: USB EPM ExecCommand (serialized with appStore.ioMu + Hello handshake)
+	out, err := a.appStore.ExecCommandTimeout(cmd, uint32(timeout.Milliseconds()))
 	if err != nil {
-		return "", "", fmt.Errorf("未检测到 %s (%s) 或 USB EPM 设备", via, ip)
-	}
-	defer epm.Close()
-	out, err := epm.ExecCommandTimeout(cmd, uint32(timeout.Milliseconds()))
-	if err != nil {
-		return "", "EPM", err
+		return "", "", fmt.Errorf("未检测到 %s (%s) 或 USB EPM 设备（%v）", via, ip, err)
 	}
 	return out, "EPM", nil
+}
+
+type otaProgressReader struct {
+	r       io.Reader
+	total   int
+	done    int
+	lastPct int
+	onPct   func(pct int, done, total int)
+}
+
+func (pr *otaProgressReader) Read(p []byte) (int, error) {
+	n, err := pr.r.Read(p)
+	if n > 0 {
+		pr.done += n
+		if pr.total > 0 && pr.onPct != nil {
+			pct := 6 + (pr.done*48)/pr.total
+			if pct >= pr.lastPct+3 || pr.done >= pr.total {
+				pr.lastPct = pct
+				pr.onPct(pct, pr.done, pr.total)
+			}
+		}
+	}
+	return n, err
+}
+
+func (a *AppState) startSmartOTAUpgrade(pkg *FirmwarePackage, autoReboot bool) {
+	finish := func(err error) {
+		a.mu.Lock()
+		a.busy = false
+		a.mu.Unlock()
+		if err == nil {
+			time.Sleep(1800 * time.Millisecond)
+			a.probeEpmAsync(false)
+			a.probeRndisAsync(false)
+		}
+	}
+
+	_, epmDev, _, _, _ := a.appStore.Snapshot()
+	if epmDev.Connected {
+		a.appStore.StartOTAUpgrade(pkg, autoReboot, a.setProgress, finish)
+		return
+	}
+
+	ip := a.getTargetIP()
+	via := "USB RNDIS"
+	if ip != DefaultDeviceIP {
+		via = "Wi-Fi 局域网"
+	}
+
+	go func() {
+		var finalErr error
+		defer func() { finish(finalErr) }()
+
+		a.setProgress(4, fmt.Sprintf("正在通过 %s (%s) 上传固件包 (%.2f MB)...", via, ip, float64(len(pkg.Raw))/(1024*1024)),
+			fmt.Sprintf("[OTA 升级:%s] 尝试 HTTP 直传 %s (%d B) -> http://%s/api/ota/upload", via, pkg.ReleaseTag, len(pkg.Raw), ip))
+
+		pr := &otaProgressReader{
+			r:       bytes.NewReader(pkg.Raw),
+			total:   len(pkg.Raw),
+			lastPct: 6,
+			onPct: func(pct, done, total int) {
+				a.setProgress(pct, fmt.Sprintf("正在上传 OTA 固件包 (%s)... %.2f / %.2f MB",
+					via, float64(done)/(1024*1024), float64(total)/(1024*1024)), "")
+			},
+		}
+
+		req, err := http.NewRequest("POST", "http://"+ip+"/api/ota/upload", pr)
+		if err != nil {
+			finalErr = err
+			a.setProgress(0, "OTA 请求创建失败: "+err.Error(), "[OTA 升级] "+err.Error())
+			return
+		}
+		req.ContentLength = int64(len(pkg.Raw))
+		req.Header.Set("Content-Type", "application/octet-stream")
+
+		upCli := deviceHTTPClient(90 * time.Second)
+		resp, err := upCli.Do(req)
+		if err != nil {
+			finalErr = err
+			a.setProgress(0, "HTTP OTA 上传失败: "+err.Error(), "[OTA 升级] 上传连接失败: "+err.Error())
+			return
+		}
+		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		resp.Body.Close()
+
+		var upRes struct {
+			OK    bool   `json:"ok"`
+			Bytes int    `json:"bytes"`
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(bodyBytes, &upRes)
+
+		if resp.StatusCode != 200 || !upRes.OK {
+			// Legacy firmware without POST /api/ota/upload returns /api/status JSON without "ok":true.
+			isLegacyFallback := upRes.Error == "" && strings.Contains(string(bodyBytes), "\"device\"")
+			if isLegacyFallback && ip == DefaultDeviceIP {
+				a.setProgress(12, "检测到旧版固件，正在自动切换 USB 至 EPM 模式进行 OTA...",
+					"[OTA 升级] 板端旧固件暂不支持 HTTP OTA，发送 `usb mode epm` 自动切至 EPM 通道...")
+				shortCli := deviceHTTPClient(1500 * time.Millisecond)
+				if r2, e2 := shortCli.Get("http://" + ip + "/api/cmd?c=" + url.QueryEscape("usb mode epm")); e2 == nil {
+					_, _ = io.ReadAll(io.LimitReader(r2.Body, 256))
+					r2.Body.Close()
+				}
+				epmReady := false
+				for i := 0; i < 20; i++ {
+					time.Sleep(500 * time.Millisecond)
+					if c, e := OpenEPMClient(); e == nil {
+						c.Close()
+						epmReady = true
+						break
+					}
+				}
+				if !epmReady {
+					finalErr = fmt.Errorf("自动切换 EPM 模式超时，请手动切换设备到 EPM 模式后重试")
+					a.setProgress(0, finalErr.Error(), "[OTA 升级] "+finalErr.Error())
+					return
+				}
+				doneCh := make(chan error, 1)
+				a.appStore.StartOTAUpgrade(pkg, autoReboot, a.setProgress, func(e error) { doneCh <- e })
+				finalErr = <-doneCh
+				return
+			}
+			if isLegacyFallback {
+				finalErr = fmt.Errorf("当前板端旧固件暂不支持 Wi-Fi 无线 OTA，请插 USB 线完成本次升级（升级后即支持无线 OTA）")
+			} else if upRes.Error != "" {
+				finalErr = fmt.Errorf("板端接收 OTA 文件失败: %s", upRes.Error)
+			} else {
+				finalErr = fmt.Errorf("板端接收 OTA 文件失败 (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(bodyBytes)))
+			}
+			a.setProgress(0, finalErr.Error(), "[OTA 升级] "+finalErr.Error())
+			return
+		}
+
+		a.setProgress(56, "上传完成，启动板端 A/B 槽位擦写与 CRC32 回读校验...",
+			fmt.Sprintf("[OTA 升级:%s] 上传完成 (%d B)，触发板端 /api/ota/flash...", via, upRes.Bytes))
+
+		ctrlCli := deviceHTTPClient(8 * time.Second)
+		fResp, err := ctrlCli.Post("http://"+ip+"/api/ota/flash", "application/json", nil)
+		if err != nil {
+			finalErr = err
+			a.setProgress(0, "触发板端 OTA 擦写失败: "+err.Error(), "[OTA 升级] "+err.Error())
+			return
+		}
+		fBody, _ := io.ReadAll(io.LimitReader(fResp.Body, 2048))
+		fResp.Body.Close()
+		var fRes struct {
+			OK    bool   `json:"ok"`
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(fBody, &fRes)
+		if !fRes.OK {
+			msg := fRes.Error
+			if msg == "" {
+				msg = strings.TrimSpace(string(fBody))
+			}
+			finalErr = fmt.Errorf("板端启动 OTA 擦写失败: %s", msg)
+			a.setProgress(0, finalErr.Error(), "[OTA 升级] "+finalErr.Error())
+			return
+		}
+
+		deadline := time.Now().Add(150 * time.Second)
+		lastStage := ""
+		flashOK := false
+		for time.Now().Before(deadline) {
+			time.Sleep(500 * time.Millisecond)
+			pResp, perr := ctrlCli.Get("http://" + ip + "/api/ota/progress")
+			if perr != nil {
+				continue
+			}
+			pBody, _ := io.ReadAll(io.LimitReader(pResp.Body, 2048))
+			pResp.Body.Close()
+			var pRes struct {
+				Running bool   `json:"running"`
+				Done    bool   `json:"done"`
+				OK      bool   `json:"ok"`
+				Pct     int    `json:"pct"`
+				RC      int    `json:"rc"`
+				Stage   string `json:"stage"`
+				Error   string `json:"error"`
+			}
+			if json.Unmarshal(pBody, &pRes) != nil {
+				continue
+			}
+			uiPct := 58 + (pRes.Pct*37)/100
+			if uiPct > 95 {
+				uiPct = 95
+			}
+			stg := pRes.Stage
+			if stg == "" {
+				stg = "板端正在擦写并校验 A/B 槽位..."
+			}
+			logLine := ""
+			if stg != lastStage {
+				lastStage = stg
+				logLine = fmt.Sprintf("[OTA 升级:%s] %s (%d%%)", via, stg, pRes.Pct)
+			}
+			a.setProgress(uiPct, stg, logLine)
+			if pRes.Done {
+				if !pRes.OK {
+					errTxt := pRes.Error
+					if errTxt == "" {
+						errTxt = fmt.Sprintf("板端 OTA 失败 (rc=%d)", pRes.RC)
+					}
+					finalErr = fmt.Errorf("%s", errTxt)
+					a.setProgress(0, "OTA 写入失败: "+errTxt, "[OTA 升级] 失败: "+errTxt)
+					return
+				}
+				flashOK = true
+				break
+			}
+			if !pRes.Running && !pRes.Done {
+				finalErr = fmt.Errorf("板端 OTA 任务意外中止")
+				a.setProgress(0, finalErr.Error(), "[OTA 升级] "+finalErr.Error())
+				return
+			}
+		}
+
+		if !flashOK {
+			finalErr = fmt.Errorf("等待板端 OTA 擦写完成超时（150 秒），请检查设备连接后刷新槽位状态")
+			a.setProgress(0, finalErr.Error(), "[OTA 升级] "+finalErr.Error())
+			return
+		}
+
+		if autoReboot {
+			a.setProgress(97, "OTA 校验通过！正在重启进入新系统槽位...", "[OTA 升级] 校验通过，发送 reboot 试启动新槽位。")
+			_, _, _ = a.execRemoteCommandTimeout("reboot", 3*time.Second)
+			a.setProgress(100, "OTA 升级完成！设备正在重启进入新版本（异常将自动回滚）", "[OTA 升级] 已重启设备。")
+		} else {
+			a.setProgress(100, "OTA 写入并校验通过！重启设备即可进入新版本", "[OTA 升级] 写入完成，等待手动重启。")
+		}
+	}()
 }
 
 func (a *AppState) startBackgroundMonitors(stopCh <-chan struct{}) {
@@ -958,6 +1222,13 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			})
 		}
 
+		otaOut := epmDev.OTAStatus
+		if !otaOut.Available && a.httpOTA.Available {
+			otaOut = a.httpOTA
+		}
+		appsCopy := make([]string, len(a.remoteApps))
+		copy(appsCopy, a.remoteApps)
+
 		resp := map[string]any{
 			"app_version":  DisplayAppVersion(),
 			"platform":     caps.Platform,
@@ -985,7 +1256,11 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 				"nand_total": epmDev.NANDTotalBytes,
 				"nand_free":  epmDev.NANDFreeBytes,
 			},
-			"ota": epmDev.OTAStatus,
+			"ota": otaOut,
+			"remote": map[string]any{
+				"apps":     appsCopy,
+				"boot_app": a.remoteBootApp,
+			},
 			"rndis": map[string]any{
 				"online":     a.rndis.Online,
 				"ip":         a.rndis.IP,
@@ -1205,6 +1480,25 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		if err != nil {
 			writeJSON(w, map[string]any{"error": err.Error()})
 			return
+		}
+		trimmedCmd := strings.ToLower(strings.TrimSpace(req.Cmd))
+		if strings.HasPrefix(trimmedCmd, "bootapp") {
+			if ba := ParseBootAppOutput(out); ba != "" {
+				a.mu.Lock()
+				a.remoteBootApp = ba
+				a.mu.Unlock()
+			}
+		} else if trimmedCmd == "app list" {
+			if apps := ParseAppListOutput(out); len(apps) > 0 {
+				a.mu.Lock()
+				a.remoteApps = apps
+				a.mu.Unlock()
+			}
+		} else if trimmedCmd == "usb mode epm" {
+			go func() {
+				time.Sleep(2200 * time.Millisecond)
+				a.probeEpmAsync(true)
+			}()
 		}
 		a.appendLog(fmt.Sprintf("[遥控:%s] %s", via, req.Cmd))
 		writeJSON(w, map[string]any{"via": via, "output": out})
@@ -1541,7 +1835,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		writeJSON(w, map[string]any{"ok": true, "message": "已切换固件版本"})
 	})
 
-	// Zero-FEL A/B OTA upgrade over USB EPM
+	// Zero-FEL A/B OTA upgrade over USB EPM, USB RNDIS, or Wi-Fi HTTP
 	mux.HandleFunc("/api/ota/upgrade", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			AutoReboot *bool `json:"auto_reboot"`
@@ -1551,10 +1845,16 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		if req.AutoReboot != nil {
 			autoReboot = *req.AutoReboot
 		}
+		_, epmDev, _, _, _ := a.appStore.Snapshot()
 		a.mu.Lock()
 		if a.busy || a.fwPkg == nil {
 			a.mu.Unlock()
 			writeJSON(w, map[string]any{"error": "请先选择固件或等待当前任务完成"})
+			return
+		}
+		if !epmDev.Connected && !a.rndis.Online {
+			a.mu.Unlock()
+			writeJSON(w, map[string]any{"error": "未检测到在线设备（请连接 USB RNDIS / EPM 或确认板端 Wi-Fi IP 在线）"})
 			return
 		}
 		pkg := a.fwPkg
@@ -1563,15 +1863,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		a.progressStage = "准备启动 A/B OTA 升级..."
 		a.mu.Unlock()
 
-		a.appStore.StartOTAUpgrade(pkg, autoReboot, a.setProgress, func(err error) {
-			a.mu.Lock()
-			a.busy = false
-			a.mu.Unlock()
-			if err == nil {
-				time.Sleep(1500 * time.Millisecond)
-				a.probeEpmAsync(false)
-			}
-		})
+		a.startSmartOTAUpgrade(pkg, autoReboot)
 		writeJSON(w, map[string]any{"message": "已开始免拆机 A/B OTA 升级..."})
 	})
 	mux.HandleFunc("/api/ota/confirm", func(w http.ResponseWriter, r *http.Request) {
@@ -1582,6 +1874,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		}
 		a.appendLog(fmt.Sprintf("[OTA:%s] %s", via, strings.TrimSpace(out)))
 		a.probeEpmAsync(false)
+		a.refreshDeviceMetaAsync()
 		writeJSON(w, map[string]any{"message": "已确认当前 A/B 槽位稳定", "output": out})
 	})
 	mux.HandleFunc("/api/ota/rollback", func(w http.ResponseWriter, r *http.Request) {
@@ -1592,6 +1885,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		}
 		a.appendLog(fmt.Sprintf("[OTA:%s] %s", via, strings.TrimSpace(out)))
 		a.probeEpmAsync(false)
+		a.refreshDeviceMetaAsync()
 		writeJSON(w, map[string]any{"message": "已标记回滚上一槽位，重启后生效", "output": out})
 	})
 

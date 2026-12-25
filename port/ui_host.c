@@ -495,7 +495,13 @@ static void ui_task_entry(void *arg)
     uint8_t boot_style = cfg ? cfg->boot_style : 0U;
 
     /* Auto-detect ArkEPass B0.1 (SSD2828 chip ID 0x2828) on first unconfigured boot */
-    if (cfg && !cfg->hw_configured && bsp_disp_probe_ssd2828()) {
+    if (cfg && !cfg->hw_configured &&
+#ifdef EPASS_BIGSCREEN_LITE
+        true
+#else
+        bsp_disp_probe_ssd2828()
+#endif
+    ) {
         printf("[disp] Auto-detected ArkEPass B0.1 (SSD2828 0x2828, 800x1280 LCD10)\n");
         rev = EPASS_BOARD_REV_B0_1;
         scr = EPASS_SCREEN_LCD10_SSD2828;
@@ -504,6 +510,8 @@ static void ui_task_entry(void *arg)
         cfg->screen_type = scr;
         cfg->swap_br = 1U;
         cfg->usb_mode = 2U; /* B0.1 has no physical buttons: default to USB RNDIS (192.168.7.1) remote control */
+        cfg->hw_configured = 1U;
+        cfg->onboarding_done = 1U;
         (void)vfs_save_syscfg();
     }
 

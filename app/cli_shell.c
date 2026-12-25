@@ -1203,7 +1203,7 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                 cli_printf(out, ctx, "Unknown USB mode '%s' (epm|mtp|cdc|rndis|msc|none)\n", argv[2]);
                 return;
             }
-            int rc = usb_service_set_mode(m);
+            int rc = usb_service_set_mode_async(m, 200U);
             cli_printf(out, ctx, "USB mode -> %s (rc=%d)\n", usb_service_mode_name(m), rc);
         } else {
             cli_printf(out, ctx, "USB: mode=%s configured=%d\n",

@@ -9,6 +9,7 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "boot_splash.h"
+#include "bsp_disp.h"
 #include "bsp_mmc.h"
 #include "bsp_spinand.h"
 #include "bsp_timer.h"
@@ -398,10 +399,15 @@ int vfs_storage_mount_sd(void)
 {
 #ifndef EPASS_HOST_TEST
     /* ArkEPass B0.1 wires PF0-PF5 (mmc0) to the onboard XR819 SDIO Wi-Fi chip, not a TF slot. */
+#ifdef EPASS_BIGSCREEN_LITE
+    s_sd_mounted = false;
+    return -1;
+#else
     if (s_syscfg.board_rev == EPASS_BOARD_REV_B0_1) {
         s_sd_mounted = false;
         return -1;
     }
+#endif
     if (bsp_mmc_init() != 0) {
         s_sd_mounted = false;
         return -1;
@@ -639,16 +645,61 @@ int vfs_storage_init(bool nand_read_only)
     s_nand_ro = nand_read_only;
     syscfg_defaults(&s_syscfg);
 
-    (void)vfs_storage_mount_sd();
 #ifndef EPASS_HOST_TEST
-    /* Only attempt DHARA mount on NAND when writes are enabled or a DHARA map already exists */
+    /* Mount SPI-NAND and load syscfg FIRST so B0.1 (where PF0-PF5/mmc0 is wired to
+     * XR819 SDIO Wi-Fi rather than a TF slot) never triggers bsp_mmc_init() on mmc0. */
     if (!nand_read_only) {
         (void)vfs_storage_mount_nand(true);
     } else {
         (void)bsp_spinand_init(true);
     }
+
+    if (s_nand_mounted) {
+        syscfg_backend_t be = {
+            .read_slot = fatfs_syscfg_read,
+            .write_slot = fatfs_syscfg_write,
+            .ctx = (void *)"1:",
+        };
+        (void)syscfg_load(&be, &s_syscfg);
+    }
+
+    bool is_b01 = (s_syscfg.board_rev == EPASS_BOARD_REV_B0_1);
+#ifdef EPASS_BIGSCREEN_LITE
+    is_b01 = true;
+#else
+    if (!is_b01 && !s_syscfg.hw_configured && bsp_disp_probe_ssd2828()) {
+        is_b01 = true;
+    }
 #endif
 
+    if (is_b01) {
+        s_sd_mounted = false;
+        if (!s_syscfg.hw_configured ||
+            s_syscfg.board_rev != EPASS_BOARD_REV_B0_1 ||
+            s_syscfg.screen_type != EPASS_SCREEN_LCD10_SSD2828) {
+            printf("[vfs] Auto-configuring ArkEPass B0.1 (SSD2828 LCD10, RNDIS, skip HW wizard)\n");
+            s_syscfg.board_rev = EPASS_BOARD_REV_B0_1;
+            s_syscfg.screen_type = EPASS_SCREEN_LCD10_SSD2828;
+            s_syscfg.swap_br = 1U;
+            s_syscfg.usb_mode = 2U; /* USB_SVC_MODE_RNDIS */
+            s_syscfg.hw_configured = 1U;
+            s_syscfg.onboarding_done = 1U;
+            (void)vfs_save_syscfg();
+        }
+    } else {
+        (void)vfs_storage_mount_sd();
+        const char *cfg_drv = active_cfg_drive();
+        if (cfg_drv != NULL && (!s_nand_mounted || cfg_drv[0] == '0')) {
+            syscfg_backend_t be = {
+                .read_slot = fatfs_syscfg_read,
+                .write_slot = fatfs_syscfg_write,
+                .ctx = (void *)cfg_drv,
+            };
+            (void)syscfg_load(&be, &s_syscfg);
+        }
+    }
+#else
+    (void)vfs_storage_mount_sd();
     const char *cfg_drv = active_cfg_drive();
     if (cfg_drv != NULL) {
         syscfg_backend_t be = {
@@ -658,6 +709,7 @@ int vfs_storage_init(bool nand_read_only)
         };
         (void)syscfg_load(&be, &s_syscfg);
     }
+#endif
     return 0;
 }
 

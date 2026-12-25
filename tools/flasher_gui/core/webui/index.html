@@ -541,18 +541,18 @@ body.is-mobile .mobile-nav{
               </div>
               <div class="row">
                 <span style="font-size:12px;color:var(--muted)">一键切换应用：</span>
-                <button class="sm primary" onclick="remoteCmd('app switch bambu_panel')">拓竹副屏</button>
-                <button class="sm primary mob-hide" id="btn-ov-app-cast" onclick="remoteCmd('app switch usb_cast')">电脑投屏</button>
-                <button class="sm mob-hide" id="btn-ov-app-pcmon" onclick="remoteCmd('app switch pc_monitor')">性能监控</button>
-                <button class="sm" onclick="remoteCmd('app switch bilibili')">bilibili</button>
-                <button class="sm danger" onclick="remoteCmd('app stop')">停止应用</button>
+                <button class="sm primary" id="btn-ov-app-bambu" data-appslug="bambu_panel" onclick="switchQuickApp('bambu_panel','拓竹副屏')">拓竹副屏</button>
+                <button class="sm primary mob-hide" id="btn-ov-app-cast" data-appslug="usb_cast" onclick="switchQuickApp('usb_cast','电脑投屏')">电脑投屏</button>
+                <button class="sm mob-hide" id="btn-ov-app-pcmon" data-appslug="pc_monitor" onclick="switchQuickApp('pc_monitor','性能监控')">性能监控</button>
+                <button class="sm" id="btn-ov-app-bili" data-appslug="bilibili" onclick="switchQuickApp('bilibili','bilibili')">bilibili</button>
+                <button class="sm danger" id="btn-ov-app-stop" onclick="stopQuickApp()">停止应用</button>
               </div>
               <div class="row spread">
                 <div class="row">
                   <span style="font-size:12px;color:var(--muted)">开机默认启动：</span>
-                  <button class="sm" onclick="setBootApp('bambu_panel')">拓竹副屏</button>
-                  <button class="sm mob-hide" id="btn-ov-boot-cast" onclick="setBootApp('usb_cast')">电脑投屏</button>
-                  <button class="sm" onclick="setBootApp('none')">仅主菜单</button>
+                  <button class="sm" data-bootapp="bambu_panel" onclick="setBootApp('bambu_panel')">拓竹副屏</button>
+                  <button class="sm mob-hide" id="btn-ov-boot-cast" data-bootapp="usb_cast" onclick="setBootApp('usb_cast')">电脑投屏</button>
+                  <button class="sm" data-bootapp="none" onclick="setBootApp('none')">仅主菜单</button>
                   <button class="sm" onclick="readBootApp()">读取</button>
                   <span class="badge" id="ov-bootapp-badge">未读取</span>
                 </div>
@@ -865,19 +865,19 @@ body.is-mobile .mobile-nav{
         <!-- Path C: Zero-FEL A/B OTA Upgrade -->
         <div class="card ota-card" id="card-path-ota">
           <div class="card-hdr">
-            <div class="card-title"><span id="ota-card-title">路径 C · 免拆机一键 A/B OTA 升级</span> <span class="badge" id="ota-path-badge">需 EPM 连接</span> <span class="badge warn" id="ota-upd-badge" style="display:none"></span></div>
+            <div class="card-title"><span id="ota-card-title">路径 C · 免拆机一键 A/B OTA 升级</span> <span class="badge" id="ota-path-badge">待连接</span> <span class="badge warn" id="ota-upd-badge" style="display:none"></span></div>
             <div class="row">
-              <button class="sm amber" id="btn-ota-to-epm" style="display:none" onclick="remoteCmd('usb mode epm')">一键切到 EPM 模式</button>
-              <button class="sm" onclick="apiPost('/api/epm/probe',{})">刷新 A/B 槽位</button>
+              <button class="sm amber" id="btn-ota-to-epm" style="display:none" onclick="remoteCmd('usb mode epm')">切换 EPM 模式</button>
+              <button class="sm" onclick="probeAll()">刷新 A/B 槽位</button>
             </div>
           </div>
           <div class="ota-kv-grid">
-            <div class="kv"><div class="k">当前运行槽位 / 状态</div><div class="v" id="ota-booted">未连接 EPM 设备</div></div>
+            <div class="kv"><div class="k">当前运行槽位 / 状态</div><div class="v" id="ota-booted">未连接设备</div></div>
             <div class="kv"><div class="k">Slot A 版本</div><div class="v" id="ota-slot-a">—</div></div>
             <div class="kv"><div class="k">Slot B 版本</div><div class="v" id="ota-slot-b">—</div></div>
           </div>
           <div class="row spread">
-            <div class="card-sub" id="ota-card-desc">无需进 FEL、不丢素材与配置：经 WinUSB 上传当前所选固件至非活动槽，回读 CRC32 通过后试启动（异常自动回滚）。</div>
+            <div class="card-sub" id="ota-card-desc">无需进 FEL、不丢素材与配置：支持通过 USB RNDIS、Wi-Fi 局域网或 WinUSB EPM 上传当前所选固件至非活动槽，回读 CRC32 通过后试启动（异常自动回滚）。</div>
             <div class="row">
               <button class="primary" id="btn-ota-upgrade" onclick="startOtaUpgrade()">⚡ 一键 OTA 升级</button>
               <button class="sm success" id="btn-ota-confirm" onclick="apiPost('/api/ota/confirm',{})" style="display:none">确认当前槽位</button>
@@ -2224,27 +2224,65 @@ async function remoteCmd(cmd){
     const out = document.getElementById('cli-out');
     if(out) out.value = j.output || '(OK)';
   }
+  if(cmd === 'usb mode epm' && j && !j.error){
+    toast('已发送切 EPM 指令，约 2 秒后自动识别 WinUSB...');
+    setTimeout(()=>apiPost('/api/epm/probe',{quiet:false}), 2400);
+    return j;
+  }
   if(hasCap('rndis')) setTimeout(snapNow, 420);
   return j;
 }
 
-function updateBootAppBadgeFromOutput(txt){
-  const el = document.getElementById('ov-bootapp-badge');
-  if(!el || !txt) return;
-  const m = txt.match(/boot_app=([a-z0-9_]+)/i);
-  if(m){
-    const v = m[1].toLowerCase();
-    const map = { bambu_panel: '拓竹副屏', usb_cast: '电脑投屏', none: '仅主菜单' };
-    el.className = 'badge ' + (v === 'none' ? '' : 'ok');
-    el.textContent = '开机默认: ' + (map[v] || v);
+async function switchQuickApp(slug, label){
+  const j = await remoteCmd('app switch ' + slug);
+  if(!j || j.error) return;
+  const txt = (j.output || '').trim();
+  if(/QUEUED/i.test(txt)){
+    toast('正在切换至：' + label);
+  } else if(/Unknown app/i.test(txt)){
+    toast('切换失败：当前固件未安装「' + label + '」(' + slug + ')');
+  } else if(/BUSY/i.test(txt)){
+    toast('设备正忙，请先点击「停止应用」后再试');
+  } else if(txt){
+    toast(txt);
   }
 }
 
+async function stopQuickApp(){
+  const j = await remoteCmd('app stop');
+  if(!j || j.error) return;
+  toast('已发送停止当前应用指令');
+}
+
+function applyBootAppUI(val){
+  const v = (val || '').toLowerCase();
+  const el = document.getElementById('ov-bootapp-badge');
+  const map = { bambu_panel: '拓竹副屏', usb_cast: '电脑投屏', none: '仅主菜单' };
+  if(el && v){
+    el.className = 'badge ' + (v === 'none' ? '' : 'ok');
+    el.textContent = '开机默认: ' + (map[v] || v);
+  }
+  document.querySelectorAll('[data-bootapp]').forEach(btn=>{
+    btn.classList.toggle('primary', !!v && btn.dataset.bootapp === v);
+  });
+}
+
+function updateBootAppBadgeFromOutput(txt){
+  if(!txt) return;
+  const m = txt.match(/boot_app=([a-z0-9_]+)/i);
+  if(m) applyBootAppUI(m[1]);
+}
+
 async function setBootApp(slug){
+  const map = { bambu_panel: '拓竹副屏', usb_cast: '电脑投屏', none: '仅主菜单' };
   const j = await remoteCmd('bootapp ' + slug);
-  if(j && j.output){
-    updateBootAppBadgeFromOutput(j.output);
-    toast('已保存开机默认启动: ' + slug);
+  if(!j || j.error) return;
+  const txt = (j.output || '').trim();
+  updateBootAppBadgeFromOutput(txt);
+  if(/saved\s*\(rc=0\)/i.test(txt)){
+    toast('已保存开机默认启动：' + (map[slug] || slug));
+  } else {
+    toast('保存开机默认启动失败：' + (txt || '未收到保存确认'));
   }
 }
 
@@ -2252,6 +2290,7 @@ async function readBootApp(){
   const j = await remoteCmd('bootapp');
   if(j && j.output){
     updateBootAppBadgeFromOutput(j.output);
+    toast('当前开机默认：' + j.output.trim().split('\n')[0]);
   }
 }
 
@@ -2344,7 +2383,10 @@ async function startSDWrite(){
 }
 async function selectFwVariant(id){ await apiPost('/api/fw/select-variant',{id}); }
 async function startOtaUpgrade(){
-  const proto = hasCap('mobile') ? 'USB EPM' : 'WinUSB EPM';
+  let proto = hasCap('mobile') ? 'USB EPM' : 'WinUSB EPM';
+  if(S && !S.epm.connected && S.rndis && S.rndis.online){
+    proto = S.rndis.is_wifi_ip ? `Wi-Fi (${S.rndis.target_ip || S.rndis.ip})` : 'USB RNDIS';
+  }
   if(!confirm(`即将通过 ${proto} 将当前所选固件写入非活动 A/B 槽位，并在 CRC32 校验通过后自动重启进入新版本。\n\n确定开始 OTA 升级吗？`)) return;
   await apiPost('/api/ota/upgrade',{auto_reboot:true});
 }
@@ -2804,39 +2846,59 @@ function renderState(s){
   document.getElementById('fel-nand').textContent = s.fel.nand || '—';
   document.getElementById('btn-start-nand').disabled = s.busy || !s.flash.has_fw;
 
+  // Overview remote apps & boot_app live sync
+  const rem = s.remote || {};
+  if(rem.boot_app){
+    applyBootAppUI(rem.boot_app);
+  }
+  const availApps = Array.isArray(rem.apps) ? rem.apps : [];
+  document.querySelectorAll('[data-appslug]').forEach(btn=>{
+    const slug = btn.dataset.appslug;
+    if(availApps.length > 0){
+      const ok = availApps.includes(slug);
+      btn.disabled = !ok;
+      btn.title = ok ? '' : '当前固件未内置或未安装此应用（如大屏精简版仅含拓竹副屏与电脑投屏）';
+    } else {
+      btn.disabled = false;
+      btn.title = '';
+    }
+  });
+
   // Path C: OTA status
   const ota = s.ota || {};
+  const otaOnline = !!(s.epm.connected || rndisOnline);
+  const otaLinkLbl = s.epm.connected ? 'EPM' : (s.rndis.is_wifi_ip ? 'Wi-Fi' : 'RNDIS');
   const otaBadge = document.getElementById('ota-path-badge');
   if(otaBadge){
-    if(s.epm.connected && ota.available){
+    if(otaOnline && ota.available){
       otaBadge.className = 'badge ' + (ota.trial_pending ? 'warn' : 'ok');
-      otaBadge.textContent = ota.trial_pending ? `Slot ${ota.booted_slot} 试运行中（待确认）` : `EPM 就绪 · Slot ${ota.booted_slot}`;
-    } else if(s.epm.connected){
+      otaBadge.textContent = ota.trial_pending ? `Slot ${ota.booted_slot} 试运行中（待确认）` : `${otaLinkLbl} 就绪 · Slot ${ota.booted_slot}`;
+    } else if(otaOnline){
       otaBadge.className = 'badge info';
-      otaBadge.textContent = 'EPM 已连接';
+      otaBadge.textContent = `${otaLinkLbl} 已连接`;
     } else {
       otaBadge.className = 'badge';
-      otaBadge.textContent = '需 EPM 连接';
+      otaBadge.textContent = '待连接设备';
     }
   }
   const btnOtaEpm = document.getElementById('btn-ota-to-epm');
-  if(btnOtaEpm) btnOtaEpm.style.display = (!s.epm.connected && s.rndis.online) ? 'inline-flex' : 'none';
+  if(btnOtaEpm) btnOtaEpm.style.display = (!s.epm.connected && rndisOnline && !s.rndis.is_wifi_ip) ? 'inline-flex' : 'none';
   const otaBoot = document.getElementById('ota-booted');
   if(otaBoot){
     otaBoot.textContent = ota.available
       ? `Slot ${ota.booted_slot}（已确认: Slot ${ota.confirmed_slot}${ota.trial_pending ? ` · 剩余试启 ${ota.tries_left} 次` : ''}）`
-      : (s.epm.connected ? '设备已连接（点击刷新读取 A/B 状态）' : '未连接 EPM 设备');
+      : (otaOnline ? `已通过 ${otaLinkLbl} 连接（点击刷新读取 A/B 状态）` : '未连接设备（支持 RNDIS / Wi-Fi / EPM）');
   }
   const otaA = document.getElementById('ota-slot-a');
   if(otaA) otaA.textContent = ota.available ? (ota.slot_a_valid ? (ota.slot_a_tag || 'VALID') : '空') : '—';
   const otaB = document.getElementById('ota-slot-b');
   if(otaB) otaB.textContent = ota.available ? (ota.slot_b_valid ? (ota.slot_b_tag || 'VALID') : '空') : '—';
   const btnOtaUpg = document.getElementById('btn-ota-upgrade');
-  if(btnOtaUpg) btnOtaUpg.disabled = s.busy || !s.epm.connected || !s.flash.has_fw;
+  if(btnOtaUpg) btnOtaUpg.disabled = s.busy || !otaOnline || !s.flash.has_fw;
   const btnOtaConf = document.getElementById('btn-ota-confirm');
   if(btnOtaConf) btnOtaConf.style.display = (ota.available && ota.trial_pending) ? 'inline-flex' : 'none';
   const btnOtaRb = document.getElementById('btn-ota-rollback');
-  if(btnOtaRb) btnOtaRb.disabled = s.busy || !(s.epm.connected || s.rndis.online);
+  if(btnOtaRb) btnOtaRb.disabled = s.busy || !otaOnline;
 
   const nandBadge = document.getElementById('nand-path-badge');
   if(nandBadge){

@@ -101,3 +101,28 @@ func TestInspectSDImageZipBytes(t *testing.T) {
 		t.Fatalf("unexpected SDImageInfo: %+v", info)
 	}
 }
+
+func TestParseAppListAndBootAppOutput(t *testing.T) {
+	rawApps := `Available native apps (3):
+  [0] bambu_panel (拓竹副屏) [builtin]
+  [1] usb_cast (电脑投屏) [builtin]
+  [2] system_maintenance (系统维护) [builtin]
+`
+	got := ParseAppListOutput(rawApps)
+	want := []string{"bambu_panel", "usb_cast", "system_maintenance"}
+	if len(got) != len(want) {
+		t.Fatalf("ParseAppListOutput len=%d want=%d (%v)", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("ParseAppListOutput[%d]=%q want=%q", i, got[i], want[i])
+		}
+	}
+
+	if ba := ParseBootAppOutput("boot_app=bambu_panel (saved rc=0)\n"); ba != "bambu_panel" {
+		t.Fatalf("ParseBootAppOutput got %q, want bambu_panel", ba)
+	}
+	if ba := ParseBootAppOutput("Current boot_app=none (valid: none|bambu_panel|usb_cast)\n"); ba != "none" {
+		t.Fatalf("ParseBootAppOutput got %q, want none", ba)
+	}
+}

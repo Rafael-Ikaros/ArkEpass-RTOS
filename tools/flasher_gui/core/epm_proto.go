@@ -778,6 +778,21 @@ func (s *AppStoreService) SetTargetSD(toSD bool) {
 	s.mu.Unlock()
 }
 
+// ExecCommandTimeout executes a board CLI command over USB EPM with ioMu serialization and Hello handshake.
+func (s *AppStoreService) ExecCommandTimeout(cmd string, timeoutMs uint32) (string, error) {
+	s.ioMu.Lock()
+	defer s.ioMu.Unlock()
+	c, err := OpenEPMClient()
+	if err != nil {
+		return "", err
+	}
+	defer c.Close()
+	if err := c.Hello(); err != nil {
+		return "", err
+	}
+	return c.ExecCommandTimeout(cmd, timeoutMs)
+}
+
 func (s *AppStoreService) Probe() (*EPMDeviceInfo, error) {
 	s.ioMu.Lock()
 	defer s.ioMu.Unlock()
@@ -1262,8 +1277,8 @@ func (s *AppStoreService) StartOTAUpgrade(pkg *FirmwarePackage, autoReboot bool,
 		}
 
 		report(60, "板端正在擦写非活动 A/B 槽并校验 CRC32（约 15~30 秒）...",
-			"[OTA 升级] 上传完成，执行板端 `ota flash update/epass-universal.epu`...")
-		out, err := c.ExecCommandTimeout("ota flash "+remotePath, 90000)
+			"[OTA 升级] 上传完成，执行板端 `ota flash 1:/"+remotePath+"`...")
+		out, err := c.ExecCommandTimeout("ota flash 1:/"+remotePath, 90000)
 		if err != nil {
 			report(0, "板端 OTA 写入失败", "[OTA 升级] 执行失败: "+err.Error())
 			if onDone != nil {

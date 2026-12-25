@@ -128,7 +128,10 @@ int main(void)
     }
     bsp_pwm0_init();
     bsp_lradc_init();
-    bsp_gpadc_init();
+    {
+        const syscfg_data_t *cfg = vfs_get_syscfg();
+        bsp_gpadc_init_for_board(cfg ? cfg->board_rev : EPASS_BOARD_REV_0_6);
+    }
     bsp_i2c0_init(100000U);
     if (bsp_cardkb_probe()) {
         printf("[i2c] CardKB detected @ 0x5F\n");

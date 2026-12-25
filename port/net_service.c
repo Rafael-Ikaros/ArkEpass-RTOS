@@ -14,6 +14,7 @@
 #include "bsp_disp.h"
 #include "bsp_timer.h"
 #include "cli_shell.h"
+#include "ff.h"
 #include "lwip/dhcp.h"
 #include "lwip/dns.h"
 #include "lwip/init.h"
@@ -26,6 +27,7 @@
 #include "lwip/udp.h"
 #include "netif/etharp.h"
 #include "operator_catalog.h"
+#include "ota_updater.h"
 #include "prts/prts.h"
 #include "screenshot_rtos.h"
 #include "soft_clock.h"
@@ -549,6 +551,323 @@ static bool http_start_screenshot_stream(struct tcp_pcb *tpcb)
     return true;
 }
 
+/* ---------- Streaming HTTP OTA Upload (POST /api/ota/upload) & Async Flash Job ---------- */
+
+#define HTTP_OTA_MAX_BYTES      (12U * 1024U * 1024U)
+#define HTTP_OTA_PART_PATH      "1:/update/epass-universal.epu.part"
+#define HTTP_OTA_FINAL_PATH     "1:/update/epass-universal.epu"
+
+typedef struct {
+    volatile bool running;
+    volatile bool done;
+    volatile bool ok;
+    volatile int  pct;
+    volatile int  rc;
+    char          stage[64];
+    char          error[128];
+    char          path[96];
+} http_ota_job_t;
+
+static http_ota_job_t s_ota_job;
+static volatile bool  s_ota_upload_active = false;
+
+static void json_copy_safe(char *dst, size_t dst_sz, const char *src)
+{
+    if (!dst || dst_sz == 0U) return;
+    size_t j = 0U;
+    if (src) {
+        for (size_t i = 0U; src[i] != '\0' && j + 1U < dst_sz; i++) {
+            unsigned char c = (unsigned char)src[i];
+            if (c == '"' || c == '\\') {
+                dst[j++] = '\'';
+            } else if (c < 0x20U) {
+                dst[j++] = ' ';
+            } else {
+                dst[j++] = (char)c;
+            }
+        }
+    }
+    dst[j] = '\0';
+}
+
+static void http_ota_progress_cb(int percent, const char *stage, void *ctx)
+{
+    (void)ctx;
+    s_ota_job.pct = percent;
+    if (stage) {
+        json_copy_safe(s_ota_job.stage, sizeof(s_ota_job.stage), stage);
+    }
+}
+
+static void http_ota_flash_task(void *arg)
+{
+    (void)arg;
+    char err[128] = "";
+    int rc = ota_flash_file(s_ota_job.path, http_ota_progress_cb, NULL, err, sizeof(err));
+    s_ota_job.rc = rc;
+    if (rc == OTA_OK) {
+        (void)f_unlink(s_ota_job.path);
+        (void)vfs_storage_sync_nand();
+        s_ota_job.pct = 100;
+        s_ota_job.ok = true;
+        json_copy_safe(s_ota_job.stage, sizeof(s_ota_job.stage), "OTA 校验通过");
+        s_ota_job.error[0] = '\0';
+    } else {
+        s_ota_job.ok = false;
+        json_copy_safe(s_ota_job.error, sizeof(s_ota_job.error),
+                       err[0] ? err : "OTA flash failed");
+        json_copy_safe(s_ota_job.stage, sizeof(s_ota_job.stage), "OTA 写入失败");
+    }
+    s_ota_job.done = true;
+    s_ota_job.running = false;
+    vTaskDelete(NULL);
+}
+
+typedef struct {
+    char     hdr_buf[1024];
+    size_t   hdr_len;
+    bool     hdr_done;
+    uint32_t content_len;
+    uint32_t received;
+    FIL      fil;
+    bool     file_open;
+    bool     failed;
+    char     err_msg[96];
+    uint8_t  wr_buf[4096];
+    size_t   wr_used;
+} http_ota_upload_t;
+
+static void http_ota_upload_cleanup(http_ota_upload_t *up, bool unlink_part)
+{
+    if (!up) return;
+    if (up->file_open) {
+        (void)f_close(&up->fil);
+        up->file_open = false;
+    }
+    if (unlink_part) {
+        (void)f_unlink(HTTP_OTA_PART_PATH);
+    }
+    s_ota_upload_active = false;
+    free(up);
+}
+
+static bool http_ota_flush_buf(http_ota_upload_t *up)
+{
+    if (up->wr_used == 0U) return true;
+    UINT bw = 0U;
+    FRESULT fr = f_write(&up->fil, up->wr_buf, (UINT)up->wr_used, &bw);
+    if (fr != FR_OK || bw != (UINT)up->wr_used) {
+        up->failed = true;
+        snprintf(up->err_msg, sizeof(up->err_msg), "SPI-NAND write failed (fr=%d)", (int)fr);
+        return false;
+    }
+    up->wr_used = 0U;
+    return true;
+}
+
+static void http_ota_feed_body(http_ota_upload_t *up, const uint8_t *data, size_t len)
+{
+    if (up->failed || len == 0U || up->received >= up->content_len) return;
+    uint32_t rem = up->content_len - up->received;
+    if (len > rem) len = rem;
+
+    size_t off = 0U;
+    while (off < len && !up->failed) {
+        size_t space = sizeof(up->wr_buf) - up->wr_used;
+        size_t chunk = (len - off < space) ? (len - off) : space;
+        memcpy(up->wr_buf + up->wr_used, data + off, chunk);
+        up->wr_used += chunk;
+        up->received += (uint32_t)chunk;
+        off += chunk;
+        if (up->wr_used == sizeof(up->wr_buf)) {
+            (void)http_ota_flush_buf(up);
+        }
+    }
+}
+
+static bool http_parse_content_length(const char *hdr, uint32_t *out_len)
+{
+    const char *p = hdr;
+    while (*p) {
+        const char *eol = strstr(p, "\r\n");
+        size_t l = eol ? (size_t)(eol - p) : strlen(p);
+        if (l > 15U && strncasecmp(p, "Content-Length:", 15) == 0) {
+            const char *v = p + 15;
+            while (*v == ' ' || *v == '\t') v++;
+            unsigned long cl = strtoul(v, NULL, 10);
+            *out_len = (uint32_t)cl;
+            return true;
+        }
+        if (!eol) break;
+        p = eol + 2;
+    }
+    return false;
+}
+
+static void http_ota_upload_finish(struct tcp_pcb *tpcb, http_ota_upload_t *up)
+{
+    char body[256];
+    int status_code = 200;
+    const char *status_txt = "OK";
+
+    if (!up->failed) {
+        if (!http_ota_flush_buf(up)) {
+            status_code = 500;
+            status_txt = "Internal Server Error";
+        } else {
+            (void)f_sync(&up->fil);
+            (void)f_close(&up->fil);
+            up->file_open = false;
+            (void)f_unlink(HTTP_OTA_FINAL_PATH);
+            FRESULT rfr = f_rename(HTTP_OTA_PART_PATH, HTTP_OTA_FINAL_PATH);
+            if (rfr != FR_OK) {
+                up->failed = true;
+                snprintf(up->err_msg, sizeof(up->err_msg), "rename failed (fr=%d)", (int)rfr);
+                status_code = 500;
+                status_txt = "Internal Server Error";
+            } else {
+                (void)vfs_storage_sync_nand();
+            }
+        }
+    } else {
+        status_code = 400;
+        status_txt = "Bad Request";
+    }
+
+    if (!up->failed) {
+        snprintf(body, sizeof(body),
+                 "{\"ok\":true,\"bytes\":%lu,\"path\":\"%s\"}\n",
+                 (unsigned long)up->received, HTTP_OTA_FINAL_PATH);
+    } else {
+        char safe_err[96];
+        json_copy_safe(safe_err, sizeof(safe_err), up->err_msg[0] ? up->err_msg : "upload failed");
+        snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"%s\"}\n", safe_err);
+    }
+
+    char hdr[192];
+    size_t blen = strlen(body);
+    int hlen = snprintf(hdr, sizeof(hdr),
+                        "HTTP/1.1 %d %s\r\n"
+                        "Content-Type: application/json; charset=utf-8\r\n"
+                        "Content-Length: %u\r\n"
+                        "Connection: close\r\n\r\n",
+                        status_code, status_txt, (unsigned)blen);
+
+    tcp_arg(tpcb, NULL);
+    tcp_recv(tpcb, NULL);
+    tcp_err(tpcb, NULL);
+    (void)tcp_write(tpcb, hdr, (u16_t)hlen, TCP_WRITE_FLAG_COPY);
+    (void)tcp_write(tpcb, body, (u16_t)blen, TCP_WRITE_FLAG_COPY);
+    (void)tcp_output(tpcb);
+    (void)tcp_close(tpcb);
+    http_ota_upload_cleanup(up, up->failed);
+}
+
+static void http_ota_upload_err_cb(void *arg, err_t err)
+{
+    (void)err;
+    http_ota_upload_cleanup((http_ota_upload_t *)arg, true);
+}
+
+static err_t http_ota_upload_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t err)
+{
+    http_ota_upload_t *up = (http_ota_upload_t *)arg;
+    if (!up) {
+        if (p) {
+            tcp_recved(tpcb, p->tot_len);
+            pbuf_free(p);
+        }
+        (void)tcp_close(tpcb);
+        return ERR_OK;
+    }
+    if (err != ERR_OK || p == NULL) {
+        if (p) pbuf_free(p);
+        tcp_arg(tpcb, NULL);
+        tcp_recv(tpcb, NULL);
+        tcp_err(tpcb, NULL);
+        (void)tcp_close(tpcb);
+        http_ota_upload_cleanup(up, true);
+        return ERR_OK;
+    }
+
+    s_last_http_us = bsp_timer_get_us64();
+    for (struct pbuf *q = p; q != NULL && !up->failed; q = q->next) {
+        const uint8_t *ptr = (const uint8_t *)q->payload;
+        size_t len = q->len;
+        if (!up->hdr_done) {
+            size_t avail = sizeof(up->hdr_buf) - 1U - up->hdr_len;
+            size_t take = (len < avail) ? len : avail;
+            memcpy(up->hdr_buf + up->hdr_len, ptr, take);
+            up->hdr_len += take;
+            up->hdr_buf[up->hdr_len] = '\0';
+
+            char *sep = strstr(up->hdr_buf, "\r\n\r\n");
+            if (!sep) {
+                if (up->hdr_len >= sizeof(up->hdr_buf) - 1U) {
+                    up->failed = true;
+                    snprintf(up->err_msg, sizeof(up->err_msg), "HTTP header too large");
+                }
+                continue;
+            }
+            size_t hdr_bytes = (size_t)(sep - up->hdr_buf) + 4U;
+            size_t extra_in_buf = up->hdr_len - hdr_bytes;
+            uint32_t cl = 0U;
+            if (!http_parse_content_length(up->hdr_buf, &cl) || cl < 64U || cl > HTTP_OTA_MAX_BYTES) {
+                up->failed = true;
+                snprintf(up->err_msg, sizeof(up->err_msg), "invalid Content-Length (%lu)", (unsigned long)cl);
+                break;
+            }
+            if (s_ota_job.running) {
+                up->failed = true;
+                snprintf(up->err_msg, sizeof(up->err_msg), "OTA flash already in progress");
+                break;
+            }
+            (void)f_mkdir("1:/update");
+            FRESULT fr = f_open(&up->fil, HTTP_OTA_PART_PATH, FA_CREATE_ALWAYS | FA_WRITE);
+            if (fr != FR_OK) {
+                up->failed = true;
+                snprintf(up->err_msg, sizeof(up->err_msg), "cannot open NAND update file (fr=%d)", (int)fr);
+                break;
+            }
+            up->content_len = cl;
+            up->file_open = true;
+            up->hdr_done = true;
+
+            if (extra_in_buf > 0U) {
+                http_ota_feed_body(up, (const uint8_t *)(up->hdr_buf + hdr_bytes), extra_in_buf);
+            }
+            if (len > take) {
+                http_ota_feed_body(up, ptr + take, len - take);
+            }
+        } else {
+            http_ota_feed_body(up, ptr, len);
+        }
+    }
+
+    tcp_recved(tpcb, p->tot_len);
+    pbuf_free(p);
+
+    if (up->failed || (up->hdr_done && up->received >= up->content_len)) {
+        http_ota_upload_finish(tpcb, up);
+    }
+    return ERR_OK;
+}
+
+static bool http_start_ota_upload(struct tcp_pcb *tpcb, struct pbuf *p)
+{
+    if (s_ota_upload_active || s_ota_job.running) {
+        return false;
+    }
+    http_ota_upload_t *up = (http_ota_upload_t *)calloc(1, sizeof(*up));
+    if (!up) return false;
+    s_ota_upload_active = true;
+    tcp_arg(tpcb, up);
+    tcp_recv(tpcb, http_ota_upload_recv_cb);
+    tcp_err(tpcb, http_ota_upload_err_cb);
+    (void)http_ota_upload_recv_cb(up, tpcb, p, ERR_OK);
+    return true;
+}
+
 static const char s_webui_html[] =
     "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
     "<title>ArkEPass FreeRTOS</title><style>"
@@ -610,11 +929,33 @@ static err_t http_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t
     u16_t n = p->tot_len < (sizeof(req) - 1U) ? p->tot_len : (u16_t)(sizeof(req) - 1U);
     pbuf_copy_partial(p, req, n, 0);
     req[n] = '\0';
-    tcp_recved(tpcb, p->tot_len);
-    pbuf_free(p);
 
     s_http_requests++;
     s_last_http_us = bsp_timer_get_us64();
+
+    if (strncmp(req, "POST /api/ota/upload", 20) == 0) {
+        if (http_start_ota_upload(tpcb, p)) {
+            return ERR_OK;
+        }
+        tcp_recved(tpcb, p->tot_len);
+        pbuf_free(p);
+        const char *busy_body = "{\"ok\":false,\"error\":\"OTA busy or OOM\"}\n";
+        char hdr[160];
+        int hlen = snprintf(hdr, sizeof(hdr),
+                            "HTTP/1.1 409 Conflict\r\n"
+                            "Content-Type: application/json; charset=utf-8\r\n"
+                            "Content-Length: %u\r\n"
+                            "Connection: close\r\n\r\n",
+                            (unsigned)strlen(busy_body));
+        (void)tcp_write(tpcb, hdr, (u16_t)hlen, TCP_WRITE_FLAG_COPY);
+        (void)tcp_write(tpcb, busy_body, (u16_t)strlen(busy_body), TCP_WRITE_FLAG_COPY);
+        (void)tcp_output(tpcb);
+        (void)tcp_close(tpcb);
+        return ERR_OK;
+    }
+
+    tcp_recved(tpcb, p->tot_len);
+    pbuf_free(p);
 
     if (strncmp(req, "GET /api/screenshot", 19) == 0) {
         if (http_start_screenshot_stream(tpcb)) {
@@ -652,6 +993,33 @@ static err_t http_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t
         url_decode(req + 15, cmd, sizeof(cmd));
         str_acc_t acc = { body, 3072, 0 };
         cli_shell_process_line(cmd, http_cli_out, &acc);
+    } else if (strncmp(req, "POST /api/ota/flash", 19) == 0 ||
+               strncmp(req, "GET /api/ota/flash", 18) == 0) {
+        if (s_ota_job.running || s_ota_upload_active) {
+            snprintf(body, 3072, "{\"ok\":false,\"error\":\"OTA task already running\"}\n");
+        } else {
+            memset(&s_ota_job, 0, sizeof(s_ota_job));
+            s_ota_job.running = true;
+            s_ota_job.pct = 1;
+            snprintf(s_ota_job.path, sizeof(s_ota_job.path), "%s", HTTP_OTA_FINAL_PATH);
+            json_copy_safe(s_ota_job.stage, sizeof(s_ota_job.stage), "准备校验更新包...");
+            if (xTaskCreate(http_ota_flash_task, "http_ota", 4096, NULL, 3, NULL) == pdPASS) {
+                snprintf(body, 3072, "{\"ok\":true,\"started\":true}\n");
+            } else {
+                s_ota_job.running = false;
+                snprintf(body, 3072, "{\"ok\":false,\"error\":\"failed to spawn OTA task\"}\n");
+            }
+        }
+    } else if (strncmp(req, "GET /api/ota/progress", 21) == 0) {
+        snprintf(body, 3072,
+                 "{\"running\":%s,\"done\":%s,\"ok\":%s,\"pct\":%d,\"rc\":%d,\"stage\":\"%s\",\"error\":\"%s\"}\n",
+                 s_ota_job.running ? "true" : "false",
+                 s_ota_job.done ? "true" : "false",
+                 s_ota_job.ok ? "true" : "false",
+                 s_ota_job.pct,
+                 s_ota_job.rc,
+                 s_ota_job.stage,
+                 s_ota_job.error);
     } else if (strncmp(req, "GET /api/operators/select?idx=", 30) == 0) {
 #ifdef EPASS_BIGSCREEN_LITE
         snprintf(body, 3072, "{\"ok\":false,\"error\":\"lite mode\"}\n");
@@ -1976,7 +2344,8 @@ void net_service_get_status(net_status_t *out)
 
 bool net_service_is_busy(void)
 {
-    if (s_cast.active || s_cast.client_pcb != NULL || s_telnet_clients > 0U) {
+    if (s_cast.active || s_cast.client_pcb != NULL || s_telnet_clients > 0U ||
+        s_ota_job.running || s_ota_upload_active) {
         return true;
     }
     for (int i = 0; i < NET_TCP_MAX_CH; i++) {

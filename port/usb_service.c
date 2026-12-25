@@ -932,6 +932,45 @@ int usb_service_set_mode(usb_svc_mode_t mode)
     return 0;
 }
 
+typedef struct {
+    usb_svc_mode_t mode;
+    uint32_t       delay_ms;
+} usb_mode_async_req_t;
+
+static volatile bool s_async_switch_busy = false;
+
+static void usb_mode_async_task(void *arg)
+{
+    usb_mode_async_req_t *req = (usb_mode_async_req_t *)arg;
+    if (req) {
+        if (req->delay_ms > 0U) {
+            vTaskDelay(pdMS_TO_TICKS(req->delay_ms));
+        }
+        (void)usb_service_set_mode(req->mode);
+        free(req);
+    }
+    s_async_switch_busy = false;
+    vTaskDelete(NULL);
+}
+
+int usb_service_set_mode_async(usb_svc_mode_t mode, uint32_t delay_ms)
+{
+    if (mode > USB_SVC_MODE_EPASS) return -1;
+    if (mode == s_mode && s_stack_active) return 0;
+    if (s_async_switch_busy) return -2;
+    usb_mode_async_req_t *req = (usb_mode_async_req_t *)malloc(sizeof(*req));
+    if (!req) return -3;
+    req->mode = mode;
+    req->delay_ms = delay_ms;
+    s_async_switch_busy = true;
+    if (xTaskCreate(usb_mode_async_task, "usb_sw", 1024, req, 3, NULL) != pdPASS) {
+        s_async_switch_busy = false;
+        free(req);
+        return -4;
+    }
+    return 0;
+}
+
 usb_svc_mode_t usb_service_get_mode(void) { return s_mode; }
 bool usb_service_is_configured(void) { return s_configured; }
 

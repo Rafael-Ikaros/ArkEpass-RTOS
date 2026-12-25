@@ -49,7 +49,37 @@ var (
 	reOtaRoll   = regexp.MustCompile(`rolled_back=(\d+)`)
 	reOtaSlotA  = regexp.MustCompile(`Slot A:\s*(VALID|EMPTY)\s*\(([^)]*)\)`)
 	reOtaSlotB  = regexp.MustCompile(`Slot B:\s*(VALID|EMPTY)\s*\(([^)]*)\)`)
+	reAppList   = regexp.MustCompile(`(?m)^\s*\[\d+\]\s+([a-zA-Z0-9_-]+)\s+`)
+	reBootApp   = regexp.MustCompile(`(?i)boot_app=([a-z0-9_]+)`)
 )
+
+// ParseAppListOutput extracts available app slugs from board CLI `app list` output.
+func ParseAppListOutput(raw string) []string {
+	matches := reAppList.FindAllStringSubmatch(raw, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(matches))
+	out := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if len(m) >= 2 {
+			slug := strings.TrimSpace(m[1])
+			if slug != "" && !seen[slug] {
+				seen[slug] = true
+				out = append(out, slug)
+			}
+		}
+	}
+	return out
+}
+
+// ParseBootAppOutput extracts the saved boot_app slug from board CLI `bootapp` output.
+func ParseBootAppOutput(raw string) string {
+	if m := reBootApp.FindStringSubmatch(raw); len(m) == 2 {
+		return strings.ToLower(strings.TrimSpace(m[1]))
+	}
+	return ""
+}
 
 // ParseOTAStatusOutput parses `ota status` CLI output from ArkEPass RTOS.
 func ParseOTAStatusOutput(raw string) OTAStatusInfo {
