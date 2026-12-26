@@ -1031,6 +1031,18 @@ body.is-mobile .mobile-nav{
           </div>
         </div>
 
+        <!-- Mobile-only App Update Available Hint Banner -->
+        <div class="upd-dev-bar avail mob-only" id="mob-flash-app-upd-bar" style="display:none;cursor:pointer" onclick="go('about')">
+          <div style="display:flex;flex-direction:column;gap:2px;min-width:0;flex:1">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <span class="badge warn">App 新版本</span>
+              <span id="mob-flash-app-upd-txt" style="font-weight:700;font-size:12.5px">检测到 EP设备管理器 新版 APK</span>
+            </div>
+            <span class="card-sub">点击前往「关于」页使用内置下载器一键更新</span>
+          </div>
+          <button class="sm amber" type="button" onclick="event.stopPropagation();go('about')">去更新 ›</button>
+        </div>
+
         <!-- Mobile-only Cloud Firmware Check & On-Demand .epu Downloader -->
         <div class="card mob-only" id="mob-ota-cloud-card">
           <div class="card-hdr">
@@ -2069,6 +2081,18 @@ body.is-mobile .mobile-nav{
             <div class="kv"><div class="k">当前版本</div><div class="v" id="about-cur-ver">—</div></div>
             <div class="kv"><div class="k">云端最新</div><div class="v" id="about-lat-ver">尚未检查</div></div>
           </div>
+          <div class="store-bar" id="about-apk-bar" style="display:none">
+            <div style="display:flex;flex-direction:column;gap:4px;min-width:0;flex:1">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <span id="about-apk-name" style="font-family:var(--mono);font-size:12px;font-weight:600;word-break:break-all">—</span>
+                <span class="card-sub" id="about-apk-size" style="font-family:var(--mono)"></span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <span class="badge" id="about-apk-cache-badge">未下载</span>
+                <span class="badge info" id="about-mirror-badge" style="cursor:pointer" onclick="openMobMirrorSettings()" title="点击切换下载加速镜像">GitHub 直连</span>
+              </div>
+            </div>
+          </div>
           <div class="kv" id="about-upd-err" style="display:none;border-color:rgba(239,68,68,.5);background:rgba(239,68,68,.1);color:#fecaca"></div>
           <div class="prog-wrap" id="about-dl-box" style="display:none">
             <div class="row spread">
@@ -2079,7 +2103,8 @@ body.is-mobile .mobile-nav{
           </div>
           <div class="upd-notes" id="about-upd-notes" style="display:none"></div>
           <div class="row">
-            <button class="primary" id="btn-about-self-upd" onclick="selfUpdateToolbox()" style="display:none;flex:1">下载并安装新版 APK</button>
+            <button class="primary" id="btn-about-self-upd" onclick="selfUpdateToolbox(false)" style="display:none;flex:1">下载并安装新版 APK</button>
+            <button class="sm" id="btn-about-redl-apk" onclick="selfUpdateToolbox(true)" style="display:none">重新下载</button>
             <button class="primary" id="btn-about-check" onclick="checkUpdates()" style="flex:1">检查新版本</button>
             <button class="sm mob-hide" id="btn-about-go-update" onclick="go('update')">打开更新中心</button>
             <button class="sm" id="btn-about-open-rel" onclick="apiPost('/api/update/open-release',{})">下载页</button>
@@ -2945,11 +2970,30 @@ async function clearFwCache(keepLatest){
   if(!confirm(msg)) return;
   await apiPost('/api/update/clear-cache',{keep_latest: !!keepLatest});
 }
-async function selfUpdateToolbox(){
+function openMobMirrorSettings(){
+  toggleMobFold('mob-ota-settings-fold', true);
+  const el = document.getElementById('mob-ota-settings-fold');
+  if(el && typeof el.scrollIntoView === 'function'){
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+async function selfUpdateToolbox(force){
   if(hasCap('mobile')){
-    const ver = (S && S.update && S.update.android_latest && S.update.android_latest.version) || '';
-    if(!confirm(`即将下载 EP设备管理器 Android 新版 ${ver}，通过 SHA-256 校验后拉起系统安装界面。\n\n确定立即下载更新吗？`)) return;
-    await apiPost('/api/update/self-update',{});
+    const u = (S && S.update) || {};
+    if(!u.manifest_ready){
+      toast('正在检查云端版本信息，请稍候再试...');
+      await checkUpdates();
+      return;
+    }
+    const ver = (u.android_latest && u.android_latest.version) || '';
+    const cached = !!u.android_cached;
+    const msg = force
+      ? `即将强制重新下载 EP设备管理器 Android APK ${ver}，通过 SHA-256 校验后拉起系统安装界面。\n\n确定立即重新下载吗？`
+      : (cached
+        ? `检测到本地已缓存并通过校验的 APK (${ver})，将直接拉起系统安装界面。\n\n确定立即安装吗？`
+        : `即将下载 EP设备管理器 Android APK ${ver}，通过 SHA-256 校验后拉起系统安装界面。\n\n确定立即下载安装吗？`);
+    if(!confirm(msg)) return;
+    await apiPost('/api/update/self-update',{ force: !!force });
     return;
   }
   const ver = (S && S.update && S.update.toolbox_latest && S.update.toolbox_latest.version) || '';
@@ -5237,13 +5281,49 @@ function renderState(s){
       else if(u.manifest_ready){ abBadge.className = 'badge ok'; abBadge.textContent = '已是最新'; }
       else { abBadge.className = 'badge'; abBadge.textContent = '待检测'; }
     }
+    const mobAppUpdBar = document.getElementById('mob-flash-app-upd-bar');
+    if(mobAppUpdBar){
+      const showMobAppUpd = isMob && !!u.android_update_available;
+      mobAppUpdBar.style.display = showMobAppUpd ? 'flex' : 'none';
+      const txt = document.getElementById('mob-flash-app-upd-txt');
+      if(txt && showMobAppUpd){
+        const aver = (u.android_latest && u.android_latest.version) || '';
+        txt.textContent = `检测到 EP设备管理器 新版 ${aver}`;
+      }
+    }
     const abErr = document.getElementById('about-upd-err');
     if(abErr){
       abErr.style.display = u.last_error ? 'block' : 'none';
       abErr.textContent = u.last_error ? ('更新提示：' + u.last_error) : '';
     }
+    const abApkBar = document.getElementById('about-apk-bar');
+    const canSelfAnd = isMob && hasCap('self_update') && !!(aboutLatest && aboutLatest.url);
+    const apkCached = !!u.android_cached;
+    const cfg = u.config || {};
+    if(abApkBar){
+      abApkBar.style.display = (isMob && hasCap('self_update') && u.manifest_ready && !!(aboutLatest && aboutLatest.url)) ? 'flex' : 'none';
+      const aname = document.getElementById('about-apk-name');
+      if(aname) aname.textContent = (aboutLatest && aboutLatest.asset) || `ArkEPass-Android-${aboutLatest.version || ''}.apk`;
+      const asz = document.getElementById('about-apk-size');
+      const szVal = (apkCached && u.android_cached_size) ? u.android_cached_size : (aboutLatest && aboutLatest.size);
+      if(asz) asz.textContent = szVal ? fmtSize(szVal) : '';
+      const acb = document.getElementById('about-apk-cache-badge');
+      if(acb){
+        acb.className = 'badge ' + (apkCached ? 'ok' : '');
+        acb.textContent = apkCached ? '已缓存 · 已校验' : '未下载';
+      }
+      const amb = document.getElementById('about-mirror-badge');
+      if(amb){
+        const curMirror = cfg.mirror_prefix || '';
+        const matchedPreset = (u.mirror_presets || []).find(p => (p.prefix || '') === curMirror);
+        const mLabel = cfg.custom_manifest ? '自定义清单源'
+          : (matchedPreset ? matchedPreset.label : (curMirror ? '自定义加速镜像' : '直连 GitHub'));
+        amb.className = 'badge ' + (curMirror ? 'ok' : 'info');
+        amb.textContent = `镜像：${mLabel} ▾`;
+      }
+    }
     const abDlBox = document.getElementById('about-dl-box');
-    const showAbDl = u.download_task === 'android_apk' && (!!u.downloading || (!!u.download_stage && u.download_pct > 0));
+    const showAbDl = u.download_task === 'android_apk' && (!!u.downloading || !!u.download_stage);
     if(abDlBox){
       abDlBox.style.display = showAbDl ? 'flex' : 'none';
       document.getElementById('about-dl-stage').textContent = u.download_stage || '';
@@ -5261,13 +5341,23 @@ function renderState(s){
       }
     }
     const btnAbSelf = document.getElementById('btn-about-self-upd');
-    const canSelfAnd = isMob && hasCap('self_update') && aboutAvail && !!(aboutLatest && aboutLatest.url);
+    const verLabel = (aboutLatest && aboutLatest.version) || 'APK';
     if(btnAbSelf){
       btnAbSelf.style.display = canSelfAnd ? 'inline-flex' : 'none';
       btnAbSelf.disabled = !!u.downloading;
-      btnAbSelf.textContent = (u.downloading && u.download_task === 'android_apk')
-        ? `下载中 ${u.download_pct || 0}%`
-        : `下载并安装 ${aboutLatest.version || '新版 APK'}`;
+      btnAbSelf.className = aboutAvail ? 'primary' : 'primary';
+      if(u.downloading && u.download_task === 'android_apk'){
+        btnAbSelf.textContent = `下载中 ${u.download_pct || 0}%`;
+      } else if(aboutAvail){
+        btnAbSelf.textContent = apkCached ? `立即安装已缓存 ${verLabel}` : `下载并安装 ${verLabel}`;
+      } else {
+        btnAbSelf.textContent = apkCached ? `安装已缓存 APK (${verLabel})` : `重新下载并安装 ${verLabel}`;
+      }
+    }
+    const btnAbRedl = document.getElementById('btn-about-redl-apk');
+    if(btnAbRedl){
+      btnAbRedl.style.display = (canSelfAnd && apkCached && !u.downloading) ? 'inline-flex' : 'none';
+      btnAbRedl.disabled = !!u.downloading;
     }
     const btnAbChk = document.getElementById('btn-about-check');
     if(btnAbChk){
@@ -5285,7 +5375,6 @@ function renderState(s){
     if(abRepo && u.config && u.config.repo) abRepo.textContent = u.config.repo;
 
     // Source & Mirror config (hydrate inputs once so user edits are preserved)
-    const cfg = u.config || {};
     const srcBadge = document.getElementById('upd-src-badge');
     if(srcBadge){
       srcBadge.textContent = cfg.custom_manifest ? '自定义清单源'

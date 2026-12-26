@@ -316,3 +316,74 @@ jobs:
             fi
           done
           echo "Release asset cleanup complete (removed ${REMOVED} stale asset(s) from ${REL_TAG})."
+
+      - name: Sync built .epapp packages to store-apps branch
+        if: github.event_name != 'pull_request' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REL_TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          set -euo pipefail
+          tmp_store="$(mktemp -d)"
+          trap 'rm -rf "$tmp_store"' EXIT
+
+          git clone --branch store-apps --single-branch --depth 1 \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            "$tmp_store"
+
+          mkdir -p "$tmp_store/apps"
+          SYNCED=0
+          for app_dir in build-arm/images/apps/*; do
+            [[ -d "$app_dir" ]] || continue
+            [[ -f "$app_dir/app.epapp" && -f "$app_dir/manifest.json" ]] || continue
+            slug="$(basename "$app_dir")"
+            mkdir -p "$tmp_store/apps/$slug"
+            cp -f "$app_dir/app.epapp" "$tmp_store/apps/$slug/app.epapp"
+            cp -f "$app_dir/manifest.json" "$tmp_store/apps/$slug/manifest.json"
+            if [[ -f "$app_dir/icon.png" ]]; then
+              cp -f "$app_dir/icon.png" "$tmp_store/apps/$slug/icon.png"
+            fi
+            SYNCED=$((SYNCED + 1))
+          done
+
+          echo "Synced ${SYNCED} built .epapp package(s) into store-apps staging dir."
+          if [[ "${SYNCED}" -lt 7 ]]; then
+            echo "::error::Expected at least 7 built .epapp packages in build-arm/images/apps/, got ${SYNCED}"
+            exit 1
+          fi
+
+          python3 tools/gen_store_index.py \
+            --kind apps \
+            --root "$tmp_store" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --branch store-apps \
+            --check
+
+          if [[ -n "$(git -C "$tmp_store" status --porcelain -- apps/)" || ! -f "$tmp_store/index.json" ]]; then
+            python3 tools/gen_store_index.py \
+              --kind apps \
+              --root "$tmp_store" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --branch store-apps
+            python3 tools/gen_store_index.py \
+              --kind apps \
+              --root "$tmp_store" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --branch store-apps \
+              --check
+
+            git -C "$tmp_store" config user.name "github-actions[bot]"
+            git -C "$tmp_store" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git -C "$tmp_store" add apps/ index.json
+            if ! git -C "$tmp_store" diff --cached --quiet; then
+              SHORT_SHA="${GITHUB_SHA:0:7}"
+              git -C "$tmp_store" commit -m "chore(store-apps): sync ${SYNCED} built .epapp packages (${REL_TAG} @ ${SHORT_SHA})"
+              git -C "$tmp_store" push origin store-apps
+              echo "Pushed ${SYNCED} .epapp package(s) and refreshed index.json to store-apps."
+            else
+              echo "No staged changes in store-apps after index refresh; skipping push."
+            fi
+          else
+            echo "No changes in store-apps/apps/ and index.json already exists; skipping commit."
+          fi

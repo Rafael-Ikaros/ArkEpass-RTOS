@@ -194,6 +194,7 @@ static const char *s_str_cdc[]   = { "\x09\x04", "Rhodes Island", "ArkEPass Shel
 static const char *s_str_rndis[] = { "\x09\x04", "Rhodes Island", "ArkEPass RNDIS", "EPASS-RTOS-0003", "RNDIS" };
 static const char *s_str_msc[]   = { "\x09\x04", "Rhodes Island", "ArkEPass Disk",  "EPASS-RTOS-0004", "MSC" };
 static char s_epass_serial_buf[24] = "EPASS-RTOS-0203";
+static bool s_factory_serial_ready = false;
 static const char *s_str_epass[] = { "\x09\x04", "Rhodes Island", "ArkEpass RTOS",  s_epass_serial_buf, "ePass USB Responder" };
 
 static uint32_t usb_fnv1a32(const uint8_t *data, size_t len)
@@ -213,6 +214,7 @@ static void usb_service_refresh_epass_serial(void)
     if (bsp_spinand_get_unique_id(uid)) {
         uint32_t h = usb_fnv1a32(uid, sizeof(uid));
         snprintf(s_epass_serial_buf, sizeof(s_epass_serial_buf), "EP-0203-%08lX", (unsigned long)h);
+        s_factory_serial_ready = true;
         return;
     }
 
@@ -221,6 +223,7 @@ static void usb_service_refresh_epass_serial(void)
     if (mmc && mmc->present && (mmc->cid[0] | mmc->cid[1] | mmc->cid[2] | mmc->cid[3]) != 0U) {
         uint32_t h = usb_fnv1a32((const uint8_t *)mmc->cid, sizeof(mmc->cid));
         snprintf(s_epass_serial_buf, sizeof(s_epass_serial_buf), "EP-0203-%08lX", (unsigned long)h);
+        s_factory_serial_ready = true;
         return;
     }
 
@@ -235,6 +238,7 @@ static void usb_service_refresh_epass_serial(void)
         if ((sid[0] | sid[1] | sid[2] | sid[3]) != 0U) {
             uint32_t h = usb_fnv1a32((const uint8_t *)sid, sizeof(sid));
             snprintf(s_epass_serial_buf, sizeof(s_epass_serial_buf), "EP-0203-%08lX", (unsigned long)h);
+            s_factory_serial_ready = true;
             return;
         }
     }
@@ -949,6 +953,7 @@ static void start_mode_locked(usb_svc_mode_t mode)
 void usb_service_init(usb_svc_mode_t initial_mode, usb_dirty_notify_fn_t dirty_cb)
 {
     s_dirty_cb = dirty_cb;
+    usb_service_refresh_epass_serial();
     if (!s_mode_mtx) {
         s_mode_mtx = xSemaphoreCreateMutex();
     }
@@ -1119,9 +1124,17 @@ const char *usb_service_get_serial(void)
         case USB_SVC_MODE_SERIAL: return s_str_cdc[3];
         case USB_SVC_MODE_RNDIS:  return s_str_rndis[3];
         case USB_SVC_MODE_MSC:    return s_str_msc[3];
-        case USB_SVC_MODE_EPASS:  return s_epass_serial_buf;
+        case USB_SVC_MODE_EPASS:  return usb_service_get_factory_serial();
         default:                  return "";
     }
+}
+
+const char *usb_service_get_factory_serial(void)
+{
+    if (!s_factory_serial_ready) {
+        usb_service_refresh_epass_serial();
+    }
+    return s_epass_serial_buf;
 }
 
 const char *usb_service_mode_name(usb_svc_mode_t mode)

@@ -544,3 +544,142 @@ func TestStreamlined4AssetManifestFallbackAndUnpackAndAndroidAPK(t *testing.T) {
 		t.Fatalf("expected Android APK HTTP download count = 1 (second tap hits verified cache), got %d", got)
 	}
 }
+
+func TestDownloadAndroidAPKWithOptionsAndCacheSnapshot(t *testing.T) {
+	apkV1 := []byte("PK\x03\x04android-apk-v1.3.1-initial-build")
+	sumV1 := sha256.Sum256(apkV1)
+	hashV1 := hex.EncodeToString(sumV1[:])
+
+	apkV2 := []byte("PK\x03\x04android-apk-v1.3.1-republished-hotfix")
+	sumV2 := sha256.Sum256(apkV2)
+	hashV2 := hex.EncodeToString(sumV2[:])
+
+	var (
+		hits        int32
+		serveV2     atomic.Bool
+		lastReqPath atomic.Value
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lastReqPath.Store(r.URL.Path)
+		atomic.AddInt32(&hits, 1)
+		if serveV2.Load() {
+			_, _ = w.Write(apkV2)
+		} else {
+			_, _ = w.Write(apkV1)
+		}
+	}))
+	defer srv.Close()
+
+	// Verify ApplyMirrorURL rewrites GitHub APK download URLs cleanly
+	rawGH := "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/v1.3.1/ArkEPass-Android-v1.3.1.apk"
+	if got := ApplyMirrorURL(rawGH, "https://ghfast.top"); got != "https://ghfast.top/"+rawGH {
+		t.Fatalf("ApplyMirrorURL mismatch for APK: %q", got)
+	}
+
+	tmp := t.TempDir()
+	mgr := NewUpdateManager(filepath.Join(tmp, "cfg.json"), filepath.Join(tmp, "fw_cache"), filepath.Join(tmp, "updates"))
+	_ = mgr.UpdateConfig(UpdaterConfig{
+		Repo:         "Rafael-Ikaros/ArkEpass-RTOS",
+		MirrorPrefix: srv.URL + "/mirror/",
+	})
+
+	// Seed manifest with a GitHub URL so ApplyMirrorURL routes it to srv.URL/mirror/https://github.com/...
+	mgr.mu.Lock()
+	mgr.manifest = &UpdateManifest{
+		Schema: 1,
+		Android: AndroidUpdateInfo{
+			Version: "v1.3.1",
+			Asset:   "ArkEPass-Android-v1.3.1.apk",
+			URL:     rawGH,
+			Size:    int64(len(apkV1)),
+			SHA256:  hashV1,
+		},
+	}
+	mgr.mu.Unlock()
+
+	// 1. Before downloading, Snapshot reports AndroidCached == false
+	snap0 := mgr.Snapshot("v1.3.1", OTAStatusInfo{}, "")
+	if snap0.AndroidCached || snap0.AndroidCachedSize != 0 {
+		t.Fatalf("expected AndroidCached=false before download, got cached=%v size=%d", snap0.AndroidCached, snap0.AndroidCachedSize)
+	}
+
+	waitReady := func(ch chan string) string {
+		t.Helper()
+		select {
+		case p := <-ch:
+			return p
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for DownloadAndroidAPKWithOptionsAsync")
+			return ""
+		}
+	}
+
+	// 2. First download (force=false) routes through mirror prefix, verifies SHA-256, and updates Snapshot cache
+	readyCh := make(chan string, 1)
+	if err := mgr.DownloadAndroidAPKWithOptionsAsync(false, func(apkPath, newVer string) error {
+		readyCh <- apkPath
+		return nil
+	}, nil); err != nil {
+		t.Fatalf("first DownloadAndroidAPKWithOptionsAsync failed: %v", err)
+	}
+	apkPath := waitReady(readyCh)
+	time.Sleep(40 * time.Millisecond)
+
+	if p, _ := lastReqPath.Load().(string); !strings.HasPrefix(p, "/mirror/https:/github.com/") && !strings.HasPrefix(p, "/mirror/https://github.com/") {
+		t.Fatalf("expected mirrored GitHub request path, got %q", p)
+	}
+	if got := atomic.LoadInt32(&hits); got != 1 {
+		t.Fatalf("expected 1 HTTP hit after first download, got %d", got)
+	}
+	snap1 := mgr.Snapshot("v1.3.1", OTAStatusInfo{}, "")
+	if !snap1.AndroidCached || snap1.AndroidCachedSize != int64(len(apkV1)) {
+		t.Fatalf("expected AndroidCached=true size=%d, got cached=%v size=%d", len(apkV1), snap1.AndroidCached, snap1.AndroidCachedSize)
+	}
+
+	// 3. Second call with force=false reuses verified cache (0 extra HTTP hits)
+	if err := mgr.DownloadAndroidAPKWithOptionsAsync(false, func(apkPath, newVer string) error {
+		readyCh <- apkPath
+		return nil
+	}, nil); err != nil {
+		t.Fatalf("cached DownloadAndroidAPKWithOptionsAsync failed: %v", err)
+	}
+	_ = waitReady(readyCh)
+	time.Sleep(40 * time.Millisecond)
+	if got := atomic.LoadInt32(&hits); got != 1 {
+		t.Fatalf("expected cache hit with still 1 HTTP hit, got %d", got)
+	}
+
+	// 4. Force re-download (force=true) bypasses cache even when same filename exists
+	serveV2.Store(true)
+	mgr.mu.Lock()
+	mgr.manifest.Android.Size = int64(len(apkV2))
+	mgr.manifest.Android.SHA256 = hashV2
+	mgr.mu.Unlock()
+	if err := mgr.DownloadAndroidAPKWithOptionsAsync(true, func(apkPath, newVer string) error {
+		readyCh <- apkPath
+		return nil
+	}, nil); err != nil {
+		t.Fatalf("forced DownloadAndroidAPKWithOptionsAsync failed: %v", err)
+	}
+	apkPath2 := waitReady(readyCh)
+	time.Sleep(40 * time.Millisecond)
+
+	if got := atomic.LoadInt32(&hits); got != 2 {
+		t.Fatalf("expected 2 HTTP hits after force=true re-download, got %d", got)
+	}
+	raw2, err := os.ReadFile(apkPath2)
+	if err != nil || string(raw2) != string(apkV2) {
+		t.Fatalf("expected forced download to replace APK with v2 payload, got %q err=%v", string(raw2), err)
+	}
+	snap2 := mgr.Snapshot("v1.3.1", OTAStatusInfo{}, "")
+	if !snap2.AndroidCached || snap2.AndroidCachedSize != int64(len(apkV2)) {
+		t.Fatalf("expected Snapshot updated to v2 cached size=%d, got cached=%v size=%d", len(apkV2), snap2.AndroidCached, snap2.AndroidCachedSize)
+	}
+
+	// 5. Corrupting cached APK on disk must invalidate Snapshot().AndroidCached
+	_ = os.WriteFile(apkPath, []byte("corrupted-apk-data"), 0644)
+	snapBad := mgr.Snapshot("v1.3.1", OTAStatusInfo{}, "")
+	if snapBad.AndroidCached || snapBad.AndroidCachedSize != 0 {
+		t.Fatalf("expected corrupted APK cache invalidated in Snapshot, got cached=%v size=%d", snapBad.AndroidCached, snapBad.AndroidCachedSize)
+	}
+}

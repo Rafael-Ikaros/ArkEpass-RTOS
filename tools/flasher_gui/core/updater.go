@@ -191,6 +191,8 @@ type UpdateSnapshot struct {
 	ToolboxLatest       ToolboxUpdateInfo     `json:"toolbox_latest"`
 	AndroidUpdateAvail  bool                  `json:"android_update_available"`
 	AndroidLatest       AndroidUpdateInfo     `json:"android_latest"`
+	AndroidCached       bool                  `json:"android_cached"`
+	AndroidCachedSize   int64                 `json:"android_cached_size,omitempty"`
 	FirmwareLatestVer   string                `json:"firmware_latest_version"`
 	FirmwareNotes       string                `json:"firmware_notes"`
 	FirmwareVariants    []RemoteVariantView   `json:"firmware_variants"`
@@ -1134,6 +1136,13 @@ type UpdateManager struct {
 	cached          []CachedFirmwareEntry
 	cacheBytes      int64
 	restartPending  bool
+
+	// Lightweight cache for local Android APK SHA-256 verification during 900ms Snapshot polls
+	apkCachePath  string
+	apkCacheSize  int64
+	apkCacheModNs int64
+	apkCacheWant  string
+	apkCacheValid bool
 }
 
 func NewUpdateManager(cfgPath, cacheRoot, updateDir string) *UpdateManager {
@@ -1575,10 +1584,72 @@ func (m *UpdateManager) DownloadToolboxUpdateAsync(currentExe string, onSwapRead
 	return nil
 }
 
+func androidAPKAssetName(apk AndroidUpdateInfo) string {
+	assetName := strings.TrimSpace(apk.Asset)
+	if assetName == "" {
+		assetName = "ArkEPass-Android-" + sanitizePathSegment(apk.Version) + ".apk"
+	}
+	if !strings.HasSuffix(strings.ToLower(assetName), ".apk") {
+		assetName += ".apk"
+	}
+	return assetName
+}
+
+func (m *UpdateManager) checkAndroidAPKCacheLocked(apk AndroidUpdateInfo) (bool, int64) {
+	if apk.URL == "" || m.updateDir == "" {
+		return false, 0
+	}
+	stagedPath := filepath.Join(m.updateDir, androidAPKAssetName(apk))
+	st, err := os.Stat(stagedPath)
+	if err != nil || st.IsDir() || st.Size() <= 0 {
+		m.apkCachePath = ""
+		m.apkCacheSize = 0
+		m.apkCacheModNs = 0
+		m.apkCacheWant = ""
+		m.apkCacheValid = false
+		return false, 0
+	}
+	wantHash := strings.ToLower(strings.TrimSpace(apk.SHA256))
+	modNs := st.ModTime().UnixNano()
+	if m.apkCachePath == stagedPath &&
+		m.apkCacheSize == st.Size() &&
+		m.apkCacheModNs == modNs &&
+		m.apkCacheWant == wantHash {
+		if m.apkCacheValid {
+			return true, st.Size()
+		}
+		return false, 0
+	}
+
+	valid := true
+	if wantHash != "" {
+		gotHash, herr := fileSHA256(stagedPath)
+		valid = (herr == nil && gotHash == wantHash)
+	} else if apk.Size > 0 && st.Size() != apk.Size {
+		valid = false
+	}
+	m.apkCachePath = stagedPath
+	m.apkCacheSize = st.Size()
+	m.apkCacheModNs = modNs
+	m.apkCacheWant = wantHash
+	m.apkCacheValid = valid
+	if !valid {
+		return false, 0
+	}
+	return true, st.Size()
+}
+
 // DownloadAndroidAPKAsync downloads the latest Android APK with mirror acceleration & SHA-256
 // verification (reusing an already-verified local APK if present) and invokes onAPKReady to
 // launch the Android system package installer.
 func (m *UpdateManager) DownloadAndroidAPKAsync(onAPKReady func(apkPath, newVer string) error, onLog func(string)) error {
+	return m.DownloadAndroidAPKWithOptionsAsync(false, onAPKReady, onLog)
+}
+
+// DownloadAndroidAPKWithOptionsAsync downloads the latest Android APK using the shared firmware
+// download engine (ApplyMirrorURL + DownloadFileVerified + SHA-256 verification). When force is
+// true, any existing cached APK is bypassed and freshly re-downloaded.
+func (m *UpdateManager) DownloadAndroidAPKWithOptionsAsync(force bool, onAPKReady func(apkPath, newVer string) error, onLog func(string)) error {
 	m.mu.Lock()
 	if m.downloading {
 		m.mu.Unlock()
@@ -1594,7 +1665,11 @@ func (m *UpdateManager) DownloadAndroidAPKAsync(onAPKReady func(apkPath, newVer 
 	m.downloadTask = "android_apk"
 	m.downloadPct = 0
 	m.downloadSpeedKB = 0
-	m.downloadStage = fmt.Sprintf("准备下载 Android 新版 %s...", apk.Version)
+	if force {
+		m.downloadStage = fmt.Sprintf("准备重新下载 Android APK %s...", apk.Version)
+	} else {
+		m.downloadStage = fmt.Sprintf("准备下载 Android 新版 %s...", apk.Version)
+	}
 	m.lastErr = ""
 	m.mu.Unlock()
 
@@ -1605,22 +1680,40 @@ func (m *UpdateManager) DownloadAndroidAPKAsync(onAPKReady func(apkPath, newVer 
 			m.mu.Unlock()
 		}()
 
-		assetName := apk.Asset
-		if assetName == "" {
-			assetName = "ArkEPass-Android-" + sanitizePathSegment(apk.Version) + ".apk"
-		}
-		if !strings.HasSuffix(strings.ToLower(assetName), ".apk") {
-			assetName += ".apk"
-		}
+		assetName := androidAPKAssetName(apk)
 		stagedPath := filepath.Join(m.updateDir, assetName)
 
-		// Reuse already-downloaded APK if its SHA-256 matches (e.g. user returns after granting unknown-sources permission)
+		// Reuse already-downloaded APK if not forced and verified on disk
 		needDownload := true
-		if wantHash := strings.ToLower(strings.TrimSpace(apk.SHA256)); wantHash != "" {
-			if gotHash, err := fileSHA256(stagedPath); err == nil && gotHash == wantHash {
-				needDownload = false
-				if onLog != nil {
-					onLog(fmt.Sprintf("[应用更新] 命中已校验本地 APK 缓存: %s", assetName))
+		if !force {
+			wantHash := strings.ToLower(strings.TrimSpace(apk.SHA256))
+			if st, serr := os.Stat(stagedPath); serr == nil && !st.IsDir() && st.Size() > 0 {
+				if wantHash != "" {
+					if gotHash, err := fileSHA256(stagedPath); err == nil && gotHash == wantHash {
+						needDownload = false
+						m.mu.Lock()
+						m.apkCachePath = stagedPath
+						m.apkCacheSize = st.Size()
+						m.apkCacheModNs = st.ModTime().UnixNano()
+						m.apkCacheWant = wantHash
+						m.apkCacheValid = true
+						m.mu.Unlock()
+						if onLog != nil {
+							onLog(fmt.Sprintf("[应用更新] 命中已校验本地 APK 缓存: %s", assetName))
+						}
+					}
+				} else if apk.Size <= 0 || st.Size() == apk.Size {
+					needDownload = false
+					m.mu.Lock()
+					m.apkCachePath = stagedPath
+					m.apkCacheSize = st.Size()
+					m.apkCacheModNs = st.ModTime().UnixNano()
+					m.apkCacheWant = ""
+					m.apkCacheValid = true
+					m.mu.Unlock()
+					if onLog != nil {
+						onLog(fmt.Sprintf("[应用更新] 命中本地 APK 缓存: %s", assetName))
+					}
 				}
 			}
 		}
@@ -1636,14 +1729,18 @@ func (m *UpdateManager) DownloadAndroidAPKAsync(onAPKReady func(apkPath, newVer 
 			}
 			dlURL := ApplyMirrorURL(apk.URL, cfg.MirrorPrefix)
 			if onLog != nil {
-				onLog(fmt.Sprintf("[应用更新] 开始下载 Android 新版 %s (%s)...", apk.Version, assetName))
+				if force {
+					onLog(fmt.Sprintf("[应用更新] 强制重新下载 Android APK %s (%s)...", apk.Version, assetName))
+				} else {
+					onLog(fmt.Sprintf("[应用更新] 开始下载 Android 新版 %s (%s)...", apk.Version, assetName))
+				}
 			}
 			dlClient := updateHTTPClient(0)
 			_, hash, err := DownloadFileVerified(dlClient, dlURL, stagedPath, apk.SHA256, apk.Size, func(done, total int64, pct, spd int) {
 				m.mu.Lock()
 				m.downloadPct = pct
 				m.downloadSpeedKB = spd
-				m.downloadStage = fmt.Sprintf("正在下载新版 APK %s (%.1f / %.1f MB · %d KB/s)",
+				m.downloadStage = fmt.Sprintf("正在下载 APK %s (%.1f / %.1f MB · %d KB/s)",
 					apk.Version, float64(done)/(1024*1024), float64(total)/(1024*1024), spd)
 				m.mu.Unlock()
 			})
@@ -1651,11 +1748,22 @@ func (m *UpdateManager) DownloadAndroidAPKAsync(onAPKReady func(apkPath, newVer 
 				m.mu.Lock()
 				m.lastErr = err.Error()
 				m.downloadStage = "APK 下载失败: " + err.Error()
+				m.apkCachePath = ""
+				m.apkCacheValid = false
 				m.mu.Unlock()
 				if onLog != nil {
 					onLog("[应用更新] APK 下载失败: " + err.Error())
 				}
 				return
+			}
+			if st, serr := os.Stat(stagedPath); serr == nil && !st.IsDir() && st.Size() > 0 {
+				m.mu.Lock()
+				m.apkCachePath = stagedPath
+				m.apkCacheSize = st.Size()
+				m.apkCacheModNs = st.ModTime().UnixNano()
+				m.apkCacheWant = strings.ToLower(strings.TrimSpace(apk.SHA256))
+				m.apkCacheValid = true
+				m.mu.Unlock()
 			}
 			if onLog != nil {
 				onLog(fmt.Sprintf("[应用更新] APK 校验通过 (SHA-256: %s...)，正在拉起系统安装界面...", hash[:minInt(12, len(hash))]))
@@ -1722,6 +1830,9 @@ func (m *UpdateManager) Snapshot(localAppVer string, ota OTAStatusInfo, activeFW
 		snap.ToolboxUpdateAvail = m.manifest.Toolbox.Version != "" && IsNewerVersion(localAppVer, m.manifest.Toolbox.Version)
 		snap.AndroidLatest = m.manifest.Android
 		snap.AndroidUpdateAvail = m.manifest.Android.Version != "" && IsNewerVersion(localAppVer, m.manifest.Android.Version)
+		if m.manifest.Android.URL != "" {
+			snap.AndroidCached, snap.AndroidCachedSize = m.checkAndroidAPKCacheLocked(m.manifest.Android)
+		}
 		snap.FirmwareLatestVer = m.manifest.Firmware.Version
 		snap.FirmwareNotes = m.manifest.Firmware.Notes
 		if activeFWTag != "" && IsNewerVersion(activeFWTag, m.manifest.Firmware.Version) {

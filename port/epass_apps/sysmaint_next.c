@@ -37,6 +37,7 @@
 #include "prts/prts.h"
 #include "syscfg.h"
 #include "ui/font_registry.h"
+#include "usb_service.h"
 #include "vfs_storage.h"
 
 #ifndef EPASS_BIGSCREEN_LITE
@@ -630,6 +631,7 @@ static void render_view(sm_ctx_t *ctx)
         snprintf(scr_s, sizeof(scr_s), "%s", screen_label_pretty(cfg ? cfg->screen_type : 0U));
         add_kv_row(c1, "系统内核", "FreeRTOS 11.3.3", SM_TEXT_PRI);
         add_kv_row(c1, "主控平台", cpu_s, SM_TEXT_PRI);
+        add_kv_row(c1, "设备序列号", usb_service_get_factory_serial(), SM_ACCENT);
         add_kv_row(c1, "引导槽位", slot_s, SM_GREEN);
         add_kv_row(c1, "主板硬件", rev_s, SM_TEXT_PRI);
         add_kv_row(c1, "屏幕驱动", scr_s, SM_ACCENT);

@@ -5,8 +5,11 @@
 ## [1.3.1] - 2026-12-27
 
 ### 新增特性
-- **主线与云端应用商店彻底解耦（`store-apps` 独立分支）**：
+- **主线与云端应用商店彻底解耦及 CI 自动同步（`store-apps` 独立分支）**：
   - 将 7 款官方动态 `.epapp` 应用（`bambu_panel`、`bilibili`、`ebook_reader`、`image_viewer`、`pc_monitor`、`usb_cast`、`video_player`）的预编译二进制包从 `main` 分支 `bundled_apps/` 整体迁移至 `store-apps` 独立云端分支并生成统一 `index.json`（保留 `port/epass_apps/` C 源码与固件编译），Windows 与 Android 客户端自动按需拉取/缓存安装并同步瘦身约 `0.90 MB`；同步修复 `tools/gen_store_index.py` 按 `EPAP` 容器头部校验 ELF 载荷 CRC32。
+  - 发版流水线（`.github/workflows/build-firmware.yml`）新增自动同步步骤：每次编译发布固件后自动将 7 款最新 `.epapp` 包推送至 `store-apps` 分支并刷新校验 `index.json`（无内容变动自动跳过，不删除社区扩展应用）。
+- **Android 端内置 APK 更新下载器增强**：
+  - 复用固件下载引擎（镜像加速、实时进度/速率、SHA-256 校验与本地缓存复用），在移动端「关于」页新增 APK 信息条、缓存/镜像徽章、同版本/新版均可直接内置下载安装与强制重新下载按钮，并在「升级」页顶部增加新版 App 提示入口。
 - **多通行证 EPM 并行识别、安全切换与设备文件管理器（桌面端 + Android 端）**：
   - 支持同时接入多台 ArkEPass 设备（基于 SPI-NAND UID 唯一序列号区分），自动异步预探测各在线设备型号，切换目标设备时完整重置 Wi-Fi/截图/应用/文件上下文并加切换世代防串台锁；Windows 端所有 WinUSB EPM 通道收敛至单一持久连接句柄，根治并发 `Access is denied.` 错误。
   - 新增跨平台「设备文件管理器」（浏览板载 Flash `1:/` 与 TF 卡 `0:/` 目录、快捷跳转干员/应用/日志/开机动画/主题目录、上传/下载/新建目录与受保护删除），并新增 Windows MTP 模式（`PID 0x0101`）自动识别。
@@ -36,9 +39,9 @@
   - 优化 `execRemoteCommandTimeout()` 遥控通道路由（仅在 HTTP 已在线且 EPM 未连时优先 HTTP，并将建连超时收敛至 1.5 秒），新增 2 秒 USB RNDIS 切换抑制窗口与旧通道对称清零机制（保持 Wi-Fi LAN 目标不受 USB 切换影响），修复 USB 模式切换时的状态回写竞态与 EPM 在线时被失效 HTTP 阻塞的问题。
   - 修复 Android 端刘海屏（`displayCutout`）适配、底栏防挤压变形与升级页顶部按钮排布，完善窄屏响应式布局及安全 Markdown 更新日志渲染器。
 - **SPI-NAND 唯一 USB 序列号、引导体验与板端交互加固**：
-  - 在 `bsp_spinand` 初始化阶段读取 SPI-NAND OTP Page 0x00 的 16 字节工厂唯一 UID（含反码校验与 `REG_CONFIG` 恢复），按 `SPI-NAND UID → SD 卡 CID → 非 suniv SoC SID` 优先级生成 `EP-0203-<HEX>` 唯一 USB 序列号，避免 F1C100s/F1C200s 多机序列号冲突，并在 CLI `nand` / `usb` 命令中输出。
+  - 在 `bsp_spinand` 初始化阶段读取 SPI-NAND OTP Page 0x00 的 16 字节工厂唯一 UID（含反码校验与 `REG_CONFIG` 恢复），按 `SPI-NAND UID → SD 卡 CID → 非 suniv SoC SID` 优先级生成 `EP-0203-<HEX>` 唯一 USB 序列号，避免多机序列号冲突，并在 CLI `nand` / `usb` 命令以及板端「设备信息」与「系统维护 → 系统总览」中展示独立「设备序列号」（不受当前 USB 模式影响）。
   - 跳过 FEL 烧录完成重启后的 Bootloader 热键误触发，默认 USB 模式调整为 WinUSB EPM 并暴露 USB 2.0 BOS 描述符；修复 `HG4274` 屏幕驱动显示，补充 SPI-NAND 坏块统计上报。
-  - 加固电源键与升频触发逻辑，板端系统维护页硬件信息改为只读防误改，细化电量与关于页 UI。
+  - 加固电源键与升频触发逻辑，板端系统维护页硬件信息改为只读防误改，细化电量显示；优化标准版固件「关于」页文案（去除仓库链接前 `github.com/` 并改写为通用跨平台简介）。
 - **视频硬件旋转/降采样、功耗治理与 LVGL 9.6 迁移**：
   - 面板垂直翻转（`yflip`）统一由 `bsp_disp` 经 Cedrus VE MPEG SDROT 硬件加速并去除应用层重复翻转；新增 VE `0x501` 1/2 硬件降采样、ST12 右侧黑边检测、DEFE 子瓦片裁剪与分屏感知 DRAM QoS。
   - 将高清 MP4 读合并窗口约束为 96 KiB，修复 `power_gov` 在 `opinfo`/busy 锁期间的空闲遥测保活；完成 LVGL 9.6 公共头文件、`lv_conf.h` 与对象标志辅助 API 迁移。

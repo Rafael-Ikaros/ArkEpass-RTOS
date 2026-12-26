@@ -330,12 +330,20 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 			writeJSON(w, map[string]any{"error": "当前有设备传输或升级任务正在进行，请完成后再更新应用"})
 			return
 		}
-		if err := a.updater.DownloadAndroidAPKAsync(func(apkPath, newVer string) error {
+		var req struct {
+			Force bool `json:"force"`
+		}
+		readJSON(r, &req)
+		if err := a.updater.DownloadAndroidAPKWithOptionsAsync(req.Force, func(apkPath, newVer string) error {
 			return a.installAPKFn(apkPath)
 		}, a.appendLog); err != nil {
 			writeJSON(w, map[string]any{"error": err.Error()})
 			return
 		}
-		writeJSON(w, map[string]any{"message": "开始下载新版 APK 并校验 SHA-256，完成后将自动拉起系统安装界面..."})
+		if req.Force {
+			writeJSON(w, map[string]any{"message": "开始重新下载 APK 并校验 SHA-256，完成后将自动拉起系统安装界面..."})
+		} else {
+			writeJSON(w, map[string]any{"message": "开始下载新版 APK 并校验 SHA-256，完成后将自动拉起系统安装界面..."})
+		}
 	})
 }

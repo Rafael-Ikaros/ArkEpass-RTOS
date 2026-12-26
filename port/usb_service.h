@@ -28,6 +28,7 @@ int  usb_service_enter_temp_rndis(usb_svc_mode_t *saved_mode);
 void usb_service_restore_temp_mode(usb_svc_mode_t saved_mode);
 const char *usb_service_mode_name(usb_svc_mode_t mode);
 const char *usb_service_get_serial(void);
+const char *usb_service_get_factory_serial(void);
 bool usb_service_is_configured(void);
 bool usb_service_is_transfer_active(void);
 

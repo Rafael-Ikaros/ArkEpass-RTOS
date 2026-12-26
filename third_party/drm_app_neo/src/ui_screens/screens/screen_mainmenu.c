@@ -29,7 +29,7 @@ static const struct { const char *name, *title, *detail; screen_id_t page; } ent
     {"文件", "本地文件", "浏览设备存储中的文件。", SCREEN_FILEMANAGER},
     {"设置", "设备偏好", "调节亮度、播放方式与主题。", SCREEN_SETTINGS},
     {"设备", "设备信息", "查看存储、电源与系统信息。", SCREEN_SYSINFO},
-    {"关于", "开源自由硬件", "电子通行证 RTOS 播放程序。", SCREEN_ABOUT},
+    {"关于", "ArkEPass RTOS", "开源电子通行证固件与项目信息。", SCREEN_ABOUT},
 };
 #endif
 enum { COUNT = sizeof(entries) / sizeof(entries[0]) };
@@ -208,11 +208,11 @@ lv_obj_t *screen_about_create(void)
     lv_obj_t *panel = hf_panel(root, 16, 148, 328, 344, 240);
     hf_logo(panel, 20, 12, 150);
     hf_label(panel, 20, 88, 286, UI_FONT_TITLE, "ArkEPass RTOS");
-    hf_label(panel, 20, 126, 286, UI_FONT_BODY, "ArkEPass RTOS Contributors (c) 2026");
-    lv_obj_t *link = hf_label(panel, 20, 156, 286, UI_FONT_BODY, "github.com/Rafael-Ikaros/ArkEpass-RTOS");
+    hf_label(panel, 20, 126, 286, UI_FONT_BODY, "by Rafael-Ikaros (c) 2026");
+    lv_obj_t *link = hf_label(panel, 20, 156, 286, UI_FONT_BODY, "Rafael-Ikaros/ArkEpass-RTOS");
     lv_obj_set_style_text_color(link, ui_color(UI_C_INFO), 0);
     lv_obj_t *statement = hf_label(panel, 20, 184, 286, UI_FONT_BODY,
-        "面向电子通行证与拓展屏设备的开源 FreeRTOS 实时系统固件，支持 60fps 硬解与 A/B 无损升级。按“原样”提供，不附带任何保证。");
+        "基于 FreeRTOS 构建的电子通行证开源固件，面向多种嵌入式显示终端打造。支持流畅硬件视频解码、动态应用扩展与 A/B 双槽安全升级。");
     lv_obj_set_style_text_line_space(statement, S(2), 0);
     lv_obj_t *back = hf_row(panel, 20, 284, 286, 44);
     hf_row_selected(back, true);

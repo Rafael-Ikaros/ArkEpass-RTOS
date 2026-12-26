@@ -236,7 +236,8 @@ void boot_info_load(boot_info_t *info)
              "Boot: %s  Board: v%s  Panel: %s (swap_br=%lu)\n"
              "SPI0: 50 MHz Dual-RX (0x3B)  NAND: W25N01GV 128 MiB\n"
              "BootStyle: %u (%s)  Theme: %s\n"
-             "DMA Pool: %u / %u KiB  USB: %s",
+             "DMA Pool: %u / %u KiB  USB: %s\n"
+             "Serial: %s",
              (unsigned long)(bsp_ccu_get_cpu_hz() / 1000000UL),
              boot_source_label(),
              syscfg_board_rev_name(c->board_rev),
@@ -247,7 +248,8 @@ void boot_info_load(boot_info_t *info)
              ui_theme_name((int)c->ui_theme),
              (unsigned)(bsp_dma_pool_used() / 1024U),
              (unsigned)(bsp_dma_pool_total() / 1024U),
-             usb_service_mode_name(usb_service_get_mode()));
+             usb_service_mode_name(usb_service_get_mode()),
+             usb_service_get_factory_serial());
 }
 
 void ui_backend_device_read(ui_device_info_t *info)
@@ -310,6 +312,8 @@ void ui_backend_device_read(ui_device_info_t *info)
              (unsigned long)(bsp_ccu_get_cpu_hz() / 1000000UL));
     snprintf(info->value[UI_DEVICE_MODEL], sizeof(info->value[0]), "ArkEPass v%s (%s)",
              syscfg_board_rev_name(c->board_rev), syscfg_screen_name(c->screen_type));
+    snprintf(info->value[UI_DEVICE_SERIAL], sizeof(info->value[0]), "%s",
+             usb_service_get_factory_serial());
     snprintf(info->value[UI_DEVICE_BOOT], sizeof(info->value[0]), "%s",
              boot_source_label());
 }
