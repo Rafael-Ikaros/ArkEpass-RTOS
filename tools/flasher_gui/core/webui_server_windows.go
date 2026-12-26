@@ -572,8 +572,10 @@ func (a *AppState) fillPlatformStateLocked(resp map[string]any) {
 		sdMap["selected"] = a.selectedDisk
 	}
 
+	_, epmDev, _, _, _ := a.appStore.Snapshot()
+	directCapable := isDirectRTSPSCapableDevice(epmDev, a.rndis)
 	brSnap := a.bambuBridge.Snapshot(a.targetIP)
-	camHostStale := a.bambuDeviceCfg.Found && !a.bambuDeviceCfg.CloudOnly && a.bambuDeviceCfg.IP != "" &&
+	camHostStale := !directCapable && a.bambuDeviceCfg.Found && !a.bambuDeviceCfg.CloudOnly && a.bambuDeviceCfg.IP != "" &&
 		brSnap.HostIP != "" && a.bambuDeviceCfg.CameraHost != "" && a.bambuDeviceCfg.CameraHost != brSnap.HostIP
 	if bambuMap, ok := resp["bambu"].(map[string]any); ok {
 		bambuMap["camera_host_stale"] = camHostStale

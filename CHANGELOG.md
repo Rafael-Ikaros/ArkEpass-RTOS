@@ -18,6 +18,7 @@
 ### 修复与优化
 - **B0.1 10 寸价签拓竹副屏（`bambu_panel`）1080p RTSPS 稳定性与 XR819 Wi-Fi 深度修复**：
   - 彻底关闭桌面工具箱对 B0.1 / 64 MiB 直连设备的 `:6000` 自动拉桥，避免 PC 代理与板端争抢打印机 `:322` 视频流；B0.1 在 `AUTO` 模式下强制直连 `rtsps://<printer_ip>:322` 并忽略残留 `camera_host:6000`。
+  - 精简工具箱拓竹配置界面：移除 B0.1 / 64 MiB 及未连设备状态下的「强制改用本机 PC 相机桥接」勾选框并将 `:6000` 桥接栏收敛为仅面向旧版 32 MiB F1C100s 的默认折叠兼容项（B0.1 上整体隐藏并禁止上报 `camera_host_stale` 同步提示，`/api/bambu/bind` 双重剥离 `camera_host`）；将「仅使用云端模式」文案明确标注为「跨网段/异地看打印状态，无实时监控画面」。
   - 补齐上游 `xradio` 驱动关联阶段必配的 3 项 WSM MIB（`SET_ASSOCIATION_MODE (0x1010)`、`BEACON_WAKEUP_PERIOD (0x1007)`、`DOT11_SLOT_TIME = 9 μs` 短时隙与 `wsm_reset` 后重设发射功率），根治开机前 2 分钟反复 `BSS lost` 与 AP `deauth (reason=6)` 断连；`hif_reg_read32/write32` 新增 3 次 SDIO CRC 重试，`xr819_bh_task` 漏沿兜底轮询降至 `5 ms`，TX 策略补全 `54M→1M` 平滑速率阶梯并将 `shortRetryCount/longRetryCount` 调至 `15/12`；增强 `BSS_LOST` 实时流量防误杀与连续失败后的 XR819 自动硬复位自愈。
   - 64 MiB Lite 构建下将 `NETC_RX_RING_SIZE` 扩至 `128 KiB`、`PBUF_POOL_SIZE/MEMP_NUM_PBUF` 扩至 `96`、`TCP_WND` 扩至 `32*TCP_MSS`，并将 `lwip_net` 优先级提升至 `5`（高于视频解码任务）；修复 B0.1 开机误落入云端模式（等待 Wi-Fi 就绪后再计 `lan_fails`）、RTCP/OPTIONS 掩盖视频断流超时、横屏任务名重叠与状态文字残影问题。
   - 新增 B0.1 旧配置 `usb_mode=2 -> 5` 一次性自动迁移，所有新旧板默认开机即启用 WinUSB EPM；在 `EPASS_BIGSCREEN_LITE` 下接入电源调频忙态检测。

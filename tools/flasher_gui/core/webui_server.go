@@ -3567,13 +3567,8 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		camHost := strings.TrimSpace(req.CameraHost)
 		camPort := req.CameraPort
 		// B0.1 / 64 MiB devices decode X2D/H2D/X1C RTSPS :322 directly over onboard Wi-Fi;
-		// leave camera_host empty unless the user explicitly opted into the PC bridge.
-		if req.UseBridge != nil {
-			if !*req.UseBridge {
-				camHost = ""
-				camPort = 0
-			}
-		} else if directCapable {
+		// never write PC camera_host on direct-RTSPS devices or unless use_bridge=true is explicitly requested.
+		if directCapable || req.UseBridge == nil || !*req.UseBridge {
 			camHost = ""
 			camPort = 0
 		}

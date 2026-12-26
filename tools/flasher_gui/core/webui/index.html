@@ -329,6 +329,8 @@ body.is-mobile .fm-shortcuts button{flex-shrink:0}
 .bridge-bar.stale{border-color:rgba(245,158,11,.55);background:linear-gradient(135deg,rgba(245,158,11,.1),#10192b)}
 details.adv-fold summary{cursor:pointer;font-size:12px;color:var(--muted);user-select:none}
 details.adv-fold[open] summary{margin-bottom:8px;color:var(--text)}
+#bambu-bridge-fold{background:#0e1626;border:1px solid var(--border);border-radius:var(--radius);padding:10px 14px}
+#bambu-bridge-fold[open] > .bridge-bar{margin-top:8px}
 .upd-variant-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .upd-var-card{background:#0c1322;border:1px solid var(--border);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:9px}
 .upd-var-card.ready{border-color:rgba(34,197,94,.4)}
@@ -1400,10 +1402,10 @@ body.is-mobile .mobile-nav{
                 <div class="row spread">
                   <div style="display:flex;flex-direction:column;gap:4px">
                     <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer">
-                      <input type="checkbox" id="bambu-cloud-only"> 仅使用云端模式（不同局域网时勾选）
+                      <input type="checkbox" id="bambu-cloud-only"> 仅使用云端模式（跨网段/异地看打印状态，无实时监控画面）
                     </label>
-                    <label id="bambu-use-bridge-wrap" style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer">
-                      <input type="checkbox" id="bambu-use-bridge" onchange="bambuBridgeUserTouched=true"> <span id="bambu-use-bridge-lbl">自动写入本机 Wi-Fi 相机桥接</span>（<span id="bambu-bridge-cfg-hint" style="font-family:var(--mono)">camera_host=...</span>）
+                    <label id="bambu-use-bridge-wrap" style="display:none;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer">
+                      <input type="checkbox" id="bambu-use-bridge" onchange="bambuBridgeUserTouched=true"> <span id="bambu-use-bridge-lbl">写入本机 Wi-Fi 相机桥接（仅旧版 32 MiB F1C100s）</span>（<span id="bambu-bridge-cfg-hint" style="font-family:var(--mono)">camera_host=...</span>）
                     </label>
                   </div>
                   <button class="success" onclick="bambuBind()">一键写入设备</button>
@@ -1413,38 +1415,41 @@ body.is-mobile .mobile-nav{
           </div>
         </div>
 
-        <!-- Auto-Managed LAN :6000 Camera Bridge Status Bar -->
-        <div class="bridge-bar mob-hide" id="bambu-bridge-bar">
-          <div class="row spread">
-            <div class="row">
-              <span style="font-weight:700;font-size:13.5px">拓竹 Wi-Fi 局域网相机桥接（全自动托管）</span>
-              <span class="badge" id="bambu-bridge-badge">待机</span>
-              <span class="card-sub" id="bambu-dev-cfg-summary"></span>
+        <!-- Legacy 32 MiB (F1C100s) Collapsible LAN :6000 Camera Bridge -->
+        <details class="adv-fold mob-hide" id="bambu-bridge-fold">
+          <summary>旧版 32 MiB (F1C100s) 兼容：本机 RTSPS→JPEG 相机桥接（B0.1 / 64M 板载直连无需开启）</summary>
+          <div class="bridge-bar" id="bambu-bridge-bar">
+            <div class="row spread">
+              <div class="row">
+                <span style="font-weight:700;font-size:13.5px">旧版 32 MiB 本机相机桥接（:6000）</span>
+                <span class="badge" id="bambu-bridge-badge">待机</span>
+                <span class="card-sub" id="bambu-dev-cfg-summary"></span>
+              </div>
+              <div class="row">
+                <button class="sm amber" id="btn-bambu-sync-bridge" style="display:none" onclick="apiPost('/api/bambu/sync-bridge',{})">⚡ 一键同步最新桥接地址到设备</button>
+                <button class="sm" id="btn-bambu-bridge-toggle" onclick="bambuBridgeToggle()">启动桥接</button>
+              </div>
             </div>
-            <div class="row">
-              <button class="sm amber" id="btn-bambu-sync-bridge" style="display:none" onclick="apiPost('/api/bambu/sync-bridge',{})">⚡ 一键同步最新桥接地址到设备</button>
-              <button class="sm" id="btn-bambu-bridge-toggle" onclick="bambuBridgeToggle()">启动桥接</button>
-            </div>
+            <div class="card-sub" id="bambu-bridge-status">仅旧版 32 MiB (F1C100s) 需手动开启本机 :6000 相机桥接；B0.1 / 64 MiB 默认板载 Wi-Fi 直连 :322，无需开启。</div>
+            <details class="adv-fold">
+              <summary>高级桥接设置（手动指定打印机 IP / 端口）</summary>
+              <div class="row">
+                <div class="field">
+                  <label>目标打印机 IP（RTSPS :322）</label>
+                  <input id="bambu-bridge-ip" placeholder="例如 192.168.1.20">
+                </div>
+                <div class="field" style="max-width:130px">
+                  <label>监听端口</label>
+                  <input id="bambu-bridge-port" value="6000" placeholder="6000">
+                </div>
+                <div class="field">
+                  <label>当前桥接配置行</label>
+                  <input id="bambu-bridge-snippet" readonly style="font-family:var(--mono)" value="camera_host=检测中...">
+                </div>
+              </div>
+            </details>
           </div>
-          <div class="card-sub" id="bambu-bridge-status">连接设备或登录拓竹账号后，工具箱会自动读取打印机 IP 并静默托管 :6000 相机桥接。</div>
-          <details class="adv-fold">
-            <summary>高级桥接设置（手动指定打印机 IP / 端口）</summary>
-            <div class="row">
-              <div class="field">
-                <label>目标打印机 IP（RTSPS :322）</label>
-                <input id="bambu-bridge-ip" placeholder="例如 192.168.1.20">
-              </div>
-              <div class="field" style="max-width:130px">
-                <label>监听端口</label>
-                <input id="bambu-bridge-port" value="6000" placeholder="6000">
-              </div>
-              <div class="field">
-                <label>当前桥接配置行</label>
-                <input id="bambu-bridge-snippet" readonly style="font-family:var(--mono)" value="camera_host=检测中...">
-              </div>
-            </div>
-          </details>
-        </div>
+        </details>
       </section>
 
       <!-- PAGE 3.5: OPERATOR ASSET LIBRARY -->
@@ -2299,7 +2304,7 @@ function applyCapabilitiesUI(caps){
   const appsSub = document.getElementById('apps-page-sub');
   if(appsSub) appsSub.textContent = isMob
     ? '云端应用一键安装到板载 Flash 或 TF 卡'
-    : '云端应用商店一键热安装，支持登录拓竹账号与局域网相机桥接';
+    : '云端应用商店一键热安装，支持登录拓竹账号与拓竹副屏直连绑定';
 
   const isOtaOnly = !CAPS.fel && !CAPS.sd_writer;
   const isMobFel = isMob && !!CAPS.fel;
@@ -2349,7 +2354,8 @@ function applyCapabilitiesUI(caps){
   const btnBambuImp = document.getElementById('btn-bambu-import-txt');
   if(btnBambuImp) btnBambuImp.textContent = useUpload ? '上传 txt' : '导入 txt';
 
-  // Bambu LAN bridge (desktop-only)
+  // Bambu LAN bridge (desktop-only, legacy 32 MiB compatibility)
+  setCapHidden('bambu-bridge-fold', !CAPS.bambu_bridge);
   setCapHidden('bambu-bridge-bar', !CAPS.bambu_bridge);
   setCapHidden('bambu-use-bridge-wrap', !CAPS.bambu_bridge);
 
@@ -3741,8 +3747,25 @@ function isDirectRTSPSDevice(s){
   return hay.includes('b0.1') || hay.includes('800x1280') || hay.includes('800×1280') ||
          hay.includes('lcd10') || hay.includes('f1c200s') || hay.includes('64 mib');
 }
+function isLegacy32MDevice(s){
+  if(!s || isDirectRTSPSDevice(s)) return false;
+  const parts = [];
+  if(s.epm && s.epm.connected){
+    parts.push(s.epm.model, s.epm.screen, s.epm.display, s.epm.platform, s.epm.kernel);
+  }
+  if(s.rndis && s.rndis.online){
+    parts.push(s.rndis.model, s.rndis.screen, s.rndis.display, s.rndis.kernel);
+  }
+  const hay = parts.filter(Boolean).join(' ').toLowerCase();
+  if(!hay) return false;
+  return hay.includes('f1c100s') || hay.includes('32 mib') || hay.includes('32mb') || hay.includes('32m');
+}
 async function bambuBind(){
-  const useBr = hasCap('bambu_bridge') && document.getElementById('bambu-use-bridge') && document.getElementById('bambu-use-bridge').checked;
+  const useBrWrap = document.getElementById('bambu-use-bridge-wrap');
+  const useBrEl = document.getElementById('bambu-use-bridge');
+  const useBr = hasCap('bambu_bridge') && isLegacy32MDevice(S) &&
+    useBrWrap && useBrWrap.style.display !== 'none' &&
+    useBrEl && useBrEl.checked;
   const hostIP = (S && S.bambu && S.bambu.bridge && S.bambu.bridge.host_ip) || '';
   const brPort = parseInt((document.getElementById('bambu-bridge-port') && document.getElementById('bambu-bridge-port').value) || '6000', 10) || 6000;
   await apiPost('/api/bambu/bind',{
@@ -4890,21 +4913,48 @@ function renderState(s){
       ? `设备已配: ${dcfg.ip || '云端'}${dcfg.camera_host ? ` · camera_host=${dcfg.camera_host}` : ''}`
       : '';
   }
+  const directRTSPS = isDirectRTSPSDevice(s);
+  const legacy32M = isLegacy32MDevice(s);
+  const camStale = !directRTSPS && !!s.bambu.camera_host_stale;
+
+  const useBrWrap = document.getElementById('bambu-use-bridge-wrap');
+  const useBrChk = document.getElementById('bambu-use-bridge');
+  const useBrLbl = document.getElementById('bambu-use-bridge-lbl');
+  if(useBrWrap){
+    useBrWrap.style.display = (hasCap('bambu_bridge') && legacy32M) ? 'flex' : 'none';
+  }
+  if(useBrChk){
+    if(!legacy32M){
+      useBrChk.checked = false;
+      bambuBridgeUserTouched = false;
+    } else if(!bambuBridgeUserTouched){
+      useBrChk.checked = false;
+    }
+  }
+  if(useBrLbl){
+    useBrLbl.textContent = '写入本机 Wi-Fi 相机桥接（仅旧版 32 MiB F1C100s）';
+  }
+
+  const brFold = document.getElementById('bambu-bridge-fold');
+  if(brFold){
+    brFold.style.display = (hasCap('bambu_bridge') && !directRTSPS) ? '' : 'none';
+  }
+
   const btnSyncBr = document.getElementById('btn-bambu-sync-bridge');
-  if(btnSyncBr) btnSyncBr.style.display = s.bambu.camera_host_stale ? 'inline-flex' : 'none';
+  if(btnSyncBr) btnSyncBr.style.display = camStale ? 'inline-flex' : 'none';
   const brBar = document.getElementById('bambu-bridge-bar');
   if(s.bambu.bridge){
     const br = s.bambu.bridge;
     if(brBar){
-      brBar.classList.toggle('running', !!br.running && !s.bambu.camera_host_stale);
-      brBar.classList.toggle('stale', !!s.bambu.camera_host_stale);
+      brBar.classList.toggle('running', !!br.running && !camStale);
+      brBar.classList.toggle('stale', camStale);
     }
     const brBadge = document.getElementById('bambu-bridge-badge');
     if(brBadge){
-      brBadge.className = 'badge ' + (s.bambu.camera_host_stale ? 'warn' : (br.running ? (br.active_conns > 0 ? 'ok' : 'info') : ''));
-      brBadge.textContent = s.bambu.camera_host_stale
+      brBadge.className = 'badge ' + (camStale ? 'warn' : (br.running ? (br.active_conns > 0 ? 'ok' : 'info') : ''));
+      brBadge.textContent = camStale
         ? '本机 IP 已变更（建议同步）'
-        : (br.running ? (br.active_conns > 0 ? `推流中 (${br.active_conns})` : `自动运行中 :${br.listen_port}`) : '待机');
+        : (br.running ? (br.active_conns > 0 ? `推流中 (${br.active_conns})` : `运行中 :${br.listen_port}`) : '待机');
     }
     const brBtn = document.getElementById('btn-bambu-bridge-toggle');
     if(brBtn){
@@ -4912,7 +4962,7 @@ function renderState(s){
       brBtn.className = br.running ? 'sm danger' : 'sm primary';
     }
     const brSt = document.getElementById('bambu-bridge-status');
-    if(brSt) brSt.textContent = br.status || '连接设备或登录拓竹账号后自动托管 :6000 相机桥接';
+    if(brSt) brSt.textContent = br.status || '仅旧版 32 MiB (F1C100s) 需手动开启本机 :6000 相机桥接；B0.1 / 64 MiB 默认板载 Wi-Fi 直连 :322，无需开启。';
     const brIP = document.getElementById('bambu-bridge-ip');
     if(brIP && !brIP.value && br.printer_ip) brIP.value = br.printer_ip;
     const brHost = br.host_ip || '<本机局域网IP>';
@@ -4921,18 +4971,7 @@ function renderState(s){
     const brSnip = document.getElementById('bambu-bridge-snippet');
     if(brSnip) brSnip.value = snippet;
     const brHint = document.getElementById('bambu-bridge-cfg-hint');
-    const directRTSPS = isDirectRTSPSDevice(s);
-    const useBrChk = document.getElementById('bambu-use-bridge');
-    const useBrLbl = document.getElementById('bambu-use-bridge-lbl');
-    if(useBrChk && !bambuBridgeUserTouched){
-      useBrChk.checked = !directRTSPS;
-    }
-    if(useBrLbl){
-      useBrLbl.textContent = directRTSPS
-        ? '强制改用本机 PC 相机桥接（B0.1/64M 默认板载 Wi-Fi 直连 :322，通常无需勾选）'
-        : '自动写入本机 Wi-Fi 相机桥接';
-    }
-    if(brHint) brHint.textContent = (useBrChk && !useBrChk.checked && directRTSPS) ? '直连 RTSPS :322' : snippet;
+    if(brHint) brHint.textContent = snippet;
   }
 
   // Companion: Cast
