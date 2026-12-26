@@ -12,7 +12,7 @@
   - 新增零外部 CDN 依赖的 `web/` 纯静态 WebUSB 在线管理台与 `.github/workflows/deploy-pages.yml` 自动部署流水线，支持 macOS / Linux / Chromebook / Windows（Chrome / Edge）零安装直连 EPM 执行自动/手动校时、四向虚拟遥控、12 款云端应用商店安装/卸载、1,180 个云端干员推送（内置纯 JS `STORED` + `DecompressionStream('deflate-raw')` ZIP 解压器）、双盘符文件管理、本地 `.epu` 免拆机 A/B OTA 与交互式 CLI 终端。
   - 新增纯 Go 免 CGO 的 Linux 桌面端（`ArkEPass-Desktop-Linux-amd64-v1.4.0.tar.gz`），基于 Linux sysfs 与 `usbfs` ioctl 原生支持 USB EPM 管理、MTP 自动识别与 USB FEL 极速线刷，随附 `tools/linux/99-arkepass.rules` 与一键安装脚本 `install-udev.sh`。
 - **主界面按键锁（移植并适配上游 PR #23）**：
-  - 开启 LVGL `LV_USE_ARC` 并新增 `SCREEN_LOCKHINT` 底部半透明玻璃提示条与 72×72 圆环解锁进度条；在「系统设置 → 系统设置」新增「主界面按键锁（默认关闭）」「自动锁定时间（10s / 30s / 1m / 3m / 5m）」「长按解锁时间（1s ~ 5s，默认 3s）」，完整实现单击 KEY1 提示、再次长按 KEY1 进度环解锁、中途松手中断提示与无操作自动回锁（同时始终保留长按电源键应急关机）。
+  - 开启 LVGL `LV_USE_ARC` 并新增 `SCREEN_LOCKHINT` 纵向平滑滑入/收起底部半透明玻璃提示条 + LVGL 原生矢量锁图标与 72×72 圆环解锁进度条；在「系统设置 → 系统设置」新增「主界面按键锁（默认关闭）」「自动锁定时间（10s / 30s / 1m / 3m / 5m）」「长按解锁时间（1s ~ 5s，默认 3s）」，完整实现单击 KEY1 呼出、再次长按 KEY1 进度环解锁、中途松手 1.5s「解锁中断」结束本次流程、无操作自动回锁并弹 2s「已锁定」提示，**锁定态吞掉全部按键（含关机键），非锁定态任意按键重置回锁计时**。
   - 持久化配置复用 `syscfg.h` 原有保留字节，严格保持 72 字节 `SYSCFG_V1_BASE_SIZE` 100% 向后兼容。
 - **云端 1,180 个双清晰度干员素材库与三轨社区投稿体系**：
   - 完成 `store-operators` 独立分支 1,180 个双清晰度（360p 轻量版 + 720p 高清版，按 8 大一级作品分类）干员素材库上架与自动索引；新增 `.github/ISSUE_TEMPLATE/operator_submission.yml` 免 Git 投稿表单与 `config.yml` 快捷导航，并配套 `store-operators` 三轨投稿规范。
