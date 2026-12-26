@@ -84,9 +84,9 @@ static lv_group_t *group;
 static bool owned, palette_pending;
 static int active_theme;
 static lv_timer_t *motion;
-static int opacity, plane_x, from_alpha, from_x;
-static uint32_t motion_start;
-enum { REVEAL_MS = 136, UI_PLANE_MOTION_MS = 16 };
+static int opacity, plane_x, plane_y, from_alpha, from_x, from_y;
+static uint32_t motion_start, motion_dur;
+enum { REVEAL_MS = 136, LOCKHINT_REVEAL_MS = 160, UI_PLANE_MOTION_MS = 16 };
 
 #ifndef EPASS_BIGSCREEN_LITE
 static struct {
@@ -141,9 +141,11 @@ static void lock_tick(void)
     if (!lock_st.prev_enabled) {
         lock_st.prev_enabled = true;
         lock_st.last_activity = now;
-        if (current == SCREEN_SPINNER) {
-            lock_st.active = true;
-        }
+        lock_st.active = true;
+        lock_st.holding = false;
+        lock_st.interrupted = false;
+        lock_st.autolock_notice = false;
+        lock_st.autolock_pending_notice = (current != SCREEN_SPINNER);
     }
 
     if (lock_st.holding) {
@@ -268,29 +270,35 @@ static void load(screen_id_t id)
     }
 }
 
-static void position(int x, int alpha)
+static void position_xy(int x, int y, int alpha)
 {
     opacity = alpha;
     plane_x = x;
-    ui_plane_position(x, 0, alpha);
+    plane_y = y;
+    ui_plane_position(x, y, alpha);
 }
 
 static void animate_step(lv_timer_t *timer)
 {
+    uint32_t dur = motion_dur ? motion_dur : REVEAL_MS;
     uint32_t elapsed = lv_tick_elaps(motion_start);
-    int left = elapsed < REVEAL_MS ? REVEAL_MS - (int)elapsed : 0;
+    int left = elapsed < dur ? (int)(dur - elapsed) : 0;
+    int denom = (int)(dur * dur);
     int weight = left * left;
-    position(from_x * weight / (REVEAL_MS * REVEAL_MS),
-             255 - (255 - from_alpha) * weight / (REVEAL_MS * REVEAL_MS));
+    position_xy(from_x * weight / denom,
+                from_y * weight / denom,
+                255 - (255 - from_alpha) * weight / denom);
     if (!left) {
         lv_timer_pause(timer);
     }
 }
 
-static void reveal(int x)
+static void reveal_xy(int x, int y, uint32_t dur_ms)
 {
     from_x = x;
+    from_y = y;
     from_alpha = opacity;
+    motion_dur = dur_ms ? dur_ms : REVEAL_MS;
     motion_start = lv_tick_get();
     lv_timer_reset(motion);
     lv_timer_resume(motion);
@@ -298,16 +306,32 @@ static void reveal(int x)
 
 static bool hide_page(int edge)
 {
+    lv_timer_pause(motion);
+#ifndef EPASS_BIGSCREEN_LITE
+    if (current == SCREEN_LOCKHINT && !ui_host_is_rgb565()) {
+        int target_y = S(120);
+        int start_y = plane_y;
+        for (int step = 1; step <= 4; ++step) {
+            int y = start_y + (target_y - start_y) * step / 4;
+            position_xy(0, y, 255);
+            (void)bsp_disp_wait_vsync(20U);
+        }
+        plane_x = 0;
+        plane_y = target_y;
+        opacity = 0;
+        return true;
+    }
+#endif
     static const int remaining[] = { 192, 80, 0 };
     int start_x = plane_x, start_alpha = opacity;
-    lv_timer_pause(motion);
+    plane_y = 0;
     for (unsigned i = 0; i < sizeof(remaining) / sizeof(remaining[0]); ++i) {
         int weight = remaining[i];
         int x = edge + (start_x - edge) * weight / 256;
         int alpha = start_alpha * weight / 256;
         if (weight && !alpha) continue;
         if (!ui_plane_hide_step(x, alpha)) {
-            if (!palette_pending) reveal(plane_x);
+            if (!palette_pending) reveal_xy(plane_x, 0, REVEAL_MS);
             return false;
         }
         plane_x = x;
@@ -322,6 +346,11 @@ static void draw_page(screen_id_t id, int entrance)
     if (fb) {
         memset(fb, 0, ui_host_get_fb_bytes());
     }
+#ifndef EPASS_BIGSCREEN_LITE
+    if (id == SCREEN_LOCKHINT && !ui_host_is_rgb565()) {
+        position_xy(0, S(120), 255);
+    }
+#endif
     load(id);
     if (pages[id].tick) {
         pages[id].tick();
@@ -340,9 +369,13 @@ static void draw_page(screen_id_t id, int entrance)
         lv_refr_now(display);
     }
     if (ui_host_is_rgb565()) {
-        position(0, 255);
+        position_xy(0, 0, 255);
+#ifndef EPASS_BIGSCREEN_LITE
+    } else if (id == SCREEN_LOCKHINT) {
+        reveal_xy(0, S(120), LOCKHINT_REVEAL_MS);
+#endif
     } else {
-        reveal(entrance);
+        reveal_xy(entrance, 0, REVEAL_MS);
     }
 }
 
@@ -419,21 +452,21 @@ void screen_show(screen_id_t id)
     if (id == SCREEN_SPINNER) {
         owned = false;
         plane_x = 0;
+        plane_y = 0;
         opacity = 0;
         ui_status_bar_next_refresh();
         load(SCREEN_SPINNER);
 #ifndef EPASS_BIGSCREEN_LITE
-        if (ui_backend_key_lock_get() && prev != SCREEN_LOCKHINT) {
-            lock_st.active = true;
-            lock_st.holding = false;
-            lock_st.interrupted = false;
-            if (lock_st.autolock_pending_notice) {
-                lock_st.autolock_pending_notice = false;
-                lock_st.autolock_notice = true;
-                lock_st.hint_since = lv_tick_get();
-                screen_lockhint_show_locked();
-                screen_show(SCREEN_LOCKHINT);
-            }
+        lock_st.holding = false;
+        lock_st.interrupted = false;
+        lock_st.autolock_notice = false;
+        if (ui_backend_key_lock_get() && prev != SCREEN_LOCKHINT &&
+            lock_st.active && lock_st.autolock_pending_notice) {
+            lock_st.autolock_pending_notice = false;
+            lock_st.autolock_notice = true;
+            lock_st.hint_since = lv_tick_get();
+            screen_lockhint_show_locked();
+            screen_show(SCREEN_LOCKHINT);
         }
 #else
         (void)prev;
@@ -490,6 +523,7 @@ void screens_force_hide_for_app(void)
     }
     owned = true;
     plane_x = 0;
+    plane_y = 0;
     opacity = 255;
     uint32_t *fb = ui_host_get_scanout_fb();
     if (fb) {
@@ -516,16 +550,17 @@ void screens_restore_after_app(screen_id_t target)
         current = SCREEN_SPINNER;
         owned = false;
         plane_x = 0;
+        plane_y = 0;
         opacity = 0;
         ui_status_bar_next_refresh();
         load(SCREEN_SPINNER);
         ui_plane_release();
 #ifndef EPASS_BIGSCREEN_LITE
-        if (ui_backend_key_lock_get()) {
-            lock_st.active = true;
-            lock_st.holding = false;
-            lock_st.interrupted = false;
-            lock_st.autolock_notice = false;
+        lock_st.holding = false;
+        lock_st.interrupted = false;
+        lock_st.autolock_notice = false;
+        if (!lock_st.active) {
+            lock_st.last_activity = lv_tick_get();
         }
 #endif
         return;
@@ -533,6 +568,7 @@ void screens_restore_after_app(screen_id_t target)
     current = target;
     owned = true;
     plane_x = 0;
+    plane_y = 0;
     opacity = 255;
     ui_plane_acquire();
     ui_status_bar_next_refresh();
@@ -555,6 +591,9 @@ void screens_power_short(void)
     /* Short-press power key only dismisses an open shutdown dialog;
      * do NOT jump back to main/playback screen from menus. */
     if (screen_confirm_is_shutdown()) {
+#ifndef EPASS_BIGSCREEN_LITE
+        lock_st.last_activity = lv_tick_get();
+#endif
         screen_confirm_shutdown_cancel();
         return;
     }
@@ -562,6 +601,7 @@ void screens_power_short(void)
     if (ui_backend_key_lock_get() && lock_st.active && lock_is_blocking_screen(current)) {
         return;
     }
+    lock_st.last_activity = lv_tick_get();
 #endif
 }
 
@@ -580,6 +620,12 @@ void screens_power_double(void)
 void screens_power_long(void)
 {
     if (ui_plane_fade_active() || screen_confirm_is_shutdown() || screen_maintain_busy()) return;
+#ifndef EPASS_BIGSCREEN_LITE
+    if (ui_backend_key_lock_get() && lock_st.active && lock_is_blocking_screen(current)) {
+        return;
+    }
+    lock_st.last_activity = lv_tick_get();
+#endif
     ui_hook_shutdown_request();
 }
 
@@ -598,16 +644,11 @@ void screens_extra_hold(void)
 bool screens_handle_key(uint32_t key)
 {
     if (ui_plane_fade_active() || key == LV_KEY_END) return true;
-    if (screen_confirm_is_shutdown()) {
-        if (key == LV_KEY_ESC) {
-            screen_confirm_shutdown_cancel();
-            return true;
-        }
-        /* Let LV_KEY_LEFT / LV_KEY_RIGHT / LV_KEY_ENTER drive the 3-choice LVGL group */
-        return false;
-    }
 #ifndef EPASS_BIGSCREEN_LITE
     if (ui_backend_key_lock_get() && lock_st.active && lock_is_blocking_screen(current)) {
+        if (current == SCREEN_LOCKHINT && lock_st.interrupted) {
+            return true;
+        }
         if (key == LV_KEY_LEFT) {
             uint32_t now = lv_tick_get();
             if (current == SCREEN_SPINNER) {
@@ -618,7 +659,14 @@ bool screens_handle_key(uint32_t key)
                 lock_st.hint_since = now;
                 screen_lockhint_show_prompt();
                 screen_show(SCREEN_LOCKHINT);
-            } else if (current == SCREEN_LOCKHINT && !lock_st.holding) {
+            } else if (current == SCREEN_LOCKHINT && lock_st.autolock_notice) {
+                lock_st.autolock_notice = false;
+                lock_st.holding = false;
+                lock_st.release_misses = 0U;
+                lock_st.hint_since = now;
+                screen_lockhint_show_prompt();
+            } else if (current == SCREEN_LOCKHINT && !lock_st.holding &&
+                       !lock_st.interrupted && !lock_st.autolock_notice) {
                 lock_st.holding = true;
                 lock_st.interrupted = false;
                 lock_st.autolock_notice = false;
@@ -632,6 +680,14 @@ bool screens_handle_key(uint32_t key)
     }
     lock_st.last_activity = lv_tick_get();
 #endif
+    if (screen_confirm_is_shutdown()) {
+        if (key == LV_KEY_ESC) {
+            screen_confirm_shutdown_cancel();
+            return true;
+        }
+        /* Let LV_KEY_LEFT / LV_KEY_RIGHT / LV_KEY_ENTER drive the 3-choice LVGL group */
+        return false;
+    }
     if (pages[current].key) return pages[current].key(key);
     if (current == SCREEN_ABOUT) {
         if (key == LV_KEY_ESC || key == LV_KEY_ENTER) screen_show(SCREEN_MAINMENU);

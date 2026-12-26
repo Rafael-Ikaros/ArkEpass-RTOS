@@ -3,7 +3,6 @@
 #include "ui_metrics.h"
 #include "ui/font_registry.h"
 #include "ui/ui_theme.h"
-#include "icons.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -11,7 +10,8 @@
 
 static struct {
     lv_obj_t *arc;
-    lv_obj_t *icon;
+    lv_obj_t *lock_shackle;
+    lv_obj_t *lock_body;
     lv_obj_t *title;
     lv_obj_t *sub;
 } ui;
@@ -27,8 +27,12 @@ static void apply_state(void)
         lv_arc_set_value(ui.arc, (int32_t)s_pct);
         lv_obj_set_style_arc_color(ui.arc, ui_color(s_warn ? UI_C_WARNING : UI_C_INFO), LV_PART_INDICATOR);
     }
-    if (ui.icon) {
-        lv_obj_set_style_text_color(ui.icon, ui_color(s_warn ? UI_C_WARNING : UI_C_TEXT), 0);
+    lv_color_t lock_col = ui_color(s_warn ? UI_C_WARNING : UI_C_TEXT);
+    if (ui.lock_shackle) {
+        lv_obj_set_style_border_color(ui.lock_shackle, lock_col, 0);
+    }
+    if (ui.lock_body) {
+        lv_obj_set_style_bg_color(ui.lock_body, lock_col, 0);
     }
     if (ui.title && strcmp(lv_label_get_text(ui.title), s_title) != 0) {
         lv_label_set_text(ui.title, s_title);
@@ -130,11 +134,34 @@ lv_obj_t *screen_lockhint_create(void)
     lv_obj_set_style_bg_opa(ui.arc, LV_OPA_TRANSP, LV_PART_KNOB);
     lv_obj_set_style_pad_all(ui.arc, 0, LV_PART_KNOB);
 
-    ui.icon = lv_label_create(ui.arc);
-    lv_label_set_text(ui.icon, UI_ICON_LOCK);
-    lv_obj_set_style_text_font(ui.icon, font_get(FONT_ICON, UI_FONT_TITLE), 0);
-    lv_obj_set_style_text_color(ui.icon, ui_color(UI_C_TEXT), 0);
-    lv_obj_center(ui.icon);
+    lv_color_t lock_col = ui_color(s_warn ? UI_C_WARNING : UI_C_TEXT);
+
+    ui.lock_shackle = lv_obj_create(ui.arc);
+    lv_obj_remove_style_all(ui.lock_shackle);
+    lv_obj_set_size(ui.lock_shackle, S(16), S(14));
+    lv_obj_align(ui.lock_shackle, LV_ALIGN_CENTER, 0, -S(8));
+    lv_obj_set_style_bg_opa(ui.lock_shackle, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(ui.lock_shackle, S(3), 0);
+    lv_obj_set_style_border_side(ui.lock_shackle,
+                                 LV_BORDER_SIDE_TOP | LV_BORDER_SIDE_LEFT | LV_BORDER_SIDE_RIGHT, 0);
+    lv_obj_set_style_radius(ui.lock_shackle, S(8), 0);
+    lv_obj_set_style_border_color(ui.lock_shackle, lock_col, 0);
+
+    ui.lock_body = lv_obj_create(ui.arc);
+    lv_obj_remove_style_all(ui.lock_body);
+    lv_obj_set_size(ui.lock_body, S(24), S(18));
+    lv_obj_align(ui.lock_body, LV_ALIGN_CENTER, 0, S(6));
+    lv_obj_set_style_radius(ui.lock_body, S(4), 0);
+    lv_obj_set_style_bg_opa(ui.lock_body, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(ui.lock_body, lock_col, 0);
+
+    lv_obj_t *keyhole = lv_obj_create(ui.lock_body);
+    lv_obj_remove_style_all(keyhole);
+    lv_obj_set_size(keyhole, S(4), S(7));
+    lv_obj_set_style_radius(keyhole, S(2), 0);
+    lv_obj_set_style_bg_opa(keyhole, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(keyhole, ui_color(UI_C_SURFACE), 0);
+    lv_obj_center(keyhole);
 
     ui.title = make_lock_label(panel, 104, 22, 218, UI_FONT_HEAD);
     ui.sub   = make_lock_label(panel, 104, 56, 218, UI_FONT_BODY);
