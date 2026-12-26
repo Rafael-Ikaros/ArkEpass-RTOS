@@ -1,0 +1,23 @@
+{
+  "id": "690e1d16-b03b-446f-b5d4-df76d222efaf",
+  "name": "百炼嘉维尔",
+  "code_name": "GAVIAL",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:GAVIAL - IU07,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "医疗",
+    "罗德岛"
+  ],
+  "size": 1742107,
+  "uncompressed_size": 1741323,
+  "file_count": 6,
+  "sha256": "521f685cc1815e2a22c0de218d86d4f6496b4149e6ffe2654c42e9c1ee634d0c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/690e1d16-b03b-446f-b5d4-df76d222efaf.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "37567dfb-4ca6-4219-9b95-2486bd6fce04",
+  "name": "黍",
+  "code_name": "SHU",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:SHU - NM05,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "重装",
+    "炎国"
+  ],
+  "size": 877822,
+  "uncompressed_size": 877176,
+  "file_count": 6,
+  "sha256": "b5b93c66fbe425615dc46fcc997e4ce2fbef76e09a7477c5524a90f748d6de69",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/37567dfb-4ca6-4219-9b95-2486bd6fce04.zip",
+  "preview_file": "preview.jpg"
+}

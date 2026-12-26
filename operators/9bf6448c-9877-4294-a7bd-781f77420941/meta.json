@@ -1,0 +1,21 @@
+{
+  "id": "9bf6448c-9877-4294-a7bd-781f77420941",
+  "name": "初音未来",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 2400262,
+  "uncompressed_size": 2399634,
+  "file_count": 5,
+  "sha256": "01ff9793bff766c9326a8da258a7a73e6b2a7772f9b5e94f10ee5554e8e50592",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/9bf6448c-9877-4294-a7bd-781f77420941.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,22 @@
+{
+  "id": "4024c913-6737-4ed0-89eb-6c26fe249c00",
+  "name": "萤石",
+  "code_name": "Fluorite",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "终末地Z7行动组成员，负责侦察和战线扰乱工作。",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "终末地"
+  ],
+  "size": 643229,
+  "uncompressed_size": 642585,
+  "file_count": 6,
+  "sha256": "9ee16ad7b706a7c4335d80970195a0e3b3f0372bbfbabf368b21b7dc4493137c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/4024c913-6737-4ed0-89eb-6c26fe249c00.zip",
+  "preview_file": "preview.jpg"
+}

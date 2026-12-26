@@ -1,0 +1,24 @@
+{
+  "id": "0da4100d-9626-58bc-84ec-1e74d9b733ac",
+  "name": "(重置360)临光",
+  "code_name": "NEARL",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:NEARL - FO02,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "重装",
+    "罗德岛",
+    "卡西米尔"
+  ],
+  "size": 16508289,
+  "uncompressed_size": 16507607,
+  "file_count": 6,
+  "sha256": "3f5dc4dc9a225e5ede1d4e20e087d8d2b5c62902cf8d126cf59eb3bec2db44c2",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/0da4100d-9626-58bc-84ec-1e74d9b733ac.zip",
+  "preview_file": "preview.jpg"
+}

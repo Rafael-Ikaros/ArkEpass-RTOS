@@ -1,0 +1,21 @@
+{
+  "id": "a56be6b9-5b89-59dc-a5b2-685b41af2094",
+  "name": "鬼怒川霞",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 5415850,
+  "uncompressed_size": 5484359,
+  "file_count": 7,
+  "sha256": "0fb375683a6e10aa6b3da3f76d7691a42f9663e8aa108538c20852cfd12dcd6e",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a56be6b9-5b89-59dc-a5b2-685b41af2094.zip",
+  "preview_file": "preview.jpg"
+}

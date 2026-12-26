@@ -1,0 +1,23 @@
+{
+  "id": "247c84ed-289c-4f6e-9063-3ced08b68826",
+  "name": "空",
+  "code_name": "SORA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:SORA - PL05,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "龙门"
+  ],
+  "size": 281284,
+  "uncompressed_size": 280636,
+  "file_count": 6,
+  "sha256": "7d7d8a49c090d42b64d6641f49ff4cbe9b119019e2e4cc1e6003f2d86212d6b2",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/247c84ed-289c-4f6e-9063-3ced08b68826.zip",
+  "preview_file": "preview.jpg"
+}

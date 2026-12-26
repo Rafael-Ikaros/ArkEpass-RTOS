@@ -1,0 +1,22 @@
+{
+  "id": "0de2ca4f-8c7c-5004-997f-423feb28ea6b",
+  "name": "Tachak 动态",
+  "code_name": "TACHANKA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《Tachak静态》静帧制作的 MiniMax-H3 AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "近卫"
+  ],
+  "size": 1070806,
+  "uncompressed_size": 1077018,
+  "file_count": 7,
+  "sha256": "25a43a39a5faac5c8e20696a0a3210cad35b06b2bf5b86dd7fefd7d4e99be3b1",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/0de2ca4f-8c7c-5004-997f-423feb28ea6b.zip",
+  "preview_file": "preview.jpg"
+}

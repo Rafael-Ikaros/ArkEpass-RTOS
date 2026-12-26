@@ -1,0 +1,22 @@
+{
+  "id": "e35d1f19-154a-4e08-afde-9ac7773ba355",
+  "name": "弧光",
+  "code_name": "Arclight",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "弧光是一位游人，在奥里莎师者的引荐下加入终末地工业，担任外勤干员，及器械车辆技术顾问。",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "终末地"
+  ],
+  "size": 1857339,
+  "uncompressed_size": 1856695,
+  "file_count": 6,
+  "sha256": "a1ca0d2f2cd1114643933d36562f3651f2161dabb4417af336b09d5421ad1f3a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/e35d1f19-154a-4e08-afde-9ac7773ba355.zip",
+  "preview_file": "preview.jpg"
+}

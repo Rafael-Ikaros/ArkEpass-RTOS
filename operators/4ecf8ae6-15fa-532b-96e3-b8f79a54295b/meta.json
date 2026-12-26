@@ -1,0 +1,23 @@
+{
+  "id": "4ecf8ae6-15fa-532b-96e3-b8f79a54295b",
+  "name": "(重置720)若叶睦 (1)",
+  "code_name": "WAKABA MUTSUMI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:WAKABA MUTSUMI - AM05,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "特种",
+    "罗德岛"
+  ],
+  "size": 4330410,
+  "uncompressed_size": 4329676,
+  "file_count": 6,
+  "sha256": "4e5cbe623cf9fb3f7d1b9a19f351b5c51eea3e8a273c79928b6c64ac4a469143",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/4ecf8ae6-15fa-532b-96e3-b8f79a54295b.zip",
+  "preview_file": "preview.jpg"
+}

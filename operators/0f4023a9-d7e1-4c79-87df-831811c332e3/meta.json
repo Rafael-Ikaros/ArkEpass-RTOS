@@ -1,0 +1,21 @@
+{
+  "id": "0f4023a9-d7e1-4c79-87df-831811c332e3",
+  "name": "宵宫",
+  "code_name": "",
+  "faction": "原神",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 736597,
+  "uncompressed_size": 736029,
+  "file_count": 5,
+  "sha256": "7abefa75bc7732624831e1ce55a15c174aeaded5b9cbb06f5e33dea00e6e87c5",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/0f4023a9-d7e1-4c79-87df-831811c332e3.zip",
+  "preview_file": "preview.jpg"
+}

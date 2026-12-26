@@ -1,0 +1,21 @@
+{
+  "id": "0912c413-bf46-5c11-8b4e-009053ec2b2c",
+  "name": "赤司 淳子_NewYear",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 3959119,
+  "uncompressed_size": 4027236,
+  "file_count": 8,
+  "sha256": "033a998318d11ad955ba0e4a0c38e4c0ed11b4b278f56d6e32714f4d71fe1c6f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/0912c413-bf46-5c11-8b4e-009053ec2b2c.zip",
+  "preview_file": "preview.jpg"
+}

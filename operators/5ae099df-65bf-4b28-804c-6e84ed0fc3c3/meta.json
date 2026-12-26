@@ -1,0 +1,21 @@
+{
+  "id": "5ae099df-65bf-4b28-804c-6e84ed0fc3c3",
+  "name": "安和昂",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 1135552,
+  "uncompressed_size": 1134954,
+  "file_count": 5,
+  "sha256": "cdf792c36b529b82ccec4744a6f89fcec57a91120930a79390c3187b46bff91f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/5ae099df-65bf-4b28-804c-6e84ed0fc3c3.zip",
+  "preview_file": "preview.jpg"
+}

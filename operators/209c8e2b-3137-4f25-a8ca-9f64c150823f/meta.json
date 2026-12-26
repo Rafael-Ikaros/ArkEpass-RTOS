@@ -1,0 +1,23 @@
+{
+  "id": "209c8e2b-3137-4f25-a8ca-9f64c150823f",
+  "name": "赤冬",
+  "code_name": "AKAFUYU",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:AKAFUYU - HK04,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫",
+    "东国"
+  ],
+  "size": 477463,
+  "uncompressed_size": 476787,
+  "file_count": 6,
+  "sha256": "43ae6096618e87b6f831278e4a4cb2cd53c2108d1351fb540c8eab465e446bcf",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/209c8e2b-3137-4f25-a8ca-9f64c150823f.zip",
+  "preview_file": "preview.jpg"
+}

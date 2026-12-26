@@ -1,0 +1,23 @@
+{
+  "id": "b769a9b4-a6ae-4ccf-a887-6d27689dc862",
+  "name": "棘刺",
+  "code_name": "THORNS",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "EP",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 1937020,
+  "uncompressed_size": 3079362,
+  "file_count": 8,
+  "sha256": "45db0ce2a4c11fa3528ded5529c502750e43f830c2a3b17c1acd2b64cabc8dae",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b769a9b4-a6ae-4ccf-a887-6d27689dc862.zip",
+  "preview_file": "preview.jpg"
+}

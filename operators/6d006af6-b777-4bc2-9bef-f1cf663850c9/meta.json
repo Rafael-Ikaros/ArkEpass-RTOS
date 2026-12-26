@@ -1,0 +1,22 @@
+{
+  "id": "6d006af6-b777-4bc2-9bef-f1cf663850c9",
+  "name": "白石歌原 应援团",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1522515,
+  "uncompressed_size": 1521525,
+  "file_count": 6,
+  "sha256": "6c020d25b676c553fd52f9094c84af34dce0d11bfa307bd72810f9b57b74b6c7",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/6d006af6-b777-4bc2-9bef-f1cf663850c9.zip",
+  "preview_file": "preview.jpg"
+}

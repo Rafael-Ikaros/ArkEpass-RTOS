@@ -1,0 +1,22 @@
+{
+  "id": "7a3c3dab-e722-5c2d-9c04-e875269e4dd5",
+  "name": "桑葚精二 动态",
+  "code_name": "MULBERRY",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《桑葚精二静态》静帧制作的 Gemini AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "医疗"
+  ],
+  "size": 1935526,
+  "uncompressed_size": 1937917,
+  "file_count": 7,
+  "sha256": "1f9017d3879e836678261f5bea4b2e5db182071d4119771fd6bfaee8bdedcc27",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/7a3c3dab-e722-5c2d-9c04-e875269e4dd5.zip",
+  "preview_file": "preview.jpg"
+}

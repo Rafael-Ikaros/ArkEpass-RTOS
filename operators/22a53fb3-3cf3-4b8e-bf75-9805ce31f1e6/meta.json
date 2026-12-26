@@ -1,0 +1,21 @@
+{
+  "id": "22a53fb3-3cf3-4b8e-bf75-9805ce31f1e6",
+  "name": "redhood",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "入场动画"
+  ],
+  "size": 2100299,
+  "uncompressed_size": 2099725,
+  "file_count": 5,
+  "sha256": "7f05ba16f0a61e71bc669a48c1d6fc244769bfc88e21fd9445f8c7b0c5cffc5a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/22a53fb3-3cf3-4b8e-bf75-9805ce31f1e6.zip",
+  "preview_file": "preview.jpg"
+}

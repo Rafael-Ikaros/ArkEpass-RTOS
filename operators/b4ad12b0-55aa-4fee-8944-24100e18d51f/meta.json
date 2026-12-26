@@ -1,0 +1,22 @@
+{
+  "id": "b4ad12b0-55aa-4fee-8944-24100e18d51f",
+  "name": "黍 浸春芜",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 4763872,
+  "uncompressed_size": 4763124,
+  "file_count": 6,
+  "sha256": "39d2dfb5d65a8816a907847a91253dad550f66896e3da485cc2e69e3a0d14453",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b4ad12b0-55aa-4fee-8944-24100e18d51f.zip",
+  "preview_file": "preview.jpg"
+}

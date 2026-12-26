@@ -1,0 +1,22 @@
+{
+  "id": "d1c71789-fb90-4fe6-93c6-9afc68836b91",
+  "name": "高仓胡桃",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1331097,
+  "uncompressed_size": 1330247,
+  "file_count": 6,
+  "sha256": "8905fafda823eb28513bb49f1a1cb42822df064e66513f003095f06835addc44",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/d1c71789-fb90-4fe6-93c6-9afc68836b91.zip",
+  "preview_file": "preview.jpg"
+}

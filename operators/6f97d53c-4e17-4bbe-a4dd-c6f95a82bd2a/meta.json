@@ -1,0 +1,22 @@
+{
+  "id": "6f97d53c-4e17-4bbe-a4dd-c6f95a82bd2a",
+  "name": "圣园 未花",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 3196026,
+  "uncompressed_size": 3195278,
+  "file_count": 6,
+  "sha256": "ac72abe755169bdc1c93f53eb69b5340e06a208169f626cefd602124d3bdec2e",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/6f97d53c-4e17-4bbe-a4dd-c6f95a82bd2a.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,21 @@
+{
+  "id": "2948828d-fcb3-5057-8f35-f3663245c194",
+  "name": "空井咲 泳装",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 10522840,
+  "uncompressed_size": 10631541,
+  "file_count": 7,
+  "sha256": "a6e31337a06f434c22b8b95e1b078de63bcb7a021dfebe8802b6f40442bc7c74",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2948828d-fcb3-5057-8f35-f3663245c194.zip",
+  "preview_file": "preview.jpg"
+}

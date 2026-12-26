@@ -1,0 +1,22 @@
+{
+  "id": "5eaedaea-12a6-422e-ba26-da3d74620285",
+  "name": "帕拉斯ep",
+  "code_name": "PALLAS",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:PALLAS - MN04,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫"
+  ],
+  "size": 1809815,
+  "uncompressed_size": 1809079,
+  "file_count": 6,
+  "sha256": "323f9fb2fb39dafeb6ceadd78c8cacf6fa298ad7f9de5fe2547e3dc55932cfdd",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/5eaedaea-12a6-422e-ba26-da3d74620285.zip",
+  "preview_file": "preview.jpg"
+}

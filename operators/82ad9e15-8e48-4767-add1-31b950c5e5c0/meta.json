@@ -1,0 +1,23 @@
+{
+  "id": "82ad9e15-8e48-4767-add1-31b950c5e5c0",
+  "name": "红精二(AI生成效果不太好",
+  "code_name": "PROJEKT RED",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:PROJEKT RED - SW01,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "特种",
+    "罗德岛"
+  ],
+  "size": 295272,
+  "uncompressed_size": 294274,
+  "file_count": 6,
+  "sha256": "19179e9e0e5357f6f6954d1eec1b5867fbed741708aec26f9f6d259c7fd067be",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/82ad9e15-8e48-4767-add1-31b950c5e5c0.zip",
+  "preview_file": "preview.jpg"
+}

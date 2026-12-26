@@ -1,0 +1,22 @@
+{
+  "id": "1dffd5a2-a0e3-499b-ba41-a3110c9a8b8d",
+  "name": "陆八魔 阿露",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1029594,
+  "uncompressed_size": 1028810,
+  "file_count": 6,
+  "sha256": "c7277dbe34b32f3721817ba8092f38f1240c16855c6a55c0217a7a5526f3921e",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/1dffd5a2-a0e3-499b-ba41-a3110c9a8b8d.zip",
+  "preview_file": "preview.jpg"
+}

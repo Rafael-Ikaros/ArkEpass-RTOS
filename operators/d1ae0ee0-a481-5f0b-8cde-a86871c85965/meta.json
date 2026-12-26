@@ -1,0 +1,21 @@
+{
+  "id": "d1ae0ee0-a481-5f0b-8cde-a86871c85965",
+  "name": "(重置360)亚托莉",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 2108951,
+  "uncompressed_size": 2108353,
+  "file_count": 5,
+  "sha256": "cb5a67b6cea8290d8c72c102266ca7a5fc3e71a817f98801e49518fe55345f82",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/d1ae0ee0-a481-5f0b-8cde-a86871c85965.zip",
+  "preview_file": "preview.jpg"
+}

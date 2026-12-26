@@ -1,0 +1,22 @@
+{
+  "id": "be50cf35-2123-4937-8111-6117462262cd",
+  "name": "陈千语",
+  "code_name": "Chen Qianyu",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "陈千语是终末地工业的干员，是危机处理小组的核心成员之一。",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "终末地"
+  ],
+  "size": 1678251,
+  "uncompressed_size": 1677607,
+  "file_count": 6,
+  "sha256": "8f3290584cd5f3ba35b19af24013c3619ca5021b1f2b9f68f49e66b063f400fd",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/be50cf35-2123-4937-8111-6117462262cd.zip",
+  "preview_file": "preview.jpg"
+}

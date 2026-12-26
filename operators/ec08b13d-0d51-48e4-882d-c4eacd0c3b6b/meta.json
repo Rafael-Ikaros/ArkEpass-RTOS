@@ -1,0 +1,23 @@
+{
+  "id": "ec08b13d-0d51-48e4-882d-c4eacd0c3b6b",
+  "name": "Surtr(42泳装)",
+  "code_name": "SURTR",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:SURTR - R111,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫",
+    "罗德岛"
+  ],
+  "size": 2211339,
+  "uncompressed_size": 2210579,
+  "file_count": 6,
+  "sha256": "2d2b5c135f2049c6bf9a29496707854f67d63a8163759a747271982563776700",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/ec08b13d-0d51-48e4-882d-c4eacd0c3b6b.zip",
+  "preview_file": "preview.jpg"
+}

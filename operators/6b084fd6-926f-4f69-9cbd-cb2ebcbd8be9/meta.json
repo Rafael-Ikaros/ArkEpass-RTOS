@@ -1,0 +1,24 @@
+{
+  "id": "6b084fd6-926f-4f69-9cbd-cb2ebcbd8be9",
+  "name": "大黑塔",
+  "code_name": "HAZE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:HAZE - VC02,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛",
+    "维多利亚"
+  ],
+  "size": 1414596,
+  "uncompressed_size": 1413882,
+  "file_count": 6,
+  "sha256": "cfcc656c2c358b8d6cfb76d7b5954709127b29b343bf65b2b71bbf0c3576e2dd",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/6b084fd6-926f-4f69-9cbd-cb2ebcbd8be9.zip",
+  "preview_file": "preview.jpg"
+}

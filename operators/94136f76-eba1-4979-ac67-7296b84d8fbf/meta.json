@@ -1,0 +1,22 @@
+{
+  "id": "94136f76-eba1-4979-ac67-7296b84d8fbf",
+  "name": "予愿安洁莉娜 适用2-3.X系列",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "by 澪柒\nQQ 1371434535\n神圣的对赌产物 感谢鹰角免费十连送的洁哥",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1640036,
+  "uncompressed_size": 2546525,
+  "file_count": 6,
+  "sha256": "a4a1c7d8ae9f971d9d52853118a43112e5a59f89bec65e4f60ede218a8f69e26",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/94136f76-eba1-4979-ac67-7296b84d8fbf.zip",
+  "preview_file": "preview.jpg"
+}

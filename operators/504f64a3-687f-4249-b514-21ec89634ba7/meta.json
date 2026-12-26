@@ -1,0 +1,22 @@
+{
+  "id": "504f64a3-687f-4249-b514-21ec89634ba7",
+  "name": "安守实梨",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 2088599,
+  "uncompressed_size": 2087749,
+  "file_count": 6,
+  "sha256": "5b7ecc87bcfabef4c5fe42dd118f636c2b2ff11b05b0a78b2562dc41943e57e8",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/504f64a3-687f-4249-b514-21ec89634ba7.zip",
+  "preview_file": "preview.jpg"
+}

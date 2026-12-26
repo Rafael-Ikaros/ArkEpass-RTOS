@@ -1,0 +1,23 @@
+{
+  "id": "a8572db4-ebd1-434b-ac71-a6b628a0557c",
+  "name": "归溟幽灵鲨",
+  "code_name": "SPECTER THE UNCHAINED",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "EP",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 2868600,
+  "uncompressed_size": 4012758,
+  "file_count": 8,
+  "sha256": "9c02893850beeea2e0cf72eef6ee6aaa509ef5189dcd3fe604160a920802854d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a8572db4-ebd1-434b-ac71-a6b628a0557c.zip",
+  "preview_file": "preview.jpg"
+}

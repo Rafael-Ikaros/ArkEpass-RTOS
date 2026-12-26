@@ -1,0 +1,22 @@
+{
+  "id": "fd9e7115-ea5d-4cdd-ac14-a3809ff1e97e",
+  "name": "陆八魔 阿露（礼服）",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1929848,
+  "uncompressed_size": 1928992,
+  "file_count": 6,
+  "sha256": "f207bda7f348f9eba781727aab322df41484e5ebb3544a8a34d6e421def30209",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/fd9e7115-ea5d-4cdd-ac14-a3809ff1e97e.zip",
+  "preview_file": "preview.jpg"
+}

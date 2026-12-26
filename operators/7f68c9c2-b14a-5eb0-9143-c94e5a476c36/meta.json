@@ -1,0 +1,22 @@
+{
+  "id": "7f68c9c2-b14a-5eb0-9143-c94e5a476c36",
+  "name": "ELA 动态",
+  "code_name": "ELA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《ELA静态》静帧制作的 MiniMax-H3 AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "特种"
+  ],
+  "size": 1403296,
+  "uncompressed_size": 1409088,
+  "file_count": 7,
+  "sha256": "c4b49cb4fbfe9aa42bcac2b6a1df15c1e13e75ad9b239a97d137d617d34cf601",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/7f68c9c2-b14a-5eb0-9143-c94e5a476c36.zip",
+  "preview_file": "preview.jpg"
+}

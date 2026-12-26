@@ -1,0 +1,24 @@
+{
+  "id": "98a800c0-61fb-578a-8112-97045ec9790d",
+  "name": "浊心斯卡蒂",
+  "code_name": "SKADI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "精英二",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "入场动画",
+    "辅助",
+    "深海猎人"
+  ],
+  "size": 21795097,
+  "uncompressed_size": 21796294,
+  "file_count": 8,
+  "sha256": "dbf4d522f72584e844ca34ce94fcfd1e98cb33a64602e9dda38783fc860c901c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/98a800c0-61fb-578a-8112-97045ec9790d.zip",
+  "preview_file": "preview.jpg"
+}

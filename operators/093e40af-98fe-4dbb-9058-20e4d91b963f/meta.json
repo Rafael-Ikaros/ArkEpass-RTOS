@@ -1,0 +1,21 @@
+{
+  "id": "093e40af-98fe-4dbb-9058-20e4d91b963f",
+  "name": "丛雨",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 10928918,
+  "uncompressed_size": 10928350,
+  "file_count": 5,
+  "sha256": "4c7aa9f99f5ae0b4036903f3fc14c9b48f4a448fafab697b016d790ef999beaf",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/093e40af-98fe-4dbb-9058-20e4d91b963f.zip",
+  "preview_file": "preview.jpg"
+}

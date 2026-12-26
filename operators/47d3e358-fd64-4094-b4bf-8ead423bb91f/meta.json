@@ -1,0 +1,24 @@
+{
+  "id": "47d3e358-fd64-4094-b4bf-8ead423bb91f",
+  "name": "Mon3tr(非立绘)",
+  "code_name": "MON3TR",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:MON3TR - R003,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "医疗",
+    "罗德岛"
+  ],
+  "size": 1957024,
+  "uncompressed_size": 1956114,
+  "file_count": 7,
+  "sha256": "64505d4bff70326cd1009e16d4975ba71ffa050a8c56c80346c0248077f2db03",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/47d3e358-fd64-4094-b4bf-8ead423bb91f.zip",
+  "preview_file": "preview.jpg"
+}

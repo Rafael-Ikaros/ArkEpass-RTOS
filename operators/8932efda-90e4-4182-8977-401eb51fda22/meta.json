@@ -1,0 +1,21 @@
+{
+  "id": "8932efda-90e4-4182-8977-401eb51fda22",
+  "name": "PLANA",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive - 一切奇迹的始发点",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 5509439,
+  "uncompressed_size": 5508793,
+  "file_count": 5,
+  "sha256": "28ca41ba4a9fb1f119569cd587baf1648d3120194ab48145aa4f1d16f70ea69b",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/8932efda-90e4-4182-8977-401eb51fda22.zip",
+  "preview_file": "preview.jpg"
+}

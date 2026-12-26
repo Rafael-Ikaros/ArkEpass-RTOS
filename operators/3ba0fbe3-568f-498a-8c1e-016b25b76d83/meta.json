@@ -1,0 +1,24 @@
+{
+  "id": "3ba0fbe3-568f-498a-8c1e-016b25b76d83",
+  "name": "莎草精二(静态",
+  "code_name": "PAPYRUS",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:PAPYRUS - SG19,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "静态",
+    "医疗",
+    "萨尔贡"
+  ],
+  "size": 164059,
+  "uncompressed_size": 163239,
+  "file_count": 6,
+  "sha256": "cea097182cbb896036c96d7a40f6f2d45fee35bb01e65d747142ae302f17afa2",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/3ba0fbe3-568f-498a-8c1e-016b25b76d83.zip",
+  "preview_file": "preview.jpg"
+}

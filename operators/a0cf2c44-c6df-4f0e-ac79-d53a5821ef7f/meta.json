@@ -1,0 +1,23 @@
+{
+  "id": "a0cf2c44-c6df-4f0e-ac79-d53a5821ef7f",
+  "name": "絮雨",
+  "code_name": "WHISPERAIN",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:WHISPERAIN - R163,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "医疗",
+    "伊比利亚"
+  ],
+  "size": 1709019,
+  "uncompressed_size": 1708343,
+  "file_count": 6,
+  "sha256": "d5015db92cbbc38a80b756c533b103a308bf734f6430c653bc62b5223ac343a4",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a0cf2c44-c6df-4f0e-ac79-d53a5821ef7f.zip",
+  "preview_file": "preview.jpg"
+}

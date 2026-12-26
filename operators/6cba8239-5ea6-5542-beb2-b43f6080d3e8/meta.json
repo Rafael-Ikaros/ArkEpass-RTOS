@@ -1,0 +1,21 @@
+{
+  "id": "6cba8239-5ea6-5542-beb2-b43f6080d3e8",
+  "name": "空井咲",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 4507575,
+  "uncompressed_size": 4616586,
+  "file_count": 7,
+  "sha256": "ab19292e6ed1b8b7b4d5d0e94887faf915baa5d22fa5bd0c8da84747894c6c85",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/6cba8239-5ea6-5542-beb2-b43f6080d3e8.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "6aafef24-9845-4b56-b2ca-a5233f438d4a",
+  "name": "淬羽赫默ep",
+  "code_name": "SILENCE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:SILENCE - RL01,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "医疗",
+    "哥伦比亚"
+  ],
+  "size": 1737498,
+  "uncompressed_size": 1736726,
+  "file_count": 6,
+  "sha256": "432bc90a43b31cb8f006105245d83344cceb76a44d1a080f5678e201e6dcd9cb",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/6aafef24-9845-4b56-b2ca-a5233f438d4a.zip",
+  "preview_file": "preview.jpg"
+}

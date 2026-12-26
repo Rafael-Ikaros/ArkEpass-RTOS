@@ -1,0 +1,22 @@
+{
+  "id": "4b9eddc3-1257-45ab-842c-03e0ad4d5d56",
+  "name": "莱伊精二(AI动态",
+  "code_name": "RAY",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:RAY - RB15,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "狙击"
+  ],
+  "size": 898686,
+  "uncompressed_size": 897840,
+  "file_count": 6,
+  "sha256": "4943067ff8507b760e026a875cc554f75cf78b55b42de6dcfec22a13d0061a9d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/4b9eddc3-1257-45ab-842c-03e0ad4d5d56.zip",
+  "preview_file": "preview.jpg"
+}

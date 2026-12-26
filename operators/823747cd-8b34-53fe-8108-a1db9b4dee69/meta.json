@@ -1,0 +1,23 @@
+{
+  "id": "823747cd-8b34-53fe-8108-a1db9b4dee69",
+  "name": "乌尔比安",
+  "code_name": "ULPIANUS",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:ULPIANUS - AA00,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "近卫",
+    "深海猎人"
+  ],
+  "size": 13747885,
+  "uncompressed_size": 13750924,
+  "file_count": 7,
+  "sha256": "03496b3cb2dbe0e0f8f7cebbca0f5964847c63c436572794421f48b185c33369",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/823747cd-8b34-53fe-8108-a1db9b4dee69.zip",
+  "preview_file": "preview.jpg"
+}

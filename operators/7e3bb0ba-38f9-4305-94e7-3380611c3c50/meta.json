@@ -1,0 +1,21 @@
+{
+  "id": "7e3bb0ba-38f9-4305-94e7-3380611c3c50",
+  "name": "凛御银灰",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 6124803,
+  "uncompressed_size": 6124175,
+  "file_count": 5,
+  "sha256": "b28037e8f584f6672b671c5d280176aead06cca12333ebc35ae47ff8676d93f8",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/7e3bb0ba-38f9-4305-94e7-3380611c3c50.zip",
+  "preview_file": "preview.jpg"
+}

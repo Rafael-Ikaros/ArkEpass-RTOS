@@ -1,0 +1,24 @@
+{
+  "id": "0c0a04d8-f4f0-52ba-a4d3-6b1392900d85",
+  "name": "涤火杰西卡皮肤(静态",
+  "code_name": "JESSICA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:JESSICA - BS30,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "静态",
+    "重装",
+    "哥伦比亚"
+  ],
+  "size": 512865,
+  "uncompressed_size": 539090,
+  "file_count": 7,
+  "sha256": "5a0ce59d39ed782dc0f7846b893cfb7e9e20c219e6594c1b80b6148d408f244a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/0c0a04d8-f4f0-52ba-a4d3-6b1392900d85.zip",
+  "preview_file": "preview.jpg"
+}

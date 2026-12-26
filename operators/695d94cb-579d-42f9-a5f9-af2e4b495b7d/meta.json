@@ -1,0 +1,23 @@
+{
+  "id": "695d94cb-579d-42f9-a5f9-af2e4b495b7d",
+  "name": "雷蛇",
+  "code_name": "LISKARM",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 11942584,
+  "uncompressed_size": 13111138,
+  "file_count": 8,
+  "sha256": "ddd8429f2d76d310ec4626b10cb2b859cdf7c4785c45d65246ceacbd4723c9e4",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/695d94cb-579d-42f9-a5f9-af2e4b495b7d.zip",
+  "preview_file": "preview.jpg"
+}

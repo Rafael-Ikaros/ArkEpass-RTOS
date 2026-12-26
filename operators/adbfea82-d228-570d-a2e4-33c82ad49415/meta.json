@@ -1,0 +1,22 @@
+{
+  "id": "adbfea82-d228-570d-a2e4-33c82ad49415",
+  "name": "(重置360)白洲梓 泳装",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 2587464,
+  "uncompressed_size": 2586558,
+  "file_count": 6,
+  "sha256": "a97e9366be33c14e3a4f90fdd3d3220743205697b4f12b015d1e4581f6c68157",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/adbfea82-d228-570d-a2e4-33c82ad49415.zip",
+  "preview_file": "preview.jpg"
+}

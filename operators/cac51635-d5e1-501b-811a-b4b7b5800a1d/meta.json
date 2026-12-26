@@ -1,0 +1,23 @@
+{
+  "id": "cac51635-d5e1-501b-811a-b4b7b5800a1d",
+  "name": "史尔特尔",
+  "code_name": "SURTR",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:SURTR - R111,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "近卫",
+    "罗德岛"
+  ],
+  "size": 10762733,
+  "uncompressed_size": 10769206,
+  "file_count": 7,
+  "sha256": "da0c877456f49ff444f7f4a3e2278487647da232370cc587f16e8907a113167e",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/cac51635-d5e1-501b-811a-b4b7b5800a1d.zip",
+  "preview_file": "preview.jpg"
+}

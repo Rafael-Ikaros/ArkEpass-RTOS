@@ -1,0 +1,20 @@
+{
+  "id": "def3f6fb-64b1-46cd-a111-8f6b2ad9a802",
+  "name": "CAN YOU SEND ME 30K chen",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "这是啥子干员",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640"
+  ],
+  "size": 1003631,
+  "uncompressed_size": 1003977,
+  "file_count": 3,
+  "sha256": "c313b25d8c51d23e94d893e9a807ff5e4d9c6a8a1211981b7fa71b75446131e2",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/def3f6fb-64b1-46cd-a111-8f6b2ad9a802.zip",
+  "preview_file": "preview.jpg"
+}

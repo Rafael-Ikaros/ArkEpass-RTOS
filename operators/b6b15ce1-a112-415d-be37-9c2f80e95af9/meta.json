@@ -1,0 +1,22 @@
+{
+  "id": "b6b15ce1-a112-415d-be37-9c2f80e95af9",
+  "name": "格里高尔-玛恩纳(静态",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "静态"
+  ],
+  "size": 227658,
+  "uncompressed_size": 226870,
+  "file_count": 5,
+  "sha256": "2a1eb82d049644a34f2f9b83cb55ea40b7f70eff72bf7875108928a6b3897887",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b6b15ce1-a112-415d-be37-9c2f80e95af9.zip",
+  "preview_file": "preview.jpg"
+}

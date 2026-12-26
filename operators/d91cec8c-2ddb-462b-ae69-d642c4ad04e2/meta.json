@@ -1,0 +1,23 @@
+{
+  "id": "d91cec8c-2ddb-462b-ae69-d642c4ad04e2",
+  "name": "塞雷娅",
+  "code_name": "SARIA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "坚城",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 447034,
+  "uncompressed_size": 1584775,
+  "file_count": 8,
+  "sha256": "4845d5845db9059e9995b2c5245ca0baee1f33222519aab831bf352475e008b9",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/d91cec8c-2ddb-462b-ae69-d642c4ad04e2.zip",
+  "preview_file": "preview.jpg"
+}

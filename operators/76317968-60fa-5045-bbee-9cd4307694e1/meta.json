@@ -1,0 +1,23 @@
+{
+  "id": "76317968-60fa-5045-bbee-9cd4307694e1",
+  "name": "翎羽皮肤 动态",
+  "code_name": "PLUME",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《翎羽皮肤静态》静帧制作的 Gemini AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "先锋",
+    "拉特兰"
+  ],
+  "size": 952372,
+  "uncompressed_size": 955114,
+  "file_count": 7,
+  "sha256": "ccb567696040ce5e0ce54bfa386f1a06ecc8bfbd87144603303cb64f601dcedd",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/76317968-60fa-5045-bbee-9cd4307694e1.zip",
+  "preview_file": "preview.jpg"
+}

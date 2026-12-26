@@ -1,0 +1,21 @@
+{
+  "id": "e0b2e6e2-1f8b-507e-8b05-cc5b3021a9c4",
+  "name": "爱清枫香 新年",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 4285129,
+  "uncompressed_size": 4353339,
+  "file_count": 8,
+  "sha256": "8694e4cc5d20c290bc135ae07aea3619652c2035b1e7d5fced4b54b3020272bb",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/e0b2e6e2-1f8b-507e-8b05-cc5b3021a9c4.zip",
+  "preview_file": "preview.jpg"
+}

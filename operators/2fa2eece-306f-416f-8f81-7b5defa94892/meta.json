@@ -1,0 +1,23 @@
+{
+  "id": "2fa2eece-306f-416f-8f81-7b5defa94892",
+  "name": "博丽灵梦",
+  "code_name": "12F",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:12F - R303,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 1029405,
+  "uncompressed_size": 1028655,
+  "file_count": 6,
+  "sha256": "50398f1a3cb088ccc3f1100e8b48a31d82a558b94d552376d0d208b849bb14c6",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2fa2eece-306f-416f-8f81-7b5defa94892.zip",
+  "preview_file": "preview.jpg"
+}

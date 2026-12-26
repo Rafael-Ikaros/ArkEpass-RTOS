@@ -1,0 +1,21 @@
+{
+  "id": "32212ce5-6856-59d2-9cb5-b3059e7c8db3",
+  "name": "风仓萌绘 泳装",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 8110674,
+  "uncompressed_size": 8219685,
+  "file_count": 7,
+  "sha256": "08385e9bbc7b7d6c11734a25358daf888be50a777c897a49d10900e245022f7f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/32212ce5-6856-59d2-9cb5-b3059e7c8db3.zip",
+  "preview_file": "preview.jpg"
+}

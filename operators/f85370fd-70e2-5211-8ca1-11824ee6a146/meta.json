@@ -1,0 +1,21 @@
+{
+  "id": "f85370fd-70e2-5211-8ca1-11824ee6a146",
+  "name": "别礼 动态",
+  "code_name": "LAST RITE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《别礼》静帧制作的 MiniMax-H3 AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "终末地"
+  ],
+  "size": 1494397,
+  "uncompressed_size": 1499482,
+  "file_count": 6,
+  "sha256": "76171cafce47041080500099f26f6a3113af6313e459e0151c6374b7fe09477a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/f85370fd-70e2-5211-8ca1-11824ee6a146.zip",
+  "preview_file": "preview.jpg"
+}

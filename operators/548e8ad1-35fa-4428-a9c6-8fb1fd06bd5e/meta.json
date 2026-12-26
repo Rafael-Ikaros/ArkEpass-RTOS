@@ -1,0 +1,22 @@
+{
+  "id": "548e8ad1-35fa-4428-a9c6-8fb1fd06bd5e",
+  "name": "黑见 芹香",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1040881,
+  "uncompressed_size": 1040133,
+  "file_count": 6,
+  "sha256": "d4194b845ca265b65dd858990af21cdd44e8cfe9a0907ed8ded6fe21b8b0f43d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/548e8ad1-35fa-4428-a9c6-8fb1fd06bd5e.zip",
+  "preview_file": "preview.jpg"
+}

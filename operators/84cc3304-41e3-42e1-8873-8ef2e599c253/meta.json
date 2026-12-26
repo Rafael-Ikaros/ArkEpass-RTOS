@@ -1,0 +1,23 @@
+{
+  "id": "84cc3304-41e3-42e1-8873-8ef2e599c253",
+  "name": "初雪精二",
+  "code_name": "PRAMANIX",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:PRAMANIX - JC05,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "谢拉格"
+  ],
+  "size": 865150,
+  "uncompressed_size": 864394,
+  "file_count": 6,
+  "sha256": "7569479d7fe2077436e90d2b26043225f0a77dadcd180c61b2017984611240dc",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/84cc3304-41e3-42e1-8873-8ef2e599c253.zip",
+  "preview_file": "preview.jpg"
+}

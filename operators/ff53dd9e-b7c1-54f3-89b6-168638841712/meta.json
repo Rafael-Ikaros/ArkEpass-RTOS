@@ -1,0 +1,23 @@
+{
+  "id": "ff53dd9e-b7c1-54f3-89b6-168638841712",
+  "name": "涤火杰西卡精一 动态",
+  "code_name": "JESSICA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《涤火杰西卡精一静态》静帧制作的 MiniMax-H3 AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "重装",
+    "哥伦比亚"
+  ],
+  "size": 1477151,
+  "uncompressed_size": 1502989,
+  "file_count": 7,
+  "sha256": "c883ada04476f7e997157529ac1786bc95d10331926580cb20422daef58ceebd",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/ff53dd9e-b7c1-54f3-89b6-168638841712.zip",
+  "preview_file": "preview.jpg"
+}

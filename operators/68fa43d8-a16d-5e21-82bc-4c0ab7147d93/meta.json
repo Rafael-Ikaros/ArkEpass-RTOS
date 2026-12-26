@@ -1,0 +1,23 @@
+{
+  "id": "68fa43d8-a16d-5e21-82bc-4c0ab7147d93",
+  "name": "(重置720)霍尔海雅",
+  "code_name": "HO'OLHEYAK",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:HO'OLHEYAK - CB88,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "术师",
+    "哥伦比亚"
+  ],
+  "size": 3200704,
+  "uncompressed_size": 3199954,
+  "file_count": 6,
+  "sha256": "556b05755b008cb10abe608bf78b40c64748811872b69c37a5b17765448d9ad3",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/68fa43d8-a16d-5e21-82bc-4c0ab7147d93.zip",
+  "preview_file": "preview.jpg"
+}

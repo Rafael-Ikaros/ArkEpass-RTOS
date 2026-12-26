@@ -1,0 +1,22 @@
+{
+  "id": "666283b5-be49-416e-a61a-bc25bd5db289",
+  "name": "爱弥斯 适用2.X系列 V1.0",
+  "code_name": "",
+  "faction": "鸣潮",
+  "author": "ArkEPass Community",
+  "desc": "by 澪柒\nQQ 1371434535",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 10082112,
+  "uncompressed_size": 10081612,
+  "file_count": 5,
+  "sha256": "f21d9c998387161c1d147c2346f36acec93314db8027541ea9b606dd522d93c3",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/666283b5-be49-416e-a61a-bc25bd5db289.zip",
+  "preview_file": "preview.jpg"
+}

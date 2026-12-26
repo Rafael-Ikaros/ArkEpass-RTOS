@@ -1,0 +1,22 @@
+{
+  "id": "1aa9c735-ed24-4101-b541-81b1c4d4f7a4",
+  "name": "才羽 桃井",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1133542,
+  "uncompressed_size": 1132794,
+  "file_count": 6,
+  "sha256": "4e7a6196cace76e376aca7fbcb44b65345911daa28fe10db561c16841c3af71d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/1aa9c735-ed24-4101-b541-81b1c4d4f7a4.zip",
+  "preview_file": "preview.jpg"
+}

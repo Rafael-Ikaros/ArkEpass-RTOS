@@ -1,0 +1,23 @@
+{
+  "id": "057b89ec-db8f-4b13-a421-6931f11d6185",
+  "name": "塑心",
+  "code_name": "VIRTUOSA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "精英二",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 8517810,
+  "uncompressed_size": 9676739,
+  "file_count": 8,
+  "sha256": "3b594eb4e6bb633c7061ba632576817cb36b7a7ddd435dae55bd3b4e8e07872c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/057b89ec-db8f-4b13-a421-6931f11d6185.zip",
+  "preview_file": "preview.jpg"
+}

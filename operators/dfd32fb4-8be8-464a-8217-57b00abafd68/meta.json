@@ -1,0 +1,23 @@
+{
+  "id": "dfd32fb4-8be8-464a-8217-57b00abafd68",
+  "name": "椎名真昼",
+  "code_name": "12F",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:12F - R303,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 473212,
+  "uncompressed_size": 472462,
+  "file_count": 6,
+  "sha256": "7e3d39524c51722e3e21c1151aaac90bee4747a23e0243edd9eb4c0593bc982a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/dfd32fb4-8be8-464a-8217-57b00abafd68.zip",
+  "preview_file": "preview.jpg"
+}

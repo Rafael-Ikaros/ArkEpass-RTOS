@@ -1,0 +1,22 @@
+{
+  "id": "f091c281-ffca-59ec-82d1-3b67a303de06",
+  "name": "以实玛利-斯卡蒂(静态",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "图片叠加",
+    "静态"
+  ],
+  "size": 822902,
+  "uncompressed_size": 911660,
+  "file_count": 5,
+  "sha256": "a7ca8754cfc4d101003104060417dfee4860e0758734dd9e18d54d32b6f811c1",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/f091c281-ffca-59ec-82d1-3b67a303de06.zip",
+  "preview_file": "preview.jpg"
+}

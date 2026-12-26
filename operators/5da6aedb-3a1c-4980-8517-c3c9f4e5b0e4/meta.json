@@ -1,0 +1,21 @@
+{
+  "id": "5da6aedb-3a1c-4980-8517-c3c9f4e5b0e4",
+  "name": "八奈见杏菜",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 1842122,
+  "uncompressed_size": 1841464,
+  "file_count": 5,
+  "sha256": "fa1166d98a40447901fafffa26218b180448f3c6e7b0d87fd27fb56c8dde4886",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/5da6aedb-3a1c-4980-8517-c3c9f4e5b0e4.zip",
+  "preview_file": "preview.jpg"
+}

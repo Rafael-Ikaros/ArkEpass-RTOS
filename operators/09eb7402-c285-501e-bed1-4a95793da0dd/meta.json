@@ -1,0 +1,23 @@
+{
+  "id": "09eb7402-c285-501e-bed1-4a95793da0dd",
+  "name": "(重置720)煌EP",
+  "code_name": "BLAZE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:BLAZE - RE41,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "近卫",
+    "罗德岛"
+  ],
+  "size": 19187783,
+  "uncompressed_size": 19187119,
+  "file_count": 6,
+  "sha256": "5230573000efe1ae15af87b6eca462830e4db57239a34d66dd5bbe876e4108e1",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/09eb7402-c285-501e-bed1-4a95793da0dd.zip",
+  "preview_file": "preview.jpg"
+}

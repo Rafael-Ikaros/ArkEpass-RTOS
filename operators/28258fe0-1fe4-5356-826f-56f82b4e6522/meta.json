@@ -1,0 +1,23 @@
+{
+  "id": "28258fe0-1fe4-5356-826f-56f82b4e6522",
+  "name": "艾尔黛拉",
+  "code_name": "ARDELIA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "艾尔黛拉，来自罗德岛的地质研究专家，现已入职终末地，常年在外进行实地勘探任务。",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "辅助",
+    "罗德岛",
+    "终末地"
+  ],
+  "size": 2848453,
+  "uncompressed_size": 2851942,
+  "file_count": 7,
+  "sha256": "f60c4c7dbece52fa7fda80adb77d4b2af6f2bc9b311091ee9599b77dacd9612d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/28258fe0-1fe4-5356-826f-56f82b4e6522.zip",
+  "preview_file": "preview.jpg"
+}

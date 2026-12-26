@@ -1,0 +1,23 @@
+{
+  "id": "a664cff8-216e-40d7-af9d-c14b33a1f2b1",
+  "name": "阿斯卡伦",
+  "code_name": "ASCALON",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "趋光之暗",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 8172266,
+  "uncompressed_size": 9341481,
+  "file_count": 8,
+  "sha256": "ad57cac4793607e45fe3ccd5c5e3ac870f7e60e058998b49db575bf6f0b6bae4",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a664cff8-216e-40d7-af9d-c14b33a1f2b1.zip",
+  "preview_file": "preview.jpg"
+}

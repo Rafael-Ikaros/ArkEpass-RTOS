@@ -1,0 +1,21 @@
+{
+  "id": "cf654f57-1373-4533-a700-f1e33d224e88",
+  "name": "许家印",
+  "code_name": "许家印",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "2026年4月23日，香港证监会与普华永道就中国恒大集团2019年及2020年的虚假财务报表达成向股东赔偿10亿港元的协议，据此，普华永道香港同意预留10亿港元，以向中国恒大集团的合资格独立少数股东作出赔偿。",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI"
+  ],
+  "size": 3513107,
+  "uncompressed_size": 3523936,
+  "file_count": 5,
+  "sha256": "9c652718e09b3f40dcdca63b62bbeb81fc6bb6cbc9398a0a70247c458c73d681",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/cf654f57-1373-4533-a700-f1e33d224e88.zip",
+  "preview_file": "preview.jpg"
+}

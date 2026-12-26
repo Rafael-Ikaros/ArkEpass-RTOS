@@ -1,0 +1,21 @@
+{
+  "id": "8a3bf289-a018-5918-bc40-4a5b8d8c332d",
+  "name": "戒野 美咲",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 1837537,
+  "uncompressed_size": 1906577,
+  "file_count": 7,
+  "sha256": "13ad71973d8e98577185c1db6498ccbbb33be8c41bc666079c048e22a96fef20",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/8a3bf289-a018-5918-bc40-4a5b8d8c332d.zip",
+  "preview_file": "preview.jpg"
+}

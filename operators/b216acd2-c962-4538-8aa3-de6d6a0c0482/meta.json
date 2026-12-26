@@ -1,0 +1,23 @@
+{
+  "id": "b216acd2-c962-4538-8aa3-de6d6a0c0482",
+  "name": "雾雨魔理沙",
+  "code_name": "12F",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:12F - R303,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 2874917,
+  "uncompressed_size": 2874131,
+  "file_count": 6,
+  "sha256": "50a9d60bbb62ebf5558d4f52174934488a0443b33fbee683d67ede05d50f2f90",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b216acd2-c962-4538-8aa3-de6d6a0c0482.zip",
+  "preview_file": "preview.jpg"
+}

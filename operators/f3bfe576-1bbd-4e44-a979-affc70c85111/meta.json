@@ -1,0 +1,23 @@
+{
+  "id": "f3bfe576-1bbd-4e44-a979-affc70c85111",
+  "name": "纯烬艾雅法拉EP",
+  "code_name": "EYJAFJALLA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:EYJAFJALLA - LN02,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "莱塔尼亚"
+  ],
+  "size": 9340858,
+  "uncompressed_size": 9340012,
+  "file_count": 6,
+  "sha256": "a1098c712152379849eecf827029155d054c95e8ebc3f257b82156a639a56a56",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/f3bfe576-1bbd-4e44-a979-affc70c85111.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "bdbfd5eb-988f-4dea-8b40-8ce827b665af",
+  "name": "千岛爱音",
+  "code_name": "12F",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:12F - R303,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 2186543,
+  "uncompressed_size": 2185793,
+  "file_count": 6,
+  "sha256": "338c1da3e58d27e64ca92cc8ea8c64309e19a750ffcbd6ab16c239df6d8b43fe",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/bdbfd5eb-988f-4dea-8b40-8ce827b665af.zip",
+  "preview_file": "preview.jpg"
+}

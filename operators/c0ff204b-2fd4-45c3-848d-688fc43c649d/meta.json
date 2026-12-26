@@ -1,0 +1,20 @@
+{
+  "id": "c0ff204b-2fd4-45c3-848d-688fc43c649d",
+  "name": "佩佩ep",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)无logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640"
+  ],
+  "size": 20819941,
+  "uncompressed_size": 20819579,
+  "file_count": 3,
+  "sha256": "5cff205641e1ca0f029bacb3deb58c1dd1c98eb87ec34c31afa45975ef7b70fe",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c0ff204b-2fd4-45c3-848d-688fc43c649d.zip",
+  "preview_file": "preview.jpg"
+}

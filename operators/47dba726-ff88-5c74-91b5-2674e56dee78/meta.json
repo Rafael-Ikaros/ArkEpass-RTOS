@@ -1,0 +1,21 @@
+{
+  "id": "47dba726-ff88-5c74-91b5-2674e56dee78",
+  "name": "和乐 千世",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 2723057,
+  "uncompressed_size": 2745998,
+  "file_count": 8,
+  "sha256": "dad55057ca23f31f6d407b4fa395528b4289fe0fe7bc7666aaeeca1d5095acbf",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/47dba726-ff88-5c74-91b5-2674e56dee78.zip",
+  "preview_file": "preview.jpg"
+}

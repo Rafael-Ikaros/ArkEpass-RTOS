@@ -1,0 +1,23 @@
+{
+  "id": "eecb8d32-1c68-5f71-b160-53f2a8222584",
+  "name": "真理精二",
+  "code_name": "ISTINA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:ISTINA - USS2,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "辅助",
+    "乌萨斯"
+  ],
+  "size": 3830572,
+  "uncompressed_size": 3833007,
+  "file_count": 6,
+  "sha256": "bb59f8d052fa56c54d08123c86bb2e5d321e0d7529382217d1ee84697eefd5d3",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/eecb8d32-1c68-5f71-b160-53f2a8222584.zip",
+  "preview_file": "preview.jpg"
+}

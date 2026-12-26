@@ -1,0 +1,22 @@
+{
+  "id": "f0e5f585-b3d9-4104-ad3e-a2db4671629d",
+  "name": "白洲梓",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1961053,
+  "uncompressed_size": 1960245,
+  "file_count": 6,
+  "sha256": "5fe52aaf4b1200cb84774313e35b939c2ab24e4bfe6288a946aada8c9d824038",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/f0e5f585-b3d9-4104-ad3e-a2db4671629d.zip",
+  "preview_file": "preview.jpg"
+}

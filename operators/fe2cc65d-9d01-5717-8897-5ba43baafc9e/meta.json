@@ -1,0 +1,22 @@
+{
+  "id": "fe2cc65d-9d01-5717-8897-5ba43baafc9e",
+  "name": "Fuze 动态",
+  "code_name": "FUZE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《Fuze静态》静帧制作的 MiniMax-H3 AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "近卫"
+  ],
+  "size": 1214275,
+  "uncompressed_size": 1220409,
+  "file_count": 7,
+  "sha256": "7c2638d1f9d8436949b8e4466cb8c6e2405dfa96b6334a303b32dcd5989d0b2f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/fe2cc65d-9d01-5717-8897-5ba43baafc9e.zip",
+  "preview_file": "preview.jpg"
+}

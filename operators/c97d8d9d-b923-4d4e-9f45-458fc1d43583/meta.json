@@ -1,0 +1,24 @@
+{
+  "id": "c97d8d9d-b923-4d4e-9f45-458fc1d43583",
+  "name": "黍",
+  "code_name": "SHU",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "春日宴",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 7587737,
+  "uncompressed_size": 8733468,
+  "file_count": 9,
+  "sha256": "71fce62ed2c8fb49dd092d3a34873c832ae4973027e78c07975270c3cf9d1484",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c97d8d9d-b923-4d4e-9f45-458fc1d43583.zip",
+  "preview_file": "preview.jpg"
+}

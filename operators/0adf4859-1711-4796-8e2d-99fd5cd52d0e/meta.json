@@ -1,0 +1,22 @@
+{
+  "id": "0adf4859-1711-4796-8e2d-99fd5cd52d0e",
+  "name": "诀",
+  "code_name": "Arcane",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "应龙特勤队行动队长，诀。长期驻守应龙关，多次执行高危险的禁区勘测任务。为人严肃认真，不苟言笑。",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "终末地"
+  ],
+  "size": 1467424,
+  "uncompressed_size": 1466780,
+  "file_count": 6,
+  "sha256": "b56f448ee2a9f4fe846d3dc725f42fa5aec7d868148d48617fb22ece27b41744",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/0adf4859-1711-4796-8e2d-99fd5cd52d0e.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,24 @@
+{
+  "id": "033b4f71-e48c-4f26-ba8c-ac44f26b3f27",
+  "name": "白银(",
+  "code_name": "MOSTIMA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:MOSTIMA - LT77,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛",
+    "拉特兰"
+  ],
+  "size": 642195,
+  "uncompressed_size": 641517,
+  "file_count": 6,
+  "sha256": "4c7021185ba2267513fe267223ebbea5b5a2d3a748560222f14b05d3a2f9d271",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/033b4f71-e48c-4f26-ba8c-ac44f26b3f27.zip",
+  "preview_file": "preview.jpg"
+}

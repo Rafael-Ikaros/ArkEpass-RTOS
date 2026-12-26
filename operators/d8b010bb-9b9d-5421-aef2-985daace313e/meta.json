@@ -1,0 +1,23 @@
+{
+  "id": "d8b010bb-9b9d-5421-aef2-985daace313e",
+  "name": "蓝毒精二",
+  "code_name": "BLUE POISON",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:BLUE POISON - AA03,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "狙击",
+    "伊比利亚"
+  ],
+  "size": 13221128,
+  "uncompressed_size": 13224788,
+  "file_count": 7,
+  "sha256": "c16aa349be93893ed9e307968d24b89189c0cf06bc459745cdbfda4dcee15e08",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/d8b010bb-9b9d-5421-aef2-985daace313e.zip",
+  "preview_file": "preview.jpg"
+}

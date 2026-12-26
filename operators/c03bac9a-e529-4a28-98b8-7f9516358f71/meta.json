@@ -1,0 +1,23 @@
+{
+  "id": "c03bac9a-e529-4a28-98b8-7f9516358f71",
+  "name": "圣约送葬人",
+  "code_name": "EXECUTOR THE EX FOEDERE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "EP",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 37709193,
+  "uncompressed_size": 38899312,
+  "file_count": 8,
+  "sha256": "3eaedc87e4b43f6fc23d3893a4cfca94ef12a5a6b54cb994171c1fe8d8c72512",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c03bac9a-e529-4a28-98b8-7f9516358f71.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,24 @@
+{
+  "id": "d8fea2e4-d465-4010-affc-8e4da95473d8",
+  "name": "罗小黑精二(静态",
+  "code_name": "LUO XIAOHEI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:LUO XIAOHEI - R161,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "静态",
+    "近卫",
+    "炎国"
+  ],
+  "size": 169677,
+  "uncompressed_size": 168821,
+  "file_count": 6,
+  "sha256": "33146607c93c5f08c0f9c8fa015444450b4187d428d67e078f1d7ed3a3c5137d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/d8fea2e4-d465-4010-affc-8e4da95473d8.zip",
+  "preview_file": "preview.jpg"
+}

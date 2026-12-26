@@ -1,0 +1,23 @@
+{
+  "id": "77b648c4-13f6-5b6c-aae6-494ecdcf978f",
+  "name": "(重置720)艾雅法拉精二",
+  "code_name": "EYJAFJALLA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:EYJAFJALLA - LN02,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "术师",
+    "莱塔尼亚"
+  ],
+  "size": 7866468,
+  "uncompressed_size": 7865646,
+  "file_count": 6,
+  "sha256": "aa5abca1e917ac90c2d73c30ed42a0977dad99b10a09097bb5bef09a257780c4",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/77b648c4-13f6-5b6c-aae6-494ecdcf978f.zip",
+  "preview_file": "preview.jpg"
+}

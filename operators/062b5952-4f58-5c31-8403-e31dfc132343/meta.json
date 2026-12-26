@@ -1,0 +1,23 @@
+{
+  "id": "062b5952-4f58-5c31-8403-e31dfc132343",
+  "name": "(重置360)拉普兰德精二",
+  "code_name": "LAPPLAND",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:LAPPLAND - SR01,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫",
+    "叙拉古"
+  ],
+  "size": 11610041,
+  "uncompressed_size": 11609221,
+  "file_count": 6,
+  "sha256": "a3f16ed94c33a916d71c20950d2c34c4e2692b8c7a6ddc89f3cffb3ed151a877",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/062b5952-4f58-5c31-8403-e31dfc132343.zip",
+  "preview_file": "preview.jpg"
+}

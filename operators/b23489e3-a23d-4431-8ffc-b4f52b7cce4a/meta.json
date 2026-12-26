@@ -1,0 +1,23 @@
+{
+  "id": "b23489e3-a23d-4431-8ffc-b4f52b7cce4a",
+  "name": "纯烬艾雅法拉外服2024",
+  "code_name": "EYJAFJALLA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:EYJAFJALLA - LN02,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "莱塔尼亚"
+  ],
+  "size": 582829,
+  "uncompressed_size": 581887,
+  "file_count": 6,
+  "sha256": "7c22c4b985eab481af31d0229d6e7d89242d5423b33209d9ed3414125ab02f2f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b23489e3-a23d-4431-8ffc-b4f52b7cce4a.zip",
+  "preview_file": "preview.jpg"
+}

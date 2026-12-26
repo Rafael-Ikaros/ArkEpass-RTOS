@@ -1,0 +1,23 @@
+{
+  "id": "7e5fa6d1-2552-4e2e-9dad-864750fa9aa5",
+  "name": "三角初华",
+  "code_name": "MISUMI UIKA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:MISUMI UIKA - AM03,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 5247675,
+  "uncompressed_size": 5246919,
+  "file_count": 6,
+  "sha256": "60d1d261a98815ad0f1b29874ceab5634dc902d6afe4470d31d252c93eeedea4",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/7e5fa6d1-2552-4e2e-9dad-864750fa9aa5.zip",
+  "preview_file": "preview.jpg"
+}

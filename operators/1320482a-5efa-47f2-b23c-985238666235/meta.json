@@ -1,0 +1,22 @@
+{
+  "id": "1320482a-5efa-47f2-b23c-985238666235",
+  "name": "浅黄 睦月",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 692471,
+  "uncompressed_size": 691723,
+  "file_count": 6,
+  "sha256": "aa7c46018e7358a33a378eddd02f92bbf5cbed0be2c614b0555e84437ec3d6b6",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/1320482a-5efa-47f2-b23c-985238666235.zip",
+  "preview_file": "preview.jpg"
+}

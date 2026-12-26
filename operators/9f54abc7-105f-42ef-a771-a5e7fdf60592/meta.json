@@ -1,0 +1,23 @@
+{
+  "id": "9f54abc7-105f-42ef-a771-a5e7fdf60592",
+  "name": "和弦",
+  "code_name": "HARMONIE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:HARMONIE - DB03,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "维多利亚"
+  ],
+  "size": 2949797,
+  "uncompressed_size": 2949119,
+  "file_count": 6,
+  "sha256": "4e03967f49fb1f0e4f10599c9f27f47b75bdde20d095a4570c78af38fcd57d97",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/9f54abc7-105f-42ef-a771-a5e7fdf60592.zip",
+  "preview_file": "preview.jpg"
+}

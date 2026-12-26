@@ -1,0 +1,22 @@
+{
+  "id": "39e8131a-4c6e-4265-b14a-b4757142016a",
+  "name": "静山真白",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 823454,
+  "uncompressed_size": 822604,
+  "file_count": 6,
+  "sha256": "f721c3d45bee98e4eec6d0e5529af09d3f8f6dfdaf9200a0df4edd786339b895",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/39e8131a-4c6e-4265-b14a-b4757142016a.zip",
+  "preview_file": "preview.jpg"
+}

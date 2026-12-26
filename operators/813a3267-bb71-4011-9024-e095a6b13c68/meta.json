@@ -1,0 +1,21 @@
+{
+  "id": "813a3267-bb71-4011-9024-e095a6b13c68",
+  "name": "狂三",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 798188,
+  "uncompressed_size": 797620,
+  "file_count": 5,
+  "sha256": "32272b419ded9bee5673308b507d18db7613d485ae866a3347157e6913fa87a4",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/813a3267-bb71-4011-9024-e095a6b13c68.zip",
+  "preview_file": "preview.jpg"
+}

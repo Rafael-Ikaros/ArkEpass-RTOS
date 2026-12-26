@@ -1,0 +1,23 @@
+{
+  "id": "e0337f2b-b369-4625-93f6-041a1ca8c58d",
+  "name": "桃金娘",
+  "code_name": "MYRTLE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:MYRTLE - R108,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "先锋",
+    "罗德岛"
+  ],
+  "size": 2722645,
+  "uncompressed_size": 2721927,
+  "file_count": 6,
+  "sha256": "3603eb2c3d190560cdcca608c7bda36e76c4318c5d7069ba94e6470910dc4288",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/e0337f2b-b369-4625-93f6-041a1ca8c58d.zip",
+  "preview_file": "preview.jpg"
+}

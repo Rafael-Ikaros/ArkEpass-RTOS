@@ -1,0 +1,23 @@
+{
+  "id": "30165349-7350-5c39-8f5d-8385c91f26c5",
+  "name": "(重置360)Rosmontis(迷迭香)",
+  "code_name": "ROSMONTIS",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:ROSMONTIS - RE45,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "狙击",
+    "罗德岛"
+  ],
+  "size": 3290903,
+  "uncompressed_size": 3290081,
+  "file_count": 6,
+  "sha256": "8a9ddbd1fd2826516dc5b41dcd20d61c1d0e44c0b2c682c70547fe1aa3642289",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/30165349-7350-5c39-8f5d-8385c91f26c5.zip",
+  "preview_file": "preview.jpg"
+}

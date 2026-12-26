@@ -1,0 +1,22 @@
+{
+  "id": "0e2514f6-1863-4efb-926d-5afb5ff783d0",
+  "name": "砂狼 白子",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 620750,
+  "uncompressed_size": 620002,
+  "file_count": 6,
+  "sha256": "24e14d3dd976783628ade010a5072668223d0d8441eda7140e855c9f33095736",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/0e2514f6-1863-4efb-926d-5afb5ff783d0.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,22 @@
+{
+  "id": "d994e3de-e0a1-42dc-be3f-20315a4ba60f",
+  "name": "狐坂若藻",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 2209850,
+  "uncompressed_size": 2209000,
+  "file_count": 6,
+  "sha256": "5c0ea5df12572d1536fd940305c392cc27e4d1d5401cf310d59d9c459d566985",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/d994e3de-e0a1-42dc-be3f-20315a4ba60f.zip",
+  "preview_file": "preview.jpg"
+}

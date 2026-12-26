@@ -1,0 +1,22 @@
+{
+  "id": "fe203500-abc3-48bd-b41e-391593e1abe0",
+  "name": "吉野妮可",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1476351,
+  "uncompressed_size": 1475501,
+  "file_count": 6,
+  "sha256": "7da928316c0f587814f0a10e26f67df9a08b6bfb68401bdef08f496649a615b0",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/fe203500-abc3-48bd-b41e-391593e1abe0.zip",
+  "preview_file": "preview.jpg"
+}

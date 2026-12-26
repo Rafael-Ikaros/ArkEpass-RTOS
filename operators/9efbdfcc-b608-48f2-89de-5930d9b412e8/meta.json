@@ -1,0 +1,22 @@
+{
+  "id": "9efbdfcc-b608-48f2-89de-5930d9b412e8",
+  "name": "秤亚津子 泳装",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1209365,
+  "uncompressed_size": 1208417,
+  "file_count": 6,
+  "sha256": "07ad58a94737220fc865ada138302976b1405c81324b381f605f8f709a083c69",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/9efbdfcc-b608-48f2-89de-5930d9b412e8.zip",
+  "preview_file": "preview.jpg"
+}

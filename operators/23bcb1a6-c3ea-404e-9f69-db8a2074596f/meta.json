@@ -1,0 +1,21 @@
+{
+  "id": "23bcb1a6-c3ea-404e-9f69-db8a2074596f",
+  "name": "安比",
+  "code_name": "",
+  "faction": "绝区零",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 452005,
+  "uncompressed_size": 451437,
+  "file_count": 5,
+  "sha256": "2fe25514bca30ab583b4d4f40010ac3e5a81813272fbfd458e897d93293e979d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/23bcb1a6-c3ea-404e-9f69-db8a2074596f.zip",
+  "preview_file": "preview.jpg"
+}

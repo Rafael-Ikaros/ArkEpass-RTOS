@@ -1,0 +1,23 @@
+{
+  "id": "8898c04d-671d-59e7-a1ed-65fd8c1fea0a",
+  "name": "(重置720)海沫一结局Q版",
+  "code_name": "HIGHMORE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:HIGHMORE - II10,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "近卫",
+    "伊比利亚"
+  ],
+  "size": 2653730,
+  "uncompressed_size": 2652898,
+  "file_count": 6,
+  "sha256": "a16029da05ad9d6ccd1998b736b67563e959ebcc076a0eafb3718bb564a2fa30",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/8898c04d-671d-59e7-a1ed-65fd8c1fea0a.zip",
+  "preview_file": "preview.jpg"
+}

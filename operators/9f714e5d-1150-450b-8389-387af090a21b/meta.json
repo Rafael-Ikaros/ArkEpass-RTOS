@@ -1,0 +1,22 @@
+{
+  "id": "9f714e5d-1150-450b-8389-387af090a21b",
+  "name": "汤汤",
+  "code_name": "Tangtang",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "汤汤，清波寨大当家。她性格直爽，讲究义气，行事洒脱不羁，喜欢自由跟戏水，讨厌背叛。",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "终末地"
+  ],
+  "size": 1448200,
+  "uncompressed_size": 1447556,
+  "file_count": 6,
+  "sha256": "c96c3f8c458b5b00ac1201e2e15a22940b8e93c59ae84d445346a6c9f1525d62",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/9f714e5d-1150-450b-8389-387af090a21b.zip",
+  "preview_file": "preview.jpg"
+}

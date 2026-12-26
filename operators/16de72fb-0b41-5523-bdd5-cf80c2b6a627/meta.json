@@ -1,0 +1,21 @@
+{
+  "id": "16de72fb-0b41-5523-bdd5-cf80c2b6a627",
+  "name": "生盐 诺亚",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 3460546,
+  "uncompressed_size": 3524408,
+  "file_count": 8,
+  "sha256": "4a4be9ebbda315e62776ed4524d5726997cd93c05e42c78c3e1448247c796be8",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/16de72fb-0b41-5523-bdd5-cf80c2b6a627.zip",
+  "preview_file": "preview.jpg"
+}

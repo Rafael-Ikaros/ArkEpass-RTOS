@@ -1,0 +1,23 @@
+{
+  "id": "ea7cda1e-8792-46ab-871c-65a7197687bd",
+  "name": "提丰外服海报",
+  "code_name": "TYPHON",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:TYPHON - SI07,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "狙击",
+    "萨米"
+  ],
+  "size": 948198,
+  "uncompressed_size": 947376,
+  "file_count": 6,
+  "sha256": "0a4e2dbc78804c2eab03c5457deff974b4ec5b410a5d0d69c82f7fcd1dd0ea7d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/ea7cda1e-8792-46ab-871c-65a7197687bd.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,24 @@
+{
+  "id": "43c26bab-1127-5ff6-9abd-9789f25fcb95",
+  "name": "蕾缪安",
+  "code_name": "LEMUEN",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "EP",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "入场动画",
+    "狙击",
+    "拉特兰"
+  ],
+  "size": 33926375,
+  "uncompressed_size": 33927413,
+  "file_count": 8,
+  "sha256": "ec173139c4b28991d75c23c098fe4f5196d18d594b94d16305228cbf7880377a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/43c26bab-1127-5ff6-9abd-9789f25fcb95.zip",
+  "preview_file": "preview.jpg"
+}

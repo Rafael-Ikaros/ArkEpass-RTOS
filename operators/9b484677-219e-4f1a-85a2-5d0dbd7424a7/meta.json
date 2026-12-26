@@ -1,0 +1,23 @@
+{
+  "id": "9b484677-219e-4f1a-85a2-5d0dbd7424a7",
+  "name": "刻俄柏精二",
+  "code_name": "CEOBE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:CEOBE - R155,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 11136316,
+  "uncompressed_size": 11135530,
+  "file_count": 6,
+  "sha256": "edf6b5d3e1e56b8f29ab643c965c716cdee465556e666a7a010d85ba9238ff75",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/9b484677-219e-4f1a-85a2-5d0dbd7424a7.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,22 @@
+{
+  "id": "1697133c-091c-5bd0-a6a0-f6fca7f9cd68",
+  "name": "乌有",
+  "code_name": "MR.NOTHING",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "使用旧库《乌有静态》原帧生成的AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "特种"
+  ],
+  "size": 2400003,
+  "uncompressed_size": 2399946,
+  "file_count": 7,
+  "sha256": "920362061cf03bf533aecea796550904ab8e92b6872614f87d7c6847df5a4aa4",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/1697133c-091c-5bd0-a6a0-f6fca7f9cd68.zip",
+  "preview_file": "preview.jpg"
+}

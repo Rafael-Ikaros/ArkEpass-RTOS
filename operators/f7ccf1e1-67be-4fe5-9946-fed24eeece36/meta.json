@@ -1,0 +1,21 @@
+{
+  "id": "f7ccf1e1-67be-4fe5-9946-fed24eeece36",
+  "name": "百吨王",
+  "code_name": "",
+  "faction": "其他与二创",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 187694,
+  "uncompressed_size": 187096,
+  "file_count": 5,
+  "sha256": "4bbbfb91e07b1ca78882f34e5780a3eb830dbd03c3d7fcdc6107bc2f2accaac9",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/f7ccf1e1-67be-4fe5-9946-fed24eeece36.zip",
+  "preview_file": "preview.jpg"
+}

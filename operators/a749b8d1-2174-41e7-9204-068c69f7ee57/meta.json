@@ -1,0 +1,23 @@
+{
+  "id": "a749b8d1-2174-41e7-9204-068c69f7ee57",
+  "name": "昔涟",
+  "code_name": "12F",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:12F - R303,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 3687701,
+  "uncompressed_size": 3687023,
+  "file_count": 6,
+  "sha256": "f2814b80967e5c1bc0a852c2730c80f28db336eb4c2ffdd1f30dc42dffc4c8e2",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a749b8d1-2174-41e7-9204-068c69f7ee57.zip",
+  "preview_file": "preview.jpg"
+}

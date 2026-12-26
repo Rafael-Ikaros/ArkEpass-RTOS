@@ -1,0 +1,23 @@
+{
+  "id": "a58ce3fd-52a9-4dd2-9474-97f4dae6050e",
+  "name": "水月一结局Q版",
+  "code_name": "MIZUKI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:MIZUKI - HK07,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "特种",
+    "东国"
+  ],
+  "size": 611896,
+  "uncompressed_size": 611054,
+  "file_count": 6,
+  "sha256": "2dbcd0e0884afd6eb36d72f9c0251e034ba43de4cac4255bdedf5052e587674b",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a58ce3fd-52a9-4dd2-9474-97f4dae6050e.zip",
+  "preview_file": "preview.jpg"
+}

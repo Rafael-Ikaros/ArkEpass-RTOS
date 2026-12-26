@@ -1,0 +1,23 @@
+{
+  "id": "3550c04f-f2fb-4e8c-81e1-82baeaff09e4",
+  "name": "夜魔EP",
+  "code_name": "NIGHTMARE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:NIGHTMARE - VC03,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "维多利亚"
+  ],
+  "size": 6433231,
+  "uncompressed_size": 6432529,
+  "file_count": 6,
+  "sha256": "126170f91d06133b7676291f6d3e0b82bb47b8c93446a83712066c91535d72e3",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/3550c04f-f2fb-4e8c-81e1-82baeaff09e4.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "2799de1a-3af3-5805-bac8-75afbae4f1ab",
+  "name": "(重置720)莫斯提马EP",
+  "code_name": "MOSTIMA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:MOSTIMA - LT77,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "术师",
+    "拉特兰"
+  ],
+  "size": 11503922,
+  "uncompressed_size": 11503148,
+  "file_count": 6,
+  "sha256": "7c16bfefaade0e40494aa0c7a8d23fcfc5f5bb9430822be63951b4cbb7e979ef",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2799de1a-3af3-5805-bac8-75afbae4f1ab.zip",
+  "preview_file": "preview.jpg"
+}

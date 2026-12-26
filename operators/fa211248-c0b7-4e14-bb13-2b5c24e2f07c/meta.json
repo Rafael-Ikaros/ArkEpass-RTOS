@@ -1,0 +1,23 @@
+{
+  "id": "fa211248-c0b7-4e14-bb13-2b5c24e2f07c",
+  "name": "安洁莉娜",
+  "code_name": "ANGELINA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 453296,
+  "uncompressed_size": 452482,
+  "file_count": 6,
+  "sha256": "651beca895dca78a70187d60c8d99e647da7c436f781dc4231f05d9d2cba82bb",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/fa211248-c0b7-4e14-bb13-2b5c24e2f07c.zip",
+  "preview_file": "preview.jpg"
+}

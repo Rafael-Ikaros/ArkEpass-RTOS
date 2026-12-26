@@ -1,0 +1,22 @@
+{
+  "id": "340ba3b7-a789-47ed-8f7c-97688e3babbc",
+  "name": "锭前 沙织",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 710715,
+  "uncompressed_size": 709967,
+  "file_count": 6,
+  "sha256": "8beb56c61b86050cada19d4af588fcebdcf19b30fc0e201cf44571c7c12ea03b",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/340ba3b7-a789-47ed-8f7c-97688e3babbc.zip",
+  "preview_file": "preview.jpg"
+}

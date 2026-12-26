@@ -1,0 +1,22 @@
+{
+  "id": "8f46981b-14c7-4c44-8b6d-3591be99b85a",
+  "name": "羽毛笔精二",
+  "code_name": "LA PLUMA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:LA PLUMA - BV13,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫"
+  ],
+  "size": 5330874,
+  "uncompressed_size": 5330090,
+  "file_count": 6,
+  "sha256": "b07ad30d7ede3cf8fa054f79d5c040d6a039007d0b412b281f5b6b419529c0a7",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/8f46981b-14c7-4c44-8b6d-3591be99b85a.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "00fb2030-9495-58c1-a73f-13de19eced18",
+  "name": "涤火杰西卡皮肤 动态",
+  "code_name": "JESSICA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《涤火杰西卡皮肤静态》静帧制作的 MiniMax-H3 AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "重装",
+    "哥伦比亚"
+  ],
+  "size": 770970,
+  "uncompressed_size": 796720,
+  "file_count": 7,
+  "sha256": "0ad5cfd43839f678d928db312dcf4ac62eb3775473d2bb480295c13cdcde600a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/00fb2030-9495-58c1-a73f-13de19eced18.zip",
+  "preview_file": "preview.jpg"
+}

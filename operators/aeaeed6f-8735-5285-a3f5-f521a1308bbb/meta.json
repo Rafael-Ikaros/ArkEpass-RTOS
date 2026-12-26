@@ -1,0 +1,24 @@
+{
+  "id": "aeaeed6f-8735-5285-a3f5-f521a1308bbb",
+  "name": "谜图二皮(静态",
+  "code_name": "PUZZLE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:PUZZLE - VC21,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "静态",
+    "先锋",
+    "维多利亚"
+  ],
+  "size": 607765,
+  "uncompressed_size": 610945,
+  "file_count": 7,
+  "sha256": "df227e82a6cc8b1b7fb57e3307ff0e696f79bc6c2561ad727d8484c5284138dc",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/aeaeed6f-8735-5285-a3f5-f521a1308bbb.zip",
+  "preview_file": "preview.jpg"
+}

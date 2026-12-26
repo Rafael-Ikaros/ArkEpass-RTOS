@@ -1,0 +1,23 @@
+{
+  "id": "392d7c87-1db8-457c-97b1-e48d9d1f9393",
+  "name": "妮芙",
+  "code_name": "NYMPN",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "EP",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 6028117,
+  "uncompressed_size": 7177663,
+  "file_count": 8,
+  "sha256": "b8c119bfdf1752123329eef5ce143246b839334d26b4bdcac26d2316f2e6308f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/392d7c87-1db8-457c-97b1-e48d9d1f9393.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "dfbae678-824e-53a1-8f8c-44cbda5f7d84",
+  "name": "阿米娅中国电影资料馆",
+  "code_name": "AMIYA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:AMIYA - R001,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 9768268,
+  "uncompressed_size": 9774410,
+  "file_count": 7,
+  "sha256": "17b79619aef43f03e01316771f330ce52f490f080c93da18ec31497455467372",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/dfbae678-824e-53a1-8f8c-44cbda5f7d84.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "bc0d047a-d750-4d37-8f48-d9d23f6cfc7d",
+  "name": "特米米",
+  "code_name": "TOMIMI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:TOMIMI - SG05,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "萨尔贡"
+  ],
+  "size": 1625221,
+  "uncompressed_size": 1624507,
+  "file_count": 6,
+  "sha256": "53b0d99e47f73d68bcc392bf4c1de92c738c5324b76a42d3419bfbb5a7598b81",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/bc0d047a-d750-4d37-8f48-d9d23f6cfc7d.zip",
+  "preview_file": "preview.jpg"
+}

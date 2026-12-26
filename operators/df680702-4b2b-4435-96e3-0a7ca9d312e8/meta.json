@@ -1,0 +1,23 @@
+{
+  "id": "df680702-4b2b-4435-96e3-0a7ca9d312e8",
+  "name": "温米",
+  "code_name": "WARMY",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "街角暖绒",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 262630,
+  "uncompressed_size": 1401625,
+  "file_count": 8,
+  "sha256": "f33ed7a602536296a9f539cddf09076dc5db1fc26153286d110a9747767e4687",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/df680702-4b2b-4435-96e3-0a7ca9d312e8.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "f4c4dd70-27bf-5a33-850f-3b3e8950739f",
+  "name": "(重置720)凯尔希-衬衫",
+  "code_name": "KAL'TSIT",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:KAL'TSIT - B003,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "医疗",
+    "罗德岛"
+  ],
+  "size": 2438010,
+  "uncompressed_size": 2437214,
+  "file_count": 6,
+  "sha256": "c87ffa7bf69e4278572238e002a6cdc11ce1d00506ceced07f0bc1e694ed847c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/f4c4dd70-27bf-5a33-850f-3b3e8950739f.zip",
+  "preview_file": "preview.jpg"
+}

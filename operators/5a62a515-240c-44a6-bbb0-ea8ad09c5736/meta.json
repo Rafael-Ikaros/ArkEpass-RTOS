@@ -1,0 +1,21 @@
+{
+  "id": "5a62a515-240c-44a6-bbb0-ea8ad09c5736",
+  "name": "阿纳萨",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 1630947,
+  "uncompressed_size": 1630349,
+  "file_count": 5,
+  "sha256": "7fef874ae6c32ecabe06df46c2c20af69a845d695a8331d4a926d25f2349ce49",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/5a62a515-240c-44a6-bbb0-ea8ad09c5736.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,21 @@
+{
+  "id": "ac47f354-063a-4703-ae80-a27381c240e5",
+  "name": "洛琪希",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 5091720,
+  "uncompressed_size": 5091122,
+  "file_count": 5,
+  "sha256": "e8d9a6acbf7308b830e8efbbcaed86e31596a45e666291d969ebeedba016c2af",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/ac47f354-063a-4703-ae80-a27381c240e5.zip",
+  "preview_file": "preview.jpg"
+}

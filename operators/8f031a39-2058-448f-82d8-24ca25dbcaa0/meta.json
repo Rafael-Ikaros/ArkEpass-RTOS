@@ -1,0 +1,24 @@
+{
+  "id": "8f031a39-2058-448f-82d8-24ca25dbcaa0",
+  "name": "圣聆初雪精二(静态",
+  "code_name": "PRAMANIX",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:PRAMANIX - JC05,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "静态",
+    "辅助",
+    "谢拉格"
+  ],
+  "size": 181146,
+  "uncompressed_size": 180246,
+  "file_count": 6,
+  "sha256": "f74299aba6a5a880edf6c0b38b6bbe5df7dba56863c82d1de9e0058d1f86dd03",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/8f031a39-2058-448f-82d8-24ca25dbcaa0.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,20 @@
+{
+  "id": "8eb72b73-5af2-51d3-b179-deb7f59748a4",
+  "name": "牢猫兔兔陈dance",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "无logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280"
+  ],
+  "size": 15996827,
+  "uncompressed_size": 15996776,
+  "file_count": 3,
+  "sha256": "6264c40029ac451a56386e6709e951ed8c7a069e483899a0b1deda3e6c10a734",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/8eb72b73-5af2-51d3-b179-deb7f59748a4.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,21 @@
+{
+  "id": "8a3e4afd-eb07-598a-904f-2ff3fbfdbf7c",
+  "name": "不破莲华",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 3882531,
+  "uncompressed_size": 3905499,
+  "file_count": 8,
+  "sha256": "c40d69603d47bdffac4dcaa466bee8079c42684efb55ef0fcd7278a1fbe3640f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/8a3e4afd-eb07-598a-904f-2ff3fbfdbf7c.zip",
+  "preview_file": "preview.jpg"
+}

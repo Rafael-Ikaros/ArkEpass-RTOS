@@ -1,0 +1,24 @@
+{
+  "id": "4d75a7e7-e758-45f3-a2a9-f2da9af2880c",
+  "name": "斑点-专业人士(静态",
+  "code_name": "SPOT",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:SPOT - PA64,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "静态",
+    "重装",
+    "罗德岛"
+  ],
+  "size": 129135,
+  "uncompressed_size": 128225,
+  "file_count": 6,
+  "sha256": "d6d5a56c693388d375859f2348b70d50027ae0e0d5e8cd8c00b62031bbde079a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/4d75a7e7-e758-45f3-a2a9-f2da9af2880c.zip",
+  "preview_file": "preview.jpg"
+}

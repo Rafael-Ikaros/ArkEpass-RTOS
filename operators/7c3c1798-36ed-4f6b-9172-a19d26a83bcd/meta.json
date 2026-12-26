@@ -1,0 +1,22 @@
+{
+  "id": "7c3c1798-36ed-4f6b-9172-a19d26a83bcd",
+  "name": "诺诺 适用2-3.X系列",
+  "code_name": "",
+  "faction": "其他与二创",
+  "author": "ArkEPass Community",
+  "desc": "by 澪柒 \nQQ 1371434535\n诺诺可爱捏",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 2748032,
+  "uncompressed_size": 2747216,
+  "file_count": 6,
+  "sha256": "23f65e2e02e71691f2ae30970bea7eaed45e8c3835072226a86b3d84b14570d5",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/7c3c1798-36ed-4f6b-9172-a19d26a83bcd.zip",
+  "preview_file": "preview.jpg"
+}

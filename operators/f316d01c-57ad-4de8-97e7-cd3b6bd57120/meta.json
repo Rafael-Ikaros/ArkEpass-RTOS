@@ -1,0 +1,23 @@
+{
+  "id": "f316d01c-57ad-4de8-97e7-cd3b6bd57120",
+  "name": "薇薇安娜",
+  "code_name": "VIVIANA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:VIVIANA - LN11,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫",
+    "莱塔尼亚"
+  ],
+  "size": 1274423,
+  "uncompressed_size": 1273675,
+  "file_count": 6,
+  "sha256": "2361bf34b4faebc8c3d42507ab1d624fdd159704988f321919b07ec4ee53a65f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/f316d01c-57ad-4de8-97e7-cd3b6bd57120.zip",
+  "preview_file": "preview.jpg"
+}

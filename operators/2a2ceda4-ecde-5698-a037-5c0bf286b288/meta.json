@@ -1,0 +1,22 @@
+{
+  "id": "2a2ceda4-ecde-5698-a037-5c0bf286b288",
+  "name": "(重置360)羽毛笔精二",
+  "code_name": "LA PLUMA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:LA PLUMA - BV13,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫"
+  ],
+  "size": 15842149,
+  "uncompressed_size": 15841365,
+  "file_count": 6,
+  "sha256": "37e8888392d595f93ddd3ca408857c3a77a8434ede9ef1ad5d491afcc8cf73bc",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2a2ceda4-ecde-5698-a037-5c0bf286b288.zip",
+  "preview_file": "preview.jpg"
+}

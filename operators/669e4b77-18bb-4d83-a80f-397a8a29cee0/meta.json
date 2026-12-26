@@ -1,0 +1,23 @@
+{
+  "id": "669e4b77-18bb-4d83-a80f-397a8a29cee0",
+  "name": "血狼破军",
+  "code_name": "12F",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:12F - R303,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 87322,
+  "uncompressed_size": 86572,
+  "file_count": 6,
+  "sha256": "25a5e1d353b635233433598011c3ad9cb47f306430ea487050c63bf6d06a2e33",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/669e4b77-18bb-4d83-a80f-397a8a29cee0.zip",
+  "preview_file": "preview.jpg"
+}

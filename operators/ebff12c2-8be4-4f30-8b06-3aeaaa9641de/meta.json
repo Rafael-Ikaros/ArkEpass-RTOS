@@ -1,0 +1,22 @@
+{
+  "id": "ebff12c2-8be4-4f30-8b06-3aeaaa9641de",
+  "name": "Firefly 流萤",
+  "code_name": "",
+  "faction": "崩坏·星穹铁道",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 5517259,
+  "uncompressed_size": 5516499,
+  "file_count": 6,
+  "sha256": "3ad97dbc6b7674ea35828fdd1be227a33ebc2f0e3737817ad301d467949cc37b",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/ebff12c2-8be4-4f30-8b06-3aeaaa9641de.zip",
+  "preview_file": "preview.jpg"
+}

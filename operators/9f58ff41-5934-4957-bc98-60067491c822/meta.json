@@ -1,0 +1,23 @@
+{
+  "id": "9f58ff41-5934-4957-bc98-60067491c822",
+  "name": "寒芒克洛丝",
+  "code_name": "KROOS THE KEEN GLINT",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:KROOS THE KEEN GLINT - RF02,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "狙击",
+    "罗德岛"
+  ],
+  "size": 3924552,
+  "uncompressed_size": 3923766,
+  "file_count": 6,
+  "sha256": "9ecaa4e263981e2cfab8b1908f7212710a8cd14e011551cd85009f4cd6b41bc3",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/9f58ff41-5934-4957-bc98-60067491c822.zip",
+  "preview_file": "preview.jpg"
+}

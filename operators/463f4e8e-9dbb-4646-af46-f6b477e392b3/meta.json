@@ -1,0 +1,24 @@
+{
+  "id": "463f4e8e-9dbb-4646-af46-f6b477e392b3",
+  "name": "Lemuen",
+  "code_name": "LEMUEN",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:LEMUEN - LT17,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "狙击",
+    "拉特兰"
+  ],
+  "size": 8860291,
+  "uncompressed_size": 8859505,
+  "file_count": 7,
+  "sha256": "caac39b636a34839699e4a16189256f5accf54824e5c590edd13b0aa3aecfeba",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/463f4e8e-9dbb-4646-af46-f6b477e392b3.zip",
+  "preview_file": "preview.jpg"
+}

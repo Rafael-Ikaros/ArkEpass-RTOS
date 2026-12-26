@@ -1,0 +1,21 @@
+{
+  "id": "2eae4a85-9d4f-55c1-80c2-870200cd9567",
+  "name": "春原瞬 幼女",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 3161329,
+  "uncompressed_size": 3229880,
+  "file_count": 7,
+  "sha256": "fcc92737cc5abfce24d6aca4afa7e231a7a913dfb945f4958b19f9cad647e866",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2eae4a85-9d4f-55c1-80c2-870200cd9567.zip",
+  "preview_file": "preview.jpg"
+}

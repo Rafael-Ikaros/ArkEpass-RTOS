@@ -1,0 +1,23 @@
+{
+  "id": "9e245bb3-112d-4d51-bda1-7d733691b390",
+  "name": "娜斯提乘船回忆",
+  "code_name": "NASTI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:NASTI - RL11,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "哥伦比亚"
+  ],
+  "size": 7431708,
+  "uncompressed_size": 7430844,
+  "file_count": 6,
+  "sha256": "372c57414bafb91a7023d58ea6f0c90505c32470ca1af2a976ca63d13c81f5ee",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/9e245bb3-112d-4d51-bda1-7d733691b390.zip",
+  "preview_file": "preview.jpg"
+}

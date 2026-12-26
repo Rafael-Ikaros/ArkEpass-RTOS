@@ -1,0 +1,21 @@
+{
+  "id": "3d38c33e-7988-48cd-8131-bdee5dc47117",
+  "name": "莱万汀摇",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 29206931,
+  "uncompressed_size": 29206303,
+  "file_count": 5,
+  "sha256": "c52313474e3e1f44b9b8802e0a3daa81db5455faaf407ecb1bbc361ed610560a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/3d38c33e-7988-48cd-8131-bdee5dc47117.zip",
+  "preview_file": "preview.jpg"
+}

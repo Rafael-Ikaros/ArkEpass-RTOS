@@ -1,0 +1,24 @@
+{
+  "id": "c803aa21-091a-4778-a2e5-0025dc364d3f",
+  "name": "W-愚夜密函",
+  "code_name": "W",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:W - B214,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "狙击",
+    "罗德岛"
+  ],
+  "size": 5209294,
+  "uncompressed_size": 5208396,
+  "file_count": 7,
+  "sha256": "dadd1cb4613647013bb05b2ac9d50858d3357c72cf3993e821fb8ed9b7fbb749",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c803aa21-091a-4778-a2e5-0025dc364d3f.zip",
+  "preview_file": "preview.jpg"
+}

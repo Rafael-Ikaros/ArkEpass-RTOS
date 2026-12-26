@@ -1,0 +1,23 @@
+{
+  "id": "92d0912c-28f1-4864-b530-6d0a66fb8ab4",
+  "name": "稀音",
+  "code_name": "SCENE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "EP",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 8866191,
+  "uncompressed_size": 10027338,
+  "file_count": 8,
+  "sha256": "6d5cdc789769235714106c9ac93ec9881933819faeceedd3b91edde512b149b5",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/92d0912c-28f1-4864-b530-6d0a66fb8ab4.zip",
+  "preview_file": "preview.jpg"
+}

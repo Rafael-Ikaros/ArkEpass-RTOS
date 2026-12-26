@@ -1,0 +1,24 @@
+{
+  "id": "3d9c5dfb-ee7b-5d23-809e-0716cca452ec",
+  "name": "(重置360)蕾缪安",
+  "code_name": "LEMUEN",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "EP",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "特种",
+    "罗德岛"
+  ],
+  "size": 17906431,
+  "uncompressed_size": 17905537,
+  "file_count": 7,
+  "sha256": "483262b53d090d1b07b5633cd2896b7fbb4d87d319633414dc6ff87c971de9a5",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/3d9c5dfb-ee7b-5d23-809e-0716cca452ec.zip",
+  "preview_file": "preview.jpg"
+}

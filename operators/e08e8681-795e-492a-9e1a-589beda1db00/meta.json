@@ -1,0 +1,23 @@
+{
+  "id": "e08e8681-795e-492a-9e1a-589beda1db00",
+  "name": "普瑞赛斯",
+  "code_name": "CIVILIGHT ETERNA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:CIVILIGHT ETERNA - DWDB,无logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 5609072,
+  "uncompressed_size": 5608434,
+  "file_count": 5,
+  "sha256": "fd8aaa1b8201f308bb6341720c22ca0b697f897cf60367e20ddb3799bea02818",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/e08e8681-795e-492a-9e1a-589beda1db00.zip",
+  "preview_file": "preview.jpg"
+}

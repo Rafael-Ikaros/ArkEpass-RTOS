@@ -1,0 +1,22 @@
+{
+  "id": "795842ea-5968-4696-ae28-eeb5b68ec1a4",
+  "name": "佩丽卡",
+  "code_name": "Perlica",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "佩丽卡，终末地工业的监督和官方发言人，同时也承担帝江号的管理工作。",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "终末地"
+  ],
+  "size": 1600907,
+  "uncompressed_size": 1600263,
+  "file_count": 6,
+  "sha256": "484d3fe57e9216356f036a8fab9ef626dae048987f22b8af4b81cffc57065e83",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/795842ea-5968-4696-ae28-eeb5b68ec1a4.zip",
+  "preview_file": "preview.jpg"
+}

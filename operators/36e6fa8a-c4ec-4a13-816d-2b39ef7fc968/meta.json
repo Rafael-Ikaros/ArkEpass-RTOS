@@ -1,0 +1,23 @@
+{
+  "id": "36e6fa8a-c4ec-4a13-816d-2b39ef7fc968",
+  "name": "ocean cat",
+  "code_name": "12F",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:12F - R303,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 224669,
+  "uncompressed_size": 224077,
+  "file_count": 5,
+  "sha256": "1d16f112be6f638eb85d67117e3463e463b1ef88d3ef9d106849926a9672a229",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/36e6fa8a-c4ec-4a13-816d-2b39ef7fc968.zip",
+  "preview_file": "preview.jpg"
+}

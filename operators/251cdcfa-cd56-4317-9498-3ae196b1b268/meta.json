@@ -1,0 +1,23 @@
+{
+  "id": "251cdcfa-cd56-4317-9498-3ae196b1b268",
+  "name": "空弦",
+  "code_name": "ARCHETTO",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "宣传策略",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 1668816,
+  "uncompressed_size": 2805272,
+  "file_count": 8,
+  "sha256": "4681abdf1d5b4a747dff2e34208ff697e6c6772a675980509f03cfc333e03e23",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/251cdcfa-cd56-4317-9498-3ae196b1b268.zip",
+  "preview_file": "preview.jpg"
+}

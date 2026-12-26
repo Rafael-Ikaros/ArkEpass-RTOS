@@ -1,0 +1,21 @@
+{
+  "id": "470cf477-5640-5ae8-9402-490b86e24f9d",
+  "name": "古关忧",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 4806494,
+  "uncompressed_size": 4815116,
+  "file_count": 7,
+  "sha256": "91a905a7d41f1c799b364d82a54ce494815575d0d3e8520b25b3c5b6fb11ccbd",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/470cf477-5640-5ae8-9402-490b86e24f9d.zip",
+  "preview_file": "preview.jpg"
+}

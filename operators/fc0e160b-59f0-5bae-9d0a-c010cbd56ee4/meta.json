@@ -1,0 +1,24 @@
+{
+  "id": "fc0e160b-59f0-5bae-9d0a-c010cbd56ee4",
+  "name": "(重置720)黍",
+  "code_name": "SHU",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "浸春芜",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "入场动画",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 19791717,
+  "uncompressed_size": 19790855,
+  "file_count": 7,
+  "sha256": "e2e588c4e1e55bce160c30de3f265832f55c0cb9ead13435edffb021cf58cdb9",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/fc0e160b-59f0-5bae-9d0a-c010cbd56ee4.zip",
+  "preview_file": "preview.jpg"
+}

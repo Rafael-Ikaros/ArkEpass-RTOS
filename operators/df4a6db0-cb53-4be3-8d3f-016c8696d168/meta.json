@@ -1,0 +1,22 @@
+{
+  "id": "df4a6db0-cb53-4be3-8d3f-016c8696d168",
+  "name": "奥空 绫音",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1137974,
+  "uncompressed_size": 1137226,
+  "file_count": 6,
+  "sha256": "18a01081145b1f25a7e210dbe48ee923ea892cd1be1d2c8de4fa71b4953e9eec",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/df4a6db0-cb53-4be3-8d3f-016c8696d168.zip",
+  "preview_file": "preview.jpg"
+}

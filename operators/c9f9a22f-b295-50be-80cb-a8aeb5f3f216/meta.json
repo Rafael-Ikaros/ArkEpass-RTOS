@@ -1,0 +1,21 @@
+{
+  "id": "c9f9a22f-b295-50be-80cb-a8aeb5f3f216",
+  "name": "杏山和纱",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 6325041,
+  "uncompressed_size": 6333395,
+  "file_count": 8,
+  "sha256": "21b00a6830a970b3a32252b26baef6083b3d5b2547a9454cd8829b9bf6c58173",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c9f9a22f-b295-50be-80cb-a8aeb5f3f216.zip",
+  "preview_file": "preview.jpg"
+}

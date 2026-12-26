@@ -1,0 +1,22 @@
+{
+  "id": "6f01cbd8-ec66-4e23-a3a4-8ae4ec860468",
+  "name": "风仓萌绘",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1044406,
+  "uncompressed_size": 1043556,
+  "file_count": 6,
+  "sha256": "02bfa3fec9641cdd6d50d3ba62a0434d9f2f11f75dad04ace825776c72aa5e3a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/6f01cbd8-ec66-4e23-a3a4-8ae4ec860468.zip",
+  "preview_file": "preview.jpg"
+}

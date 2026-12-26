@@ -1,0 +1,22 @@
+{
+  "id": "451c313d-7f97-5fe9-86c3-d143a050dbf1",
+  "name": "浮士德-凯尔希(静态",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "图片叠加",
+    "静态"
+  ],
+  "size": 770570,
+  "uncompressed_size": 861925,
+  "file_count": 5,
+  "sha256": "c42e7a32fbf6b614dba7b5ed1e330ec70f5384e147acc069f0fc15348a45e944",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/451c313d-7f97-5fe9-86c3-d143a050dbf1.zip",
+  "preview_file": "preview.jpg"
+}

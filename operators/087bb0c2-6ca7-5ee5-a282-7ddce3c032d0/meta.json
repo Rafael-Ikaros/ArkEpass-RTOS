@@ -1,0 +1,23 @@
+{
+  "id": "087bb0c2-6ca7-5ee5-a282-7ddce3c032d0",
+  "name": "令-崖高梦远",
+  "code_name": "LING",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:LING - NM03,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "术师",
+    "炎国"
+  ],
+  "size": 5663579,
+  "uncompressed_size": 5665858,
+  "file_count": 7,
+  "sha256": "ab870cb17dbd6403b8b2dc977b7cc141ac6bd34ca6d6e7f569fa3c8d2d17851d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/087bb0c2-6ca7-5ee5-a282-7ddce3c032d0.zip",
+  "preview_file": "preview.jpg"
+}

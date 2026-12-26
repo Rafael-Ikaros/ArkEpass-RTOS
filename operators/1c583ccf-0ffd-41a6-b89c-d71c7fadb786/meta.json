@@ -1,0 +1,22 @@
+{
+  "id": "1c583ccf-0ffd-41a6-b89c-d71c7fadb786",
+  "name": "火宫千夏",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 816593,
+  "uncompressed_size": 815743,
+  "file_count": 6,
+  "sha256": "339898d46087c9fae207dc96186c236b81880d79d740149273ee590bcfe200fa",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/1c583ccf-0ffd-41a6-b89c-d71c7fadb786.zip",
+  "preview_file": "preview.jpg"
+}

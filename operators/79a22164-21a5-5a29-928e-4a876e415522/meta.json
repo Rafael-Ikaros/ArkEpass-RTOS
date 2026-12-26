@@ -1,0 +1,24 @@
+{
+  "id": "79a22164-21a5-5a29-928e-4a876e415522",
+  "name": "(重置360)黍",
+  "code_name": "SHU",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "浸春芜",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 8004132,
+  "uncompressed_size": 8003270,
+  "file_count": 7,
+  "sha256": "b1eb25c57fafdac16467d83f08240a3bdc26fbdb6d85033bb18a055e2e56caec",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/79a22164-21a5-5a29-928e-4a876e415522.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,24 @@
+{
+  "id": "03ae81bc-8090-41fc-b89b-36850d035951",
+  "name": "娜斯提精一(静态",
+  "code_name": "NASTI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:NASTI - RL11,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "静态",
+    "辅助",
+    "哥伦比亚"
+  ],
+  "size": 144330,
+  "uncompressed_size": 143466,
+  "file_count": 6,
+  "sha256": "187c3b852ab91fa55304fadf26413b46f29e11d8c76bab68c2030c10d59d0de4",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/03ae81bc-8090-41fc-b89b-36850d035951.zip",
+  "preview_file": "preview.jpg"
+}

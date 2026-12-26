@@ -1,0 +1,21 @@
+{
+  "id": "b58b156a-316b-4fd8-b46b-d02bb2c0d969",
+  "name": "迪迦",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 932419,
+  "uncompressed_size": 931851,
+  "file_count": 5,
+  "sha256": "fb3b2aa582b05fb49bcee2cf57485f765f288abef1b5977df0c05164ad92faff",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b58b156a-316b-4fd8-b46b-d02bb2c0d969.zip",
+  "preview_file": "preview.jpg"
+}

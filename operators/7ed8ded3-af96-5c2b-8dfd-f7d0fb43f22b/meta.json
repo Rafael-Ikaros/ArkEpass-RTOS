@@ -1,0 +1,22 @@
+{
+  "id": "7ed8ded3-af96-5c2b-8dfd-f7d0fb43f22b",
+  "name": "庄方宜",
+  "code_name": "ZHUANG FANGYI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员庄方宜，武陵科学发展区管代，兼任息壤新材项目负责天师。经宏山科学院推荐，与终末地工业合作进行裂隙相关的研究。",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画",
+    "终末地"
+  ],
+  "size": 7822825,
+  "uncompressed_size": 7824481,
+  "file_count": 7,
+  "sha256": "4c550569d1a23c9a4d767895f49e33d3b4d773f1f4a61a199270a03981b93fe5",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/7ed8ded3-af96-5c2b-8dfd-f7d0fb43f22b.zip",
+  "preview_file": "preview.jpg"
+}

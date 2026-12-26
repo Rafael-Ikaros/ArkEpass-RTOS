@@ -1,0 +1,23 @@
+{
+  "id": "15cf96a3-f389-4d30-a7eb-dff33665c58e",
+  "name": "铃兰联动皮",
+  "code_name": "SUZURAN",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:SUZURAN - R172,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "叙拉古"
+  ],
+  "size": 1755691,
+  "uncompressed_size": 1754899,
+  "file_count": 6,
+  "sha256": "cb39c30c62df861ca5d657218a10b5f720bfbac39ce4041abd2d626b30c0523f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/15cf96a3-f389-4d30-a7eb-dff33665c58e.zip",
+  "preview_file": "preview.jpg"
+}

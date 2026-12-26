@@ -1,0 +1,23 @@
+{
+  "id": "55021d7a-ff9d-40d9-bfed-1be14ef07def",
+  "name": "铃兰",
+  "code_name": "SUZURAN",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "精英二",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 2631589,
+  "uncompressed_size": 3765472,
+  "file_count": 8,
+  "sha256": "2e88311c1a7f9d2a72aa1842df3c3050471c6ca0b44077bdf13650cf41502e28",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/55021d7a-ff9d-40d9-bfed-1be14ef07def.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "31e1b39a-ce28-40c0-abd3-1be967b5d346",
+  "name": "迷迭香轻盈一梦",
+  "code_name": "ROSMONTIS",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:ROSMONTIS - RE45,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "狙击",
+    "罗德岛"
+  ],
+  "size": 5131640,
+  "uncompressed_size": 5130782,
+  "file_count": 6,
+  "sha256": "629c6963bb7c88dfa33b426b3771ca26d5785e1b8b8c6c8a2e4db6c2f3c864af",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/31e1b39a-ce28-40c0-abd3-1be967b5d346.zip",
+  "preview_file": "preview.jpg"
+}

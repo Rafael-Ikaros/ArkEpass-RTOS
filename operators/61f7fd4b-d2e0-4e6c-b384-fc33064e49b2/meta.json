@@ -1,0 +1,22 @@
+{
+  "id": "61f7fd4b-d2e0-4e6c-b384-fc33064e49b2",
+  "name": "橘望",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1464030,
+  "uncompressed_size": 1463264,
+  "file_count": 6,
+  "sha256": "534c6bb45378d9f81f263ecbe7ae85434eb818fcb37302a38a55e6d7b7df992d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/61f7fd4b-d2e0-4e6c-b384-fc33064e49b2.zip",
+  "preview_file": "preview.jpg"
+}

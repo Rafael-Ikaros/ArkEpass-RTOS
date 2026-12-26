@@ -1,0 +1,22 @@
+{
+  "id": "70949362-294c-4036-92be-44fcdac7a6f4",
+  "name": "久田泉奈",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1020676,
+  "uncompressed_size": 1019826,
+  "file_count": 6,
+  "sha256": "02c9bb7cf2d35524c38d86a02a8c72defeda3017fd29573cebf63b4fb252de38",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/70949362-294c-4036-92be-44fcdac7a6f4.zip",
+  "preview_file": "preview.jpg"
+}

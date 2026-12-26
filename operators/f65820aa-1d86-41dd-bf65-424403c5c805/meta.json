@@ -1,0 +1,21 @@
+{
+  "id": "f65820aa-1d86-41dd-bf65-424403c5c805",
+  "name": "博丽灵梦2",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,无logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 264083,
+  "uncompressed_size": 263565,
+  "file_count": 4,
+  "sha256": "5d7ab1e71ced343a3b6dac3c8c9d9d16428fb6f59f2afb0346e5182d0a475cd5",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/f65820aa-1d86-41dd-bf65-424403c5c805.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "995c2f08-0b41-4754-ba77-97ac42a7d7c0",
+  "name": "维什戴尔",
+  "code_name": "WIS'ADEl",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "精英二",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 5191267,
+  "uncompressed_size": 6337160,
+  "file_count": 8,
+  "sha256": "ce401d2e6b6cfcfb33e96a05dfddcfa1b3e20d55230db6754e8db9aad86652e8",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/995c2f08-0b41-4754-ba77-97ac42a7d7c0.zip",
+  "preview_file": "preview.jpg"
+}

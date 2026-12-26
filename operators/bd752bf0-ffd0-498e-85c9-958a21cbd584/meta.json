@@ -1,0 +1,23 @@
+{
+  "id": "bd752bf0-ffd0-498e-85c9-958a21cbd584",
+  "name": "爱布拉娜",
+  "code_name": "NECRASS",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "EP",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 6137466,
+  "uncompressed_size": 7284399,
+  "file_count": 8,
+  "sha256": "f6dde395c2e9aa5ae2b7b474df19a259be7e3b1440cd1fabd8e606f6dc76cc4e",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/bd752bf0-ffd0-498e-85c9-958a21cbd584.zip",
+  "preview_file": "preview.jpg"
+}

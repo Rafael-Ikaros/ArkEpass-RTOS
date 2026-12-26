@@ -1,0 +1,22 @@
+{
+  "id": "de687345-6f27-4670-ac3a-65ad8402bc08",
+  "name": "飞鸟马时 临战",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1518529,
+  "uncompressed_size": 1517581,
+  "file_count": 6,
+  "sha256": "24dd020e9776ef69f135cd247e74204caff83ebfdc6db6a4c129d6cc92b56d5f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/de687345-6f27-4670-ac3a-65ad8402bc08.zip",
+  "preview_file": "preview.jpg"
+}

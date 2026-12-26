@@ -1,0 +1,23 @@
+{
+  "id": "3815d8ec-f34b-4580-90c7-86f828de3e79",
+  "name": "铃兰精二",
+  "code_name": "SUZURAN",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:SUZURAN - R172,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "叙拉古"
+  ],
+  "size": 1718788,
+  "uncompressed_size": 1718032,
+  "file_count": 6,
+  "sha256": "160dfbdfb0d7828cecb508f23a38ccc858c824f1e1d6a4b81a2234c292887c6f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/3815d8ec-f34b-4580-90c7-86f828de3e79.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "a362e471-b4d5-5585-9ffc-e4e1467614aa",
+  "name": "(重置360)淬羽赫默ep",
+  "code_name": "SILENCE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:SILENCE - RL01,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "医疗",
+    "哥伦比亚"
+  ],
+  "size": 3585970,
+  "uncompressed_size": 3585198,
+  "file_count": 6,
+  "sha256": "e73903221d8bf5fb84e5a12f0bdfd9c55425d1c77a5222d159e5b0478a4f8401",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a362e471-b4d5-5585-9ffc-e4e1467614aa.zip",
+  "preview_file": "preview.jpg"
+}

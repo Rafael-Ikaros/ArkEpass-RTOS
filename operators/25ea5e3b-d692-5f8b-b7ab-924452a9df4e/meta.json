@@ -1,0 +1,22 @@
+{
+  "id": "25ea5e3b-d692-5f8b-b7ab-924452a9df4e",
+  "name": "(重置720)skadithecorruptingheart",
+  "code_name": "SKADI THE CORRUPTING HEART",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:SKADI THE CORRUPTING HEART - CR01,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "辅助"
+  ],
+  "size": 14780595,
+  "uncompressed_size": 14779707,
+  "file_count": 6,
+  "sha256": "42ea88eb64a7203552b482e9e0315918e7da1214d25e505c144f48218603700f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/25ea5e3b-d692-5f8b-b7ab-924452a9df4e.zip",
+  "preview_file": "preview.jpg"
+}

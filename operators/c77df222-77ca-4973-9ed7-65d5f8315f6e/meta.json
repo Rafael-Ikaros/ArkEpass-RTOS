@@ -1,0 +1,23 @@
+{
+  "id": "c77df222-77ca-4973-9ed7-65d5f8315f6e",
+  "name": "遥(但是没加源石材质包",
+  "code_name": "HARUKA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:HARUKA - HK15,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "东国"
+  ],
+  "size": 759961,
+  "uncompressed_size": 758989,
+  "file_count": 6,
+  "sha256": "b7334898d25a71c14ca9e4a9a37e502a4032883b8e7d4db7d3aeac09f924dd43",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c77df222-77ca-4973-9ed7-65d5f8315f6e.zip",
+  "preview_file": "preview.jpg"
+}

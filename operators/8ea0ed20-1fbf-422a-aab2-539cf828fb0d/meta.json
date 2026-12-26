@@ -1,0 +1,22 @@
+{
+  "id": "8ea0ed20-1fbf-422a-aab2-539cf828fb0d",
+  "name": "丰见小鸟 应援团",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1340270,
+  "uncompressed_size": 1339280,
+  "file_count": 6,
+  "sha256": "0b94ccbd570eef0c71140dbd5a2bb9ad861b777afb5a63323088347348e18611",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/8ea0ed20-1fbf-422a-aab2-539cf828fb0d.zip",
+  "preview_file": "preview.jpg"
+}

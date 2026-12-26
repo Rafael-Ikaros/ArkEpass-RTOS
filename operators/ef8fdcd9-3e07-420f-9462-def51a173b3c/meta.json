@@ -1,0 +1,24 @@
+{
+  "id": "ef8fdcd9-3e07-420f-9462-def51a173b3c",
+  "name": "Virtuosa",
+  "code_name": "VIRTUOSA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:VIRTUOSA - LT22,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "辅助",
+    "拉特兰"
+  ],
+  "size": 7458602,
+  "uncompressed_size": 7457782,
+  "file_count": 7,
+  "sha256": "5407e67e30fc0d9306aefe783cc8100dffb480b9c41f25d8123e8d7df44c8d2d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/ef8fdcd9-3e07-420f-9462-def51a173b3c.zip",
+  "preview_file": "preview.jpg"
+}

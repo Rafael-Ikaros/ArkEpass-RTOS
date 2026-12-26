@@ -1,0 +1,22 @@
+{
+  "id": "93fe229b-674d-5cec-be1c-0c659fde6c9e",
+  "name": "Doc 动态",
+  "code_name": "DOC",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《Doc静态》静帧制作的 MiniMax-H3 AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "近卫"
+  ],
+  "size": 765159,
+  "uncompressed_size": 771369,
+  "file_count": 7,
+  "sha256": "f67f9ccfb594c3b11115fa34f9ceb70d19c61f8dcf8640436ba7ade27fbd183a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/93fe229b-674d-5cec-be1c-0c659fde6c9e.zip",
+  "preview_file": "preview.jpg"
+}

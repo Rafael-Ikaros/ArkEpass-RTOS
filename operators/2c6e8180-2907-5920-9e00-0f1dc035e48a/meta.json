@@ -1,0 +1,21 @@
+{
+  "id": "2c6e8180-2907-5920-9e00-0f1dc035e48a",
+  "name": "美甘尼禄",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 7590799,
+  "uncompressed_size": 7654458,
+  "file_count": 8,
+  "sha256": "b3d0f93b7c1636e506bc10ab03192255a061ba9dd889927d277369ba41c265c9",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2c6e8180-2907-5920-9e00-0f1dc035e48a.zip",
+  "preview_file": "preview.jpg"
+}

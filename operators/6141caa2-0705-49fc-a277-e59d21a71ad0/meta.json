@@ -1,0 +1,22 @@
+{
+  "id": "6141caa2-0705-49fc-a277-e59d21a71ad0",
+  "name": "和泉元艾米",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1375355,
+  "uncompressed_size": 1374463,
+  "file_count": 6,
+  "sha256": "6b9de19272e74b6e0c2da2b4b6cc2adebf4008520ea674154951a52a4b00820b",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/6141caa2-0705-49fc-a277-e59d21a71ad0.zip",
+  "preview_file": "preview.jpg"
+}

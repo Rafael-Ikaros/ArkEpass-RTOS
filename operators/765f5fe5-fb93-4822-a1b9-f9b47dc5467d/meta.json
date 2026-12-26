@@ -1,0 +1,23 @@
+{
+  "id": "765f5fe5-fb93-4822-a1b9-f9b47dc5467d",
+  "name": "假日威龙陈精二",
+  "code_name": "CH'EN",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:CH'EN - LM04,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫",
+    "龙门"
+  ],
+  "size": 1087671,
+  "uncompressed_size": 1086815,
+  "file_count": 6,
+  "sha256": "a68bb07345d5d118df12fe83dbe9bd49e48e00c8af1140e7fbc527824337c017",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/765f5fe5-fb93-4822-a1b9-f9b47dc5467d.zip",
+  "preview_file": "preview.jpg"
+}

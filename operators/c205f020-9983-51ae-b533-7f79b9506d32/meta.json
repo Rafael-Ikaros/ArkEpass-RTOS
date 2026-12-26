@@ -1,0 +1,21 @@
+{
+  "id": "c205f020-9983-51ae-b533-7f79b9506d32",
+  "name": "薄叶律",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 10487931,
+  "uncompressed_size": 10543146,
+  "file_count": 7,
+  "sha256": "5f54a3dcbc7fd04b711691c37511bb3a9c3cb2a978476fbee5666dfdb71a9fec",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c205f020-9983-51ae-b533-7f79b9506d32.zip",
+  "preview_file": "preview.jpg"
+}

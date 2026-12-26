@@ -1,0 +1,22 @@
+{
+  "id": "8b63b0da-88d3-4f55-9d0a-0652649f158f",
+  "name": "朽叶千咲 适用2.x-3.x",
+  "code_name": "",
+  "faction": "鸣潮",
+  "author": "ArkEPass Community",
+  "desc": "by 澪柒\nQQ 1371434535\n[定制]",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 3383500,
+  "uncompressed_size": 3382684,
+  "file_count": 6,
+  "sha256": "199a5f04d0a95108b6fb998801b533049648e7b6044f1eccc3e231bcbede4f0a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/8b63b0da-88d3-4f55-9d0a-0652649f158f.zip",
+  "preview_file": "preview.jpg"
+}

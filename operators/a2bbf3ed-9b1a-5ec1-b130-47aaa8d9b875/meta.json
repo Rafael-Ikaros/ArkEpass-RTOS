@@ -1,0 +1,21 @@
+{
+  "id": "a2bbf3ed-9b1a-5ec1-b130-47aaa8d9b875",
+  "name": "(重置720)真理精二",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "图片叠加"
+  ],
+  "size": 5657756,
+  "uncompressed_size": 5657128,
+  "file_count": 5,
+  "sha256": "05ee72a585321c311418f113c88b3a92e220a9f140eee2d7ce09e26ae9240344",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a2bbf3ed-9b1a-5ec1-b130-47aaa8d9b875.zip",
+  "preview_file": "preview.jpg"
+}

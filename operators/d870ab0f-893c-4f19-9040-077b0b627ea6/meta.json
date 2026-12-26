@@ -1,0 +1,21 @@
+{
+  "id": "d870ab0f-893c-4f19-9040-077b0b627ea6",
+  "name": "2B",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 593360,
+  "uncompressed_size": 592832,
+  "file_count": 5,
+  "sha256": "0af0f0f6341cce0a1e9b042e311b5216f9149a962e895653a65a9b1ed54ae6ca",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/d870ab0f-893c-4f19-9040-077b0b627ea6.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,22 @@
+{
+  "id": "fecbcc8e-2001-44d4-80b9-ff800bfbe253",
+  "name": "伊草 遥香（新年）",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 899124,
+  "uncompressed_size": 898304,
+  "file_count": 6,
+  "sha256": "c94c7a4ecdbba8b54054048215f295ff399a9c28e18481757ace5c8a699ecdb1",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/fecbcc8e-2001-44d4-80b9-ff800bfbe253.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,22 @@
+{
+  "id": "11385d66-622c-4b85-8785-a61fde40324b",
+  "name": "弥弗",
+  "code_name": "Mi Fu",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "弭弗，宏山科学院下辖武陵科学发展区巡卫队队长，以交流形式访问终末地工业，由特种技术部门负责对接。",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "终末地"
+  ],
+  "size": 1525638,
+  "uncompressed_size": 1524946,
+  "file_count": 5,
+  "sha256": "36d6d61f2da02fd3bec6c32dbf92c20a8984ab4503a8f52b617b2b2be439bc69",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/11385d66-622c-4b85-8785-a61fde40324b.zip",
+  "preview_file": "preview.jpg"
+}

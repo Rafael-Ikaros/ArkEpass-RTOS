@@ -1,0 +1,23 @@
+{
+  "id": "b7b86a44-074f-5ccc-a3ee-c21542c59f03",
+  "name": "(重置360)雷蛇",
+  "code_name": "LISKARM",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:LISKARM - BS02,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "重装",
+    "哥伦比亚"
+  ],
+  "size": 12575014,
+  "uncompressed_size": 12574332,
+  "file_count": 6,
+  "sha256": "2988afaa93e878449ef101f9d43a640dedff276cc5966a9a23834ac3218ffe6c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b7b86a44-074f-5ccc-a3ee-c21542c59f03.zip",
+  "preview_file": "preview.jpg"
+}

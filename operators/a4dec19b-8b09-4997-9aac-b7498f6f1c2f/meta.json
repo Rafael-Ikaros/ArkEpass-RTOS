@@ -1,0 +1,21 @@
+{
+  "id": "a4dec19b-8b09-4997-9aac-b7498f6f1c2f",
+  "name": "乐正绫",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 1355019,
+  "uncompressed_size": 1354421,
+  "file_count": 5,
+  "sha256": "14f8c900373d757dffd270b1332a078f5dbce27d61d996d29ae78a34523d7869",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a4dec19b-8b09-4997-9aac-b7498f6f1c2f.zip",
+  "preview_file": "preview.jpg"
+}

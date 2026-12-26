@@ -1,0 +1,23 @@
+{
+  "id": "f563e65c-8ecf-416f-ae05-bac2de3db538",
+  "name": "锏魔女皮",
+  "code_name": "DEGENBRECHER",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:DEGENBRECHER - JC07,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫",
+    "谢拉格"
+  ],
+  "size": 5214990,
+  "uncompressed_size": 5214242,
+  "file_count": 6,
+  "sha256": "71cd49e3345f7db7b934bdece69932fdd701b63ce08fec1f05d30f1a718702e2",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/f563e65c-8ecf-416f-ae05-bac2de3db538.zip",
+  "preview_file": "preview.jpg"
+}

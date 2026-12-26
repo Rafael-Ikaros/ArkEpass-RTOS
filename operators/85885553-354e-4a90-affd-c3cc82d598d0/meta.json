@@ -1,0 +1,21 @@
+{
+  "id": "85885553-354e-4a90-affd-c3cc82d598d0",
+  "name": "井芹 仁菜",
+  "code_name": "Iseri Nina",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "TOGENASHI TOGEARI - Iseri Nina",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI"
+  ],
+  "size": 1517977,
+  "uncompressed_size": 1517095,
+  "file_count": 6,
+  "sha256": "2965deb367bf9470c8823f56a2609e7129263f0f22ab1a86ee3af96b82c84433",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/85885553-354e-4a90-affd-c3cc82d598d0.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "f214fc24-85fa-42dd-8369-6e81f01d3b1e",
+  "name": "羽生萌萌香",
+  "code_name": "HARUKA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "EP",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "特种",
+    "罗德岛"
+  ],
+  "size": 3760172,
+  "uncompressed_size": 4907538,
+  "file_count": 8,
+  "sha256": "2b3520dd2f28f8e4b985a72a03ccd851d7766dd159ad79ff2afa18654c04bdf4",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/f214fc24-85fa-42dd-8369-6e81f01d3b1e.zip",
+  "preview_file": "preview.jpg"
+}

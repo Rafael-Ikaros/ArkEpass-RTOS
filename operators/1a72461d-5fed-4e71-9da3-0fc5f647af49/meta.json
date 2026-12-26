@@ -1,0 +1,22 @@
+{
+  "id": "1a72461d-5fed-4e71-9da3-0fc5f647af49",
+  "name": "里滨海夏",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 2324553,
+  "uncompressed_size": 2323703,
+  "file_count": 6,
+  "sha256": "1d391f09f9a5a47fb8245f1a298c9036edb63fc88043f25188ab21a98ee372fb",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/1a72461d-5fed-4e71-9da3-0fc5f647af49.zip",
+  "preview_file": "preview.jpg"
+}

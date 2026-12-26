@@ -1,0 +1,24 @@
+{
+  "id": "bebc5061-63fc-4a44-84ce-83427c5cb9ce",
+  "name": "维什戴尔EP（入场+通行证UI）",
+  "code_name": "W",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:W - B214,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "狙击",
+    "罗德岛"
+  ],
+  "size": 3320492,
+  "uncompressed_size": 3319356,
+  "file_count": 7,
+  "sha256": "93dc8ce55fd4b16f0669637ede62f6784b45ca0975719de946bcf798eb827746",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/bebc5061-63fc-4a44-84ce-83427c5cb9ce.zip",
+  "preview_file": "preview.jpg"
+}

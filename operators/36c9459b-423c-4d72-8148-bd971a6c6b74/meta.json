@@ -1,0 +1,24 @@
+{
+  "id": "36c9459b-423c-4d72-8148-bd971a6c6b74",
+  "name": "阿米娅",
+  "code_name": "AMIYA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "于万千宇宙之中",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 5931330,
+  "uncompressed_size": 5930452,
+  "file_count": 7,
+  "sha256": "fef970c89678b99b3d8800a07f11e90d39cad26e09f8bd7d622c1309701f895f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/36c9459b-423c-4d72-8148-bd971a6c6b74.zip",
+  "preview_file": "preview.jpg"
+}

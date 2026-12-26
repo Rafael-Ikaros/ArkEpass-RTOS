@@ -1,0 +1,21 @@
+{
+  "id": "7cfced8b-f0f6-58c5-97a6-17ef9b4c6b27",
+  "name": "菲林斯",
+  "code_name": "",
+  "faction": "原神",
+  "author": "ArkEPass Community",
+  "desc": "视频,有logo,有入场动画",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 5882365,
+  "uncompressed_size": 5908936,
+  "file_count": 8,
+  "sha256": "3fb003e7e52565116ce20aeb82c477e067aab833933dc5bff81fcf2dbfaa012f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/7cfced8b-f0f6-58c5-97a6-17ef9b4c6b27.zip",
+  "preview_file": "preview.jpg"
+}

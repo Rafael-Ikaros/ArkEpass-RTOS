@@ -1,0 +1,24 @@
+{
+  "id": "6f61348b-88e2-47f0-aed9-33110690170a",
+  "name": "录武官精二(静态",
+  "code_name": "RECORD KEEPER",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:RECORD KEEPER - YD26,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "静态",
+    "医疗",
+    "炎国"
+  ],
+  "size": 166042,
+  "uncompressed_size": 165186,
+  "file_count": 6,
+  "sha256": "a386bf1f0524d54efd61b20109d6f71a6f7a4f1e4430c26cfd2e2c3376afc355",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/6f61348b-88e2-47f0-aed9-33110690170a.zip",
+  "preview_file": "preview.jpg"
+}

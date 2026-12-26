@@ -1,0 +1,22 @@
+{
+  "id": "596527ad-5deb-433b-a5c2-c64c3bfb2967",
+  "name": "二阶堂希罗(静态",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "静态"
+  ],
+  "size": 174669,
+  "uncompressed_size": 173951,
+  "file_count": 5,
+  "sha256": "0442b24c881142da43ffd72c36a955f0adeb0e571aab54a6c4d740c6ca1d4cb8",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/596527ad-5deb-433b-a5c2-c64c3bfb2967.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,20 @@
+{
+  "id": "f6508488-71ed-49bd-920a-662d42e29cad",
+  "name": "红",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)无logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640"
+  ],
+  "size": 4075453,
+  "uncompressed_size": 4075121,
+  "file_count": 3,
+  "sha256": "867e002d42026360fc8f75b1f3acbbd8e0a1acb9a3931e232c4bbb0e85479e85",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/f6508488-71ed-49bd-920a-662d42e29cad.zip",
+  "preview_file": "preview.jpg"
+}

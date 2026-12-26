@@ -1,0 +1,22 @@
+{
+  "id": "22633c97-7b99-4b4e-8bdb-24c1ed0023c6",
+  "name": "花冈柚子 临战",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1714445,
+  "uncompressed_size": 1713497,
+  "file_count": 6,
+  "sha256": "d1ec051e3d1bab0b0e61ee0038749d7031a5a84f548fbb9d1ee1cf1a4c80b23e",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/22633c97-7b99-4b4e-8bdb-24c1ed0023c6.zip",
+  "preview_file": "preview.jpg"
+}

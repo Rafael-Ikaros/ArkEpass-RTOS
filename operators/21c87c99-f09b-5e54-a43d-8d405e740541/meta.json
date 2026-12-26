@@ -1,0 +1,23 @@
+{
+  "id": "21c87c99-f09b-5e54-a43d-8d405e740541",
+  "name": "乌有(静态",
+  "code_name": "MR.NOTHING",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:MR.NOTHING - YD11,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "静态",
+    "特种"
+  ],
+  "size": 632655,
+  "uncompressed_size": 635152,
+  "file_count": 7,
+  "sha256": "c42606f65f55806d8599fb51754f48c3d6bb9e218fd2d56bc49d41ebe5515fd3",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/21c87c99-f09b-5e54-a43d-8d405e740541.zip",
+  "preview_file": "preview.jpg"
+}

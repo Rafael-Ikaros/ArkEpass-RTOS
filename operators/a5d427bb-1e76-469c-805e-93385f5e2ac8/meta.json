@@ -1,0 +1,23 @@
+{
+  "id": "a5d427bb-1e76-469c-805e-93385f5e2ac8",
+  "name": "芬圣诞皮",
+  "code_name": "FANG THE FIRE-SHARPENED",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:FANG THE FIRE-SHARPENED - RF04,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "先锋",
+    "罗德岛"
+  ],
+  "size": 810480,
+  "uncompressed_size": 809726,
+  "file_count": 6,
+  "sha256": "4580747ad6c021f47b3f3f8c8a2e80229e6e3573ee7bfb4c0df1265ae13aeeb9",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a5d427bb-1e76-469c-805e-93385f5e2ac8.zip",
+  "preview_file": "preview.jpg"
+}

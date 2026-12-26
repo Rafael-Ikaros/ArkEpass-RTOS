@@ -1,0 +1,22 @@
+{
+  "id": "aa6e06dc-755d-4e7b-a442-0344ea0efe8b",
+  "name": "花冈柚子 女仆",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 2707836,
+  "uncompressed_size": 2706888,
+  "file_count": 6,
+  "sha256": "f23047b3a9159478949e1eba7734ef588915c6a9ca03381a3754864b77c1b759",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/aa6e06dc-755d-4e7b-a442-0344ea0efe8b.zip",
+  "preview_file": "preview.jpg"
+}

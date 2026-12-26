@@ -1,0 +1,21 @@
+{
+  "id": "7712069c-b159-4e12-80dc-b8d58a115370",
+  "name": "魂灵之影",
+  "code_name": "",
+  "faction": "其他与二创",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 110240,
+  "uncompressed_size": 109612,
+  "file_count": 5,
+  "sha256": "2fdb9d31f9c1d4598c9d1c1511f14ee67bf222f9d865d8990a1e19e431c7221d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/7712069c-b159-4e12-80dc-b8d58a115370.zip",
+  "preview_file": "preview.jpg"
+}

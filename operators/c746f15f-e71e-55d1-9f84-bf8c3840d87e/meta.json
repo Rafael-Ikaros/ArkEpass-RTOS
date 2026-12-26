@@ -1,0 +1,21 @@
+{
+  "id": "c746f15f-e71e-55d1-9f84-bf8c3840d87e",
+  "name": "伊原木好美 乐队",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 6983692,
+  "uncompressed_size": 6991883,
+  "file_count": 8,
+  "sha256": "9120449e6acd64dbefe0325566caaf30ebfe94d59136ede7f494002fe72e60ad",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c746f15f-e71e-55d1-9f84-bf8c3840d87e.zip",
+  "preview_file": "preview.jpg"
+}

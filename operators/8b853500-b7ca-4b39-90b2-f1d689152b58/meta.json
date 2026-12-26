@@ -1,0 +1,24 @@
+{
+  "id": "8b853500-b7ca-4b39-90b2-f1d689152b58",
+  "name": "浊心斯卡蒂",
+  "code_name": "SKADI THE CORRUPTING HEARI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "精英二",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "特种",
+    "罗德岛"
+  ],
+  "size": 5443389,
+  "uncompressed_size": 5442159,
+  "file_count": 7,
+  "sha256": "c60c3f8b582c93ef4a84065a7e0e885cd6cd5fef12cdd9b47e7aba857da34a3a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/8b853500-b7ca-4b39-90b2-f1d689152b58.zip",
+  "preview_file": "preview.jpg"
+}

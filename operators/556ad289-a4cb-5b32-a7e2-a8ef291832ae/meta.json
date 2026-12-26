@@ -1,0 +1,24 @@
+{
+  "id": "556ad289-a4cb-5b32-a7e2-a8ef291832ae",
+  "name": "隐德来希精二(静态",
+  "code_name": "ENTELECHIA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:ENTELECHIA - R169,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "静态",
+    "近卫",
+    "罗德岛"
+  ],
+  "size": 447436,
+  "uncompressed_size": 453744,
+  "file_count": 7,
+  "sha256": "ea835a517e89b91ba4397d9e998ca9f172d0fa1a4e1f441e60b7110080892978",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/556ad289-a4cb-5b32-a7e2-a8ef291832ae.zip",
+  "preview_file": "preview.jpg"
+}

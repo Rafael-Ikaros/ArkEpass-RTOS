@@ -1,0 +1,21 @@
+{
+  "id": "19ec9056-1536-5f14-a8c0-141aa709546f",
+  "name": "赤司 淳子",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 2454894,
+  "uncompressed_size": 2523169,
+  "file_count": 8,
+  "sha256": "a580eb6437807dd4483b85ef7c9e5fa1f0f4ade968ba91dc81453c86d59dd7d6",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/19ec9056-1536-5f14-a8c0-141aa709546f.zip",
+  "preview_file": "preview.jpg"
+}

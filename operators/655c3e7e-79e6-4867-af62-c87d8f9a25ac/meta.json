@@ -1,0 +1,23 @@
+{
+  "id": "655c3e7e-79e6-4867-af62-c87d8f9a25ac",
+  "name": "水月",
+  "code_name": "MIZUKI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:MIZUKI - HK07,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "特种",
+    "东国"
+  ],
+  "size": 25554456,
+  "uncompressed_size": 25553770,
+  "file_count": 6,
+  "sha256": "c1845224564cf50f1d98d8386f4762cd18e497c206f764821b8570d423c923c5",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/655c3e7e-79e6-4867-af62-c87d8f9a25ac.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "46213137-bbad-472e-89ec-aacc7cfd5902",
+  "name": "林泳装皮",
+  "code_name": "LIN",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:LIN - LM21,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "龙门"
+  ],
+  "size": 702072,
+  "uncompressed_size": 701322,
+  "file_count": 6,
+  "sha256": "d28b62f6bb2882bbedf99caae9ca1ab07a96fccf62d64e4b67ef9785fcc8f666",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/46213137-bbad-472e-89ec-aacc7cfd5902.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,21 @@
+{
+  "id": "c64815c2-5410-5905-9d54-ef9e2dc55760",
+  "name": "若叶睦",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:若叶睦,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "特种"
+  ],
+  "size": 2305210,
+  "uncompressed_size": 2311461,
+  "file_count": 8,
+  "sha256": "6d23a92cc708fe5ecaf3198b9eccd1f9f2a48e50241998d056144187c6e636ca",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c64815c2-5410-5905-9d54-ef9e2dc55760.zip",
+  "preview_file": "preview.jpg"
+}

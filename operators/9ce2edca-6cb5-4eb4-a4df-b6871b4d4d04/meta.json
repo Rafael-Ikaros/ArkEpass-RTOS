@@ -1,0 +1,20 @@
+{
+  "id": "9ce2edca-6cb5-4eb4-a4df-b6871b4d4d04",
+  "name": "CAN YOU SEND ME 30K perlica",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "这不是啥子干员",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640"
+  ],
+  "size": 934177,
+  "uncompressed_size": 934716,
+  "file_count": 3,
+  "sha256": "133b03932854bc677faa446e987476540607513c4db1550efb6363bbdd60d4ca",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/9ce2edca-6cb5-4eb4-a4df-b6871b4d4d04.zip",
+  "preview_file": "preview.jpg"
+}

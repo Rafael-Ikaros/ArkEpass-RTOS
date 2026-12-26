@@ -1,0 +1,23 @@
+{
+  "id": "80833d70-8485-54d3-a1ad-e6b47434ff36",
+  "name": "(重置360)琴柳一皮",
+  "code_name": "SAILEACH",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:SAILEACH - VC10,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "先锋",
+    "维多利亚"
+  ],
+  "size": 2078447,
+  "uncompressed_size": 2077693,
+  "file_count": 6,
+  "sha256": "1426019d56242f3632083a452eda56c47dba30ed4267ab315215611dec8d4f4e",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/80833d70-8485-54d3-a1ad-e6b47434ff36.zip",
+  "preview_file": "preview.jpg"
+}

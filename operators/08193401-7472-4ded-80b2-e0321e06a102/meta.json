@@ -1,0 +1,24 @@
+{
+  "id": "08193401-7472-4ded-80b2-e0321e06a102",
+  "name": "蓝毒-浅滩律动(静态",
+  "code_name": "BLUE POISON",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:BLUE POISON - AA03,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "静态",
+    "狙击",
+    "伊比利亚"
+  ],
+  "size": 130815,
+  "uncompressed_size": 129909,
+  "file_count": 6,
+  "sha256": "d668aca218946d3fe49474f298cbe75a1dc51fa823b6ddea13c04397c315ce01",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/08193401-7472-4ded-80b2-e0321e06a102.zip",
+  "preview_file": "preview.jpg"
+}

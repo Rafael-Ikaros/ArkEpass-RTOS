@@ -1,0 +1,22 @@
+{
+  "id": "6fa6f59e-28c6-4736-9bcb-d5177dcfffb8",
+  "name": "槌永日和 泳装",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1433353,
+  "uncompressed_size": 1432405,
+  "file_count": 6,
+  "sha256": "558106650694a14028d2454f567ef2130fa7de0446f1d34861ce0bf7913b4f57",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/6fa6f59e-28c6-4736-9bcb-d5177dcfffb8.zip",
+  "preview_file": "preview.jpg"
+}

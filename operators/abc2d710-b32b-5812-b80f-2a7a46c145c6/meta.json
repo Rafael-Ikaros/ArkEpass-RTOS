@@ -1,0 +1,23 @@
+{
+  "id": "abc2d710-b32b-5812-b80f-2a7a46c145c6",
+  "name": "凛冬",
+  "code_name": "ZIMA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:ZIMA - USS1,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "先锋",
+    "乌萨斯"
+  ],
+  "size": 2486760,
+  "uncompressed_size": 2489902,
+  "file_count": 6,
+  "sha256": "aca02188cc4c4c1ae842155c89ef205b116228f91aac79ee3796f87474f30e0d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/abc2d710-b32b-5812-b80f-2a7a46c145c6.zip",
+  "preview_file": "preview.jpg"
+}

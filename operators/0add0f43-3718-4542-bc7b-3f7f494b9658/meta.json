@@ -1,0 +1,21 @@
+{
+  "id": "0add0f43-3718-4542-bc7b-3f7f494b9658",
+  "name": "多啦A梦",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 856437,
+  "uncompressed_size": 855829,
+  "file_count": 5,
+  "sha256": "db69a9f047e98f1c44def9cc03ee4e834e86d3ab7183a92eadbacdf7d39d386c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/0add0f43-3718-4542-bc7b-3f7f494b9658.zip",
+  "preview_file": "preview.jpg"
+}

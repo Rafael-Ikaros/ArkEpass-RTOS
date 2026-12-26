@@ -1,0 +1,20 @@
+{
+  "id": "ee7655ca-3fb9-491e-a344-fb1a1253c096",
+  "name": "Pulana(普拉娜无UI入场)",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)无logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640"
+  ],
+  "size": 1829545,
+  "uncompressed_size": 1829075,
+  "file_count": 3,
+  "sha256": "de8899811af9505380aaae450d35cf374cf05af332434ce600e8352e29187eeb",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/ee7655ca-3fb9-491e-a344-fb1a1253c096.zip",
+  "preview_file": "preview.jpg"
+}

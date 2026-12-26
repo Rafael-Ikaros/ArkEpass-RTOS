@@ -1,0 +1,21 @@
+{
+  "id": "6db2cf9b-72b4-5de1-973c-29dae3f70707",
+  "name": "小钩 晴（露营）",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 3308707,
+  "uncompressed_size": 3372445,
+  "file_count": 8,
+  "sha256": "f66f9be03efaa4b75401f6d81c1556054ee801bf7c8e02bba0df08911e8670a5",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/6db2cf9b-72b4-5de1-973c-29dae3f70707.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "a8a52690-845f-594e-a00d-5a01e5dd69a1",
+  "name": "煌",
+  "code_name": "BLAZE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "音律联觉",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "近卫",
+    "罗德岛"
+  ],
+  "size": 397821,
+  "uncompressed_size": 398826,
+  "file_count": 7,
+  "sha256": "ac5bbd444a187503b5e18870dcfc4c71db6e0b3696947cc204d681ff90dad764",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a8a52690-845f-594e-a00d-5a01e5dd69a1.zip",
+  "preview_file": "preview.jpg"
+}

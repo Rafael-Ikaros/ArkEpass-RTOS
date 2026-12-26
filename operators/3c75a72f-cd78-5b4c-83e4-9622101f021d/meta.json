@@ -1,0 +1,23 @@
+{
+  "id": "3c75a72f-cd78-5b4c-83e4-9622101f021d",
+  "name": "逻各斯",
+  "code_name": "LOGOS",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 856069,
+  "uncompressed_size": 856954,
+  "file_count": 7,
+  "sha256": "34ae430bad487f489f8e871545e1e2b79ed9194ad3627d0e984195fce226bfce",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/3c75a72f-cd78-5b4c-83e4-9622101f021d.zip",
+  "preview_file": "preview.jpg"
+}

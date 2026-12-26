@@ -1,0 +1,22 @@
+{
+  "id": "0a930933-5503-3600-0000-1371434535e0",
+  "name": "昔涟 适用2.x系列 重制版 V1",
+  "code_name": "",
+  "faction": "崩坏·星穹铁道",
+  "author": "ArkEPass Community",
+  "desc": "by 澪柒\nQQ 1371434535",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 8980178,
+  "uncompressed_size": 8979450,
+  "file_count": 7,
+  "sha256": "f85bc653bd7c84366b51f5b9e67a81d352afe0c77220b7f4ef94b1672daf39b3",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/0a930933-5503-3600-0000-1371434535e0.zip",
+  "preview_file": "preview.jpg"
+}

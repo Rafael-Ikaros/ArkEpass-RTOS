@@ -1,0 +1,22 @@
+{
+  "id": "2dcc1039-fa38-40d9-8c7a-7b26d76929df",
+  "name": "达妮娅 常规",
+  "code_name": "",
+  "faction": "其他与二创",
+  "author": "ArkEPass Community",
+  "desc": "by 澪柒\nQQ 1371434535  依旧对赌",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 2761870,
+  "uncompressed_size": 2761054,
+  "file_count": 6,
+  "sha256": "55448d67bfb9372c0aa96b768c4d9a71892e5918fcca453cadef68a5fcd2f62a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2dcc1039-fa38-40d9-8c7a-7b26d76929df.zip",
+  "preview_file": "preview.jpg"
+}

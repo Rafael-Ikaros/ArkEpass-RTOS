@@ -1,0 +1,23 @@
+{
+  "id": "4fb37553-e4d0-5e14-906c-77085d96c618",
+  "name": "麦哲伦",
+  "code_name": "MAGALLAN",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:MAGALLAN - RL06,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "辅助",
+    "莱茵生命"
+  ],
+  "size": 1013108,
+  "uncompressed_size": 1018520,
+  "file_count": 7,
+  "sha256": "fbaaa44b2ec47bd33910011abfe9b1477d6ebe2c14e39bd6d1e65bd3e78288ea",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/4fb37553-e4d0-5e14-906c-77085d96c618.zip",
+  "preview_file": "preview.jpg"
+}

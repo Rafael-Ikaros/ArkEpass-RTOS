@@ -1,0 +1,23 @@
+{
+  "id": "84278260-73c5-4ef6-951c-964499390abd",
+  "name": "克莱门莎 EP",
+  "code_name": "Clementia",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "大地之盐",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "罗德岛"
+  ],
+  "size": 5097693,
+  "uncompressed_size": 5110608,
+  "file_count": 6,
+  "sha256": "3a6caefef91b936a43a9320a58bfaf5b5f34be6439900db9208c2d92b93e2e67",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/84278260-73c5-4ef6-951c-964499390abd.zip",
+  "preview_file": "preview.jpg"
+}

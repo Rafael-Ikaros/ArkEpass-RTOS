@@ -1,0 +1,21 @@
+{
+  "id": "48acfdfd-aef9-453f-bcbc-8c64c0b06845",
+  "name": "巫恋",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 1190126,
+  "uncompressed_size": 1189558,
+  "file_count": 5,
+  "sha256": "ee070c9c29ba9d3e5ca2dc8f56aa85d7e93b716a9b486eabe51a0a131f02bced",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/48acfdfd-aef9-453f-bcbc-8c64c0b06845.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "0da6b6bd-386a-5f1b-aa5f-ad4eb300f56f",
+  "name": "(重置720)泥岩",
+  "code_name": "MUDROCK",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:MUDROCK - R159,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "重装",
+    "罗德岛"
+  ],
+  "size": 3484037,
+  "uncompressed_size": 3483355,
+  "file_count": 6,
+  "sha256": "8986fa8dfc77a32f248897a7e24e907c95f272dfde87abbfc9bfc004b21e2eb8",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/0da6b6bd-386a-5f1b-aa5f-ad4eb300f56f.zip",
+  "preview_file": "preview.jpg"
+}

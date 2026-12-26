@@ -1,0 +1,23 @@
+{
+  "id": "ea3fc809-4357-4571-bdda-c0809d9e5431",
+  "name": "琴柳一皮",
+  "code_name": "SAILEACH",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:SAILEACH - VC10,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "先锋",
+    "维多利亚"
+  ],
+  "size": 1117674,
+  "uncompressed_size": 1116920,
+  "file_count": 6,
+  "sha256": "fca7209dd0401b201de6078fa04146539443a74bee24e7eaf22e2bc355dc9b9d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/ea3fc809-4357-4571-bdda-c0809d9e5431.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,20 @@
+{
+  "id": "0fcfad28-6592-50da-adc1-ceb679b12a84",
+  "name": "橘雪莉 动态",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《橘雪莉静态》静帧制作的 MiniMax-H3 AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280"
+  ],
+  "size": 811914,
+  "uncompressed_size": 814005,
+  "file_count": 6,
+  "sha256": "f9533d03425069d7be21b4ea55b9cb256b2509e6e700d34ab6c3b0b84e1d3638",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/0fcfad28-6592-50da-adc1-ceb679b12a84.zip",
+  "preview_file": "preview.jpg"
+}

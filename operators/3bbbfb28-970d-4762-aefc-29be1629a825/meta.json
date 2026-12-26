@@ -1,0 +1,22 @@
+{
+  "id": "3bbbfb28-970d-4762-aefc-29be1629a825",
+  "name": "花冈 柚子",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 3835180,
+  "uncompressed_size": 3834432,
+  "file_count": 6,
+  "sha256": "5a0b9677c027d80ea5e7d3ac2d0ab84aa0d5e353473ab63660d98acafc516a2a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/3bbbfb28-970d-4762-aefc-29be1629a825.zip",
+  "preview_file": "preview.jpg"
+}

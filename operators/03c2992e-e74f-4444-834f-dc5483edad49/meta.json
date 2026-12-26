@@ -1,0 +1,22 @@
+{
+  "id": "03c2992e-e74f-4444-834f-dc5483edad49",
+  "name": "合欢垣吹雪 泳装",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1922697,
+  "uncompressed_size": 1921707,
+  "file_count": 6,
+  "sha256": "504b7005728aa19d254573cab016ed3100377db5c56aa0653bff1b927714898f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/03c2992e-e74f-4444-834f-dc5483edad49.zip",
+  "preview_file": "preview.jpg"
+}

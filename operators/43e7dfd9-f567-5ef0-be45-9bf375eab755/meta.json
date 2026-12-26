@@ -1,0 +1,21 @@
+{
+  "id": "43e7dfd9-f567-5ef0-be45-9bf375eab755",
+  "name": "大黑塔",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:大黑塔,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "术师"
+  ],
+  "size": 8264802,
+  "uncompressed_size": 8267086,
+  "file_count": 8,
+  "sha256": "3b28e7ee3b7c9657c349f2292a9a00e37e5ed69e61a50c92a4b3fe231965f202",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/43e7dfd9-f567-5ef0-be45-9bf375eab755.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "dad379f6-074c-446e-93b8-9eb06470da0f",
+  "name": "空弦",
+  "code_name": "ARCHETTO",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:ARCHETTO - LT08,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "狙击",
+    "拉特兰"
+  ],
+  "size": 853796,
+  "uncompressed_size": 853118,
+  "file_count": 6,
+  "sha256": "69b3f838ab5bdf2d426e917fc9894aacc2d54544bda1c03cad2e653d23698da0",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/dad379f6-074c-446e-93b8-9eb06470da0f.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "f11d7881-db71-5cdb-aad3-01f89f85f5d4",
+  "name": "ELA(静态",
+  "code_name": "ELA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:ELA - RS05,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "静态",
+    "特种"
+  ],
+  "size": 472602,
+  "uncompressed_size": 478857,
+  "file_count": 7,
+  "sha256": "a473527a0260b7c471b835f977252c335e5d7bd6a8b8ea6815ed97dc798b0c2d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/f11d7881-db71-5cdb-aad3-01f89f85f5d4.zip",
+  "preview_file": "preview.jpg"
+}

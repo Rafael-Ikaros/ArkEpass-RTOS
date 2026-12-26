@@ -1,0 +1,23 @@
+{
+  "id": "a4150a46-4502-489f-936f-f804972d8e5e",
+  "name": "塞雷娅-坚城",
+  "code_name": "SARIA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:SARIA - RL02,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "重装",
+    "哥伦比亚"
+  ],
+  "size": 319956,
+  "uncompressed_size": 319154,
+  "file_count": 6,
+  "sha256": "0159fb1dd6601b17b01b720a14dd3396fbb384d91f17b68269d995509b1d3e04",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a4150a46-4502-489f-936f-f804972d8e5e.zip",
+  "preview_file": "preview.jpg"
+}

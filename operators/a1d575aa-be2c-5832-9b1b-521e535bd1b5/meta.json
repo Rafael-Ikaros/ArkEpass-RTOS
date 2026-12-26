@@ -1,0 +1,24 @@
+{
+  "id": "a1d575aa-be2c-5832-9b1b-521e535bd1b5",
+  "name": "(重置720)隐德来希",
+  "code_name": "ENTELECHIA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "EP",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "入场动画",
+    "特种",
+    "罗德岛"
+  ],
+  "size": 40771190,
+  "uncompressed_size": 40770232,
+  "file_count": 7,
+  "sha256": "c04fc5518cc5ef73b03302d2a10535e2eff7bad40f90abe7a5685843e9298265",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a1d575aa-be2c-5832-9b1b-521e535bd1b5.zip",
+  "preview_file": "preview.jpg"
+}

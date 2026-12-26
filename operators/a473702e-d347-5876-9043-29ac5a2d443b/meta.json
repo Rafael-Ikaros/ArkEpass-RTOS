@@ -1,0 +1,23 @@
+{
+  "id": "a473702e-d347-5876-9043-29ac5a2d443b",
+  "name": "Blitz(静态",
+  "code_name": "BLITZ",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:BLITZ - RS02,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "静态",
+    "重装"
+  ],
+  "size": 413299,
+  "uncompressed_size": 420768,
+  "file_count": 7,
+  "sha256": "0bf92cbbb6f2c261b3d26306cc89b62750d7e5c72409848bec83282552ed6883",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a473702e-d347-5876-9043-29ac5a2d443b.zip",
+  "preview_file": "preview.jpg"
+}

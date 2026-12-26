@@ -1,0 +1,21 @@
+{
+  "id": "69b3475a-6de6-5a00-9174-5167fc4a0469",
+  "name": "鬼方 佳代子",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 3067920,
+  "uncompressed_size": 3136508,
+  "file_count": 8,
+  "sha256": "e77505218108c5d335c5f1cfb516f5ff084861c064fb2f70e196f00a2c526e51",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/69b3475a-6de6-5a00-9174-5167fc4a0469.zip",
+  "preview_file": "preview.jpg"
+}

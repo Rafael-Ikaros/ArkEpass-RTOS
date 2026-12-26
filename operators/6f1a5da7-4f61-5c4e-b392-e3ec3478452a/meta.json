@@ -1,0 +1,21 @@
+{
+  "id": "6f1a5da7-4f61-5c4e-b392-e3ec3478452a",
+  "name": "调月 莉央",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 3768259,
+  "uncompressed_size": 3832164,
+  "file_count": 8,
+  "sha256": "b95b09246b8989770e86899d8f277df058091a44b2fc8ed85fbfd192b3f30ea1",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/6f1a5da7-4f61-5c4e-b392-e3ec3478452a.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "34ddd4d1-8d41-5910-ac56-7f36f752ed00",
+  "name": "溯光星源精二 动态",
+  "code_name": "ASTGENNE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《溯光星源精二静态》静帧制作的 MiniMax-H3 AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "术师",
+    "莱茵生命"
+  ],
+  "size": 2768144,
+  "uncompressed_size": 2771570,
+  "file_count": 7,
+  "sha256": "fc0e61072ff1ba3c4291e0c4c00c4ee5d3be58818c08f6a801b6c0a7de4c1b08",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/34ddd4d1-8d41-5910-ac56-7f36f752ed00.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "942f59bd-273e-5815-a123-e948e7140cfe",
+  "name": "(重置360)陈精二",
+  "code_name": "CH'EN",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:CH'EN - LM04,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫",
+    "龙门"
+  ],
+  "size": 5693792,
+  "uncompressed_size": 5693080,
+  "file_count": 6,
+  "sha256": "ec770d61320347e9c04a2f477c9cc4aca599e6c77e0ecf40991e750e5b020de7",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/942f59bd-273e-5815-a123-e948e7140cfe.zip",
+  "preview_file": "preview.jpg"
+}

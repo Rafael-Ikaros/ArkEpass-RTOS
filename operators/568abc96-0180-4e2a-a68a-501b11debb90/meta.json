@@ -1,0 +1,23 @@
+{
+  "id": "568abc96-0180-4e2a-a68a-501b11debb90",
+  "name": "深靛",
+  "code_name": "INDIGO",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "待晴日",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 337959,
+  "uncompressed_size": 1477145,
+  "file_count": 8,
+  "sha256": "83359c944840320adc0b2a99c680823e73fbe9198d4920cd17798175d2579413",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/568abc96-0180-4e2a-a68a-501b11debb90.zip",
+  "preview_file": "preview.jpg"
+}

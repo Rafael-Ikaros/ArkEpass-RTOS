@@ -1,0 +1,23 @@
+{
+  "id": "c75991f8-4fd7-449f-ba60-b009e294d5d4",
+  "name": "锏",
+  "code_name": "DEGENBRECHER",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "暗月的影子",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 6993434,
+  "uncompressed_size": 8131160,
+  "file_count": 8,
+  "sha256": "7b52e37ab39716828b58813a853d2f8c8bede3c786533c53551f40a80d353099",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c75991f8-4fd7-449f-ba60-b009e294d5d4.zip",
+  "preview_file": "preview.jpg"
+}

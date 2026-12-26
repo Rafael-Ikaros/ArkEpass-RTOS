@@ -1,0 +1,24 @@
+{
+  "id": "6adb7e25-4546-4b61-82db-6cc8215ba599",
+  "name": "缠丸皮肤(静态",
+  "code_name": "MATOIMARU",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:MATOIMARU - HK01,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "静态",
+    "近卫",
+    "东国"
+  ],
+  "size": 187818,
+  "uncompressed_size": 186998,
+  "file_count": 6,
+  "sha256": "7c5f47554f77194558a30de2a7b66d5ce355b5d383485c7458af0a45ad6dfff7",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/6adb7e25-4546-4b61-82db-6cc8215ba599.zip",
+  "preview_file": "preview.jpg"
+}

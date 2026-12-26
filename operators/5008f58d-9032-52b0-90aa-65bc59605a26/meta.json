@@ -1,0 +1,23 @@
+{
+  "id": "5008f58d-9032-52b0-90aa-65bc59605a26",
+  "name": "澄闪EP",
+  "code_name": "GOLDENGLOW",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:GOLDENGLOW - VC09,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "术师",
+    "维多利亚"
+  ],
+  "size": 6074449,
+  "uncompressed_size": 6077502,
+  "file_count": 7,
+  "sha256": "49a42974a8465c616ddeaf2708c4476eed307dd23221e9e0a3c8f4ec43c5bb67",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/5008f58d-9032-52b0-90aa-65bc59605a26.zip",
+  "preview_file": "preview.jpg"
+}

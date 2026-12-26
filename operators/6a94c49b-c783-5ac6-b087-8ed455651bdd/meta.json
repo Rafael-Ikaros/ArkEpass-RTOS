@@ -1,0 +1,23 @@
+{
+  "id": "6a94c49b-c783-5ac6-b087-8ed455651bdd",
+  "name": "(重置360)圣约送葬人EP",
+  "code_name": "EXECUTOR",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:EXECUTOR - LT01,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "狙击",
+    "拉特兰"
+  ],
+  "size": 38237510,
+  "uncompressed_size": 38236700,
+  "file_count": 6,
+  "sha256": "6c289fd43d0dac3378c896ca054adc7f744ee6e46a3f26bec2ebd056c306a7fa",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/6a94c49b-c783-5ac6-b087-8ed455651bdd.zip",
+  "preview_file": "preview.jpg"
+}

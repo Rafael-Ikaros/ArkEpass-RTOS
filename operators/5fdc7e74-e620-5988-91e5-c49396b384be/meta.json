@@ -1,0 +1,21 @@
+{
+  "id": "5fdc7e74-e620-5988-91e5-c49396b384be",
+  "name": "白洲梓 泳装",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 5383725,
+  "uncompressed_size": 5392083,
+  "file_count": 7,
+  "sha256": "69bd03bebf895c6c437b8f75554f8cd2928d04a47c7ae666104f6ac9091b2c72",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/5fdc7e74-e620-5988-91e5-c49396b384be.zip",
+  "preview_file": "preview.jpg"
+}

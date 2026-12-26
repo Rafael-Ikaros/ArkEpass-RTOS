@@ -1,0 +1,24 @@
+{
+  "id": "374a8fa3-5617-54a0-b1bb-b80977ed713d",
+  "name": "魔王-特蕾西娅",
+  "code_name": "CIVILIGHT ETERNA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "其实我还记得你的手的触感，不过，你不会记得我的了，对吧？",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "入场动画",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 10341730,
+  "uncompressed_size": 10420647,
+  "file_count": 18,
+  "sha256": "ffa965ee01331f66be26382caefe360cdd9799d229967eb27db94f0389ddfb45",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/374a8fa3-5617-54a0-b1bb-b80977ed713d.zip",
+  "preview_file": "preview.jpg"
+}

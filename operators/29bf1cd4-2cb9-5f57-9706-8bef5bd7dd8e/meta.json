@@ -1,0 +1,22 @@
+{
+  "id": "29bf1cd4-2cb9-5f57-9706-8bef5bd7dd8e",
+  "name": "缠丸皮肤 动态",
+  "code_name": "MATOIMARU",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《缠丸皮肤静态》静帧制作的 Gemini AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "近卫"
+  ],
+  "size": 2793193,
+  "uncompressed_size": 2797621,
+  "file_count": 7,
+  "sha256": "d822e6674996b4fe2b78ed819c61a6142f9f6b91626a211819ae13d50ac398d4",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/29bf1cd4-2cb9-5f57-9706-8bef5bd7dd8e.zip",
+  "preview_file": "preview.jpg"
+}

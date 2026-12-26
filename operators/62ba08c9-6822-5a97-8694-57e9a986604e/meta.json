@@ -1,0 +1,21 @@
+{
+  "id": "62ba08c9-6822-5a97-8694-57e9a986604e",
+  "name": "以实玛利-斯卡蒂 动态",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《以实玛利-斯卡蒂静态》静帧制作的 MiniMax-H3 AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "图片叠加"
+  ],
+  "size": 2687229,
+  "uncompressed_size": 2775674,
+  "file_count": 5,
+  "sha256": "c72b591892ba40119d0463cefcf270f2ac824a3e9ad0884c87c25719a959cb3f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/62ba08c9-6822-5a97-8694-57e9a986604e.zip",
+  "preview_file": "preview.jpg"
+}

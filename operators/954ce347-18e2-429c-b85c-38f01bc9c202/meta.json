@@ -1,0 +1,23 @@
+{
+  "id": "954ce347-18e2-429c-b85c-38f01bc9c202",
+  "name": "年精二",
+  "code_name": "NIAN",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:NIAN - NM01,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "重装",
+    "炎国"
+  ],
+  "size": 791100,
+  "uncompressed_size": 790382,
+  "file_count": 6,
+  "sha256": "9c5234565d343bdedb8aa513f3d66c1dda07b8ed047f8a9621289216d666ba85",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/954ce347-18e2-429c-b85c-38f01bc9c202.zip",
+  "preview_file": "preview.jpg"
+}

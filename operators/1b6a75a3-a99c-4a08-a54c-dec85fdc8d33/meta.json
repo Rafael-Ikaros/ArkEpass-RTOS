@@ -1,0 +1,23 @@
+{
+  "id": "1b6a75a3-a99c-4a08-a54c-dec85fdc8d33",
+  "name": "白金",
+  "code_name": "PLATINUM",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:PLATINUM - KZ03,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "狙击",
+    "卡西米尔"
+  ],
+  "size": 311453,
+  "uncompressed_size": 310775,
+  "file_count": 6,
+  "sha256": "c6ba3fc4f0715791be843b93438d893c4d055450215b30f7309ea2f6f25a2ad5",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/1b6a75a3-a99c-4a08-a54c-dec85fdc8d33.zip",
+  "preview_file": "preview.jpg"
+}

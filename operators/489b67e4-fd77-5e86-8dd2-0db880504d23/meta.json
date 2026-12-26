@@ -1,0 +1,21 @@
+{
+  "id": "489b67e4-fd77-5e86-8dd2-0db880504d23",
+  "name": "天童 爱丽丝",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 1701137,
+  "uncompressed_size": 1764932,
+  "file_count": 8,
+  "sha256": "9eda38ca448e7632eda13e794b41c69f1abb9a1faa96ef1ca1220e9474bcdd55",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/489b67e4-fd77-5e86-8dd2-0db880504d23.zip",
+  "preview_file": "preview.jpg"
+}

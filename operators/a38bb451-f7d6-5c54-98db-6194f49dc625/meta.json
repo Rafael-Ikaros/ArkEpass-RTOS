@@ -1,0 +1,23 @@
+{
+  "id": "a38bb451-f7d6-5c54-98db-6194f49dc625",
+  "name": "弑君者皮肤 动态",
+  "code_name": "CROWNSLAYER",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《弑君者皮肤静态》静帧制作的 MiniMax-H3 AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "特种",
+    "罗德岛"
+  ],
+  "size": 1434295,
+  "uncompressed_size": 1440328,
+  "file_count": 7,
+  "sha256": "a4d235b88a0ecc7c84a08ad32bc64d6c2ba26b7742f1a3da9080eace5d91aafb",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a38bb451-f7d6-5c54-98db-6194f49dc625.zip",
+  "preview_file": "preview.jpg"
+}

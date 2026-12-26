@@ -1,0 +1,22 @@
+{
+  "id": "b01e890b-49a2-43b4-a562-55a6e8e0a96c",
+  "name": "间宵 时雨",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1079941,
+  "uncompressed_size": 1079193,
+  "file_count": 6,
+  "sha256": "87379331075ba1b70abb2e4373e77abd1961e68235f63233b6dda7659fc0b4d8",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b01e890b-49a2-43b4-a562-55a6e8e0a96c.zip",
+  "preview_file": "preview.jpg"
+}

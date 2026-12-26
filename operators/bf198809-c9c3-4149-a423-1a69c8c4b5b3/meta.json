@@ -1,0 +1,22 @@
+{
+  "id": "bf198809-c9c3-4149-a423-1a69c8c4b5b3",
+  "name": "阿慈谷日富美",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 661833,
+  "uncompressed_size": 660899,
+  "file_count": 6,
+  "sha256": "c7cf4006782c97f4670b40faf9385ef7566fe9b9611e3fdadd2e1d99ce564b0c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/bf198809-c9c3-4149-a423-1a69c8c4b5b3.zip",
+  "preview_file": "preview.jpg"
+}

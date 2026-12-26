@@ -1,0 +1,23 @@
+{
+  "id": "27047285-ad1c-45b2-a172-931e07c088be",
+  "name": "纳西妲",
+  "code_name": "12F",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:12F - R303,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 9784471,
+  "uncompressed_size": 9783757,
+  "file_count": 6,
+  "sha256": "644d325624241a8891dc9517ae862ca2d973a8ddc1c5bfada8f70bf975ddeff3",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/27047285-ad1c-45b2-a172-931e07c088be.zip",
+  "preview_file": "preview.jpg"
+}

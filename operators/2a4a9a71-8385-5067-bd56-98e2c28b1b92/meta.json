@@ -1,0 +1,23 @@
+{
+  "id": "2a4a9a71-8385-5067-bd56-98e2c28b1b92",
+  "name": "缪尔赛思-漫步于黄金之梦",
+  "code_name": "MUELSYSE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:MUELSYSE - RL09",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "先锋",
+    "莱茵生命"
+  ],
+  "size": 12942378,
+  "uncompressed_size": 12946468,
+  "file_count": 7,
+  "sha256": "35e2205d464734a2b2a675488c8072b87bdafa7e682b589f0890ef0469e69bb0",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2a4a9a71-8385-5067-bd56-98e2c28b1b92.zip",
+  "preview_file": "preview.jpg"
+}

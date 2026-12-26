@@ -1,0 +1,23 @@
+{
+  "id": "97689a24-19e7-5790-9c71-1f9eb90a3afa",
+  "name": "(重置720)KaltsitEP",
+  "code_name": "KAL'TSIT",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:KAL'TSIT - B003,无logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "医疗",
+    "罗德岛"
+  ],
+  "size": 28337643,
+  "uncompressed_size": 28337043,
+  "file_count": 5,
+  "sha256": "14a9c00d1ddfb0eb63c899f85c6e710c0b2431705e9b07ebdd84494369fdea6e",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/97689a24-19e7-5790-9c71-1f9eb90a3afa.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "2fcc6eac-2e87-40d2-a41b-1f92e02edffa",
+  "name": "莫斯提马",
+  "code_name": "MOSTIMA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "除魅",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 1422303,
+  "uncompressed_size": 2562378,
+  "file_count": 8,
+  "sha256": "886a3052fe2fd62104c3a3ba0a3f8c43ee76e7611b4a6a6cd784e2bc05163980",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2fcc6eac-2e87-40d2-a41b-1f92e02edffa.zip",
+  "preview_file": "preview.jpg"
+}

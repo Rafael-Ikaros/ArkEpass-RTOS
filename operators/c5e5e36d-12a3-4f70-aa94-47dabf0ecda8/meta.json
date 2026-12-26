@@ -1,0 +1,23 @@
+{
+  "id": "c5e5e36d-12a3-4f70-aa94-47dabf0ecda8",
+  "name": "艾雅法拉",
+  "code_name": "EYJAFJALLA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "外服2024",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 777361,
+  "uncompressed_size": 1909512,
+  "file_count": 9,
+  "sha256": "f97d20f22cd08a1a467845d3dbc65e77feef90b4fccf06087e71dbe480bf006d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c5e5e36d-12a3-4f70-aa94-47dabf0ecda8.zip",
+  "preview_file": "preview.jpg"
+}

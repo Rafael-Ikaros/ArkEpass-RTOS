@@ -1,0 +1,22 @@
+{
+  "id": "aa50c8b0-41c4-48f9-90ea-80e7c6b8451d",
+  "name": "才羽绿 女仆",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1824960,
+  "uncompressed_size": 1824054,
+  "file_count": 6,
+  "sha256": "6f0784fec10651ec1d2c94cacb98b646b4eee320c5f6b9824099bdfc2ddc434d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/aa50c8b0-41c4-48f9-90ea-80e7c6b8451d.zip",
+  "preview_file": "preview.jpg"
+}

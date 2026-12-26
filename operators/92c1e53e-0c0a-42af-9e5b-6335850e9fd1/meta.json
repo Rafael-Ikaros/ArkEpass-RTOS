@@ -1,0 +1,23 @@
+{
+  "id": "92c1e53e-0c0a-42af-9e5b-6335850e9fd1",
+  "name": "提弗洛斯",
+  "code_name": "Typhoeus",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "提弗洛斯，来自罗德岛的荒野猎手，对世界充满好奇，渴望探索那些无人之境，发掘被人遗忘的故事。",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "罗德岛",
+    "终末地"
+  ],
+  "size": 1639158,
+  "uncompressed_size": 1666105,
+  "file_count": 6,
+  "sha256": "c26984d7d29cbc722cdd6c7bedee15f0de182fac4def7c16ab1a5a2c58521246",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/92c1e53e-0c0a-42af-9e5b-6335850e9fd1.zip",
+  "preview_file": "preview.jpg"
+}

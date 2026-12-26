@@ -1,0 +1,23 @@
+{
+  "id": "f5ec44d1-d2ca-4886-b4ca-ac91710d70b5",
+  "name": "赛希",
+  "code_name": "Xaihi",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "赛希来自寂语修会——由拉特兰派遣至塔卫二的技术研修组织。",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "拉特兰",
+    "终末地"
+  ],
+  "size": 1007185,
+  "uncompressed_size": 1006541,
+  "file_count": 6,
+  "sha256": "3bec57a011d2fd6c4ea8168bd9e02834fea47e71b0acd9504bffebf720b98746",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/f5ec44d1-d2ca-4886-b4ca-ac91710d70b5.zip",
+  "preview_file": "preview.jpg"
+}

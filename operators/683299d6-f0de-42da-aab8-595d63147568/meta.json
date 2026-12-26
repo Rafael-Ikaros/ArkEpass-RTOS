@@ -1,0 +1,21 @@
+{
+  "id": "683299d6-f0de-42da-aab8-595d63147568",
+  "name": "UMP45",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 842813,
+  "uncompressed_size": 842255,
+  "file_count": 5,
+  "sha256": "5f9a079d29ed6b551001d9d18743fdea4c96cb24eac0cd11a6b144dcc1a240ac",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/683299d6-f0de-42da-aab8-595d63147568.zip",
+  "preview_file": "preview.jpg"
+}

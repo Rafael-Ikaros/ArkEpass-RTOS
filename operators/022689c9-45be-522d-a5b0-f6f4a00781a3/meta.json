@@ -1,0 +1,23 @@
+{
+  "id": "022689c9-45be-522d-a5b0-f6f4a00781a3",
+  "name": "(重置360)波登可EP",
+  "code_name": "PODENCO",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:PODENCO - R157,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 18294677,
+  "uncompressed_size": 18293933,
+  "file_count": 6,
+  "sha256": "aa0389c59518b666c0afbbeaddc60b2c981a2b1d772eab246dd2773eb51f1d9e",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/022689c9-45be-522d-a5b0-f6f4a00781a3.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "23f617c7-3737-5566-9462-954d0ac2bdf3",
+  "name": "娜斯提精一 动态",
+  "code_name": "NASTI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《娜斯提精一静态》静帧制作的 Gemini AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "辅助",
+    "莱茵生命"
+  ],
+  "size": 1539666,
+  "uncompressed_size": 1543666,
+  "file_count": 7,
+  "sha256": "691ad8ff18cb62e43f71d8b87c6802672f2454a76931ca4259d98412c2e766ee",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/23f617c7-3737-5566-9462-954d0ac2bdf3.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "fb0629e4-1ceb-5937-9810-9b27f505abfb",
+  "name": "拉普兰德精二",
+  "code_name": "LAPPLAND",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:LAPPLAND - SR01,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "近卫",
+    "叙拉古"
+  ],
+  "size": 23744812,
+  "uncompressed_size": 23747551,
+  "file_count": 7,
+  "sha256": "ea8fcd5f58ef5eaef0f9de12fc48f9db1f5712a4b8f6842fa6140b3f8006c124",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/fb0629e4-1ceb-5937-9810-9b27f505abfb.zip",
+  "preview_file": "preview.jpg"
+}

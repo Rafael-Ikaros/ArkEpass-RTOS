@@ -1,0 +1,21 @@
+{
+  "id": "f7414cf2-26bb-4fc6-b13e-112d4998aa61",
+  "name": "洛天依",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 693493,
+  "uncompressed_size": 692895,
+  "file_count": 5,
+  "sha256": "c03146de87944f03d44c65ab20c6b0eb00962ee86a82d2d626efd6268184592b",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/f7414cf2-26bb-4fc6-b13e-112d4998aa61.zip",
+  "preview_file": "preview.jpg"
+}

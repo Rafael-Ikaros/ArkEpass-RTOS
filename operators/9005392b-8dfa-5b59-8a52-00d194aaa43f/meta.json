@@ -1,0 +1,21 @@
+{
+  "id": "9005392b-8dfa-5b59-8a52-00d194aaa43f",
+  "name": "春日椿 导游",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 3875339,
+  "uncompressed_size": 3898376,
+  "file_count": 7,
+  "sha256": "a83d2faad547c38ae264ac91955aa31d29ea5cb1289277fbea2829c668f6c3dd",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/9005392b-8dfa-5b59-8a52-00d194aaa43f.zip",
+  "preview_file": "preview.jpg"
+}

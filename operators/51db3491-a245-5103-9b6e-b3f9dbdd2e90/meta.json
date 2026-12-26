@@ -1,0 +1,24 @@
+{
+  "id": "51db3491-a245-5103-9b6e-b3f9dbdd2e90",
+  "name": "星源-所愿(静态",
+  "code_name": "ASTGENNE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:ASTGENNE - RL08,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "静态",
+    "术师",
+    "莱茵生命"
+  ],
+  "size": 577271,
+  "uncompressed_size": 581218,
+  "file_count": 7,
+  "sha256": "f7013e6ba1cb98f879cbdf7ca15212041d812c1b4e51c3fbdeec31de7998c8ea",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/51db3491-a245-5103-9b6e-b3f9dbdd2e90.zip",
+  "preview_file": "preview.jpg"
+}

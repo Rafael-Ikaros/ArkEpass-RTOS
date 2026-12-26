@@ -1,0 +1,22 @@
+{
+  "id": "7640b3c9-bb12-46d9-82db-37c0b69800b4",
+  "name": "才羽桃井 女仆",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 2355094,
+  "uncompressed_size": 2354146,
+  "file_count": 6,
+  "sha256": "369055db83dfacaec4c89a3947093710ad110891475b49534bd645bf7230fd41",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/7640b3c9-bb12-46d9-82db-37c0b69800b4.zip",
+  "preview_file": "preview.jpg"
+}

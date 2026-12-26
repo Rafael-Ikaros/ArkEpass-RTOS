@@ -1,0 +1,24 @@
+{
+  "id": "eb6048af-cb59-4e80-9c31-d7c7245b7147",
+  "name": "Tachak(静态",
+  "code_name": "TACHANKA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:TACHANKA - RS04,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "静态",
+    "近卫",
+    "罗德岛"
+  ],
+  "size": 136967,
+  "uncompressed_size": 136219,
+  "file_count": 6,
+  "sha256": "d62dcd1c2a055780a00a16efa3fdcf5d21cd30ab938b5bff2967568f0f9e3b5d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/eb6048af-cb59-4e80-9c31-d7c7245b7147.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,24 @@
+{
+  "id": "8e61b1d7-2969-4285-a75a-37d2096f4fb6",
+  "name": "菲亚梅塔EP（入场+通行证UI）",
+  "code_name": "FIAMMETTA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:FIAMMETTA - LT11,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "狙击",
+    "拉特兰"
+  ],
+  "size": 4143824,
+  "uncompressed_size": 4142688,
+  "file_count": 7,
+  "sha256": "9b91e987a080afbd40397d6b2d0dc95ab5ae5dc2c7935315a91338ec86e2307e",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/8e61b1d7-2969-4285-a75a-37d2096f4fb6.zip",
+  "preview_file": "preview.jpg"
+}

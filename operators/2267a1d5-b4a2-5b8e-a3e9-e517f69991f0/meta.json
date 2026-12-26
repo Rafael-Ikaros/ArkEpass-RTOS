@@ -1,0 +1,23 @@
+{
+  "id": "2267a1d5-b4a2-5b8e-a3e9-e517f69991f0",
+  "name": "(重置360)逻各斯",
+  "code_name": "LOGOS",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 3261660,
+  "uncompressed_size": 3260888,
+  "file_count": 6,
+  "sha256": "554d738845817ed489cc78db918a28cc0aabc56c3bed6f53333f05f130c663d2",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2267a1d5-b4a2-5b8e-a3e9-e517f69991f0.zip",
+  "preview_file": "preview.jpg"
+}

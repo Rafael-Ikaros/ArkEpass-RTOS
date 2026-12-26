@@ -1,0 +1,21 @@
+{
+  "id": "49d760ff-8406-5c12-8919-ff7b05cc9edf",
+  "name": "空崎ヒナ",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 2100478,
+  "uncompressed_size": 2168820,
+  "file_count": 8,
+  "sha256": "d4f08ad2373d008620a7e1e6e257c421f3466eca2d933291da2943f43c1d1066",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/49d760ff-8406-5c12-8919-ff7b05cc9edf.zip",
+  "preview_file": "preview.jpg"
+}

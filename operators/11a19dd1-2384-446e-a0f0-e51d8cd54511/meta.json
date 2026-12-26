@@ -1,0 +1,22 @@
+{
+  "id": "11a19dd1-2384-446e-a0f0-e51d8cd54511",
+  "name": "skadi",
+  "code_name": "SKADI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:SKADI - AA01,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫"
+  ],
+  "size": 1309344,
+  "uncompressed_size": 1308680,
+  "file_count": 6,
+  "sha256": "fb7c17a2977e06577444a2c3440c18a9ad8e2539df4a8e707ff58ca65372fec7",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/11a19dd1-2384-446e-a0f0-e51d8cd54511.zip",
+  "preview_file": "preview.jpg"
+}

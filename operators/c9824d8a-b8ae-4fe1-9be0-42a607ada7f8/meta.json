@@ -1,0 +1,23 @@
+{
+  "id": "c9824d8a-b8ae-4fe1-9be0-42a607ada7f8",
+  "name": "莱伊",
+  "code_name": "RAY",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "EP",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 1585624,
+  "uncompressed_size": 2728549,
+  "file_count": 8,
+  "sha256": "475eb3b7be37a2c3f2e944d23fc88ab81019a5a0efee6b2383d7456826231bac",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c9824d8a-b8ae-4fe1-9be0-42a607ada7f8.zip",
+  "preview_file": "preview.jpg"
+}

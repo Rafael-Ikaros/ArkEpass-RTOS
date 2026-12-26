@@ -1,0 +1,23 @@
+{
+  "id": "75e6100d-03a8-5c5c-b9a8-9e1ae8302881",
+  "name": "(重置720)仇白ep",
+  "code_name": "QIUBAI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:QIUBAI - YD20,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "近卫",
+    "炎国"
+  ],
+  "size": 27669098,
+  "uncompressed_size": 27668398,
+  "file_count": 6,
+  "sha256": "d272013277a076f204e5eb88e487c4ecbbae693376a7e48d4b1a29a1239e49ca",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/75e6100d-03a8-5c5c-b9a8-9e1ae8302881.zip",
+  "preview_file": "preview.jpg"
+}

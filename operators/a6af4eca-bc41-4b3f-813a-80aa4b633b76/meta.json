@@ -1,0 +1,23 @@
+{
+  "id": "a6af4eca-bc41-4b3f-813a-80aa4b633b76",
+  "name": "温米皮肤(静态",
+  "code_name": "WARMY",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:WARMY - RB14,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "静态",
+    "术师"
+  ],
+  "size": 151638,
+  "uncompressed_size": 150816,
+  "file_count": 6,
+  "sha256": "77696225022e8d14d1a5cf08a7806fd9502370f583726fd45a2ad8499fc579da",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a6af4eca-bc41-4b3f-813a-80aa4b633b76.zip",
+  "preview_file": "preview.jpg"
+}

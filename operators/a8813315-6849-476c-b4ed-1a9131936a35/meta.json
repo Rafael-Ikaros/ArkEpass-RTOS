@@ -1,0 +1,23 @@
+{
+  "id": "a8813315-6849-476c-b4ed-1a9131936a35",
+  "name": "纯烬艾雅法拉",
+  "code_name": "EYJAFJALLA THE HVÍT ASKA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "远行前的野餐",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "医疗",
+    "罗德岛"
+  ],
+  "size": 5282002,
+  "uncompressed_size": 6430676,
+  "file_count": 9,
+  "sha256": "5565fcc4a820999bd9edef648c1b4603e8ce7e52f1f78ea3e96d4cb78a4b614b",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a8813315-6849-476c-b4ed-1a9131936a35.zip",
+  "preview_file": "preview.jpg"
+}

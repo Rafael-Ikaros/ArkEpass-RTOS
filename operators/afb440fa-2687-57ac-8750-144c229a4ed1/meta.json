@@ -1,0 +1,21 @@
+{
+  "id": "afb440fa-2687-57ac-8750-144c229a4ed1",
+  "name": "池仓真里奈 旗袍",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 7228527,
+  "uncompressed_size": 7237188,
+  "file_count": 7,
+  "sha256": "2e41c54bf34fb3deb9c50d71da9e93e9691977c70ae07226576e05ccf4d56964",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/afb440fa-2687-57ac-8750-144c229a4ed1.zip",
+  "preview_file": "preview.jpg"
+}

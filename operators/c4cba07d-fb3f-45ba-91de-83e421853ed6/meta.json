@@ -1,0 +1,24 @@
+{
+  "id": "c4cba07d-fb3f-45ba-91de-83e421853ed6",
+  "name": "Muelsyse",
+  "code_name": "MUELSYSE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:MUELSYSE - RL09,无logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "先锋",
+    "哥伦比亚"
+  ],
+  "size": 5263198,
+  "uncompressed_size": 5262490,
+  "file_count": 6,
+  "sha256": "daaae225e73228e4842316846b00a967b16a8e080e4a7f3b6dd666fbc1c15db5",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c4cba07d-fb3f-45ba-91de-83e421853ed6.zip",
+  "preview_file": "preview.jpg"
+}

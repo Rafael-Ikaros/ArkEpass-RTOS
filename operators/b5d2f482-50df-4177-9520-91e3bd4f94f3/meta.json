@@ -1,0 +1,21 @@
+{
+  "id": "b5d2f482-50df-4177-9520-91e3bd4f94f3",
+  "name": "changfeng",
+  "code_name": "",
+  "faction": "其他与二创",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,无logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 8859588,
+  "uncompressed_size": 8859102,
+  "file_count": 4,
+  "sha256": "7ca759dcafc2c70d19e4178ca8a6dc47bc42421ee4f86f8fad846f1bcfd216a1",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b5d2f482-50df-4177-9520-91e3bd4f94f3.zip",
+  "preview_file": "preview.jpg"
+}

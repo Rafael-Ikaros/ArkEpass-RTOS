@@ -1,0 +1,23 @@
+{
+  "id": "41b8f30e-8ef4-443f-93d8-97c7de42ca4b",
+  "name": "娜斯提",
+  "code_name": "NASTI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "剧情",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 12378850,
+  "uncompressed_size": 13549747,
+  "file_count": 8,
+  "sha256": "ead536cff5367ab4c02ca459dc9bc2c90012faf76801e7d56fe4c141b1bda0bd",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/41b8f30e-8ef4-443f-93d8-97c7de42ca4b.zip",
+  "preview_file": "preview.jpg"
+}

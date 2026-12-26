@@ -1,0 +1,23 @@
+{
+  "id": "cb6718ed-142b-48a6-93c1-ad4bbcd22597",
+  "name": "博士",
+  "code_name": "Doctor",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "ArkLights - Doctor",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "罗德岛"
+  ],
+  "size": 2809527,
+  "uncompressed_size": 2808757,
+  "file_count": 6,
+  "sha256": "29e897582f7fc9de291682a5464c2968217251589404129d6dc2337dce055ccb",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/cb6718ed-142b-48a6-93c1-ad4bbcd22597.zip",
+  "preview_file": "preview.jpg"
+}

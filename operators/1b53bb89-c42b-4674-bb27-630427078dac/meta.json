@@ -1,0 +1,22 @@
+{
+  "id": "1b53bb89-c42b-4674-bb27-630427078dac",
+  "name": "弭弗",
+  "code_name": "Mifu",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "弭弗，武陵城巡卫队队长，管代天师庄方宜的得力手下，多年蝉联武陵“先进之星”",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "近卫",
+    "终末地"
+  ],
+  "size": 3421574,
+  "uncompressed_size": 3423310,
+  "file_count": 7,
+  "sha256": "32308ae6aa164ec7040c599327c3dd0d1dc094ef68cb36708a7e674b3eb46fc7",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/1b53bb89-c42b-4674-bb27-630427078dac.zip",
+  "preview_file": "preview.jpg"
+}

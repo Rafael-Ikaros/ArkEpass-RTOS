@@ -1,0 +1,23 @@
+{
+  "id": "e996e9d8-863f-5376-924e-1eeb70907070",
+  "name": "(重置360)稀音EP",
+  "code_name": "SCENE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:SCENE - R162,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "萨尔贡"
+  ],
+  "size": 10092265,
+  "uncompressed_size": 10091557,
+  "file_count": 6,
+  "sha256": "443effe0e65c6ee9414be134a769383cb08fcd3835dd8db30a31a7e7a202c684",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/e996e9d8-863f-5376-924e-1eeb70907070.zip",
+  "preview_file": "preview.jpg"
+}

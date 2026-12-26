@@ -1,0 +1,22 @@
+{
+  "id": "827d0498-a178-4140-9310-864acfd45ea0",
+  "name": "朝比奈菲娜 导游",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 983054,
+  "uncompressed_size": 982064,
+  "file_count": 6,
+  "sha256": "a72dbc206ae6ff79de38270d1eaf84805dcd833fbf38356a68b9c20024a097eb",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/827d0498-a178-4140-9310-864acfd45ea0.zip",
+  "preview_file": "preview.jpg"
+}

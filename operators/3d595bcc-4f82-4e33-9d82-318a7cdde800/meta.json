@@ -1,0 +1,23 @@
+{
+  "id": "3d595bcc-4f82-4e33-9d82-318a7cdde800",
+  "name": "余",
+  "code_name": "YU",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:YU - NM06,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "重装",
+    "炎国"
+  ],
+  "size": 2804010,
+  "uncompressed_size": 2803364,
+  "file_count": 6,
+  "sha256": "0762949c6816356d842a11753da7479e3953c5223a9e85302e64d5b551146c2a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/3d595bcc-4f82-4e33-9d82-318a7cdde800.zip",
+  "preview_file": "preview.jpg"
+}

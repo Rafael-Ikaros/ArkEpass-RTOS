@@ -1,0 +1,23 @@
+{
+  "id": "fecc2863-cd7e-4921-834d-218aabeff4c6",
+  "name": "八幡海铃",
+  "code_name": "YAHATA UMIRI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:YAHATA UMIRI - AM02,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "特种",
+    "罗德岛"
+  ],
+  "size": 5863262,
+  "uncompressed_size": 5862504,
+  "file_count": 6,
+  "sha256": "6aa30ba5c18bceae3e2aaa3bb71469edb46c2241a82cb4a53a48cd088b247875",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/fecc2863-cd7e-4921-834d-218aabeff4c6.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "db244338-bb1d-5182-8794-52f9fb2794b7",
+  "name": "(重置720)麦哲伦",
+  "code_name": "MAGALLAN",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:MAGALLAN - RL06,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "辅助",
+    "哥伦比亚"
+  ],
+  "size": 1792505,
+  "uncompressed_size": 1791785,
+  "file_count": 6,
+  "sha256": "3f7eac69c826d614099628a863e9e28d5a2730593865a65b545bcfd04ff6484e",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/db244338-bb1d-5182-8794-52f9fb2794b7.zip",
+  "preview_file": "preview.jpg"
+}

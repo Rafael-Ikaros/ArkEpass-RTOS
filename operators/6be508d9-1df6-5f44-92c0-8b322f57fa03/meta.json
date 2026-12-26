@@ -1,0 +1,21 @@
+{
+  "id": "6be508d9-1df6-5f44-92c0-8b322f57fa03",
+  "name": "鹭见 芹娜",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 6789896,
+  "uncompressed_size": 6798256,
+  "file_count": 8,
+  "sha256": "840b27517c7aa23e8e82e069f355a62aceb4df8cd620a8cdbc1b29be678d4762",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/6be508d9-1df6-5f44-92c0-8b322f57fa03.zip",
+  "preview_file": "preview.jpg"
+}

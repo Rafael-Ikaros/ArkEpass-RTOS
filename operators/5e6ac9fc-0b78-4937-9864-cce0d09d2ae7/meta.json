@@ -1,0 +1,21 @@
+{
+  "id": "5e6ac9fc-0b78-4937-9864-cce0d09d2ae7",
+  "name": "早露",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 958667,
+  "uncompressed_size": 958099,
+  "file_count": 5,
+  "sha256": "50ffe4c7fd2c734fac0f690f9e339efd161e7b5c8c12f96d6fd5bbeda65e30af",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/5e6ac9fc-0b78-4937-9864-cce0d09d2ae7.zip",
+  "preview_file": "preview.jpg"
+}

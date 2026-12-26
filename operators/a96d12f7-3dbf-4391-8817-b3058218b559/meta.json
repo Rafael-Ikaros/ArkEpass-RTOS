@@ -1,0 +1,21 @@
+{
+  "id": "a96d12f7-3dbf-4391-8817-b3058218b559",
+  "name": "doro",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "入场动画"
+  ],
+  "size": 1893698,
+  "uncompressed_size": 1893154,
+  "file_count": 5,
+  "sha256": "20c8099b3b9c6e32a206f290cff2e5de1f8be3e4d880d7c46ae40eb3dd426511",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a96d12f7-3dbf-4391-8817-b3058218b559.zip",
+  "preview_file": "preview.jpg"
+}

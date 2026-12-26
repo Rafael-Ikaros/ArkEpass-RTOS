@@ -1,0 +1,22 @@
+{
+  "id": "88ae2982-8cff-4b5a-8c9c-23a7ab3e65c1",
+  "name": "ElysiaC 爱莉希雅-嗨♪爱愿妖精",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1095096,
+  "uncompressed_size": 1094072,
+  "file_count": 6,
+  "sha256": "48007d3e5bcc3c76c1c01696ed81f3c2e93b099813ba4290a8baa35ca91ea11e",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/88ae2982-8cff-4b5a-8c9c-23a7ab3e65c1.zip",
+  "preview_file": "preview.jpg"
+}

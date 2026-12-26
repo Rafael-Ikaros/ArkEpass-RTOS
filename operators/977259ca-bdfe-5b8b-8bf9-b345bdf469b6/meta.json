@@ -1,0 +1,21 @@
+{
+  "id": "977259ca-bdfe-5b8b-8bf9-b345bdf469b6",
+  "name": "冰上梅露露(静态",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:冰上梅露露,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "静态"
+  ],
+  "size": 890443,
+  "uncompressed_size": 892554,
+  "file_count": 6,
+  "sha256": "ddf32df9f8fe30bc4bf9d862545d5ee0f1bf8cde0c1e84e2f2d8fe5ace65eef2",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/977259ca-bdfe-5b8b-8bf9-b345bdf469b6.zip",
+  "preview_file": "preview.jpg"
+}

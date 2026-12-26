@@ -1,0 +1,22 @@
+{
+  "id": "569a1b34-9800-46e2-a861-f6989dc59c6c",
+  "name": "冰室濑名",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 943492,
+  "uncompressed_size": 942642,
+  "file_count": 6,
+  "sha256": "5832b3ca9917586fa1b65287688c8dfae6e99b518fa7de336fe83100141868b5",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/569a1b34-9800-46e2-a861-f6989dc59c6c.zip",
+  "preview_file": "preview.jpg"
+}

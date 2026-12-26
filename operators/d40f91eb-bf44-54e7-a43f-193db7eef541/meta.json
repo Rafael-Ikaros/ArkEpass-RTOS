@@ -1,0 +1,21 @@
+{
+  "id": "d40f91eb-bf44-54e7-a43f-193db7eef541",
+  "name": "白尾绘里",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 8984039,
+  "uncompressed_size": 9039276,
+  "file_count": 7,
+  "sha256": "90398fb0fced5afefc016ca69493e55bd74fb6a162ed71ae9aeeefe13412c1f4",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/d40f91eb-bf44-54e7-a43f-193db7eef541.zip",
+  "preview_file": "preview.jpg"
+}

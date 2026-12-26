@@ -1,0 +1,24 @@
+{
+  "id": "0fdb1a1e-4675-4fc0-8360-9f740f867f01",
+  "name": "特蕾西亚",
+  "code_name": "CIVILIGHT ETERNA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "追悼",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 2738248,
+  "uncompressed_size": 3878891,
+  "file_count": 9,
+  "sha256": "89b54588232b845b99c3da889ac401e5ff68d860f9a05db7af2abb3ba7f5b497",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/0fdb1a1e-4675-4fc0-8360-9f740f867f01.zip",
+  "preview_file": "preview.jpg"
+}

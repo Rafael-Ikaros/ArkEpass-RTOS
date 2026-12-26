@@ -1,0 +1,22 @@
+{
+  "id": "090be779-fe98-43db-97a7-8df183482411",
+  "name": "朝颜 花绘（圣诞）",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1334457,
+  "uncompressed_size": 1333637,
+  "file_count": 6,
+  "sha256": "9bafca5a70861665ad39987cc159e4db1fd0104fb499b7b3a5030b479c1af2db",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/090be779-fe98-43db-97a7-8df183482411.zip",
+  "preview_file": "preview.jpg"
+}

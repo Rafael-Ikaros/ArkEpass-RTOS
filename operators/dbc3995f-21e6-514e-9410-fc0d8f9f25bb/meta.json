@@ -1,0 +1,23 @@
+{
+  "id": "dbc3995f-21e6-514e-9410-fc0d8f9f25bb",
+  "name": "蓝毒-浅滩律动 动态",
+  "code_name": "BLUE POISON",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《蓝毒-浅滩律动静态》静帧制作的 Gemini AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "狙击",
+    "伊比利亚"
+  ],
+  "size": 986980,
+  "uncompressed_size": 989999,
+  "file_count": 7,
+  "sha256": "fead6287c9c751f580715280332e63e65646712546a4f78da9c0ca9ae2e0b1af",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/dbc3995f-21e6-514e-9410-fc0d8f9f25bb.zip",
+  "preview_file": "preview.jpg"
+}

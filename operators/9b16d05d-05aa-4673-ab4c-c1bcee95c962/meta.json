@@ -1,0 +1,22 @@
+{
+  "id": "9b16d05d-05aa-4673-ab4c-c1bcee95c962",
+  "name": "艾维文娜",
+  "code_name": "Avywenna",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "艾维文娜，武装信使，现隶属于终末地工业特种技术部门",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "终末地"
+  ],
+  "size": 1818733,
+  "uncompressed_size": 1818089,
+  "file_count": 6,
+  "sha256": "c0aa950e043f1581494b83fa655fcb76da2584e2c2f8a79f4344fa079c3372dc",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/9b16d05d-05aa-4673-ab4c-c1bcee95c962.zip",
+  "preview_file": "preview.jpg"
+}

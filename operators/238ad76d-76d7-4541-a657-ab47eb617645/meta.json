@@ -1,0 +1,22 @@
+{
+  "id": "238ad76d-76d7-4541-a657-ab47eb617645",
+  "name": "魔王-特蕾西娅",
+  "code_name": "魔王-特蕾西娅",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "其实我还记得你的手的触感，不过，你不会记得我的了，对吧？",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画"
+  ],
+  "size": 4654086,
+  "uncompressed_size": 4651064,
+  "file_count": 17,
+  "sha256": "9bcae1cb80ba0fb60ac4049def10b66021db99b63cdedaea544a5cf3433b0790",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/238ad76d-76d7-4541-a657-ab47eb617645.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "de308d64-765c-4bf5-8e09-d1cb3a326a0f",
+  "name": "阿米娅航天",
+  "code_name": "AMIYA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:AMIYA - R001,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 1555564,
+  "uncompressed_size": 1554778,
+  "file_count": 6,
+  "sha256": "202e1a5361d8137ca1248f923a41cf44a78b4a43b7863a6153b8c4dc62e12695",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/de308d64-765c-4bf5-8e09-d1cb3a326a0f.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "1676b03a-4136-4509-8636-2c1f6c7d2d22",
+  "name": "异客",
+  "code_name": "PASSENGER",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:PASSENGER - SG07,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "萨尔贡"
+  ],
+  "size": 3170940,
+  "uncompressed_size": 3170262,
+  "file_count": 6,
+  "sha256": "3541abea0762d0510ad47f9f53d73a52774df15349b7905cc5e2a57a69feacc7",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/1676b03a-4136-4509-8636-2c1f6c7d2d22.zip",
+  "preview_file": "preview.jpg"
+}

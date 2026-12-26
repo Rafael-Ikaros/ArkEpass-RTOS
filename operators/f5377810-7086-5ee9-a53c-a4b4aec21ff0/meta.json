@@ -1,0 +1,23 @@
+{
+  "id": "f5377810-7086-5ee9-a53c-a4b4aec21ff0",
+  "name": "(重置720)蓝毒精二",
+  "code_name": "BLUE POISON",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:BLUE POISON - AA03,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "狙击",
+    "伊比利亚"
+  ],
+  "size": 19202453,
+  "uncompressed_size": 19201703,
+  "file_count": 6,
+  "sha256": "cb49f30f9199db08f1212b8c6de5facf3a7e6387a23e5a0887ef9e8ad6e1d238",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/f5377810-7086-5ee9-a53c-a4b4aec21ff0.zip",
+  "preview_file": "preview.jpg"
+}

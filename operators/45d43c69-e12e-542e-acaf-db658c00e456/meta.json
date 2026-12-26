@@ -1,0 +1,22 @@
+{
+  "id": "45d43c69-e12e-542e-acaf-db658c00e456",
+  "name": "焰影苇草(边框修复",
+  "code_name": "REED",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:REED - DB02,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "先锋"
+  ],
+  "size": 6056605,
+  "uncompressed_size": 6059647,
+  "file_count": 7,
+  "sha256": "3124271b3d3be7b759a36a1865fae23a956b39fee4e1d0a21bd049197cbb6850",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/45d43c69-e12e-542e-acaf-db658c00e456.zip",
+  "preview_file": "preview.jpg"
+}

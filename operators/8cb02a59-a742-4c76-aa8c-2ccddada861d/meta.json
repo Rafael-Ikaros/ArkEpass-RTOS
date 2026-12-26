@@ -1,0 +1,23 @@
+{
+  "id": "8cb02a59-a742-4c76-aa8c-2ccddada861d",
+  "name": "凯尔希活动",
+  "code_name": "Kal'tsit·Esperanta",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "罗德岛",
+    "医疗"
+  ],
+  "size": 418670,
+  "uncompressed_size": 418158,
+  "file_count": 3,
+  "sha256": "66f77292239c987c16cf624a116fa7cd07c6224dffc3d209da6e10cc7b81c0ab",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/8cb02a59-a742-4c76-aa8c-2ccddada861d.zip",
+  "preview_file": "preview.jpg"
+}

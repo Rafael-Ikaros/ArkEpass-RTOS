@@ -1,0 +1,23 @@
+{
+  "id": "32ffedf0-11b8-5ccd-8a74-e07abd25a272",
+  "name": "阿米娅5",
+  "code_name": "AMIYA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:AMIYA - R001,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 5439699,
+  "uncompressed_size": 5446117,
+  "file_count": 7,
+  "sha256": "188261d8113a4441790427a42857c86fdb5075177046d2d601757dda3bebe7be",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/32ffedf0-11b8-5ccd-8a74-e07abd25a272.zip",
+  "preview_file": "preview.jpg"
+}

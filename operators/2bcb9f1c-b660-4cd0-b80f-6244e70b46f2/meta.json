@@ -1,0 +1,22 @@
+{
+  "id": "2bcb9f1c-b660-4cd0-b80f-6244e70b46f2",
+  "name": "槌永 日和",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1493949,
+  "uncompressed_size": 1493201,
+  "file_count": 6,
+  "sha256": "f47893d53009338569090ad0503a2ec1284e531eaae1ac5847d40aa4f70b63c3",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2bcb9f1c-b660-4cd0-b80f-6244e70b46f2.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "19f14bf0-779e-49d3-af9f-b6aba559b664",
+  "name": "安比尔皮肤",
+  "code_name": "AMBRIEL",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:AMBRIEL - LT02,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "狙击",
+    "拉特兰"
+  ],
+  "size": 291150,
+  "uncompressed_size": 290364,
+  "file_count": 6,
+  "sha256": "d5009382325979689d629b3ccc8882c78f01de13eb447290bb7312f1cba90164",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/19f14bf0-779e-49d3-af9f-b6aba559b664.zip",
+  "preview_file": "preview.jpg"
+}

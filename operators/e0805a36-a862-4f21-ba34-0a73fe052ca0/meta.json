@@ -1,0 +1,23 @@
+{
+  "id": "e0805a36-a862-4f21-ba34-0a73fe052ca0",
+  "name": "莎草",
+  "code_name": "PAPYRUS",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "精英二",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 291861,
+  "uncompressed_size": 1430416,
+  "file_count": 8,
+  "sha256": "01a62f6978f1e8760d8114fd11a9a4bc3fb82da9652d8caca2e5ba95cd7e913a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/e0805a36-a862-4f21-ba34-0a73fe052ca0.zip",
+  "preview_file": "preview.jpg"
+}

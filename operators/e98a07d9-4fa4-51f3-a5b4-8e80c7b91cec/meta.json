@@ -1,0 +1,22 @@
+{
+  "id": "e98a07d9-4fa4-51f3-a5b4-8e80c7b91cec",
+  "name": "洛茜",
+  "code_name": "ROSSI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员洛茜，全名洛茜娜·狼珀·卢皮诺，裂地者狼群氏族成员，作为狼群代表之一与终末地工业达成合作关系。隶属于特种技术部门。",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "近卫",
+    "终末地"
+  ],
+  "size": 3613253,
+  "uncompressed_size": 3616459,
+  "file_count": 7,
+  "sha256": "1fc14c390df7dcd047bc250d4dc2afb5f4f553550a9fcfa6a1e9758154e8df52",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/e98a07d9-4fa4-51f3-a5b4-8e80c7b91cec.zip",
+  "preview_file": "preview.jpg"
+}

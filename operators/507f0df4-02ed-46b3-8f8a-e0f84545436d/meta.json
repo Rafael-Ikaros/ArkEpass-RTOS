@@ -1,0 +1,22 @@
+{
+  "id": "507f0df4-02ed-46b3-8f8a-e0f84545436d",
+  "name": "天神山音葵",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1310493,
+  "uncompressed_size": 1309601,
+  "file_count": 6,
+  "sha256": "a180d64f59305679d461a71b44d5ffde0f7ffa3508a18ff68cbf044c8bd32e5d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/507f0df4-02ed-46b3-8f8a-e0f84545436d.zip",
+  "preview_file": "preview.jpg"
+}

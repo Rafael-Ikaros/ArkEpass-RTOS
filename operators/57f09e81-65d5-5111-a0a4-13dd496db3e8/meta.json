@@ -1,0 +1,21 @@
+{
+  "id": "57f09e81-65d5-5111-a0a4-13dd496db3e8",
+  "name": "猫冢响 应援团",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 6076966,
+  "uncompressed_size": 6140484,
+  "file_count": 8,
+  "sha256": "6b2f34ab950a12b353756baa32ff9cda349a8f7f94ca84c0310f1e4732c54d5f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/57f09e81-65d5-5111-a0a4-13dd496db3e8.zip",
+  "preview_file": "preview.jpg"
+}

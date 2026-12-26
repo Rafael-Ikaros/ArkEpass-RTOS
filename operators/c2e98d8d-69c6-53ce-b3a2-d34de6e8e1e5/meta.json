@@ -1,0 +1,21 @@
+{
+  "id": "c2e98d8d-69c6-53ce-b3a2-d34de6e8e1e5",
+  "name": "桐藤 渚",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 5525755,
+  "uncompressed_size": 5534202,
+  "file_count": 8,
+  "sha256": "868cbd7f9d0bdd2df4016b876ef0ce2a7a24a9020adcd291d94ea9b9b4d4c83f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c2e98d8d-69c6-53ce-b3a2-d34de6e8e1e5.zip",
+  "preview_file": "preview.jpg"
+}

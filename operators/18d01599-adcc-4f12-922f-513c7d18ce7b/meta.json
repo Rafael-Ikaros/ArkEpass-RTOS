@@ -1,0 +1,23 @@
+{
+  "id": "18d01599-adcc-4f12-922f-513c7d18ce7b",
+  "name": "假日威龙陈",
+  "code_name": "CH'EN THE HOLUNGDAY",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "万重山",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 13515192,
+  "uncompressed_size": 14669583,
+  "file_count": 8,
+  "sha256": "59e84a794a656003c5354c91f508682a1e0d4fa105c52982aea8754a619619f1",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/18d01599-adcc-4f12-922f-513c7d18ce7b.zip",
+  "preview_file": "preview.jpg"
+}

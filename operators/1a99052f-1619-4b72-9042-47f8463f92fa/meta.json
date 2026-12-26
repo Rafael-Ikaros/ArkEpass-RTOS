@@ -1,0 +1,23 @@
+{
+  "id": "1a99052f-1619-4b72-9042-47f8463f92fa",
+  "name": "妮芙EP",
+  "code_name": "NYMPH",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:NYMPH - R182,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 4181849,
+  "uncompressed_size": 4181147,
+  "file_count": 6,
+  "sha256": "c7c4344bd31d881cbbf4b6cc58873096d6df38f08f5d3157bef992dc76f150e9",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/1a99052f-1619-4b72-9042-47f8463f92fa.zip",
+  "preview_file": "preview.jpg"
+}

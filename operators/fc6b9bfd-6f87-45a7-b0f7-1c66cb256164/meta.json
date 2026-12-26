@@ -1,0 +1,23 @@
+{
+  "id": "fc6b9bfd-6f87-45a7-b0f7-1c66cb256164",
+  "name": "山",
+  "code_name": "MOUNTAIN",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:MOUNTAIN - CB05,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫",
+    "哥伦比亚"
+  ],
+  "size": 522633,
+  "uncompressed_size": 521993,
+  "file_count": 6,
+  "sha256": "0093f876946869bb81ef075efd28065aeb51c82b904f0321ea37fc9a0332061f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/fc6b9bfd-6f87-45a7-b0f7-1c66cb256164.zip",
+  "preview_file": "preview.jpg"
+}

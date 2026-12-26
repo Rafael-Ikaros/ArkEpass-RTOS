@@ -1,0 +1,23 @@
+{
+  "id": "83db6920-abb0-547c-abb0-e02e32fce27e",
+  "name": "艾丽妮ep",
+  "code_name": "IRENE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:IRENE - II07,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "近卫",
+    "伊比利亚"
+  ],
+  "size": 10073278,
+  "uncompressed_size": 10077371,
+  "file_count": 7,
+  "sha256": "a5979e567a6491f1eb71235f28983cf2c7c53821071f1326b6252a1c2d60710a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/83db6920-abb0-547c-abb0-e02e32fce27e.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,21 @@
+{
+  "id": "0bf5960e-3a99-5d6f-ac4a-820b98459e1d",
+  "name": "间宵 时雨（温泉）",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 10916241,
+  "uncompressed_size": 10925107,
+  "file_count": 7,
+  "sha256": "1d5b9334d8aa9be55eef7d534736e6e8271d0007a297c0efa4466150c82878e3",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/0bf5960e-3a99-5d6f-ac4a-820b98459e1d.zip",
+  "preview_file": "preview.jpg"
+}

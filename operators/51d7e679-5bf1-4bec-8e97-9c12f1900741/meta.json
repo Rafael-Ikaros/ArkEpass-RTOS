@@ -1,0 +1,23 @@
+{
+  "id": "51d7e679-5bf1-4bec-8e97-9c12f1900741",
+  "name": "焰影苇草",
+  "code_name": "REED THE FLAME SHADOW",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "EP",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "特种",
+    "罗德岛"
+  ],
+  "size": 12327162,
+  "uncompressed_size": 13486826,
+  "file_count": 8,
+  "sha256": "e1cb442e8b77553b99c91a3fe27d2d735e62cb114ec6db890a4385d869acc27d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/51d7e679-5bf1-4bec-8e97-9c12f1900741.zip",
+  "preview_file": "preview.jpg"
+}

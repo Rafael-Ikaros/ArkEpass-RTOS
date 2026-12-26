@@ -1,0 +1,22 @@
+{
+  "id": "a87b1622-80ab-591b-a034-4610f5752c9e",
+  "name": "(重置360)乌尔比安",
+  "code_name": "ULPIANUS",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:ULPIANUS - AA00,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫"
+  ],
+  "size": 12575212,
+  "uncompressed_size": 12574464,
+  "file_count": 6,
+  "sha256": "846a75c4d06e34c7a9c6e1480da1c155a45662ffe725772f0d7aefaec0ea598c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a87b1622-80ab-591b-a034-4610f5752c9e.zip",
+  "preview_file": "preview.jpg"
+}

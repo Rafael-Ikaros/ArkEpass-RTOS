@@ -1,0 +1,23 @@
+{
+  "id": "ce2f985c-4661-4572-93b1-9eaf998a80af",
+  "name": "玛恩纳",
+  "code_name": "MŁYNAR",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:MŁYNAR - KZ08,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫",
+    "卡西米尔"
+  ],
+  "size": 12735839,
+  "uncompressed_size": 12735127,
+  "file_count": 6,
+  "sha256": "92d80333536fcfbb0571d3dce38249138ca32c55568964e2bec83841eaf4e9ea",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/ce2f985c-4661-4572-93b1-9eaf998a80af.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,22 @@
+{
+  "id": "11c7f107-8ff5-4aa0-9dd4-e8a9466cc91c",
+  "name": "十六夜 野宫",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 818341,
+  "uncompressed_size": 817557,
+  "file_count": 6,
+  "sha256": "f6b908a24c7ab07ae2188ad5f7bd59e3142d80f6fa7857f78f8b28e1c01a63d9",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/11c7f107-8ff5-4aa0-9dd4-e8a9466cc91c.zip",
+  "preview_file": "preview.jpg"
+}

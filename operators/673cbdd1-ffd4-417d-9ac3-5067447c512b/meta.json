@@ -1,0 +1,23 @@
+{
+  "id": "673cbdd1-ffd4-417d-9ac3-5067447c512b",
+  "name": "夜莺",
+  "code_name": "NIGHTINGALE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:NIGHTINGALE - FO03,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "医疗",
+    "罗德岛"
+  ],
+  "size": 5563904,
+  "uncompressed_size": 5563228,
+  "file_count": 6,
+  "sha256": "d75a842c06955e69eca1ddf7e068f55306228cc5626fae40ef26f1fcdcd172c5",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/673cbdd1-ffd4-417d-9ac3-5067447c512b.zip",
+  "preview_file": "preview.jpg"
+}

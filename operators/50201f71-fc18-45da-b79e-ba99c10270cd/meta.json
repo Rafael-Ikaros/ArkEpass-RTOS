@@ -1,0 +1,21 @@
+{
+  "id": "50201f71-fc18-45da-b79e-ba99c10270cd",
+  "name": "伊蕾娜",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,无logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 1261083,
+  "uncompressed_size": 1260597,
+  "file_count": 4,
+  "sha256": "4f77117d0aa6b528ba366a77ea9bbd67175c2b9271dcb1688246dce844c1d5f7",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/50201f71-fc18-45da-b79e-ba99c10270cd.zip",
+  "preview_file": "preview.jpg"
+}

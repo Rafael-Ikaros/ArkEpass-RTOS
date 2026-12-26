@@ -1,0 +1,22 @@
+{
+  "id": "44f908e0-60a8-5ecf-b360-8097e22342d5",
+  "name": "汤汤",
+  "code_name": "TANGTANG",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "汤汤，清波寨的成员兼主要话事人。因私人原因加入终末地工业，现担任终末地驻清波寨办事处负责人。",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "术师",
+    "终末地"
+  ],
+  "size": 3258705,
+  "uncompressed_size": 3261608,
+  "file_count": 7,
+  "sha256": "1bbc1add7c5929090867189d5ee36332949a494b5affa6d34939a124232d3024",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/44f908e0-60a8-5ecf-b360-8097e22342d5.zip",
+  "preview_file": "preview.jpg"
+}

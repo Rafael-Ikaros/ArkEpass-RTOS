@@ -1,0 +1,23 @@
+{
+  "id": "97d3cd75-e7db-5c1e-9c09-41b36db12428",
+  "name": "红豆精二",
+  "code_name": "VIGNA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:VIGNA - R105,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "先锋",
+    "哥伦比亚"
+  ],
+  "size": 21399200,
+  "uncompressed_size": 21401584,
+  "file_count": 7,
+  "sha256": "3fafd271800dcc7df53c76c75eaabd74411f804b235f619712c3ecf26c6e46c4",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/97d3cd75-e7db-5c1e-9c09-41b36db12428.zip",
+  "preview_file": "preview.jpg"
+}

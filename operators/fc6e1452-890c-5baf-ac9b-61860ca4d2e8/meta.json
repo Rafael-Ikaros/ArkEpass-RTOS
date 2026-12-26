@@ -1,0 +1,23 @@
+{
+  "id": "fc6e1452-890c-5baf-ac9b-61860ca4d2e8",
+  "name": "圣聆初雪精一 动态",
+  "code_name": "PRAMANIX",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《圣聆初雪精一静态》静帧制作的 Gemini AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "术师",
+    "谢拉格"
+  ],
+  "size": 3122315,
+  "uncompressed_size": 3125215,
+  "file_count": 7,
+  "sha256": "0c24cb8aeb898eb64039c28772e896765fb4df4ae2b516f7d21d60f353894d35",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/fc6e1452-890c-5baf-ac9b-61860ca4d2e8.zip",
+  "preview_file": "preview.jpg"
+}

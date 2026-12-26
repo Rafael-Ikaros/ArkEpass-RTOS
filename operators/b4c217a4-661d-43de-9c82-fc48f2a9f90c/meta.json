@@ -1,0 +1,23 @@
+{
+  "id": "b4c217a4-661d-43de-9c82-fc48f2a9f90c",
+  "name": "星极-寻耀",
+  "code_name": "ASTESIA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:ASTESIA - RR01,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫",
+    "哥伦比亚"
+  ],
+  "size": 1953785,
+  "uncompressed_size": 1953025,
+  "file_count": 6,
+  "sha256": "7bff6305f76cb83ba58acbf27da4e01f6f4d944c2e01efb8fb0d9c957f0fc1fd",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b4c217a4-661d-43de-9c82-fc48f2a9f90c.zip",
+  "preview_file": "preview.jpg"
+}

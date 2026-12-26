@@ -1,0 +1,21 @@
+{
+  "id": "5d8b5171-c057-42ea-beab-ef41fb2e97ad",
+  "name": "言和",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 1075949,
+  "uncompressed_size": 1075381,
+  "file_count": 5,
+  "sha256": "b223c6a56d37e7fa7fff1cbabff03ae9ff5f6d3c8b6a9318755c5ff519ea0e7b",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/5d8b5171-c057-42ea-beab-ef41fb2e97ad.zip",
+  "preview_file": "preview.jpg"
+}

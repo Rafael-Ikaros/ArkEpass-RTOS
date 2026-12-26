@@ -1,0 +1,23 @@
+{
+  "id": "f622110c-8f50-5e9a-8d76-6f699210d3da",
+  "name": "skadithecorruptingheart",
+  "code_name": "SKADI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:SKADI - CR01,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "辅助",
+    "深海猎人"
+  ],
+  "size": 9394298,
+  "uncompressed_size": 9397443,
+  "file_count": 7,
+  "sha256": "f33383746d781e447d9a635241168685f09c33fb19721171b2ce874de4a7d850",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/f622110c-8f50-5e9a-8d76-6f699210d3da.zip",
+  "preview_file": "preview.jpg"
+}

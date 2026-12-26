@@ -1,0 +1,23 @@
+{
+  "id": "342afc8a-77a8-4825-9c84-15a24c41c493",
+  "name": "琴柳",
+  "code_name": "SAILEACH",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "精英二",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 2128952,
+  "uncompressed_size": 3263806,
+  "file_count": 8,
+  "sha256": "bf29de5de7393ace941b143504e5293840253519393b96d0f8070e4667ed8347",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/342afc8a-77a8-4825-9c84-15a24c41c493.zip",
+  "preview_file": "preview.jpg"
+}

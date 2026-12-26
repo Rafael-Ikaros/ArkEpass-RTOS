@@ -1,0 +1,23 @@
+{
+  "id": "b359160e-c962-54f4-ac45-ad0d7e9a94a3",
+  "name": "mon3tr精二 动态",
+  "code_name": "MON3TR",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《mon3tr精二静态》静帧制作的 MiniMax-H3 AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "医疗",
+    "罗德岛"
+  ],
+  "size": 1666318,
+  "uncompressed_size": 1672490,
+  "file_count": 7,
+  "sha256": "d371162dd66a4e3662f87b2b2ed840bc344adb76bf2202f8c7c14e872d0c0a25",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b359160e-c962-54f4-ac45-ad0d7e9a94a3.zip",
+  "preview_file": "preview.jpg"
+}

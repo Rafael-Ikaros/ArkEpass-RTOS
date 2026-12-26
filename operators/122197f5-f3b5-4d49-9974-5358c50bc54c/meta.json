@@ -1,0 +1,24 @@
+{
+  "id": "122197f5-f3b5-4d49-9974-5358c50bc54c",
+  "name": "缪尔赛斯",
+  "code_name": "MUELSYSE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "EP",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "特种",
+    "罗德岛"
+  ],
+  "size": 8429033,
+  "uncompressed_size": 9328535,
+  "file_count": 8,
+  "sha256": "f14701db90d6021e94f3ffd1ddba985c585a9df22d0dbfed3c9ec7182ed0f28c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/122197f5-f3b5-4d49-9974-5358c50bc54c.zip",
+  "preview_file": "preview.jpg"
+}

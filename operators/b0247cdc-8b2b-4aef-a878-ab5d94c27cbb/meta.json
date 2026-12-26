@@ -1,0 +1,22 @@
+{
+  "id": "b0247cdc-8b2b-4aef-a878-ab5d94c27cbb",
+  "name": "爱清枫香",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1266596,
+  "uncompressed_size": 1265746,
+  "file_count": 6,
+  "sha256": "c5b6d9a680825ade421aae1fe6d8094c3921584fd88839553e78e48221c47b29",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b0247cdc-8b2b-4aef-a878-ab5d94c27cbb.zip",
+  "preview_file": "preview.jpg"
+}

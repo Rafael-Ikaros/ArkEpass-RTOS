@@ -1,0 +1,23 @@
+{
+  "id": "87a76818-13df-4ff3-a3c4-aded7bd028bb",
+  "name": "惊蛰",
+  "code_name": "LEIZI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "精英二",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 2863573,
+  "uncompressed_size": 4000464,
+  "file_count": 8,
+  "sha256": "bd40f2c79b41f8dabeda52fed84a6a853c3e709dd439065202b86741d561106c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/87a76818-13df-4ff3-a3c4-aded7bd028bb.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "66982ada-35e2-57cd-beb5-c6aad6167967",
+  "name": "(重置720)死芒",
+  "code_name": "NECRASS",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:NECRASS - DB01,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "术师",
+    "维多利亚"
+  ],
+  "size": 21568233,
+  "uncompressed_size": 21567555,
+  "file_count": 6,
+  "sha256": "349d3c0b72f38f79ea3b944a434d22c4fcc79ac198f6c2f23d96a8c91723461c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/66982ada-35e2-57cd-beb5-c6aad6167967.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,22 @@
+{
+  "id": "58879597-3c34-492b-9f4b-1a3af34ae2bb",
+  "name": "静山真白 泳装",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1091977,
+  "uncompressed_size": 1091029,
+  "file_count": 6,
+  "sha256": "7c953d2ed0fdd032f22b6b6ce15a333082c8fc9912d48c7b9547c930f0240561",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/58879597-3c34-492b-9f4b-1a3af34ae2bb.zip",
+  "preview_file": "preview.jpg"
+}

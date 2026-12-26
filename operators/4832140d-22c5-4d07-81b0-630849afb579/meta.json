@@ -1,0 +1,22 @@
+{
+  "id": "4832140d-22c5-4d07-81b0-630849afb579",
+  "name": "合欢垣吹雪",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1207465,
+  "uncompressed_size": 1206573,
+  "file_count": 6,
+  "sha256": "6473dfa7b89b0e7393a75aa735317d610f21801d6004c570acb6cef882a236e5",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/4832140d-22c5-4d07-81b0-630849afb579.zip",
+  "preview_file": "preview.jpg"
+}

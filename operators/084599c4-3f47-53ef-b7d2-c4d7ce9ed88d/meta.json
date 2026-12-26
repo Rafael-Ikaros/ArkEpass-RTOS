@@ -1,0 +1,21 @@
+{
+  "id": "084599c4-3f47-53ef-b7d2-c4d7ce9ed88d",
+  "name": "阿慈谷日富美 泳装",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 6123034,
+  "uncompressed_size": 6131335,
+  "file_count": 7,
+  "sha256": "8e267cb85c1bf94096b5b7dd84403cb3692e95d6dd7973177e5f0c95af2feb80",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/084599c4-3f47-53ef-b7d2-c4d7ce9ed88d.zip",
+  "preview_file": "preview.jpg"
+}

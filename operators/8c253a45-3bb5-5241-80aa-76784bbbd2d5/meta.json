@@ -1,0 +1,22 @@
+{
+  "id": "8c253a45-3bb5-5241-80aa-76784bbbd2d5",
+  "name": "左乐",
+  "code_name": "ZUO LE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:ZUO LE - YD06,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "近卫"
+  ],
+  "size": 22076969,
+  "uncompressed_size": 22079731,
+  "file_count": 7,
+  "sha256": "d1c3214f19fe5c2d9c34074b14a6c58aad50ba18b645d7f477c047a0d3c82de9",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/8c253a45-3bb5-5241-80aa-76784bbbd2d5.zip",
+  "preview_file": "preview.jpg"
+}

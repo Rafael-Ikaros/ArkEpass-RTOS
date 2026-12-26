@@ -1,0 +1,22 @@
+{
+  "id": "f503701e-b4f7-45cb-bb71-3514887f975b",
+  "name": "羽毛笔",
+  "code_name": "LA PLUMA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "夏卉FA210",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "罗德岛"
+  ],
+  "size": 986933,
+  "uncompressed_size": 2132253,
+  "file_count": 8,
+  "sha256": "dc37e8c1c3332bc8269580fdbd09bb71c87f22b57bb6834b6a444b0ddc1c731b",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/f503701e-b4f7-45cb-bb71-3514887f975b.zip",
+  "preview_file": "preview.jpg"
+}

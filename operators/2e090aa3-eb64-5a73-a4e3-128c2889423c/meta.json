@@ -1,0 +1,22 @@
+{
+  "id": "2e090aa3-eb64-5a73-a4e3-128c2889423c",
+  "name": "Blitz 动态",
+  "code_name": "BLITZ",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《Blitz静态》静帧制作的 MiniMax-H3 AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "重装"
+  ],
+  "size": 598451,
+  "uncompressed_size": 605460,
+  "file_count": 7,
+  "sha256": "3b8b0b1c6622a4daa5e2c309ca4ffdb4bacbd1b6df80aaff089ee5b5625c0065",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2e090aa3-eb64-5a73-a4e3-128c2889423c.zip",
+  "preview_file": "preview.jpg"
+}

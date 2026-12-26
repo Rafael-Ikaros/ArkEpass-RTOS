@@ -1,0 +1,23 @@
+{
+  "id": "c6be92fb-4253-44ba-90be-cfc24cb25e28",
+  "name": "红 (1)",
+  "code_name": "PROJEKT RED",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:PROJEKT RED - SW01,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "特种",
+    "罗德岛"
+  ],
+  "size": 4509495,
+  "uncompressed_size": 4508833,
+  "file_count": 6,
+  "sha256": "f05246c714fca7cb92a615715c025ca78ea4846fb1a0b2b5cc4126a45f270a05",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c6be92fb-4253-44ba-90be-cfc24cb25e28.zip",
+  "preview_file": "preview.jpg"
+}

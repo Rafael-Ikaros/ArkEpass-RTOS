@@ -1,0 +1,23 @@
+{
+  "id": "d89cd360-e33f-4298-9658-f73db893939e",
+  "name": "夕",
+  "code_name": "DUSK",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:DUSK - NM02.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "炎国"
+  ],
+  "size": 33396730,
+  "uncompressed_size": 33395854,
+  "file_count": 6,
+  "sha256": "5ec1c47163dd36ad83a1f1fc5acdaa7571d2265f453c540af74f0c9c1bfa2f57",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/d89cd360-e33f-4298-9658-f73db893939e.zip",
+  "preview_file": "preview.jpg"
+}

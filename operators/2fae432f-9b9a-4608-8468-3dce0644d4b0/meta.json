@@ -1,0 +1,21 @@
+{
+  "id": "2fae432f-9b9a-4608-8468-3dce0644d4b0",
+  "name": "流萤",
+  "code_name": "",
+  "faction": "崩坏·星穹铁道",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 601171,
+  "uncompressed_size": 600603,
+  "file_count": 5,
+  "sha256": "951e3eda12629593def73c048401fd86dd021b1786e03a6d46de8b560ea445da",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2fae432f-9b9a-4608-8468-3dce0644d4b0.zip",
+  "preview_file": "preview.jpg"
+}

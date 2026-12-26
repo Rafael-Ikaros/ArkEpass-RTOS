@@ -1,0 +1,23 @@
+{
+  "id": "d761ae63-1a61-5035-ab71-59f7131d9312",
+  "name": "(重置720)弑君者ep",
+  "code_name": "CROWNSLAYER",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:CROWNSLAYER - R315,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "特种",
+    "罗德岛"
+  ],
+  "size": 7038929,
+  "uncompressed_size": 7038183,
+  "file_count": 6,
+  "sha256": "c372d1410994633875b6e3c9db3f9a068eebb36cf1e671d7adf82cd817e0efc9",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/d761ae63-1a61-5035-ab71-59f7131d9312.zip",
+  "preview_file": "preview.jpg"
+}

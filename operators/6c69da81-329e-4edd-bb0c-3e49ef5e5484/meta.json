@@ -1,0 +1,22 @@
+{
+  "id": "6c69da81-329e-4edd-bb0c-3e49ef5e5484",
+  "name": "陆八魔 阿露（新年）",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 822808,
+  "uncompressed_size": 821952,
+  "file_count": 6,
+  "sha256": "b1a185692d0642b5ea616aae18393fe54c6d296b3d7aec79807016e66bd95fbf",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/6c69da81-329e-4edd-bb0c-3e49ef5e5484.zip",
+  "preview_file": "preview.jpg"
+}

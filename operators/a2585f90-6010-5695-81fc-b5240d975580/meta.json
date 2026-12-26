@@ -1,0 +1,21 @@
+{
+  "id": "a2585f90-6010-5695-81fc-b5240d975580",
+  "name": "飞鸟马时",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 6690280,
+  "uncompressed_size": 6754137,
+  "file_count": 8,
+  "sha256": "96242a1d1af78ce7c1d2ffcdd78ef4f382461f20c6a5c079709df4a6c74ec960",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a2585f90-6010-5695-81fc-b5240d975580.zip",
+  "preview_file": "preview.jpg"
+}

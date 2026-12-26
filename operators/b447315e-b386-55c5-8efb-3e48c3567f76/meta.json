@@ -1,0 +1,22 @@
+{
+  "id": "b447315e-b386-55c5-8efb-3e48c3567f76",
+  "name": "佩丽卡",
+  "code_name": "PERLICA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "佩丽卡，终末地工业的监督，也是终末地的官方发言人之一。",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "术师",
+    "终末地"
+  ],
+  "size": 4215044,
+  "uncompressed_size": 4218174,
+  "file_count": 7,
+  "sha256": "39621dd40d9647bec0bed6d9aaa39b82b370a976c0d910647e4390dadef00e0b",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b447315e-b386-55c5-8efb-3e48c3567f76.zip",
+  "preview_file": "preview.jpg"
+}

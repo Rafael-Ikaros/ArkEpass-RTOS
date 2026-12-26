@@ -1,0 +1,21 @@
+{
+  "id": "60553cd9-fa4f-4751-9330-bf8d37d9c077",
+  "name": "射金玫瑰",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 144237,
+  "uncompressed_size": 143609,
+  "file_count": 5,
+  "sha256": "d7d6af5a903245ff649dde671a4393b87d3886dc06a21e6ea50751f6e33a2e09",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/60553cd9-fa4f-4751-9330-bf8d37d9c077.zip",
+  "preview_file": "preview.jpg"
+}

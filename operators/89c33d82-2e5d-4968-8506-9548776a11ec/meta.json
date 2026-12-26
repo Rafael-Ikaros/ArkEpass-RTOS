@@ -1,0 +1,23 @@
+{
+  "id": "89c33d82-2e5d-4968-8506-9548776a11ec",
+  "name": "闪灵",
+  "code_name": "SHINING",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:SHINING - FO01,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "医疗",
+    "罗德岛"
+  ],
+  "size": 1701379,
+  "uncompressed_size": 1700703,
+  "file_count": 6,
+  "sha256": "73704efb99bdba42bd315597daab6e3b724a5c03af137f22b00d7aca6643324b",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/89c33d82-2e5d-4968-8506-9548776a11ec.zip",
+  "preview_file": "preview.jpg"
+}

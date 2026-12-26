@@ -1,0 +1,23 @@
+{
+  "id": "a62dc67d-8739-4eb3-94f1-93ce5b803d14",
+  "name": "傀影",
+  "code_name": "PHANTOM",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:PHANTOM - R109,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "特种",
+    "维多利亚"
+  ],
+  "size": 874239,
+  "uncompressed_size": 873553,
+  "file_count": 6,
+  "sha256": "80c8f1d805d9a785a659d6df9202a19ac7029d592201d6da9696571452bd82c6",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a62dc67d-8739-4eb3-94f1-93ce5b803d14.zip",
+  "preview_file": "preview.jpg"
+}

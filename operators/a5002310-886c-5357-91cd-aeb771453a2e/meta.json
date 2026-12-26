@@ -1,0 +1,23 @@
+{
+  "id": "a5002310-886c-5357-91cd-aeb771453a2e",
+  "name": "(重置360)夜魔",
+  "code_name": "NIGHTMARE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:NIGHTMARE - VC03,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "维多利亚"
+  ],
+  "size": 988571,
+  "uncompressed_size": 987893,
+  "file_count": 6,
+  "sha256": "a19a5f2cc6fa2403c2b880b83fbd0f7a89127ea648188cceaf62c06247475e54",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a5002310-886c-5357-91cd-aeb771453a2e.zip",
+  "preview_file": "preview.jpg"
+}

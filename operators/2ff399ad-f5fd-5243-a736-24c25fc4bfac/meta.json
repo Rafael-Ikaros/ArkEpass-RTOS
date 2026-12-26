@@ -1,0 +1,23 @@
+{
+  "id": "2ff399ad-f5fd-5243-a736-24c25fc4bfac",
+  "name": "假日威龙陈万重山",
+  "code_name": "CH'EN",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:CH'EN - R112,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "近卫",
+    "罗德岛"
+  ],
+  "size": 62388662,
+  "uncompressed_size": 62390929,
+  "file_count": 7,
+  "sha256": "777ec9dfd19d1261e3accd9339508afa2b31fac989376ccc3c25130d5c7a1496",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2ff399ad-f5fd-5243-a736-24c25fc4bfac.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "aee4fbe5-3f0e-4d08-983a-b631373177fb",
+  "name": "御坂美琴",
+  "code_name": "12F",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:12F - R303,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 2317267,
+  "uncompressed_size": 2316517,
+  "file_count": 6,
+  "sha256": "f40dd4020d103b183fce234cbaec5a9874a5eb899e2ef214532dd40dbdd3c995",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/aee4fbe5-3f0e-4d08-983a-b631373177fb.zip",
+  "preview_file": "preview.jpg"
+}

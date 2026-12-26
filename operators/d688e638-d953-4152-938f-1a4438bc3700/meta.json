@@ -1,0 +1,22 @@
+{
+  "id": "d688e638-d953-4152-938f-1a4438bc3700",
+  "name": "苍森 峰",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1780389,
+  "uncompressed_size": 1779677,
+  "file_count": 6,
+  "sha256": "4098e292147ede494517dc638b9aacd635f905f2cf773e56218edaf2837301b4",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/d688e638-d953-4152-938f-1a4438bc3700.zip",
+  "preview_file": "preview.jpg"
+}

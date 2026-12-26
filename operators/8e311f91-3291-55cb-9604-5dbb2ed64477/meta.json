@@ -1,0 +1,21 @@
+{
+  "id": "8e311f91-3291-55cb-9604-5dbb2ed64477",
+  "name": "天见 和香",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 3457017,
+  "uncompressed_size": 3465758,
+  "file_count": 7,
+  "sha256": "ec3eb9e597eb2c81db7bde3f0d2d6e583c184aecccfc1f619d92c29de21385fa",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/8e311f91-3291-55cb-9604-5dbb2ed64477.zip",
+  "preview_file": "preview.jpg"
+}

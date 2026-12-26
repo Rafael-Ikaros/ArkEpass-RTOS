@@ -1,0 +1,23 @@
+{
+  "id": "052adfd2-8e47-44d2-85fc-cb2f79c32a6f",
+  "name": "蓝毒",
+  "code_name": "BLUE POISON",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "浅谈律动",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 6300643,
+  "uncompressed_size": 7478683,
+  "file_count": 8,
+  "sha256": "50a81baa54082010610cf4c066829bd7d83785b45501dae999bf9df992ac1c13",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/052adfd2-8e47-44d2-85fc-cb2f79c32a6f.zip",
+  "preview_file": "preview.jpg"
+}

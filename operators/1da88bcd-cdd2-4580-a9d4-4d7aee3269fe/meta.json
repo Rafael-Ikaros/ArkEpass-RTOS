@@ -1,0 +1,23 @@
+{
+  "id": "1da88bcd-cdd2-4580-a9d4-4d7aee3269fe",
+  "name": "吽-一介车夫",
+  "code_name": "HUNG",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:HUNG - LM19,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "重装",
+    "龙门"
+  ],
+  "size": 801911,
+  "uncompressed_size": 801109,
+  "file_count": 6,
+  "sha256": "fad6c0a2405a15dd51bd62f83b767d9f6c713cbc9b3e7619b0da7898fbaaa339",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/1da88bcd-cdd2-4580-a9d4-4d7aee3269fe.zip",
+  "preview_file": "preview.jpg"
+}

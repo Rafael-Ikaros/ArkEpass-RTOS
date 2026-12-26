@@ -1,0 +1,21 @@
+{
+  "id": "50c2f5e7-467d-5dae-bd5e-5952c7016ecd",
+  "name": "橘雪莉(静态",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:橘雪莉,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "静态"
+  ],
+  "size": 415227,
+  "uncompressed_size": 417789,
+  "file_count": 6,
+  "sha256": "546644967440b1bca2e788da38404109601926e2cab1acd686d874029fcc39a2",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/50c2f5e7-467d-5dae-bd5e-5952c7016ecd.zip",
+  "preview_file": "preview.jpg"
+}

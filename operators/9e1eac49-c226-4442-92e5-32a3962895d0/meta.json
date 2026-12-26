@@ -1,0 +1,22 @@
+{
+  "id": "9e1eac49-c226-4442-92e5-32a3962895d0",
+  "name": "空崎日奈 礼服",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 2040119,
+  "uncompressed_size": 2039171,
+  "file_count": 6,
+  "sha256": "c630e7a1cd5cdfd0940fbb775710f8b0ae1aa41c92275f7a078dab5921958360",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/9e1eac49-c226-4442-92e5-32a3962895d0.zip",
+  "preview_file": "preview.jpg"
+}

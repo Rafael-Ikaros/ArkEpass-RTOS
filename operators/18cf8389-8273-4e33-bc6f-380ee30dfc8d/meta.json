@@ -1,0 +1,21 @@
+{
+  "id": "18cf8389-8273-4e33-bc6f-380ee30dfc8d",
+  "name": "亚托莉2",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 441904,
+  "uncompressed_size": 441296,
+  "file_count": 5,
+  "sha256": "1d7ec5aa8653d98a438e09ce623c687937d701099b871cf6a23b09b9b34d28bd",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/18cf8389-8273-4e33-bc6f-380ee30dfc8d.zip",
+  "preview_file": "preview.jpg"
+}

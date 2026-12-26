@@ -1,0 +1,20 @@
+{
+  "id": "3e9144fd-506e-48be-96bc-598379e195cd",
+  "name": "结城理",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640"
+  ],
+  "size": 23822822,
+  "uncompressed_size": 23822342,
+  "file_count": 4,
+  "sha256": "bfc0114a8fd44d8d1463420ffec1df2004e1e699ca46ddf579a61f9b52a25cc7",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/3e9144fd-506e-48be-96bc-598379e195cd.zip",
+  "preview_file": "preview.jpg"
+}

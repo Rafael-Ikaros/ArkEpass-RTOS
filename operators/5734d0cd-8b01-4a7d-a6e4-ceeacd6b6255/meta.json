@@ -1,0 +1,24 @@
+{
+  "id": "5734d0cd-8b01-4a7d-a6e4-ceeacd6b6255",
+  "name": "维什戴尔-超新星",
+  "code_name": "W",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:W - B214,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "狙击",
+    "罗德岛"
+  ],
+  "size": 5482220,
+  "uncompressed_size": 5481210,
+  "file_count": 7,
+  "sha256": "7dc828f7f1295a8233bf0d5e566d40c1f1dee623360b121bc49d9e2d962a4ff4",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/5734d0cd-8b01-4a7d-a6e4-ceeacd6b6255.zip",
+  "preview_file": "preview.jpg"
+}

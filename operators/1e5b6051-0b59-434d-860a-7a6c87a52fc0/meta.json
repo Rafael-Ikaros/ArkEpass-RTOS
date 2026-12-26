@@ -1,0 +1,23 @@
+{
+  "id": "1e5b6051-0b59-434d-860a-7a6c87a52fc0",
+  "name": "25阿米娅生日皮形态二",
+  "code_name": "AMIYA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:AMIYA - R001,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 1195512,
+  "uncompressed_size": 1194558,
+  "file_count": 6,
+  "sha256": "c9de923ce559a3fba8609dcfe99ae58a0a0a05de7a21d27e6e917fc66ca53359",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/1e5b6051-0b59-434d-860a-7a6c87a52fc0.zip",
+  "preview_file": "preview.jpg"
+}

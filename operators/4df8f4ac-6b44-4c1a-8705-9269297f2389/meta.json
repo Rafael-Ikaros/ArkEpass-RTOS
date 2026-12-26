@@ -1,0 +1,22 @@
+{
+  "id": "4df8f4ac-6b44-4c1a-8705-9269297f2389",
+  "name": "柚鸟夏",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1062811,
+  "uncompressed_size": 1062003,
+  "file_count": 6,
+  "sha256": "e626ad0068a18008d2b616355246590ea94890157be611397db7f026d00cf67b",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/4df8f4ac-6b44-4c1a-8705-9269297f2389.zip",
+  "preview_file": "preview.jpg"
+}

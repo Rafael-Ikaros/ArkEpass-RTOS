@@ -1,0 +1,22 @@
+{
+  "id": "2fd704bc-dbbe-4bbd-ae1f-74dda5893081",
+  "name": "舞会萨卡兹少女",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "萨卡兹"
+  ],
+  "size": 981080,
+  "uncompressed_size": 980362,
+  "file_count": 5,
+  "sha256": "40fa6e0de605ecfa9a0d46568850431e3993d0535de6388be0a30f27834153a2",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2fd704bc-dbbe-4bbd-ae1f-74dda5893081.zip",
+  "preview_file": "preview.jpg"
+}

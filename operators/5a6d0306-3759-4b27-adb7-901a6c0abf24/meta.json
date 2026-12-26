@@ -1,0 +1,23 @@
+{
+  "id": "5a6d0306-3759-4b27-adb7-901a6c0abf24",
+  "name": "萨米萨卡兹少女",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "萨米",
+    "萨卡兹"
+  ],
+  "size": 2356768,
+  "uncompressed_size": 2356050,
+  "file_count": 5,
+  "sha256": "7a05de4de3e20d50e8f0b2ef6bb4ac13dc300036dda2571195efd4e306964567",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/5a6d0306-3759-4b27-adb7-901a6c0abf24.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "6a3f38a4-a31c-5586-a5cc-cc694fb11b15",
+  "name": "归溟幽灵鲨",
+  "code_name": "SPECTER",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:SPECTER - CR02,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "近卫",
+    "深海猎人"
+  ],
+  "size": 7558714,
+  "uncompressed_size": 7561624,
+  "file_count": 7,
+  "sha256": "7e53e853cb069ae939b98dcb136c1244271a5c5ba702fd254782837fbe3f3f42",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/6a3f38a4-a31c-5586-a5cc-cc694fb11b15.zip",
+  "preview_file": "preview.jpg"
+}

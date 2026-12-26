@@ -1,0 +1,23 @@
+{
+  "id": "05e192b5-4363-573c-bc34-7219fe9ed5cf",
+  "name": "(重置360)阿米娅咖啡厅",
+  "code_name": "AMIYA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:AMIYA - R001,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 2475453,
+  "uncompressed_size": 2474631,
+  "file_count": 6,
+  "sha256": "12a6d3789c52bbb71ba41bafa298f7fc176af892ccb6793fd5b4f16ab4eec412",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/05e192b5-4363-573c-bc34-7219fe9ed5cf.zip",
+  "preview_file": "preview.jpg"
+}

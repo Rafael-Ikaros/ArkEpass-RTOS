@@ -1,0 +1,22 @@
+{
+  "id": "a19e32e1-a6f4-4d37-99e3-9b95b0956123",
+  "name": "黑崎小雪 睡衣",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 2397163,
+  "uncompressed_size": 2396215,
+  "file_count": 6,
+  "sha256": "1d9a6f0e07e754ab191c581d6762d81227b38306a8833375adaf33b356e32c2e",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a19e32e1-a6f4-4d37-99e3-9b95b0956123.zip",
+  "preview_file": "preview.jpg"
+}

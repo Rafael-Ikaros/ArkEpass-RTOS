@@ -1,0 +1,21 @@
+{
+  "id": "a668485e-b547-53f8-8955-c2ede5effca2",
+  "name": "浮士德-凯尔希 动态",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《浮士德-凯尔希静态》静帧制作的 MiniMax-H3 AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "图片叠加"
+  ],
+  "size": 2017936,
+  "uncompressed_size": 2108977,
+  "file_count": 5,
+  "sha256": "b1758b9c0b96186705b5c82477d75efa37a87a98dc04eb1e4395f0be738407c8",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a668485e-b547-53f8-8955-c2ede5effca2.zip",
+  "preview_file": "preview.jpg"
+}

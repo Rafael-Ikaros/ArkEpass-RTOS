@@ -1,0 +1,23 @@
+{
+  "id": "bc7d4afe-9a8c-4b2c-ab9c-25525ff7f10f",
+  "name": "羽生萌萌香ep",
+  "code_name": "HARUKA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:HARUKA - HK15,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "东国"
+  ],
+  "size": 2827750,
+  "uncompressed_size": 2826934,
+  "file_count": 6,
+  "sha256": "ab8e3af655c884811c287882aa67720fb727b475433a3288ee4e17b000013637",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/bc7d4afe-9a8c-4b2c-ab9c-25525ff7f10f.zip",
+  "preview_file": "preview.jpg"
+}

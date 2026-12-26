@@ -1,0 +1,22 @@
+{
+  "id": "70424bce-bac6-4294-adb2-abb9d1ef159d",
+  "name": "黑馆晴奈 体操服",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 2694215,
+  "uncompressed_size": 2693225,
+  "file_count": 6,
+  "sha256": "a1f12938e92e2990a0f0955a2c43e2eaa42f2c7206f9c3053a64334507a84ab3",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/70424bce-bac6-4294-adb2-abb9d1ef159d.zip",
+  "preview_file": "preview.jpg"
+}

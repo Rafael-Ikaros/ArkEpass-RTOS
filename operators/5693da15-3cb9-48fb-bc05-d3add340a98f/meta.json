@@ -1,0 +1,22 @@
+{
+  "id": "5693da15-3cb9-48fb-bc05-d3add340a98f",
+  "name": "珠手 知由",
+  "code_name": "Tamade Chiyu",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "RAISE A SUILEN - Tamade Chiyu",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "炎国"
+  ],
+  "size": 596184,
+  "uncompressed_size": 595302,
+  "file_count": 6,
+  "sha256": "5adae2297f2242d87e180d4df0a85c9283475864ce11feb8a3af7a0878c19ffd",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/5693da15-3cb9-48fb-bc05-d3add340a98f.zip",
+  "preview_file": "preview.jpg"
+}

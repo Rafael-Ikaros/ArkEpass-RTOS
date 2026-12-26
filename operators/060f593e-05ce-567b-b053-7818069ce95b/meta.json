@@ -1,0 +1,23 @@
+{
+  "id": "060f593e-05ce-567b-b053-7818069ce95b",
+  "name": "林",
+  "code_name": "LIN",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:LIN - LM21,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "术师",
+    "龙门"
+  ],
+  "size": 19730482,
+  "uncompressed_size": 19732952,
+  "file_count": 7,
+  "sha256": "2672a18c677f2685ce9209492358d2317848461d39060c5ce5a1e5338d1be211",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/060f593e-05ce-567b-b053-7818069ce95b.zip",
+  "preview_file": "preview.jpg"
+}

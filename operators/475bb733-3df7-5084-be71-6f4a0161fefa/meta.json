@@ -1,0 +1,23 @@
+{
+  "id": "475bb733-3df7-5084-be71-6f4a0161fefa",
+  "name": "(重置720)ClosureEP",
+  "code_name": "CLOSURE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:CLOSURE - CL001,无logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "特种",
+    "罗德岛"
+  ],
+  "size": 10600119,
+  "uncompressed_size": 10605287,
+  "file_count": 5,
+  "sha256": "f38e44da28b5b8f5ce7a5e27d5ec384d0b742f8f1bb767037905ae795afffae8",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/475bb733-3df7-5084-be71-6f4a0161fefa.zip",
+  "preview_file": "preview.jpg"
+}

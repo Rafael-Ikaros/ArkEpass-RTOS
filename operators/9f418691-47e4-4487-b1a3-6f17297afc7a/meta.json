@@ -1,0 +1,24 @@
+{
+  "id": "9f418691-47e4-4487-b1a3-6f17297afc7a",
+  "name": "魔王",
+  "code_name": "CIVILIGHT ETERNA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:CIVILIGHT ETERNA - DWDB,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 1865999,
+  "uncompressed_size": 1865207,
+  "file_count": 7,
+  "sha256": "538dd1ff6f89d3f0d06a2b72671e58c3bccb050a9bcb45f36fbff35e0bb075bd",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/9f418691-47e4-4487-b1a3-6f17297afc7a.zip",
+  "preview_file": "preview.jpg"
+}

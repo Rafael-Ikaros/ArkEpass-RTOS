@@ -1,0 +1,22 @@
+{
+  "id": "dd4ef9cf-5e6a-4511-9d05-c1b7ef6fb651",
+  "name": "余烬",
+  "code_name": "Ember",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "余烬隶属于铁誓军——一个常年驻守北方险要之地的军事组织。",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "终末地"
+  ],
+  "size": 1814202,
+  "uncompressed_size": 1813558,
+  "file_count": 6,
+  "sha256": "7d4783f4ba77b573cc6f7d701f9990740acd39a6519615e395d0a72c5b978b3b",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/dd4ef9cf-5e6a-4511-9d05-c1b7ef6fb651.zip",
+  "preview_file": "preview.jpg"
+}

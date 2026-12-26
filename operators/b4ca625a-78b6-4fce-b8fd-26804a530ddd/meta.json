@@ -1,0 +1,22 @@
+{
+  "id": "b4ca625a-78b6-4fce-b8fd-26804a530ddd",
+  "name": "女管理员",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "终末地"
+  ],
+  "size": 1887370,
+  "uncompressed_size": 1886742,
+  "file_count": 5,
+  "sha256": "9f83c023f91e6eb94298d1af3f35db538647e21568b73f9af5d8897bb0479aeb",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b4ca625a-78b6-4fce-b8fd-26804a530ddd.zip",
+  "preview_file": "preview.jpg"
+}

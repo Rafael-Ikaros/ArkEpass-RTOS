@@ -1,0 +1,23 @@
+{
+  "id": "999e0501-9adc-4f5a-9c22-727384007b0a",
+  "name": "别礼",
+  "code_name": "Last Rite",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "在被悬空城上的萨卡兹们发现前，别礼只是一个被卡普里尼守墓人夫妇收养的善良女孩。",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "萨卡兹",
+    "终末地"
+  ],
+  "size": 2176467,
+  "uncompressed_size": 2175823,
+  "file_count": 6,
+  "sha256": "0f075ea40acb98ad537aff80a8413abaaafb03b6d285f25a8fdb4d1e7a93588f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/999e0501-9adc-4f5a-9c22-727384007b0a.zip",
+  "preview_file": "preview.jpg"
+}

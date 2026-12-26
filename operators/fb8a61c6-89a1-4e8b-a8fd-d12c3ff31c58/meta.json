@@ -1,0 +1,23 @@
+{
+  "id": "fb8a61c6-89a1-4e8b-a8fd-d12c3ff31c58",
+  "name": "焰影苇草",
+  "code_name": "REED",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:REED - HT03,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "先锋",
+    "维多利亚"
+  ],
+  "size": 9866430,
+  "uncompressed_size": 9865676,
+  "file_count": 6,
+  "sha256": "cb6370d1cc5174518d379f43b2d6b32dc63c8d7314ef02c9d73408ca570a2aee",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/fb8a61c6-89a1-4e8b-a8fd-d12c3ff31c58.zip",
+  "preview_file": "preview.jpg"
+}

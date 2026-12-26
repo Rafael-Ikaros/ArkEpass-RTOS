@@ -1,0 +1,23 @@
+{
+  "id": "932ffe8c-7450-4c69-b7ac-c77826e7772d",
+  "name": "丰川祥子",
+  "code_name": "TOGAWA SAKIKO",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:TOGAWA SAKIKO - AM01,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫",
+    "罗德岛"
+  ],
+  "size": 6831468,
+  "uncompressed_size": 6830720,
+  "file_count": 6,
+  "sha256": "c321355ec35ca7a93800bbed375bc1e4449cc43db611567aed48f479dc80727e",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/932ffe8c-7450-4c69-b7ac-c77826e7772d.zip",
+  "preview_file": "preview.jpg"
+}

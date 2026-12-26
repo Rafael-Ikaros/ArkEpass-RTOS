@@ -1,0 +1,22 @@
+{
+  "id": "ee125e60-2739-5b23-9dd2-405abdda3ec1",
+  "name": "陈千语",
+  "code_name": "CHEN QIANYU",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员陈千语出身宏山城，此前曾于武陵科学发展区服役，后通过佩丽卡监督私人渠道招募至终末地。",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "近卫",
+    "终末地"
+  ],
+  "size": 3954017,
+  "uncompressed_size": 3957327,
+  "file_count": 7,
+  "sha256": "8261475ee1a60df9462846802fb3b821380e9063825a1112bcc16cf7adf7156d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/ee125e60-2739-5b23-9dd2-405abdda3ec1.zip",
+  "preview_file": "preview.jpg"
+}

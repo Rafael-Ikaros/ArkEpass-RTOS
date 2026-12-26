@@ -1,0 +1,21 @@
+{
+  "id": "a17c011c-07d0-449e-8f66-b1a9f0728555",
+  "name": "河原木 桃香",
+  "code_name": "Kawaragi Momoka",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "TOGENASHI TOGEARI - Kawaragi Momoka",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI"
+  ],
+  "size": 749542,
+  "uncompressed_size": 748618,
+  "file_count": 6,
+  "sha256": "3e85e58e9f6e1a494c9510b390303cc5ffd135746492c04d686513719cd6564d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a17c011c-07d0-449e-8f66-b1a9f0728555.zip",
+  "preview_file": "preview.jpg"
+}

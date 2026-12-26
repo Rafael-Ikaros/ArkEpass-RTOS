@@ -1,0 +1,22 @@
+{
+  "id": "ffd5ccf8-38e3-42e8-b1e3-e44560c69d39",
+  "name": "布洛妮娅（真理之律者）",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,无logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1875798,
+  "uncompressed_size": 1875018,
+  "file_count": 5,
+  "sha256": "7449e44b904eb0af0975ae5b08e12540595090bb5206c3126c8739c953a4fa73",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/ffd5ccf8-38e3-42e8-b1e3-e44560c69d39.zip",
+  "preview_file": "preview.jpg"
+}

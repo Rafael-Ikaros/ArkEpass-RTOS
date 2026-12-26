@@ -1,0 +1,22 @@
+{
+  "id": "6709866e-0662-4d99-b825-754c9c19f3de",
+  "name": "河驹风兰舞",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1270750,
+  "uncompressed_size": 1269858,
+  "file_count": 6,
+  "sha256": "fb16d20af5abd44fe9393fc857c5813ab69d1dd3f86c3aaaed467eb5e89dfc97",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/6709866e-0662-4d99-b825-754c9c19f3de.zip",
+  "preview_file": "preview.jpg"
+}

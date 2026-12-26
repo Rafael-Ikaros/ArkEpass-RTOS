@@ -1,0 +1,23 @@
+{
+  "id": "b34f1993-e1a8-4dbc-9fb8-05ec57ede9ef",
+  "name": "夜魔",
+  "code_name": "NIGHTMARE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "EP",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "特种",
+    "罗德岛"
+  ],
+  "size": 10940471,
+  "uncompressed_size": 12089156,
+  "file_count": 8,
+  "sha256": "e0319f470b85185e9a4951839008f6c2737810341251f28ef7cdfcaaa5f33c2c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b34f1993-e1a8-4dbc-9fb8-05ec57ede9ef.zip",
+  "preview_file": "preview.jpg"
+}

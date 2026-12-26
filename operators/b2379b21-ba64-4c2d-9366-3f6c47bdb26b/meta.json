@@ -1,0 +1,23 @@
+{
+  "id": "b2379b21-ba64-4c2d-9366-3f6c47bdb26b",
+  "name": "安比尔",
+  "code_name": "AMBRIEL",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "悠然假日HD29",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 378082,
+  "uncompressed_size": 1511789,
+  "file_count": 8,
+  "sha256": "9e98bb31a5c221f8992032d7c311747cd6b0727f59a6e2f164a055f72eea4ebb",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b2379b21-ba64-4c2d-9366-3f6c47bdb26b.zip",
+  "preview_file": "preview.jpg"
+}

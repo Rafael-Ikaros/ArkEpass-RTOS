@@ -1,0 +1,21 @@
+{
+  "id": "c3691a9d-e4e4-59f2-979f-76029c705cfb",
+  "name": "丹花伊吹",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 9522319,
+  "uncompressed_size": 9590565,
+  "file_count": 8,
+  "sha256": "5301a4c898cbd2ec403d5dc6e2e9649deb9ad9e0a2677a5adfb6bdef1eee0342",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c3691a9d-e4e4-59f2-979f-76029c705cfb.zip",
+  "preview_file": "preview.jpg"
+}

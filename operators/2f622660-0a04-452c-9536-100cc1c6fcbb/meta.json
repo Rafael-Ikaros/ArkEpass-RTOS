@@ -1,0 +1,22 @@
+{
+  "id": "2f622660-0a04-452c-9536-100cc1c6fcbb",
+  "name": "浊心斯卡蒂",
+  "code_name": "SKADI THE CORRUPTING HEART",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:SKADI THE CORRUPTING HEART - CR01,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助"
+  ],
+  "size": 6239760,
+  "uncompressed_size": 6238968,
+  "file_count": 6,
+  "sha256": "649cd748052f3cb37f4eee6b965280675eda4bea4d22c5ff9dd8178780bb6d0c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2f622660-0a04-452c-9536-100cc1c6fcbb.zip",
+  "preview_file": "preview.jpg"
+}

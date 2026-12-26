@@ -1,0 +1,21 @@
+{
+  "id": "7ad11be0-830f-51f9-aabd-fb2277ede917",
+  "name": "百合园 圣娅（泳装）",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 4520986,
+  "uncompressed_size": 4529140,
+  "file_count": 8,
+  "sha256": "36e72e860367cc7b5aa379ba5e459217bfc05edff3a845fc61ca27afb6db858d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/7ad11be0-830f-51f9-aabd-fb2277ede917.zip",
+  "preview_file": "preview.jpg"
+}

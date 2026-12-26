@@ -1,0 +1,23 @@
+{
+  "id": "1e1e5cf6-5c4a-4084-aee6-93c17cbb4e04",
+  "name": "魔芋爽",
+  "code_name": "12F",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:12F - R303,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 124050,
+  "uncompressed_size": 123336,
+  "file_count": 6,
+  "sha256": "02ec7d5ee6f1a90baff6fe466f3839af2391733664744b0d5d7bafdcb35b1e07",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/1e1e5cf6-5c4a-4084-aee6-93c17cbb4e04.zip",
+  "preview_file": "preview.jpg"
+}

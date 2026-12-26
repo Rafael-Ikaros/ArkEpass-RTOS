@@ -1,0 +1,24 @@
+{
+  "id": "4c013ca6-19e3-4cde-b7f0-3e07ca913904",
+  "name": "W",
+  "code_name": "W",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "音律联觉",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "特种",
+    "罗德岛"
+  ],
+  "size": 9041681,
+  "uncompressed_size": 10189842,
+  "file_count": 9,
+  "sha256": "083778b4b1318a1faee83c7578a048f8f41d2428f53a903aae576e215b45624c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/4c013ca6-19e3-4cde-b7f0-3e07ca913904.zip",
+  "preview_file": "preview.jpg"
+}

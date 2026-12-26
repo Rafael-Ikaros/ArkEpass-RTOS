@@ -1,0 +1,21 @@
+{
+  "id": "b123064f-4ba6-59d9-982b-d330874c3f7d",
+  "name": "戒野美咲 泳装",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 8321662,
+  "uncompressed_size": 8390351,
+  "file_count": 7,
+  "sha256": "e077a348a67612db7809bea1bc44c0d8c1bb72eac16b5cd94b23ec2bb2bae536",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b123064f-4ba6-59d9-982b-d330874c3f7d.zip",
+  "preview_file": "preview.jpg"
+}

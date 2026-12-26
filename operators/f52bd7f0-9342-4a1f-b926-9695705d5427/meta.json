@@ -1,0 +1,22 @@
+{
+  "id": "f52bd7f0-9342-4a1f-b926-9695705d5427",
+  "name": "不破莲华 泳装",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1274203,
+  "uncompressed_size": 1273255,
+  "file_count": 6,
+  "sha256": "1ca912abd03374d7239603eea31c989b00b4eca25e78a8f216397dd18a0937b2",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/f52bd7f0-9342-4a1f-b926-9695705d5427.zip",
+  "preview_file": "preview.jpg"
+}

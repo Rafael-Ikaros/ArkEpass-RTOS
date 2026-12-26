@@ -1,0 +1,24 @@
+{
+  "id": "a0473eab-a596-4da7-89fe-188b3306cb08",
+  "name": "行著",
+  "code_name": "XING ZHU",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "EP -烛影暖",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 7647259,
+  "uncompressed_size": 7646553,
+  "file_count": 7,
+  "sha256": "b981e3f15186fef86f305baeb4c21efcea2c2b2ec1a4e4d9775b046d6d92c746",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a0473eab-a596-4da7-89fe-188b3306cb08.zip",
+  "preview_file": "preview.jpg"
+}

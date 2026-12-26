@@ -1,0 +1,24 @@
+{
+  "id": "8d80e543-76e7-5cad-920c-2f77e11d6e61",
+  "name": "黍-春日宴",
+  "code_name": "SHU",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:SHU - NM05,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "入场动画",
+    "重装",
+    "炎国"
+  ],
+  "size": 18132115,
+  "uncompressed_size": 18135080,
+  "file_count": 8,
+  "sha256": "3abf25981aa6ea6ce5f386e8a5b356ed10c6811f3c71764d66358173236cdc63",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/8d80e543-76e7-5cad-920c-2f77e11d6e61.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,22 @@
+{
+  "id": "a1c68ec2-c248-48e9-9732-8cee00a3c6ee",
+  "name": "板垣鹿江",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 943990,
+  "uncompressed_size": 943140,
+  "file_count": 6,
+  "sha256": "ec37ec8461a0d023f4e485338990ebedc3968b66abb7e9529f3800e0f7b2653c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a1c68ec2-c248-48e9-9732-8cee00a3c6ee.zip",
+  "preview_file": "preview.jpg"
+}

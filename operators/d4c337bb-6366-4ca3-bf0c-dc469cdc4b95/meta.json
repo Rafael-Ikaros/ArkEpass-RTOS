@@ -1,0 +1,23 @@
+{
+  "id": "d4c337bb-6366-4ca3-bf0c-dc469cdc4b95",
+  "name": "伊内丝",
+  "code_name": "INES",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:INES - B215,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "先锋",
+    "罗德岛"
+  ],
+  "size": 430375,
+  "uncompressed_size": 429657,
+  "file_count": 6,
+  "sha256": "95501bb6f0c34973d55cd6bcb9102f14f1115c621090c06aa88d9ab066b45d52",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/d4c337bb-6366-4ca3-bf0c-dc469cdc4b95.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,22 @@
+{
+  "id": "f3bcc8dc-a2b0-582c-9f7d-b37d0b58b4ce",
+  "name": "空崎ヒナSwimsuit",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画",
+    "炎国"
+  ],
+  "size": 2645359,
+  "uncompressed_size": 2713552,
+  "file_count": 8,
+  "sha256": "022be8ca111b8d84de1b9b49c972b5cb74f1993e11cb3696f225d5c3529a11f6",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/f3bcc8dc-a2b0-582c-9f7d-b37d0b58b4ce.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "d84579d6-bc97-4517-b8cc-e6d25ad686d6",
+  "name": "极光",
+  "code_name": "AURORA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:AURORA - JC09,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "重装",
+    "谢拉格"
+  ],
+  "size": 4852774,
+  "uncompressed_size": 4852092,
+  "file_count": 6,
+  "sha256": "6e15a44e301c754b45267f7606f449cddd4ddc73bd1f8127cf970d240ca27167",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/d84579d6-bc97-4517-b8cc-e6d25ad686d6.zip",
+  "preview_file": "preview.jpg"
+}

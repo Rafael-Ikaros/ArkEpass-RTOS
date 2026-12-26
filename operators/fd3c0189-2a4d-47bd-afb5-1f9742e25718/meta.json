@@ -1,0 +1,23 @@
+{
+  "id": "fd3c0189-2a4d-47bd-afb5-1f9742e25718",
+  "name": "远坂凛",
+  "code_name": "12F",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:12F - R303,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 124327,
+  "uncompressed_size": 123613,
+  "file_count": 6,
+  "sha256": "64a33b32d79afd0cf19e47548515c6a7176c1e462c4e4d3ac11ebb47b07f10d0",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/fd3c0189-2a4d-47bd-afb5-1f9742e25718.zip",
+  "preview_file": "preview.jpg"
+}

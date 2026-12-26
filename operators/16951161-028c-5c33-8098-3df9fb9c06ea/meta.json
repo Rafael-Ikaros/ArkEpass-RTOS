@@ -1,0 +1,23 @@
+{
+  "id": "16951161-028c-5c33-8098-3df9fb9c06ea",
+  "name": "(重置720)风笛",
+  "code_name": "BAGPIPE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:BAGPIPE - RV02,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "先锋",
+    "维多利亚"
+  ],
+  "size": 15722029,
+  "uncompressed_size": 15721347,
+  "file_count": 6,
+  "sha256": "89d2a1deff1afc991bdc665132a49d2fd89f3003448bdfe4c5ba69c2a257efcf",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/16951161-028c-5c33-8098-3df9fb9c06ea.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,24 @@
+{
+  "id": "065c1925-aa5a-4673-820a-fe520447f0d8",
+  "name": "Ash(静态",
+  "code_name": "ASH",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:ASH - RS01,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "静态",
+    "狙击",
+    "罗德岛"
+  ],
+  "size": 136252,
+  "uncompressed_size": 135538,
+  "file_count": 6,
+  "sha256": "52e7c168f194200d2f39a0d4db64aac0a310728f7f6f92540c1572d237972214",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/065c1925-aa5a-4673-820a-fe520447f0d8.zip",
+  "preview_file": "preview.jpg"
+}

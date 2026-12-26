@@ -1,0 +1,22 @@
+{
+  "id": "e9a214c4-539a-40e2-8e40-c44a241cd5fe",
+  "name": "小涂 真纪（露营）",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1108318,
+  "uncompressed_size": 1107498,
+  "file_count": 6,
+  "sha256": "f0dcb6426f81b3d7e4c1e2c777339089e046330b918d0db003d6e360290aae5b",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/e9a214c4-539a-40e2-8e40-c44a241cd5fe.zip",
+  "preview_file": "preview.jpg"
+}

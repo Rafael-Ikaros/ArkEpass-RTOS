@@ -1,0 +1,23 @@
+{
+  "id": "61743dbd-fea0-4157-a9c1-ce02241d8228",
+  "name": "多萝西",
+  "code_name": "DOROTHY",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:DOROTHY - RL07,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "特种",
+    "哥伦比亚"
+  ],
+  "size": 785686,
+  "uncompressed_size": 784964,
+  "file_count": 6,
+  "sha256": "5e2b99d90cdfa0e9c33b5f640ba53413f30a5a5a5535edfd1dc8a729b3cb5d3e",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/61743dbd-fea0-4157-a9c1-ce02241d8228.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,22 @@
+{
+  "id": "321f8ff5-4222-477e-889f-9a9a95e4c528",
+  "name": "秤 亚津子",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1469895,
+  "uncompressed_size": 1469147,
+  "file_count": 6,
+  "sha256": "79c7070d792cd8bb67d8a3ece6e1ee3613bad4cbb8e801f2680ab7c0f02f5c9e",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/321f8ff5-4222-477e-889f-9a9a95e4c528.zip",
+  "preview_file": "preview.jpg"
+}

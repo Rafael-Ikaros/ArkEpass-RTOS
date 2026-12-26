@@ -1,0 +1,23 @@
+{
+  "id": "5bbdbc14-ad7c-4725-b6d5-e9fda352b38c",
+  "name": "惊蛰精二",
+  "code_name": "LEIZI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:LEIZI - YD05,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "炎国"
+  ],
+  "size": 1911171,
+  "uncompressed_size": 1910421,
+  "file_count": 6,
+  "sha256": "97942d1b3d05f21b74c69beb251dd4e9c363435b079cae593b2ccc0ae901ba45",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/5bbdbc14-ad7c-4725-b6d5-e9fda352b38c.zip",
+  "preview_file": "preview.jpg"
+}

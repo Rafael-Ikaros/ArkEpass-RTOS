@@ -1,0 +1,23 @@
+{
+  "id": "337dd930-5447-4a0f-9c23-a618966645bd",
+  "name": "霜星（AI动态",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画",
+    "整合运动"
+  ],
+  "size": 882186,
+  "uncompressed_size": 881414,
+  "file_count": 6,
+  "sha256": "434de6cfa8efb411adeca0aa49e1b99fa303d61dfe052cef82a5c75613914c3b",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/337dd930-5447-4a0f-9c23-a618966645bd.zip",
+  "preview_file": "preview.jpg"
+}

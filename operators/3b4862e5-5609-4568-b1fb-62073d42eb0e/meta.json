@@ -1,0 +1,21 @@
+{
+  "id": "3b4862e5-5609-4568-b1fb-62073d42eb0e",
+  "name": "RickAstley",
+  "code_name": "",
+  "faction": "其他与二创",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,无logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 562423,
+  "uncompressed_size": 561929,
+  "file_count": 4,
+  "sha256": "917c4a719c19f8946e9c57deb82bca85398e212647a0fd7f622e441f4e35beb0",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/3b4862e5-5609-4568-b1fb-62073d42eb0e.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,21 @@
+{
+  "id": "91c99710-54ff-54d3-8505-6d6ffb82793d",
+  "name": "飞鸟马时 女仆",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 8478161,
+  "uncompressed_size": 8541695,
+  "file_count": 8,
+  "sha256": "5613f4275db73affef7210be5c1b4cee699d1a279690858e3f6ba10080f5a64c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/91c99710-54ff-54d3-8505-6d6ffb82793d.zip",
+  "preview_file": "preview.jpg"
+}

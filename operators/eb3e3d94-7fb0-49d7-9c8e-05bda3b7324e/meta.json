@@ -1,0 +1,21 @@
+{
+  "id": "eb3e3d94-7fb0-49d7-9c8e-05bda3b7324e",
+  "name": "猫羽雫",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 2398451,
+  "uncompressed_size": 2397853,
+  "file_count": 5,
+  "sha256": "2ec236f4312edc6aeffd451ec2ee30600f0da3a2d3e4591bcf89e70126c37884",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/eb3e3d94-7fb0-49d7-9c8e-05bda3b7324e.zip",
+  "preview_file": "preview.jpg"
+}

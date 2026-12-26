@@ -1,0 +1,23 @@
+{
+  "id": "3c7cc10b-03de-45d4-80d7-3908c133db2f",
+  "name": "星源",
+  "code_name": "ASTGENNE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "所愿",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 289830,
+  "uncompressed_size": 1428901,
+  "file_count": 8,
+  "sha256": "35d060ff307f975de56e69fea53bf8fa86ef7cff3dc4db71cb2d3ed8eda21040",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/3c7cc10b-03de-45d4-80d7-3908c133db2f.zip",
+  "preview_file": "preview.jpg"
+}

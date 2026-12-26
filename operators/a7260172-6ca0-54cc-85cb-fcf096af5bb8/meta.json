@@ -1,0 +1,21 @@
+{
+  "id": "a7260172-6ca0-54cc-85cb-fcf096af5bb8",
+  "name": "鳄渊 亚伽里_NewYear",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 8983717,
+  "uncompressed_size": 9051864,
+  "file_count": 8,
+  "sha256": "7b0ff3084982d4afd7712421e598eedbc73f409deff7ec7e4bbb5b3809e93130",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a7260172-6ca0-54cc-85cb-fcf096af5bb8.zip",
+  "preview_file": "preview.jpg"
+}

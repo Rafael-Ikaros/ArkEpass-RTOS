@@ -1,0 +1,21 @@
+{
+  "id": "b8d368ae-5145-500c-bc82-02edcdda6b09",
+  "name": "三角初华",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:三角初华,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "辅助"
+  ],
+  "size": 1757804,
+  "uncompressed_size": 1764736,
+  "file_count": 8,
+  "sha256": "9950c444d9a2d97e93f658fab2c228fc6eb3b059d6c14d8bdbdae43b0d70fe22",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b8d368ae-5145-500c-bc82-02edcdda6b09.zip",
+  "preview_file": "preview.jpg"
+}

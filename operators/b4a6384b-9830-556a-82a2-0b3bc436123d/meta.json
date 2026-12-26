@@ -1,0 +1,21 @@
+{
+  "id": "b4a6384b-9830-556a-82a2-0b3bc436123d",
+  "name": "春原瞬",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 2069383,
+  "uncompressed_size": 2138045,
+  "file_count": 7,
+  "sha256": "91e4f4796101744ea4111b18eba2fcba35302d0e32c9903f85999b9ca862c8ae",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b4a6384b-9830-556a-82a2-0b3bc436123d.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "05bfa37a-da80-4be1-b56b-382c12255c74",
+  "name": "微风",
+  "code_name": "BREEZE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:BREEZE - R132,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "医疗",
+    "维多利亚"
+  ],
+  "size": 1382597,
+  "uncompressed_size": 1381921,
+  "file_count": 6,
+  "sha256": "4cdbf165915d310df435a30f281388956dfb9a811cc1ee26e9b799655502c2c5",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/05bfa37a-da80-4be1-b56b-382c12255c74.zip",
+  "preview_file": "preview.jpg"
+}

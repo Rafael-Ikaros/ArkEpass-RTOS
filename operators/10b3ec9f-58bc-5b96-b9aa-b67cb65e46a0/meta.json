@@ -1,0 +1,23 @@
+{
+  "id": "10b3ec9f-58bc-5b96-b9aa-b67cb65e46a0",
+  "name": "春日野穹",
+  "code_name": "12F",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:12F - R303,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 297461,
+  "uncompressed_size": 304343,
+  "file_count": 6,
+  "sha256": "6f22a08e0cdde67b06af26cf31ff321a2700eafaf1a79753c8874c09058470da",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/10b3ec9f-58bc-5b96-b9aa-b67cb65e46a0.zip",
+  "preview_file": "preview.jpg"
+}

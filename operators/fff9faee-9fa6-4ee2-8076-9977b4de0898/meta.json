@@ -1,0 +1,20 @@
+{
+  "id": "fff9faee-9fa6-4ee2-8076-9977b4de0898",
+  "name": "略nd",
+  "code_name": "",
+  "faction": "其他与二创",
+  "author": "ArkEPass Community",
+  "desc": "",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640"
+  ],
+  "size": 2423832,
+  "uncompressed_size": 2423524,
+  "file_count": 3,
+  "sha256": "e0139b5c24df72caa364f3229eed96e27bbd9284ca3a6cfb2d11c6102f2a5835",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/fff9faee-9fa6-4ee2-8076-9977b4de0898.zip",
+  "preview_file": "preview.jpg"
+}

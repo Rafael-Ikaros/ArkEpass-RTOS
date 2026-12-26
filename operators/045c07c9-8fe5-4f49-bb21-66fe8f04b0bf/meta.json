@@ -1,0 +1,23 @@
+{
+  "id": "045c07c9-8fe5-4f49-bb21-66fe8f04b0bf",
+  "name": "缪尔赛思精一(AI生成动态",
+  "code_name": "MUELSYSE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:MUELSYSE - RL09,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "先锋",
+    "哥伦比亚"
+  ],
+  "size": 685679,
+  "uncompressed_size": 684685,
+  "file_count": 6,
+  "sha256": "4c8deecf4c71bb59178fd42c09bad335fa80af9c7da2661c5e38c765c99a7398",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/045c07c9-8fe5-4f49-bb21-66fe8f04b0bf.zip",
+  "preview_file": "preview.jpg"
+}

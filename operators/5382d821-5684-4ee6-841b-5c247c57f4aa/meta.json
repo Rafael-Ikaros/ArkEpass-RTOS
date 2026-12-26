@@ -1,0 +1,22 @@
+{
+  "id": "5382d821-5684-4ee6-841b-5c247c57f4aa",
+  "name": "音濑 小玉（露营）",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1615500,
+  "uncompressed_size": 1614680,
+  "file_count": 6,
+  "sha256": "5b66efe75909d972489785bd806bed36b45efd6f1d8ea990b821d21a5457c44f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/5382d821-5684-4ee6-841b-5c247c57f4aa.zip",
+  "preview_file": "preview.jpg"
+}

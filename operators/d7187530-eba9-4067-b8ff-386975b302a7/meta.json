@@ -1,0 +1,23 @@
+{
+  "id": "d7187530-eba9-4067-b8ff-386975b302a7",
+  "name": "芙宁娜",
+  "code_name": "12F",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:12F - R303,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 6355255,
+  "uncompressed_size": 6354541,
+  "file_count": 6,
+  "sha256": "eb3f4073d463617c7f19aec88e7efb7154a4fe6af3862b3850ec5224f3b8214d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/d7187530-eba9-4067-b8ff-386975b302a7.zip",
+  "preview_file": "preview.jpg"
+}

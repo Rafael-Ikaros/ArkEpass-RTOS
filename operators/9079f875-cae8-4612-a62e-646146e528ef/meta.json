@@ -1,0 +1,22 @@
+{
+  "id": "9079f875-cae8-4612-a62e-646146e528ef",
+  "name": "河和 静子",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1391394,
+  "uncompressed_size": 1390646,
+  "file_count": 6,
+  "sha256": "f60dd2d6251d68ebf5b4a4e445a0679874b1d92ee53af18015114800dfb3098b",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/9079f875-cae8-4612-a62e-646146e528ef.zip",
+  "preview_file": "preview.jpg"
+}

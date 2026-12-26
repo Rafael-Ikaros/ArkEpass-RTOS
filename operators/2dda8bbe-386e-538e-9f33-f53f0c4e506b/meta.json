@@ -1,0 +1,22 @@
+{
+  "id": "2dda8bbe-386e-538e-9f33-f53f0c4e506b",
+  "name": "阿斯卡纶皮肤",
+  "code_name": "ASCALON",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:ASCALON - SW00,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "特种"
+  ],
+  "size": 30263064,
+  "uncompressed_size": 30265474,
+  "file_count": 7,
+  "sha256": "8cb360cb6a6f83436d784aa2635c5e6483c767b99f5cf3837a7e220716453661",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2dda8bbe-386e-538e-9f33-f53f0c4e506b.zip",
+  "preview_file": "preview.jpg"
+}

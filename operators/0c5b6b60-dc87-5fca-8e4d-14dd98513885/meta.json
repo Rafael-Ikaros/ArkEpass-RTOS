@@ -1,0 +1,21 @@
+{
+  "id": "0c5b6b60-dc87-5fca-8e4d-14dd98513885",
+  "name": "歌住樱子 偶像",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 8650597,
+  "uncompressed_size": 8659077,
+  "file_count": 7,
+  "sha256": "5cb021c25f3a9bdbf63e7a09148b563a5462a8a81fc3eb397fe0e16c3eec8839",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/0c5b6b60-dc87-5fca-8e4d-14dd98513885.zip",
+  "preview_file": "preview.jpg"
+}

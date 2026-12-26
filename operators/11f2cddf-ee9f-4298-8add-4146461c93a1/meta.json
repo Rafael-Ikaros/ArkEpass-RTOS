@@ -1,0 +1,20 @@
+{
+  "id": "11f2cddf-ee9f-4298-8add-4146461c93a1",
+  "name": "爱弥斯-EU 横屏纯享版",
+  "code_name": "",
+  "faction": "鸣潮",
+  "author": "ArkEPass Community",
+  "desc": "这自动供料系统（AMS-爱弥斯）真是美味啊 by 澪柒\nQQ 1371434535",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640"
+  ],
+  "size": 11125822,
+  "uncompressed_size": 11125514,
+  "file_count": 3,
+  "sha256": "ffd209de74dd53e1cff7938bef49dcee67496e33587818829c7e36dc40453904",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/11f2cddf-ee9f-4298-8add-4146461c93a1.zip",
+  "preview_file": "preview.jpg"
+}

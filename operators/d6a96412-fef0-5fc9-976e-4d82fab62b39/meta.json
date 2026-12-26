@@ -1,0 +1,22 @@
+{
+  "id": "d6a96412-fef0-5fc9-976e-4d82fab62b39",
+  "name": "死芒",
+  "code_name": "NECRASS",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:NECRASS - DB01,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "术师"
+  ],
+  "size": 4200734,
+  "uncompressed_size": 4203776,
+  "file_count": 7,
+  "sha256": "50d6de5b725186b727a1cd02e3dfe7752ea4fc8b456ace1fbe47e272e1e575ac",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/d6a96412-fef0-5fc9-976e-4d82fab62b39.zip",
+  "preview_file": "preview.jpg"
+}

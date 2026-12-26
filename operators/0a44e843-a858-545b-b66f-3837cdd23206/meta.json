@@ -1,0 +1,22 @@
+{
+  "id": "0a44e843-a858-545b-b66f-3837cdd23206",
+  "name": "昼雪",
+  "code_name": "SNOWSHINE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员昼雪，隶属于罗德岛。在罗德岛与终末地工业合力进行的多次救援行动中，以救援专家的身份解决难题，现以此身份派驻终末地工业开展合作。",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "罗德岛",
+    "终末地"
+  ],
+  "size": 3286734,
+  "uncompressed_size": 3290167,
+  "file_count": 7,
+  "sha256": "d8e92ed070102bf8a66863ef69a2de2fd0a8562b4634041c09ec90fa5266d3e2",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/0a44e843-a858-545b-b66f-3837cdd23206.zip",
+  "preview_file": "preview.jpg"
+}

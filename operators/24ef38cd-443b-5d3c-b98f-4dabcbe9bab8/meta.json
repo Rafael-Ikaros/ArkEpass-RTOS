@@ -1,0 +1,22 @@
+{
+  "id": "24ef38cd-443b-5d3c-b98f-4dabcbe9bab8",
+  "name": "莱万汀",
+  "code_name": "LAEVATAIN",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "再旅者干员莱万汀，由管理员直接引荐加入。结合其本人意愿，在得到人事部门同意及罗德岛授权后，以管理员直属干员的身份入职终末地工业。",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "罗德岛",
+    "终末地"
+  ],
+  "size": 3776976,
+  "uncompressed_size": 3780201,
+  "file_count": 7,
+  "sha256": "60207433ea3eba2a35056cb698ac9c69e9c745489239bc5e8ce1c1ffb1af20e2",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/24ef38cd-443b-5d3c-b98f-4dabcbe9bab8.zip",
+  "preview_file": "preview.jpg"
+}

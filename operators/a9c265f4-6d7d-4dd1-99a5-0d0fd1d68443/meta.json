@@ -1,0 +1,21 @@
+{
+  "id": "a9c265f4-6d7d-4dd1-99a5-0d0fd1d68443",
+  "name": "心夏(第215份素材纪念",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 841707,
+  "uncompressed_size": 840929,
+  "file_count": 5,
+  "sha256": "62a9e133aaea5ef21c60c048bdd7428056c9bbb55aca25fd5ce39c26e6434f96",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a9c265f4-6d7d-4dd1-99a5-0d0fd1d68443.zip",
+  "preview_file": "preview.jpg"
+}

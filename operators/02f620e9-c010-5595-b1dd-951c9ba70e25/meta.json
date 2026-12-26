@@ -1,0 +1,22 @@
+{
+  "id": "02f620e9-c010-5595-b1dd-951c9ba70e25",
+  "name": "赛希",
+  "code_name": "XAIHI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "塞拉菲娜·赛希，隶属于寂语修会。因终末地工业与寂语修会合作开展源石信息技术的研究项目，受修道院长伏龙达推荐，前来终末地供职",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "辅助",
+    "终末地"
+  ],
+  "size": 2644933,
+  "uncompressed_size": 2648351,
+  "file_count": 7,
+  "sha256": "d3d994119116c37ef03a0e88fedef0dc90560c76f7b33acff2f2037f52a00098",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/02f620e9-c010-5595-b1dd-951c9ba70e25.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "27fea277-6389-53f6-bce3-d705e76c4fc9",
+  "name": "谜图二皮 动态",
+  "code_name": "PUZZLE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《谜图二皮静态》静帧制作的 MiniMax-H3 AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "先锋",
+    "维多利亚"
+  ],
+  "size": 954446,
+  "uncompressed_size": 957165,
+  "file_count": 7,
+  "sha256": "08449f1fd229cffa67d85878e2ecfcc5b75a4f312b0ea16c524a7e88c12d3cc9",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/27fea277-6389-53f6-bce3-d705e76c4fc9.zip",
+  "preview_file": "preview.jpg"
+}

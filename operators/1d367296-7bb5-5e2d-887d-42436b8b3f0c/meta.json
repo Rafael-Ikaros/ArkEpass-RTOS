@@ -1,0 +1,23 @@
+{
+  "id": "1d367296-7bb5-5e2d-887d-42436b8b3f0c",
+  "name": "(重置360)澄闪",
+  "code_name": "GOLDENGLOW",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:GOLDENGLOW - VC09,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "维多利亚"
+  ],
+  "size": 3186306,
+  "uncompressed_size": 3185628,
+  "file_count": 6,
+  "sha256": "907d445d1b6f948a2eecd5584b71714ab2e1e0ba89c639c5554bb88f8d6e4232",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/1d367296-7bb5-5e2d-887d-42436b8b3f0c.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "d545deff-e159-5240-8b98-169952506079",
+  "name": "(重置720)博丽灵梦",
+  "code_name": "12F",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:12F - R303,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 4705120,
+  "uncompressed_size": 4704370,
+  "file_count": 6,
+  "sha256": "bde194b93cc1c828f5ae9450b545011f261b4acf9b48db808769d09fc61e55a9",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/d545deff-e159-5240-8b98-169952506079.zip",
+  "preview_file": "preview.jpg"
+}

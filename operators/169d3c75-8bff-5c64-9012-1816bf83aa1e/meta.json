@@ -1,0 +1,23 @@
+{
+  "id": "169d3c75-8bff-5c64-9012-1816bf83aa1e",
+  "name": "稀音EP",
+  "code_name": "SCENE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:SCENE - R162,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "辅助",
+    "萨尔贡"
+  ],
+  "size": 12675181,
+  "uncompressed_size": 12678486,
+  "file_count": 7,
+  "sha256": "248e71ee266ea5ad94668669dc6803b414ea4760e42c425e5eed364fd81941e5",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/169d3c75-8bff-5c64-9012-1816bf83aa1e.zip",
+  "preview_file": "preview.jpg"
+}

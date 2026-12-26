@@ -1,0 +1,21 @@
+{
+  "id": "db0ea3e4-1f41-4dd6-b5b5-a9e1eb8145e1",
+  "name": "YJ网络",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 221540,
+  "uncompressed_size": 220952,
+  "file_count": 5,
+  "sha256": "9f1946d541e384c5f202ba27dacc2b228fb7c92b6c6d849b2146d853e8ac0b95",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/db0ea3e4-1f41-4dd6-b5b5-a9e1eb8145e1.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,22 @@
+{
+  "id": "912f95ac-f47c-4978-8ba2-b6c44b963de4",
+  "name": "天童凯伊",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1313657,
+  "uncompressed_size": 1312807,
+  "file_count": 6,
+  "sha256": "60e0837fdb78ffb32a8b28fcde743fbc9961b6199afba4e28322027d200e6a2c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/912f95ac-f47c-4978-8ba2-b6c44b963de4.zip",
+  "preview_file": "preview.jpg"
+}

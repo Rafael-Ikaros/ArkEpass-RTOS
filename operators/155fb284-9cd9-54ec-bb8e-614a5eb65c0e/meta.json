@@ -1,0 +1,21 @@
+{
+  "id": "155fb284-9cd9-54ec-bb8e-614a5eb65c0e",
+  "name": "Cyrene 昔涟",
+  "code_name": "",
+  "faction": "崩坏·星穹铁道",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:昔涟,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 8358182,
+  "uncompressed_size": 8361628,
+  "file_count": 7,
+  "sha256": "181da2f175813289aaa432d92356feec0b3840cd36c8da0179575ee520a84872",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/155fb284-9cd9-54ec-bb8e-614a5eb65c0e.zip",
+  "preview_file": "preview.jpg"
+}

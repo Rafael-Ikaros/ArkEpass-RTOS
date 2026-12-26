@@ -1,0 +1,21 @@
+{
+  "id": "c49e061d-f6e5-5764-b454-ebb9359988dd",
+  "name": "砂狼 白子（恐怖）",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 4080650,
+  "uncompressed_size": 4089392,
+  "file_count": 7,
+  "sha256": "772459c6b5b2d70efbb1a179c5d2dacfeef332f7aa9b7b87987d7ed64407eb3c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c49e061d-f6e5-5764-b454-ebb9359988dd.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,22 @@
+{
+  "id": "7a713b9f-0f77-4d4c-86e8-4ef1c9905eb5",
+  "name": "黑崎 小雪",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 805127,
+  "uncompressed_size": 804379,
+  "file_count": 6,
+  "sha256": "50e1cb23f30f4eeb62fd656d4b3d0bfc9c36bf0283f62c28ebc03cc4c62f123b",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/7a713b9f-0f77-4d4c-86e8-4ef1c9905eb5.zip",
+  "preview_file": "preview.jpg"
+}

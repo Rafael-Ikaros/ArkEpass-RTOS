@@ -1,0 +1,21 @@
+{
+  "id": "21ad3772-f843-5d3e-9b29-4ea303fef5d4",
+  "name": "黑馆 晴奈_NewYear",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 7469362,
+  "uncompressed_size": 7537509,
+  "file_count": 8,
+  "sha256": "6776ba28ac4d1c0e9c262016e68f5c909af771cd826d7d86ad714032b6048359",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/21ad3772-f843-5d3e-9b29-4ea303fef5d4.zip",
+  "preview_file": "preview.jpg"
+}

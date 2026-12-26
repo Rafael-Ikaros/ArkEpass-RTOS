@@ -1,0 +1,23 @@
+{
+  "id": "51138c76-163a-4182-8fcf-5e3f4350edb6",
+  "name": "艾雅法拉火山旅梦",
+  "code_name": "EYJAFJALLA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:EYJAFJALLA - LN02,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "莱塔尼亚"
+  ],
+  "size": 3101682,
+  "uncompressed_size": 3100788,
+  "file_count": 6,
+  "sha256": "74680c0c01d5cccda9824b8199ac31426382246eee0fbf91d9b844e3bb64e71c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/51138c76-163a-4182-8fcf-5e3f4350edb6.zip",
+  "preview_file": "preview.jpg"
+}

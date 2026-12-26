@@ -1,0 +1,23 @@
+{
+  "id": "3442d7d8-31cc-425e-bb48-a18fa4af1929",
+  "name": "祐天寺若麦",
+  "code_name": "YŪTENJI NYAMU",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:YŪTENJI NYAMU - AM04,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫",
+    "罗德岛"
+  ],
+  "size": 4038258,
+  "uncompressed_size": 4037474,
+  "file_count": 6,
+  "sha256": "42b074ede5f8e00a4af52c4be8a4aae92e7b95fb2d8c67b8a4335f855ded864d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/3442d7d8-31cc-425e-bb48-a18fa4af1929.zip",
+  "preview_file": "preview.jpg"
+}

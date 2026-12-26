@@ -1,0 +1,22 @@
+{
+  "id": "86b933f8-c6b8-5367-8181-d98070f240b4",
+  "name": "罗小黑精二 动态",
+  "code_name": "LUO XIAOHEI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《罗小黑精二静态》静帧制作的 MiniMax-H3 AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "近卫"
+  ],
+  "size": 1066009,
+  "uncompressed_size": 1068053,
+  "file_count": 7,
+  "sha256": "9f7b141628bfa8e678081a0a261d2e8830b775851278b04f42215b73b954ce58",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/86b933f8-c6b8-5367-8181-d98070f240b4.zip",
+  "preview_file": "preview.jpg"
+}

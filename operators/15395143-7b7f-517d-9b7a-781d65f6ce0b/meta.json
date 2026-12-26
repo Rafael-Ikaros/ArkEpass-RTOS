@@ -1,0 +1,21 @@
+{
+  "id": "15395143-7b7f-517d-9b7a-781d65f6ce0b",
+  "name": "别礼",
+  "code_name": "LAST RITE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "终末地"
+  ],
+  "size": 361490,
+  "uncompressed_size": 367059,
+  "file_count": 6,
+  "sha256": "b4d99e9c4e487ca0f99f1242dac180f6459b05f2ef56b3535e856823394b281c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/15395143-7b7f-517d-9b7a-781d65f6ce0b.zip",
+  "preview_file": "preview.jpg"
+}

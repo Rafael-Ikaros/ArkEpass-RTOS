@@ -1,0 +1,21 @@
+{
+  "id": "188a357f-3eb0-4efc-9c3f-33cead8287d0",
+  "name": "Naconeko",
+  "code_name": "",
+  "faction": "其他与二创",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 3007909,
+  "uncompressed_size": 3007321,
+  "file_count": 5,
+  "sha256": "98d07ec24cf407fa718ce41bb173e3823f18a9c9ff9bdefb7fb3b1f605ed1686",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/188a357f-3eb0-4efc-9c3f-33cead8287d0.zip",
+  "preview_file": "preview.jpg"
+}

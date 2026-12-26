@@ -1,0 +1,23 @@
+{
+  "id": "63f86562-fac4-4ac5-844c-56c0b593edda",
+  "name": "荒芜拉普兰德",
+  "code_name": "LAPPLAND",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:LAPPLAND - SR01,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫",
+    "叙拉古"
+  ],
+  "size": 978928,
+  "uncompressed_size": 978108,
+  "file_count": 6,
+  "sha256": "9d36ef9ac8325b7081f8dd3d24043b57fd72e426ca2d34feb41acf790045acf7",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/63f86562-fac4-4ac5-844c-56c0b593edda.zip",
+  "preview_file": "preview.jpg"
+}

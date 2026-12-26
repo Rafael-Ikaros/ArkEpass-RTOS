@@ -1,0 +1,21 @@
+{
+  "id": "4ca8d648-9dd8-5bf7-a8cb-332e7153670a",
+  "name": "古关忧 泳装",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 5983558,
+  "uncompressed_size": 5991973,
+  "file_count": 7,
+  "sha256": "181916c0c43fef8120003e1cd03a3b6baac4c580f9dc92fc1e6be4d3be59b0bf",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/4ca8d648-9dd8-5bf7-a8cb-332e7153670a.zip",
+  "preview_file": "preview.jpg"
+}

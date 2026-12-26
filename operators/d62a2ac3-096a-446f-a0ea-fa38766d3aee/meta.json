@@ -1,0 +1,23 @@
+{
+  "id": "d62a2ac3-096a-446f-a0ea-fa38766d3aee",
+  "name": "波登可EP",
+  "code_name": "PODENCO",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:PODENCO - R157,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 7812604,
+  "uncompressed_size": 7811860,
+  "file_count": 6,
+  "sha256": "9eb7463f54516f2de801d7b711663c99d6001807d5781f2b85d6259b27ff3892",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/d62a2ac3-096a-446f-a0ea-fa38766d3aee.zip",
+  "preview_file": "preview.jpg"
+}

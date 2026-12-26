@@ -1,0 +1,23 @@
+{
+  "id": "6d032c6d-716f-501c-ba91-64b3e94f532a",
+  "name": "(重置360)煌EP",
+  "code_name": "BLAZE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:BLAZE - RE41,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫",
+    "罗德岛"
+  ],
+  "size": 7669050,
+  "uncompressed_size": 7668386,
+  "file_count": 6,
+  "sha256": "163869dfd068bae9d5a9de7f9491ea967721a55c26e77fa2d2642b0b15a6376e",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/6d032c6d-716f-501c-ba91-64b3e94f532a.zip",
+  "preview_file": "preview.jpg"
+}

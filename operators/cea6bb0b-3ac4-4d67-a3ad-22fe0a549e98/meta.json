@@ -1,0 +1,23 @@
+{
+  "id": "cea6bb0b-3ac4-4d67-a3ad-22fe0a549e98",
+  "name": "死芒泳装皮",
+  "code_name": "NECRASS",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:NECRASS - DB01,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "维多利亚"
+  ],
+  "size": 3748033,
+  "uncompressed_size": 3747247,
+  "file_count": 6,
+  "sha256": "73f29908a53e93207202487d40aa2db34a28bf17352d8ee2447c1293879a7b95",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/cea6bb0b-3ac4-4d67-a3ad-22fe0a549e98.zip",
+  "preview_file": "preview.jpg"
+}

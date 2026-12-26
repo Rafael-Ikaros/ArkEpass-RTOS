@@ -1,0 +1,23 @@
+{
+  "id": "eb509962-191c-4da2-9620-3219c1a2bbe4",
+  "name": "调香师",
+  "code_name": "PERFUMER",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:PERFUMER - MN03,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "医疗",
+    "罗德岛"
+  ],
+  "size": 623785,
+  "uncompressed_size": 623073,
+  "file_count": 6,
+  "sha256": "4828d287cbdb151ac200648cc2acc8cb6991983ceb3fc5b7d4037ca077e3f8c5",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/eb509962-191c-4da2-9620-3219c1a2bbe4.zip",
+  "preview_file": "preview.jpg"
+}

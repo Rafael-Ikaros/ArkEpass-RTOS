@@ -1,0 +1,23 @@
+{
+  "id": "97af72ee-b58b-42e7-997f-1f98edfe5a07",
+  "name": "涤火杰西卡",
+  "code_name": "JESSICA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:JESSICA - BS03,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "狙击",
+    "哥伦比亚"
+  ],
+  "size": 1810102,
+  "uncompressed_size": 1809316,
+  "file_count": 6,
+  "sha256": "efdea7a2ec9fbd48763e1e340736da17ed52eef1b34eb99739f45657b36ac05d",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/97af72ee-b58b-42e7-997f-1f98edfe5a07.zip",
+  "preview_file": "preview.jpg"
+}

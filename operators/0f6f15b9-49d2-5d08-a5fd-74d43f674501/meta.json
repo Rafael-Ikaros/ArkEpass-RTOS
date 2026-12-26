@@ -1,0 +1,23 @@
+{
+  "id": "0f6f15b9-49d2-5d08-a5fd-74d43f674501",
+  "name": "洁尔佩塔",
+  "code_name": "GILBERTA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "洁尔佩塔，经罗德岛引荐，加入终末地工业，隶属于特种技术部门。",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "辅助",
+    "罗德岛",
+    "终末地"
+  ],
+  "size": 2555830,
+  "uncompressed_size": 2558394,
+  "file_count": 7,
+  "sha256": "cbe69b6f5b602853275c44071b54c0592cf37fcae12c4354584d93417ee71aca",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/0f6f15b9-49d2-5d08-a5fd-74d43f674501.zip",
+  "preview_file": "preview.jpg"
+}

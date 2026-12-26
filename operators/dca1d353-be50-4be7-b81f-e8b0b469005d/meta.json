@@ -1,0 +1,23 @@
+{
+  "id": "dca1d353-be50-4be7-b81f-e8b0b469005d",
+  "name": "圣聆初雪",
+  "code_name": "PRAMANX THE PRERITA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "EP",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫",
+    "罗德岛"
+  ],
+  "size": 3085050,
+  "uncompressed_size": 3084538,
+  "file_count": 5,
+  "sha256": "e78123940281b0b4ced8ea41ea4e3f9fb95462d361958d8b914fb60f9f9ce74a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/dca1d353-be50-4be7-b81f-e8b0b469005d.zip",
+  "preview_file": "preview.jpg"
+}

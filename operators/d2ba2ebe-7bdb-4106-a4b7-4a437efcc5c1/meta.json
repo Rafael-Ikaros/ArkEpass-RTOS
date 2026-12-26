@@ -1,0 +1,22 @@
+{
+  "id": "d2ba2ebe-7bdb-4106-a4b7-4a437efcc5c1",
+  "name": "远野汉娜(静态",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "静态"
+  ],
+  "size": 186549,
+  "uncompressed_size": 185861,
+  "file_count": 5,
+  "sha256": "6d7911eb815ac7b23e65d2a60783756d0bdf39eacc378a5a3360e6c66e8c3594",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/d2ba2ebe-7bdb-4106-a4b7-4a437efcc5c1.zip",
+  "preview_file": "preview.jpg"
+}

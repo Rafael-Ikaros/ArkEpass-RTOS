@@ -1,0 +1,21 @@
+{
+  "id": "d257c178-7d35-578c-8453-10fa2edca709",
+  "name": "锭前纱织 泳装",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 3711387,
+  "uncompressed_size": 3779959,
+  "file_count": 7,
+  "sha256": "adc032a8591282336fb241c122ab0433c95f6bb60013795ee3a60da63bdcd616",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/d257c178-7d35-578c-8453-10fa2edca709.zip",
+  "preview_file": "preview.jpg"
+}

@@ -1,0 +1,22 @@
+{
+  "id": "efdb0756-fb06-50ba-8851-8b3755ee761d",
+  "name": "埃特拉",
+  "code_name": "ESTELLA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员埃特拉，本名埃特拉·科尔,其在侦察与情报收集方面展现了过人天赋，纳入Z7行动组管理。",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "近卫",
+    "终末地"
+  ],
+  "size": 2712402,
+  "uncompressed_size": 2715942,
+  "file_count": 7,
+  "sha256": "71265e9198e5d6ff4a0e4a943adfd0c5574234f2373579a2fceb47b69fdd0db4",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/efdb0756-fb06-50ba-8851-8b3755ee761d.zip",
+  "preview_file": "preview.jpg"
+}

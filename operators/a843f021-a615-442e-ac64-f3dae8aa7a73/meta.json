@@ -1,0 +1,23 @@
+{
+  "id": "a843f021-a615-442e-ac64-f3dae8aa7a73",
+  "name": "归溟幽灵鲨-生而为一",
+  "code_name": "SPECTER",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:SPECTER - AA02,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "近卫"
+  ],
+  "size": 7173669,
+  "uncompressed_size": 7172577,
+  "file_count": 7,
+  "sha256": "92ceba2fefcb463810303b1dff455788386b5d65cf16c63fa274ea8c3512bfc0",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a843f021-a615-442e-ac64-f3dae8aa7a73.zip",
+  "preview_file": "preview.jpg"
+}

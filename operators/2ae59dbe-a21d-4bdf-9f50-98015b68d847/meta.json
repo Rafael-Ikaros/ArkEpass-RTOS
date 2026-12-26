@@ -1,0 +1,22 @@
+{
+  "id": "2ae59dbe-a21d-4bdf-9f50-98015b68d847",
+  "name": "近卫南",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1726189,
+  "uncompressed_size": 1725381,
+  "file_count": 6,
+  "sha256": "ca0d50ff1f2f44dd485f616283e938de1c0300d1774c4ad65cc3158e6e24a213",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2ae59dbe-a21d-4bdf-9f50-98015b68d847.zip",
+  "preview_file": "preview.jpg"
+}

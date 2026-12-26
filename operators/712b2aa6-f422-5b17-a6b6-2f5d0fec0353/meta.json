@@ -1,0 +1,21 @@
+{
+  "id": "712b2aa6-f422-5b17-a6b6-2f5d0fec0353",
+  "name": "姬木芽瑠",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 7127743,
+  "uncompressed_size": 7136509,
+  "file_count": 7,
+  "sha256": "74f47e4b567e5096c4439a1dcbe174f0d26de25b73beaa314176b9b071b7f4e0",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/712b2aa6-f422-5b17-a6b6-2f5d0fec0353.zip",
+  "preview_file": "preview.jpg"
+}

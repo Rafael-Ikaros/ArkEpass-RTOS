@@ -1,0 +1,23 @@
+{
+  "id": "b0a00651-2a45-40e9-b9ff-7560103462a8",
+  "name": "仇白--霜林醉",
+  "code_name": "QIUBAI",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:QIUBAI - YD20,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "近卫",
+    "炎国"
+  ],
+  "size": 596231,
+  "uncompressed_size": 595423,
+  "file_count": 6,
+  "sha256": "2c83743d11d62488935490b3a88041e3f777502ed3481d2493f9dcae4cb25dc2",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b0a00651-2a45-40e9-b9ff-7560103462a8.zip",
+  "preview_file": "preview.jpg"
+}

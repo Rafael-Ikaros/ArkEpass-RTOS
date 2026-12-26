@@ -1,0 +1,24 @@
+{
+  "id": "2d02eb25-f8d4-453c-a449-83b26b186184",
+  "name": "Fuze(静态",
+  "code_name": "FUZE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:FUZE - RS08,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "静态",
+    "近卫",
+    "罗德岛"
+  ],
+  "size": 160097,
+  "uncompressed_size": 159373,
+  "file_count": 6,
+  "sha256": "3964778728caf48aa761ae61aeb0e6dcbd67c4fb940d7b7c1105ea61f15cebb8",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2d02eb25-f8d4-453c-a449-83b26b186184.zip",
+  "preview_file": "preview.jpg"
+}

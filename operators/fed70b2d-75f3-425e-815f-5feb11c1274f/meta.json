@@ -1,0 +1,23 @@
+{
+  "id": "fed70b2d-75f3-425e-815f-5feb11c1274f",
+  "name": "杏仁",
+  "code_name": "ALMOND",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:ALMOND - BS05,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "特种",
+    "哥伦比亚"
+  ],
+  "size": 2386279,
+  "uncompressed_size": 2385593,
+  "file_count": 6,
+  "sha256": "c0f75a67e6e5030858fb84b7ba46056c297c264f7eb486dd02e8030cce94701f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/fed70b2d-75f3-425e-815f-5feb11c1274f.zip",
+  "preview_file": "preview.jpg"
+}

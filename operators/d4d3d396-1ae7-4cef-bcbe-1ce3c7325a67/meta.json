@@ -1,0 +1,23 @@
+{
+  "id": "d4d3d396-1ae7-4cef-bcbe-1ce3c7325a67",
+  "name": "提丰",
+  "code_name": "TYPHON",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "外服",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "罗德岛"
+  ],
+  "size": 1458917,
+  "uncompressed_size": 2591605,
+  "file_count": 8,
+  "sha256": "91bde40c26f30222e0676e1e0faad62acf2377e3513771a1e03772c03af51ed2",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/d4d3d396-1ae7-4cef-bcbe-1ce3c7325a67.zip",
+  "preview_file": "preview.jpg"
+}

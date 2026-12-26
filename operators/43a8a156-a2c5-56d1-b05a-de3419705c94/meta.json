@@ -1,0 +1,23 @@
+{
+  "id": "43a8a156-a2c5-56d1-b05a-de3419705c94",
+  "name": "(重置360)阿米娅1",
+  "code_name": "AMIYA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:AMIYA - R001,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 17956766,
+  "uncompressed_size": 17956040,
+  "file_count": 6,
+  "sha256": "6f232ba0bfd0f313b24380c3da36af95e60035eda43b1d5a8c044b1dd1038356",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/43a8a156-a2c5-56d1-b05a-de3419705c94.zip",
+  "preview_file": "preview.jpg"
+}

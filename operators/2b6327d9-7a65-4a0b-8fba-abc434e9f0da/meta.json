@@ -1,0 +1,24 @@
+{
+  "id": "2b6327d9-7a65-4a0b-8fba-abc434e9f0da",
+  "name": "桑葚精二(静态",
+  "code_name": "MULBERRY",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:MULBERRY - YD03,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "静态",
+    "医疗",
+    "炎国"
+  ],
+  "size": 148898,
+  "uncompressed_size": 148078,
+  "file_count": 6,
+  "sha256": "c17dc72bdcab7ba42a9781f66b3bba2a2dc738b2af80d9975365e016a519ac93",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2b6327d9-7a65-4a0b-8fba-abc434e9f0da.zip",
+  "preview_file": "preview.jpg"
+}

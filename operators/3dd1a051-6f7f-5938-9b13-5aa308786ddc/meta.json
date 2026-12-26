@@ -1,0 +1,21 @@
+{
+  "id": "3dd1a051-6f7f-5938-9b13-5aa308786ddc",
+  "name": "(重置360)凛冬",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 1237864,
+  "uncompressed_size": 1237296,
+  "file_count": 5,
+  "sha256": "85c28a8ab8ec92c20157d82cdd42623483f3f74fba1db64b270d935e52b6353c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/3dd1a051-6f7f-5938-9b13-5aa308786ddc.zip",
+  "preview_file": "preview.jpg"
+}

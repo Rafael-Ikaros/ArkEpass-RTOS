@@ -1,0 +1,21 @@
+{
+  "id": "fbc4236f-43e2-463e-8d44-1f78910cbc86",
+  "name": "神里绫华",
+  "code_name": "",
+  "faction": "原神",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 1175532,
+  "uncompressed_size": 1174904,
+  "file_count": 5,
+  "sha256": "c5b75ab8d33c3b481f716cf2e44ab7a5d82aa6083b2409669b0629c2ac69508a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/fbc4236f-43e2-463e-8d44-1f78910cbc86.zip",
+  "preview_file": "preview.jpg"
+}

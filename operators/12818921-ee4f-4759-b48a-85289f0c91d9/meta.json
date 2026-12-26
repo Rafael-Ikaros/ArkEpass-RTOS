@@ -1,0 +1,24 @@
+{
+  "id": "12818921-ee4f-4759-b48a-85289f0c91d9",
+  "name": "翎羽皮肤(静态",
+  "code_name": "PLUME",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:PLUME - LT05,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "静态",
+    "先锋",
+    "拉特兰"
+  ],
+  "size": 138690,
+  "uncompressed_size": 137864,
+  "file_count": 6,
+  "sha256": "d1a25e81d3b8db31db5cd603cae8c8ae4dc2c51a3e54bf0ba6927772e333c8e5",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/12818921-ee4f-4759-b48a-85289f0c91d9.zip",
+  "preview_file": "preview.jpg"
+}

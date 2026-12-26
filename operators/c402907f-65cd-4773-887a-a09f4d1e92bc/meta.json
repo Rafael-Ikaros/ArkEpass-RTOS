@@ -1,0 +1,23 @@
+{
+  "id": "c402907f-65cd-4773-887a-a09f4d1e92bc",
+  "name": "缄默德克萨斯",
+  "code_name": "TEXAS",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:TEXAS - PL02,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "先锋",
+    "龙门"
+  ],
+  "size": 608636,
+  "uncompressed_size": 607810,
+  "file_count": 6,
+  "sha256": "0fa2553f8d0403a6c007163ed364ff1ea6587b2470db5bed2fad44702a14f423",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c402907f-65cd-4773-887a-a09f4d1e92bc.zip",
+  "preview_file": "preview.jpg"
+}

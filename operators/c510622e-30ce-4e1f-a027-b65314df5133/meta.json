@@ -1,0 +1,23 @@
+{
+  "id": "c510622e-30ce-4e1f-a027-b65314df5133",
+  "name": "温蒂",
+  "code_name": "WEEDY",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:WEEDY - R117,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "特种",
+    "罗德岛"
+  ],
+  "size": 2979554,
+  "uncompressed_size": 2978868,
+  "file_count": 6,
+  "sha256": "29ba430c6e869f727bc4497591aa169ac134319af34cf5bf8570aa06fbe4ee7f",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c510622e-30ce-4e1f-a027-b65314df5133.zip",
+  "preview_file": "preview.jpg"
+}

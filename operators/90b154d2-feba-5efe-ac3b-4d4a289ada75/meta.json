@@ -1,0 +1,21 @@
+{
+  "id": "90b154d2-feba-5efe-ac3b-4d4a289ada75",
+  "name": "杏山和纱 乐队",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 6258050,
+  "uncompressed_size": 6266332,
+  "file_count": 8,
+  "sha256": "a11d020241be538fb1aad1fa48cfb15c9507c886428b77a9243e6fb6bc753bd6",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/90b154d2-feba-5efe-ac3b-4d4a289ada75.zip",
+  "preview_file": "preview.jpg"
+}

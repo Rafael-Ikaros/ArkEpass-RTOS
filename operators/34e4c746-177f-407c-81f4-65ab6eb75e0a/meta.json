@@ -1,0 +1,21 @@
+{
+  "id": "34e4c746-177f-407c-81f4-65ab6eb75e0a",
+  "name": "普瑞赛斯官图",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 545646,
+  "uncompressed_size": 544958,
+  "file_count": 5,
+  "sha256": "5eb43884e93f521287739fd040a31a765103a30209cc6940b903b2b711808430",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/34e4c746-177f-407c-81f4-65ab6eb75e0a.zip",
+  "preview_file": "preview.jpg"
+}

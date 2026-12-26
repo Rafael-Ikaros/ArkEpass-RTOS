@@ -1,0 +1,21 @@
+{
+  "id": "a8d1e6d7-f3e4-4196-8acd-187f20e56c1b",
+  "name": "可露希尔",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 1437064,
+  "uncompressed_size": 1436436,
+  "file_count": 5,
+  "sha256": "a17e78fe2ae936ad31f786ce6845411f5a0d676b2a163377903ca5fb63df7d3e",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a8d1e6d7-f3e4-4196-8acd-187f20e56c1b.zip",
+  "preview_file": "preview.jpg"
+}

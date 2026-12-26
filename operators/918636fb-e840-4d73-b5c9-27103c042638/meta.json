@@ -1,0 +1,21 @@
+{
+  "id": "918636fb-e840-4d73-b5c9-27103c042638",
+  "name": "NIKO",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 165214,
+  "uncompressed_size": 164666,
+  "file_count": 5,
+  "sha256": "963828268aff04797337afe3703014bdbc8c7846505e4b1cf35a222673ced6e5",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/918636fb-e840-4d73-b5c9-27103c042638.zip",
+  "preview_file": "preview.jpg"
+}

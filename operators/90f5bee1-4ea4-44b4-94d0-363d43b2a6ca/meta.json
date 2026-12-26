@@ -1,0 +1,22 @@
+{
+  "id": "90f5bee1-4ea4-44b4-94d0-363d43b2a6ca",
+  "name": "百合园圣娅",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1280768,
+  "uncompressed_size": 1279876,
+  "file_count": 6,
+  "sha256": "1bbfdf2bd9fba5c709b1c3d4b2e71cbaf879c9fed116ff670f69ac55c2615215",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/90f5bee1-4ea4-44b4-94d0-363d43b2a6ca.zip",
+  "preview_file": "preview.jpg"
+}

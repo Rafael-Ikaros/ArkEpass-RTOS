@@ -1,0 +1,21 @@
+{
+  "id": "1f189e54-9343-535a-9f1e-a4a6cdc1a3a1",
+  "name": "bad apple",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "图片叠加"
+  ],
+  "size": 50249708,
+  "uncompressed_size": 50342001,
+  "file_count": 5,
+  "sha256": "b3fb00f36603345458c9705e4b5735ea03d77928e071fd2282cd1441ac0d3bea",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/1f189e54-9343-535a-9f1e-a4a6cdc1a3a1.zip",
+  "preview_file": "preview.jpg"
+}

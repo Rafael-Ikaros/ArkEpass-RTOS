@@ -1,0 +1,21 @@
+{
+  "id": "cd9b6acf-c993-5271-96b7-0b8b97732169",
+  "name": "早濑 优香",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 4424143,
+  "uncompressed_size": 4487969,
+  "file_count": 8,
+  "sha256": "6abd786def282e40df8ed167221ace1b030d9b08797f3cd8d61f6a9f7d49f3c8",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/cd9b6acf-c993-5271-96b7-0b8b97732169.zip",
+  "preview_file": "preview.jpg"
+}

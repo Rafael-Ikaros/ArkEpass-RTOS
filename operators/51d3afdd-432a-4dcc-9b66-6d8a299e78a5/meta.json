@@ -1,0 +1,21 @@
+{
+  "id": "51d3afdd-432a-4dcc-9b66-6d8a299e78a5",
+  "name": "凛冬",
+  "code_name": "",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:图片,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 1815847,
+  "uncompressed_size": 1815279,
+  "file_count": 5,
+  "sha256": "942173408fbdbccb4e527e2e8859873bbf3c94af79434ddcb462d2fe43f0a5d3",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/51d3afdd-432a-4dcc-9b66-6d8a299e78a5.zip",
+  "preview_file": "preview.jpg"
+}

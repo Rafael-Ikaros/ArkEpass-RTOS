@@ -1,0 +1,20 @@
+{
+  "id": "3b2d8458-bf79-5469-a71a-ae1ff7a20d0c",
+  "name": "新能源ep",
+  "code_name": "",
+  "faction": "其他与二创",
+  "author": "ArkEPass Community",
+  "desc": "无logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280"
+  ],
+  "size": 127803417,
+  "uncompressed_size": 127803415,
+  "file_count": 3,
+  "sha256": "06332d23d98d50e531573a564ace4f93264004e00d8a0346ce4f78de3f19fb57",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/3b2d8458-bf79-5469-a71a-ae1ff7a20d0c.zip",
+  "preview_file": "preview.jpg"
+}

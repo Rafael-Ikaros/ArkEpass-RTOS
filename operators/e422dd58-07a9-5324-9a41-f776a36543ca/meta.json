@@ -1,0 +1,23 @@
+{
+  "id": "e422dd58-07a9-5324-9a41-f776a36543ca",
+  "name": "行著",
+  "code_name": "XINGZHU",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "EP -烛影暖",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "入场动画",
+    "辅助"
+  ],
+  "size": 17874076,
+  "uncompressed_size": 17877841,
+  "file_count": 8,
+  "sha256": "99a1c61248cf3d19aed75651e6634f535506845e222b418c2f84b89b53294c96",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/e422dd58-07a9-5324-9a41-f776a36543ca.zip",
+  "preview_file": "preview.jpg"
+}

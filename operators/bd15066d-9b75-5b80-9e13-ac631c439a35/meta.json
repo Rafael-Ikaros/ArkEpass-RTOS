@@ -1,0 +1,23 @@
+{
+  "id": "bd15066d-9b75-5b80-9e13-ac631c439a35",
+  "name": "(重置360)塑心-无我唯识",
+  "code_name": "VIRTUOSA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:VIRTUOSA - LT22,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "辅助",
+    "拉特兰"
+  ],
+  "size": 15627503,
+  "uncompressed_size": 15626663,
+  "file_count": 6,
+  "sha256": "379fa048a16a30b03eda17c06025999f5e457531caf8feed17593b5b52f19d6a",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/bd15066d-9b75-5b80-9e13-ac631c439a35.zip",
+  "preview_file": "preview.jpg"
+}

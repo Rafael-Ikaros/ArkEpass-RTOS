@@ -1,0 +1,22 @@
+{
+  "id": "f6a2029c-988a-4416-99e0-a734588c110d",
+  "name": "埃特拉",
+  "code_name": "Estella",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "埃特拉，终末地Z7行动组成员，负责情报收集和通信任务，体力很差。",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "终末地"
+  ],
+  "size": 1056853,
+  "uncompressed_size": 1056209,
+  "file_count": 6,
+  "sha256": "5b1403e270b9e1c7886c12c745d0077c001ab759a938b8f529c3affaab90de18",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/f6a2029c-988a-4416-99e0-a734588c110d.zip",
+  "preview_file": "preview.jpg"
+}

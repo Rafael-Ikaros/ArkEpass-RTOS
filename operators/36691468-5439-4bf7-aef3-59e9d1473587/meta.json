@@ -1,0 +1,23 @@
+{
+  "id": "36691468-5439-4bf7-aef3-59e9d1473587",
+  "name": "kfc疯狂星期四",
+  "code_name": "12F",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:12F - R303,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 5175102,
+  "uncompressed_size": 5174280,
+  "file_count": 6,
+  "sha256": "8ca94734522e16e1268ce9a3300cdf1f5b0d45b2547b09a10b068092714583ce",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/36691468-5439-4bf7-aef3-59e9d1473587.zip",
+  "preview_file": "preview.jpg"
+}

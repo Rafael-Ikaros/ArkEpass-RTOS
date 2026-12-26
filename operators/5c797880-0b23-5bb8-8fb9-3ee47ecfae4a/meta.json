@@ -1,0 +1,21 @@
+{
+  "id": "5c797880-0b23-5bb8-8fb9-3ee47ecfae4a",
+  "name": "小钩 晴",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,有入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 2071409,
+  "uncompressed_size": 2135348,
+  "file_count": 8,
+  "sha256": "450093f8de307eb480b81acb99f1ec4add7c7b09d15496112b0f0992db9edc43",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/5c797880-0b23-5bb8-8fb9-3ee47ecfae4a.zip",
+  "preview_file": "preview.jpg"
+}

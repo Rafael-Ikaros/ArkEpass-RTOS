@@ -1,0 +1,23 @@
+{
+  "id": "7a28f0e1-53ae-4e8a-bf4b-ba10e420ec5b",
+  "name": "琪露诺",
+  "code_name": "12F",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:12F - R303,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 13344325,
+  "uncompressed_size": 13343611,
+  "file_count": 6,
+  "sha256": "ccda32e99f10fbf1a9b48e68b532322262083374bf5387dbf9014994af9f4009",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/7a28f0e1-53ae-4e8a-bf4b-ba10e420ec5b.zip",
+  "preview_file": "preview.jpg"
+}

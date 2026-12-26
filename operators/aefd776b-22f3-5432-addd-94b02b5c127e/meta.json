@@ -1,0 +1,21 @@
+{
+  "id": "aefd776b-22f3-5432-addd-94b02b5c127e",
+  "name": "(重置720)亚托莉",
+  "code_name": "",
+  "faction": "动漫与其他二游",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:图片,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "图片叠加"
+  ],
+  "size": 6589473,
+  "uncompressed_size": 6588875,
+  "file_count": 5,
+  "sha256": "71294711e3127a9a22c74b0e766fafd938671f7382a3910a06d249479765d033",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/aefd776b-22f3-5432-addd-94b02b5c127e.zip",
+  "preview_file": "preview.jpg"
+}

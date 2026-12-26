@@ -1,0 +1,21 @@
+{
+  "id": "a4ef8166-8481-50b7-a71d-c023120ef574",
+  "name": "和乐千世 泳装",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 7667147,
+  "uncompressed_size": 7689925,
+  "file_count": 8,
+  "sha256": "1d0a16346ff76496c5a5abc54228e98fe5539d9729bcf52adc3a012bffc5bb3c",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/a4ef8166-8481-50b7-a71d-c023120ef574.zip",
+  "preview_file": "preview.jpg"
+}

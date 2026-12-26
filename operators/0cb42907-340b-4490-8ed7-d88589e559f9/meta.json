@@ -1,0 +1,22 @@
+{
+  "id": "0cb42907-340b-4490-8ed7-d88589e559f9",
+  "name": "京极皋月",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加",
+    "入场动画"
+  ],
+  "size": 1066355,
+  "uncompressed_size": 1065505,
+  "file_count": 6,
+  "sha256": "a49780fafabbb2ab66078ce20f7b203203395cda9ce6302a7a67a03897706d19",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/0cb42907-340b-4490-8ed7-d88589e559f9.zip",
+  "preview_file": "preview.jpg"
+}

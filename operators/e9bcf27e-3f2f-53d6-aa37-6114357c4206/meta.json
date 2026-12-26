@@ -1,0 +1,23 @@
+{
+  "id": "e9bcf27e-3f2f-53d6-aa37-6114357c4206",
+  "name": "娜仁图亚",
+  "code_name": "NARANTUYA",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:NARANTUYA - SG17,有logo,无入场动画.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "狙击",
+    "萨尔贡"
+  ],
+  "size": 5569714,
+  "uncompressed_size": 5572577,
+  "file_count": 7,
+  "sha256": "dfeeba3c0fe9146e29251854fbdce77a194442f5d2f221790b622726135774ea",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/e9bcf27e-3f2f-53d6-aa37-6114357c4206.zip",
+  "preview_file": "preview.jpg"
+}

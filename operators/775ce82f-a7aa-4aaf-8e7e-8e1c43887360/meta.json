@@ -1,0 +1,24 @@
+{
+  "id": "775ce82f-a7aa-4aaf-8e7e-8e1c43887360",
+  "name": "zyxx",
+  "code_name": "HOSHIGUMA THE BREACHER",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:HOSHIGUMA THE BREACHER - LM23,有logo,有入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "入场动画",
+    "重装",
+    "龙门"
+  ],
+  "size": 3574328,
+  "uncompressed_size": 3573566,
+  "file_count": 7,
+  "sha256": "f372a4092b59bb984eaa1a893250cb9c6a4babd758533909c9b241f16d37e0e9",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/775ce82f-a7aa-4aaf-8e7e-8e1c43887360.zip",
+  "preview_file": "preview.jpg"
+}

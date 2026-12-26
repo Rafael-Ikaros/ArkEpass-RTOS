@@ -1,0 +1,23 @@
+{
+  "id": "092c5765-98de-5a58-b98f-4120c14485e6",
+  "name": "(重置720)流明ep",
+  "code_name": "LUMEN",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:LUMEN - II09,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "医疗",
+    "伊比利亚"
+  ],
+  "size": 7944244,
+  "uncompressed_size": 7943544,
+  "file_count": 6,
+  "sha256": "e8b9d74f6ad8b4cdb72e7fd232ba3d75d689b7925e548d4510a7c52ee7125100",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/092c5765-98de-5a58-b98f-4120c14485e6.zip",
+  "preview_file": "preview.jpg"
+}

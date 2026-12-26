@@ -1,0 +1,22 @@
+{
+  "id": "c1f3c88b-9740-5b16-b99b-6033dab83a37",
+  "name": "Ash 动态",
+  "code_name": "ASH",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《Ash静态》静帧制作的 MiniMax-H3 AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "狙击"
+  ],
+  "size": 746453,
+  "uncompressed_size": 752659,
+  "file_count": 7,
+  "sha256": "25c15142a2f048bc72df03f980a4defb9adb2122b116c2aa16837b9b31d2c43b",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c1f3c88b-9740-5b16-b99b-6033dab83a37.zip",
+  "preview_file": "preview.jpg"
+}

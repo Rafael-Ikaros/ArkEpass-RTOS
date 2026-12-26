@@ -1,0 +1,24 @@
+{
+  "id": "b2b99dde-5236-47dc-b2f7-621763c7a119",
+  "name": "溯光星源精二(静态",
+  "code_name": "ASTGENNE",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:ASTGENNE - RL08,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "静态",
+    "术师",
+    "哥伦比亚"
+  ],
+  "size": 184120,
+  "uncompressed_size": 183226,
+  "file_count": 6,
+  "sha256": "feceb55ca2e6b2b620246dde5adb98f17d44397d61a9d8ced46a83e6ea583046",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b2b99dde-5236-47dc-b2f7-621763c7a119.zip",
+  "preview_file": "preview.jpg"
+}

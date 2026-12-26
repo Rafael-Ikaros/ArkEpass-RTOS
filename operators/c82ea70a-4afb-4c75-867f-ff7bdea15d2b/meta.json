@@ -1,0 +1,22 @@
+{
+  "id": "c82ea70a-4afb-4c75-867f-ff7bdea15d2b",
+  "name": "洛茜",
+  "code_name": "Rossi",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "洛茜娜·狼珀·卢皮诺，狼卫的妹妹，狼群的掌上明珠。",
+  "version": "v2.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "终末地"
+  ],
+  "size": 1713624,
+  "uncompressed_size": 1712980,
+  "file_count": 6,
+  "sha256": "50e77a5be46a4173afe624e3ba48bb34c8f11ddff4b0189abed54aa4af8288d5",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/c82ea70a-4afb-4c75-867f-ff7bdea15d2b.zip",
+  "preview_file": "preview.jpg"
+}

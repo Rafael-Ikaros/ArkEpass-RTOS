@@ -1,0 +1,21 @@
+{
+  "id": "2d6f7ddf-9794-5fe3-a31b-57c5ab38f4d0",
+  "name": "栗村爱理 乐队",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive.",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "推荐外置 TF 卡",
+  "tags": [
+    "720x1280",
+    "入场动画"
+  ],
+  "size": 8820724,
+  "uncompressed_size": 8828995,
+  "file_count": 8,
+  "sha256": "5e8bb5a989ce78e6fe37850e1fa0118f45808622545159e9d7ea4e0af4930f9e",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/2d6f7ddf-9794-5fe3-a31b-57c5ab38f4d0.zip",
+  "preview_file": "preview.jpg"
+}

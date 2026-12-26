@@ -1,0 +1,21 @@
+{
+  "id": "5ea28691-6818-4440-baf0-5052bc7d041e",
+  "name": "ARONA",
+  "code_name": "",
+  "faction": "蔚蓝档案",
+  "author": "ArkEPass Community",
+  "desc": "Blue Archive - 一切奇迹的始发点",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "图片叠加"
+  ],
+  "size": 907242,
+  "uncompressed_size": 906596,
+  "file_count": 5,
+  "sha256": "0075747d6207c750bd894a669fc0c358fa6a28805f107093876f303e44325304",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/5ea28691-6818-4440-baf0-5052bc7d041e.zip",
+  "preview_file": "preview.jpg"
+}

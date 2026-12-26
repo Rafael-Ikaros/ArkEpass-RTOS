@@ -1,0 +1,23 @@
+{
+  "id": "1562ed36-d2ee-52ea-91ad-b3227a2ff9e0",
+  "name": "(重置720)空弦",
+  "code_name": "ARCHETTO",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "干员信息:ARCHETTO - LT08,有logo,无入场动画.",
+  "version": "v2.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "狙击",
+    "拉特兰"
+  ],
+  "size": 4434195,
+  "uncompressed_size": 4433517,
+  "file_count": 6,
+  "sha256": "3839a079cc5c47be1490d9f3f2534b462985292e78b81a182d7dfdc382c9de23",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/1562ed36-d2ee-52ea-91ad-b3227a2ff9e0.zip",
+  "preview_file": "preview.jpg"
+}

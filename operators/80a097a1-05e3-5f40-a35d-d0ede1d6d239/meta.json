@@ -1,0 +1,23 @@
+{
+  "id": "80a097a1-05e3-5f40-a35d-d0ede1d6d239",
+  "name": "春日野穹 动态",
+  "code_name": "12F",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "以旧库《春日野穹》静帧制作的 MiniMax-H3 AI动态",
+  "version": "v3.0",
+  "resolution": "720x1280",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "720x1280",
+    "方舟UI",
+    "术师",
+    "罗德岛"
+  ],
+  "size": 814533,
+  "uncompressed_size": 820935,
+  "file_count": 6,
+  "sha256": "ef274536f43cf230b336577c24d0d695569bd072e1b528a190dac488b492dddc",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-1/80a097a1-05e3-5f40-a35d-d0ede1d6d239.zip",
+  "preview_file": "preview.jpg"
+}

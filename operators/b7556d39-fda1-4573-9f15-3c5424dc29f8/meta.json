@@ -1,0 +1,23 @@
+{
+  "id": "b7556d39-fda1-4573-9f15-3c5424dc29f8",
+  "name": "白面鸮",
+  "code_name": "PTILOPSIS",
+  "faction": "明日方舟",
+  "author": "ArkEPass Community",
+  "desc": "(1.4转换)干员信息:PTILOPSIS - RL04,有logo,无入场动画.",
+  "version": "v1.0",
+  "resolution": "360x640",
+  "storage_hint": "板载 Flash / TF 卡均可",
+  "tags": [
+    "360x640",
+    "方舟UI",
+    "医疗",
+    "哥伦比亚"
+  ],
+  "size": 596173,
+  "uncompressed_size": 595461,
+  "file_count": 6,
+  "sha256": "c2e2d4b13a77579050020a2068bf9613785aee6e768076b4993c15e5aa513ce9",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-2/b7556d39-fda1-4573-9f15-3c5424dc29f8.zip",
+  "preview_file": "preview.jpg"
+}
