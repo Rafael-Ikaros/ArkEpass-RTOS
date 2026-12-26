@@ -12,6 +12,7 @@ const client = new EPMWebUSBClient();
 const felClient = new FELWebUSBClient();
 
 const state = {
+  activeTab: 'overview',
   mirror: (typeof localStorage !== 'undefined' && localStorage.getItem('arkepass_web_mirror')) || '',
   devInfo: null,
   felInfo: null,
@@ -509,12 +510,16 @@ async function connectDevice(allowAny = false) {
     updateConnectionUI();
     toast(`已连接设备: ${state.devInfo.model || state.devInfo.serial || 'ArkEPass'}`);
     await syncDeviceTime(false);
-    await Promise.allSettled([
-      refreshDeviceOverview(),
-      scanInstalledAppsOnDevice(),
-      loadLocalOperators(),
-      loadFileManagerDir(state.fmPath),
-    ]);
+    await refreshDeviceOverview();
+    if (state.activeTab === 'apps') {
+      await scanInstalledAppsOnDevice();
+    } else if (state.activeTab === 'operators') {
+      await loadLocalOperators();
+    } else if (state.activeTab === 'wifi') {
+      await refreshWifiAndBambuStatus();
+    } else if (state.activeTab === 'files') {
+      await loadFileManagerDir(state.fmPath);
+    }
   } catch (err) {
     if (err && err.name === 'NotFoundError') return;
     toast(`连接失败: ${err.message || err}`);
@@ -921,23 +926,64 @@ async function fetchWithMirrorFallback(rawUrl, onTry = null) {
   throw lastErr || new Error('所有下载源均失败');
 }
 
+function cleanDirToken(raw) {
+  return String(raw || '')
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^[._]+|[._]+$/g, '')
+    .slice(0, 64);
+}
+
+export function sanitizeOperatorDirId(rawId, epconfigBytes = null) {
+  const primary = cleanDirToken(rawId);
+  if (primary && /[a-zA-Z0-9]/.test(primary)) {
+    return primary;
+  }
+  if (epconfigBytes) {
+    try {
+      const txt =
+        typeof epconfigBytes === 'string'
+          ? epconfigBytes
+          : new TextDecoder().decode(
+              epconfigBytes instanceof Uint8Array ? epconfigBytes : new Uint8Array(epconfigBytes)
+            );
+      const cfg = JSON.parse(txt.replace(/^\uFEFF/, ''));
+      const candidates = [cfg && cfg.uuid, cfg && cfg.id, cfg && cfg.operatorName];
+      for (const c of candidates) {
+        const tok = cleanDirToken(c);
+        if (tok && /[a-zA-Z0-9]/.test(tok)) {
+          return tok;
+        }
+      }
+    } catch {
+      // ignore malformed epconfig.json during fallback dir id extraction
+    }
+  }
+  return `op_${Date.now().toString(36)}`;
+}
+
 async function pushOperatorZipBuffer(opId, arrayBuffer, label) {
   if (!client.connected) {
     toast('请先连接 WebUSB EPM 设备');
     return;
   }
   const toSD = state.opsTarget === 'sd';
+  let lastPct = 10;
   try {
     setProgress('ops', true, 10, `正在浏览器内解压 ${label}…`);
     const { files, suggestedId } = await parseOperatorZip(arrayBuffer);
-    const cleanId = (opId || suggestedId || 'custom_operator').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const epconfigEntry = files.find((f) => f.rel.toLowerCase() === 'epconfig.json');
+    const cleanId = sanitizeOperatorDirId(opId || suggestedId, epconfigEntry ? epconfigEntry.data : null);
     const baseRel = toSD ? `sd/assets/${cleanId}` : `assets/${cleanId}`;
 
     const totalBytes = files.reduce((acc, f) => acc + f.data.length, 0);
     let sentBytes = 0;
 
-    setProgress('ops', true, 18, `创建设备目录 ${baseRel} (${files.length} 个文件)…`);
+    lastPct = 16;
+    setProgress('ops', true, 16, `创建设备目录 ${baseRel} (${files.length} 个文件)…`);
     await client.fileMkdir(baseRel, true);
+    lastPct = 19;
+    setProgress('ops', true, 19, `目录已创建，准备推送 (${files.length} 个文件)…`);
 
     const createdDirs = new Set([baseRel]);
     for (let i = 0; i < files.length; i++) {
@@ -952,23 +998,34 @@ async function pushOperatorZipBuffer(opId, arrayBuffer, label) {
         }
       }
       const fileStart = sentBytes;
+      lastPct = 20 + (totalBytes > 0 ? Math.round((fileStart / totalBytes) * 74) : 0);
+      setProgress(
+        'ops',
+        true,
+        lastPct,
+        `正在写入 (${i + 1}/${files.length}) ${f.rel} (${fmtSize(f.data.length)})…`
+      );
       await client.filePut(fullRel, f.data, (done) => {
         const cur = fileStart + done;
         const pct = 20 + (totalBytes > 0 ? Math.round((cur / totalBytes) * 74) : 74);
+        lastPct = pct;
         setProgress('ops', true, pct, `推送 (${i + 1}/${files.length}) ${f.rel} · ${fmtSize(cur)}/${fmtSize(totalBytes)}`);
       });
       sentBytes += f.data.length;
     }
 
+    lastPct = 96;
     setProgress('ops', true, 96, '推送完成，正在热刷新干员目录 (prts reload)…');
     await client.execCommand('prts reload', 8000).catch(() => {});
+    lastPct = 100;
     setProgress('ops', true, 100, `已推送干员 ${label} -> ${toSD ? '0:/assets/' : '1:/assets/'}${cleanId}`);
     await Promise.allSettled([loadLocalOperators(), refreshDeviceOverview()]);
     toast(`干员「${label}」推送成功并已热刷新！`);
     setTimeout(() => setProgress('ops', false), 1600);
   } catch (err) {
-    setProgress('ops', false);
-    toast(`推送干员失败: ${err.message}`);
+    setProgress('ops', true, lastPct, `推送失败：${err.message}`);
+    appendCli(`[干员推送失败] ${label}: ${err.message}`);
+    toast(`推送干员失败: ${err.message}`, 6000);
   }
 }
 
@@ -1414,9 +1471,13 @@ function init() {
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = btn.dataset.tab;
+      state.activeTab = target;
       document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
       document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${target}`));
-      if (target === 'apps' && state.appsCatalog.length === 0) loadCloudApps();
+      if (target === 'apps') {
+        if (state.appsCatalog.length === 0) loadCloudApps();
+        if (client.connected) scanInstalledAppsOnDevice();
+      }
       if (target === 'operators') {
         if (state.opsCatalog.length === 0) loadCloudOperators();
         if (client.connected) loadLocalOperators();

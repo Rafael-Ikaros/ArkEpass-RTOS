@@ -227,12 +227,20 @@ export function isProtectedEpmPath(raw) {
          low === '0:/epass_cfg_a.bin' || low === '0:/epass_cfg_b.bin';
 }
 
+export function calcBulkInReadSize(remaining, mps = 512, maxChunk = 16384) {
+  const pkt = mps > 0 ? mps : 512;
+  const aligned = Math.ceil(Math.max(1, remaining) / pkt) * pkt;
+  return Math.min(aligned, maxChunk);
+}
+
 export class EPMWebUSBClient {
   constructor() {
     this.device = null;
     this.interfaceNumber = 0;
     this.epOut = 2; // Bulk OUT 0x02
     this.epIn = 1;  // Bulk IN 0x81
+    this.epOutPacketSize = 512;
+    this.epInPacketSize = 512;
     this.reqSeq = 1;
     this._rxBuf = new Uint8Array(0);
     this._queue = Promise.resolve();
@@ -261,13 +269,17 @@ export class EPMWebUSBClient {
         for (const alt of iface.alternates || []) {
           let hasOut = null;
           let hasIn = null;
+          let outPkt = 512;
+          let inPkt = 512;
           for (const ep of alt.endpoints || []) {
             if (ep.type !== 'bulk') continue;
             if (ep.direction === 'out' && (ep.endpointNumber === 2 || hasOut === null)) {
               hasOut = ep.endpointNumber;
+              outPkt = ep.packetSize || 512;
             }
             if (ep.direction === 'in' && (ep.endpointNumber === 1 || hasIn === null)) {
               hasIn = ep.endpointNumber;
+              inPkt = ep.packetSize || 512;
             }
           }
           if (hasOut !== null && hasIn !== null) {
@@ -281,6 +293,8 @@ export class EPMWebUSBClient {
                 alternateSetting: alt.alternateSetting || 0,
                 epOut: hasOut,
                 epIn: hasIn,
+                epOutPacketSize: outPkt,
+                epInPacketSize: inPkt,
               };
             }
           }
@@ -288,7 +302,14 @@ export class EPMWebUSBClient {
       }
     }
     if (best) return best;
-    return { interfaceNumber: 0, alternateSetting: 0, epOut: 2, epIn: 1 };
+    return {
+      interfaceNumber: 0,
+      alternateSetting: 0,
+      epOut: 2,
+      epIn: 1,
+      epOutPacketSize: 512,
+      epInPacketSize: 512,
+    };
   }
 
   async connect({ allowAny = false } = {}) {
@@ -319,6 +340,8 @@ export class EPMWebUSBClient {
     this.interfaceNumber = picked.interfaceNumber;
     this.epOut = picked.epOut;
     this.epIn = picked.epIn;
+    this.epOutPacketSize = picked.epOutPacketSize || 512;
+    this.epInPacketSize = picked.epInPacketSize || 512;
     this.reqSeq = 1;
     this._rxBuf = new Uint8Array(0);
 
@@ -342,22 +365,55 @@ export class EPMWebUSBClient {
     }
   }
 
-  async _writeAll(bytes) {
+  _withTimeout(promise, ms, errMsg) {
+    const limit = ms > 0 ? ms : 15000;
+    let timer = null;
+    return new Promise((resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error(`${errMsg} (超时 ${limit} ms)`));
+      }, limit);
+      Promise.resolve(promise).then(
+        (val) => {
+          clearTimeout(timer);
+          resolve(val);
+        },
+        (err) => {
+          clearTimeout(timer);
+          reject(err);
+        }
+      );
+    });
+  }
+
+  async _writeAll(bytes, timeoutMs = 15000) {
     if (!this.connected) throw new Error('WebUSB 设备未连接');
-    const CHUNK = 32768;
+    const CHUNK = 8192;
+    const deadline = Date.now() + (timeoutMs > 0 ? timeoutMs : 15000);
     for (let off = 0; off < bytes.length; off += CHUNK) {
       const slice = bytes.subarray(off, Math.min(off + CHUNK, bytes.length));
-      const res = await this.device.transferOut(this.epOut, slice);
+      const left = Math.max(500, deadline - Date.now());
+      const res = await this._withTimeout(
+        this.device.transferOut(this.epOut, slice),
+        left,
+        'USB Bulk OUT 写入超时'
+      );
       if (res.status !== 'ok') {
         throw new Error(`USB transferOut 失败: ${res.status}`);
       }
     }
   }
 
-  async _readExact(need) {
+  async _readExact(need, timeoutMs = 15000) {
     if (!this.connected) throw new Error('WebUSB 设备未连接');
+    const deadline = Date.now() + (timeoutMs > 0 ? timeoutMs : 15000);
     while (this._rxBuf.length < need) {
-      const res = await this.device.transferIn(this.epIn, 16384);
+      const ask = calcBulkInReadSize(need - this._rxBuf.length, this.epInPacketSize, 16384);
+      const left = Math.max(500, deadline - Date.now());
+      const res = await this._withTimeout(
+        this.device.transferIn(this.epIn, ask),
+        left,
+        'USB Bulk IN 读取超时'
+      );
       if (res.status === 'stall') {
         await this.device.clearHalt('in', this.epIn);
         throw new Error('USB Bulk IN 端点 Stall');
@@ -378,34 +434,40 @@ export class EPMWebUSBClient {
     return out;
   }
 
-  async _roundtripRaw(msgType, payload) {
+  async _roundtripRaw(msgType, payload, timeoutMs = 15000) {
+    const tmo = timeoutMs > 0 ? timeoutMs : 15000;
     const reqID = this.reqSeq++;
     const frame = encodeFrame(msgType, reqID, payload);
-    await this._writeAll(frame);
-    const hdrRaw = await this._readExact(EPM_HEADER_SIZE);
-    const hdr = parseHeader(hdrRaw);
-    if (hdr.reqID !== reqID) {
-      throw new Error(`EPM reqID 不匹配: got ${hdr.reqID}, want ${reqID}`);
-    }
-    let body = new Uint8Array(0);
-    if (hdr.payloadLen > 0) {
-      body = await this._readExact(hdr.payloadLen);
-      const gotCrc = crc32(body);
-      if (gotCrc !== hdr.payloadCRC) {
-        throw new Error(`EPM 响应 CRC32 校验失败 (got 0x${gotCrc.toString(16)}, want 0x${hdr.payloadCRC.toString(16)})`);
+    try {
+      await this._writeAll(frame, tmo);
+      const hdrRaw = await this._readExact(EPM_HEADER_SIZE, tmo);
+      const hdr = parseHeader(hdrRaw);
+      if (hdr.reqID !== reqID) {
+        throw new Error(`EPM reqID 不匹配: got ${hdr.reqID}, want ${reqID}`);
       }
-    }
-    if (hdr.msgType === EPM_MSG.ERROR) {
-      let msg = 'device error';
-      try {
-        const kv = decodeKV(body);
-        if (kv.message) msg = kv.message;
-      } catch {
-        // fallback generic
+      let body = new Uint8Array(0);
+      if (hdr.payloadLen > 0) {
+        body = await this._readExact(hdr.payloadLen, tmo);
+        const gotCrc = crc32(body);
+        if (gotCrc !== hdr.payloadCRC) {
+          throw new Error(`EPM 响应 CRC32 校验失败 (got 0x${gotCrc.toString(16)}, want 0x${hdr.payloadCRC.toString(16)})`);
+        }
       }
-      throw new Error(`设备返回错误: ${msg}`);
+      if (hdr.msgType === EPM_MSG.ERROR) {
+        let msg = 'device error';
+        try {
+          const kv = decodeKV(body);
+          if (kv.message) msg = kv.message;
+        } catch {
+          // fallback generic
+        }
+        throw new Error(`设备返回错误: ${msg}`);
+      }
+      return { msgType: hdr.msgType, reqID, body };
+    } catch (err) {
+      this._rxBuf = new Uint8Array(0);
+      throw err;
     }
-    return { msgType: hdr.msgType, reqID, body };
   }
 
   hello() {
@@ -532,23 +594,24 @@ export class EPMWebUSBClient {
         encodeKV([
           ['path', relPath],
           ['perm', '0644'],
-        ])
+        ]),
+        20000
       );
 
-      const CHUNK = 16384;
+      const CHUNK = 8192;
       const total = bytes.length;
       for (let off = 0; off < total; off += CHUNK) {
         const end = Math.min(off + CHUNK, total);
         const payload = new Uint8Array(4 + (end - off));
         new DataView(payload.buffer).setUint32(0, tid >>> 0, true);
         payload.set(bytes.subarray(off, end), 4);
-        await this._roundtripRaw(EPM_MSG.FILE_PUT_CHUNK, payload);
+        await this._roundtripRaw(EPM_MSG.FILE_PUT_CHUNK, payload, 20000);
         if (onProgress) onProgress(end, total);
       }
 
       const endBuf = new Uint8Array(4);
       new DataView(endBuf.buffer).setUint32(0, tid >>> 0, true);
-      await this._roundtripRaw(EPM_MSG.FILE_PUT_END, endBuf);
+      await this._roundtripRaw(EPM_MSG.FILE_PUT_END, endBuf, 30000);
       if (onProgress && total === 0) onProgress(0, 0);
     });
   }
@@ -565,7 +628,11 @@ export class EPMWebUSBClient {
       view.setUint32(8, 0, true);
       view.setUint32(12, cmdBytes.length >>> 0, true);
       payload.set(cmdBytes, 16);
-      const { body } = await this._roundtripRaw(EPM_MSG.COMMAND_EXEC, payload);
+      const { body } = await this._roundtripRaw(
+        EPM_MSG.COMMAND_EXEC,
+        payload,
+        Math.max(tmo + 5000, 15000)
+      );
       return parseCommandResult(body);
     });
   }
