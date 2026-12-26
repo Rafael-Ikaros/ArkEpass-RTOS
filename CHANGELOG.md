@@ -2,6 +2,31 @@
 
 本项目遵循语义化版本号规则，从 **`1.0.0`** 起依次递增发布。GitHub Actions 会自动识别本文件顶部最新版本号与对应日志内容并发布正式版 GitHub Release。
 
+## [1.4.0] - 2026-12-27
+
+### 新增特性
+- **12 款完整动态 `.epapp` 应用生态与 `epass_game` 60 FPS 双缓冲 SDK**：
+  - 移植上游 `rhodesepass/epass-applications` 剩余全部 5 款应用（**`flappy_bird`**、**`game_2048`**、**`snake`** 贪吃蛇、**`tetris`** 俄罗斯方块，以及自包含零拷贝内嵌 `scene1.bin` 的 **`epniccc`** ST-NICCC 3D 多边形演示），官方商店应用由 7 款扩展至完整的 **12 款**。
+  - 实现基于可缓存 SDRAM 双缓冲、零占用 `bsp_dma_pool` 的 FreeRTOS `epass_game` 平台层（完整 23 个 SDK 接口，固件总导出符号达 **345 个**），并补齐 POSIX `signal.h` 最小兼容层实现 4 款本地游戏零源码改动编译；将动态应用槽位上限 `EPASS_APP_MAX_DYNAMIC` 提升至 `32`，发版流水线 `store-apps` 自动同步校验阈值更新为 `>= 12`。
+- **WebUSB 在线管理页（GitHub Pages）与 Linux 纯 Go 免 CGO 桌面工具箱**：
+  - 新增零外部 CDN 依赖的 `web/` 纯静态 WebUSB 在线管理台与 `.github/workflows/deploy-pages.yml` 自动部署流水线，支持 macOS / Linux / Chromebook / Windows（Chrome / Edge）零安装直连 EPM 执行自动/手动校时、四向虚拟遥控、12 款云端应用商店安装/卸载、1,180 个云端干员推送（内置纯 JS `STORED` + `DecompressionStream('deflate-raw')` ZIP 解压器）、双盘符文件管理、本地 `.epu` 免拆机 A/B OTA 与交互式 CLI 终端。
+  - 新增纯 Go 免 CGO 的 Linux 桌面端（`ArkEPass-Desktop-Linux-amd64-v1.4.0.tar.gz`），基于 Linux sysfs 与 `usbfs` ioctl 原生支持 USB EPM 管理、MTP 自动识别与 USB FEL 极速线刷，随附 `tools/linux/99-arkepass.rules` 与一键安装脚本 `install-udev.sh`。
+- **主界面按键锁（移植并适配上游 PR #23）**：
+  - 开启 LVGL `LV_USE_ARC` 并新增 `SCREEN_LOCKHINT` 底部半透明玻璃提示条与 72×72 圆环解锁进度条；在「系统设置 → 系统设置」新增「主界面按键锁（默认关闭）」「自动锁定时间（10s / 30s / 1m / 3m / 5m）」「长按解锁时间（1s ~ 5s，默认 3s）」，完整实现单击 KEY1 提示、再次长按 KEY1 进度环解锁、中途松手中断提示与无操作自动回锁（同时始终保留长按电源键应急关机）。
+  - 持久化配置复用 `syscfg.h` 原有保留字节，严格保持 72 字节 `SYSCFG_V1_BASE_SIZE` 100% 向后兼容。
+- **云端 1,180 个双清晰度干员素材库与三轨社区投稿体系**：
+  - 完成 `store-operators` 独立分支 1,180 个双清晰度（360p 轻量版 + 720p 高清版，按 8 大一级作品分类）干员素材库上架与自动索引；新增 `.github/ISSUE_TEMPLATE/operator_submission.yml` 免 Git 投稿表单与 `config.yml` 快捷导航，并配套 `store-operators` 三轨投稿规范。
+- **设备连接自动校时与手动一键校时**：
+  - 在桌面端与 Android 共享 Go 核心中新增 EPM / HTTP（RNDIS / Wi-Fi）连接自动校时（按设备 10 分钟节流去重，切换新设备立即校时，下发 `time set <epoch> <tz_hours>` 或 `GET /api/time`），并在设备总览页增加手动「同步时间」按钮与最近校时状态展示。
+- **官方中文 Wiki 文档体系与 SDK AI 编程助手指南**：
+  - 在 `docs/wiki/` 新增 7 份以源码为唯一真值源的中文专题文档（Wiki 首页、侧边栏、完整用户手册、干员素材制作与投稿指南、第三方 `.epapp` 开发指南、开发者系统架构文档，以及含一键复制 System Context、345 个真实导出符号速查与两套实测可编译单文件模板的 `SDK-AI-Development-Guide.md`），新增 `.github/workflows/sync-wiki.yml` 自动同步至 GitHub Wiki 并同步更新根目录 `README.md`。
+
+### 修复与优化
+- **Allwinner F1C DEBE 末行 1px 白线硬件规避（Issue #22）**：
+  - 在 `bsp/suniv/bsp_disp.h` 新增 `bsp_disp_pin_debe_lastline_argb32()`（钉黑首行与末行最右侧像素并执行 ARM926 D-Cache MVA Clean），接入全部 32-bit ARGB8888 图层提交与刷新路径（`port/drm_warpper_rtos.c`、`port/ui_host.c`、`port/next_ui/ui_plane_next.c`、`port/epass_apps/game_platform_rtos.c`），同时覆盖正装与倒装 BOE 屏并补充主机单元测试。
+- **板端 USB 模式说明与二维码引导优化**：
+  - 重写板端「ePass 管理 (推荐)」与「Web 网卡 (RNDIS)」说明文案（体现 DHCP 自动分配 IP 并移除旧版硬编码 `192.168.7.1` 二维码），在「ePass 管理」提示面板与「快速上手」第 5 页双栏卡片中嵌入可扫码直达本项目 Releases 的下载二维码。
+
 ## [1.3.1] - 2026-12-27
 
 ### 新增特性
