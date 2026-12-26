@@ -1,32 +1,39 @@
 import { EPMWebUSBClient, normalizeEpmPath, isProtectedEpmPath } from './epm-webusb.js';
+import { FELWebUSBClient, parseEPU, defaultSwapBRForScreen } from './fel-webusb.js';
 
 const REPO = 'Rafael-Ikaros/ArkEpass-RTOS';
 const RAW_BASE = `https://raw.githubusercontent.com/${REPO}`;
-const GH_BASE = `https://github.com/${REPO}`;
+const GH_API_LATEST = `https://api.github.com/repos/${REPO}/releases/latest`;
+const GH_RELEASES_PAGE = `https://github.com/${REPO}/releases`;
+const FALLBACK_MIRRORS = ['https://ghfast.top/', 'https://gh-proxy.com/'];
 const OPS_PAGE_SIZE = 24;
 
 const client = new EPMWebUSBClient();
+const felClient = new FELWebUSBClient();
 
 const state = {
-  mirror: localStorage.getItem('arkepass_web_mirror') || '',
+  mirror: (typeof localStorage !== 'undefined' && localStorage.getItem('arkepass_web_mirror')) || '',
   devInfo: null,
+  felInfo: null,
   appsTarget: 'flash',
   opsTarget: 'flash',
   appsCatalog: [],
   installedAppsFlash: new Set(),
   installedAppsSD: new Set(),
+  deviceAppSlugs: new Set(),
+  localOperators: [],
   opsCatalog: [],
   opsFiltered: [],
   opsPage: 1,
   fmDrive: '1:',
   fmPath: '1:/',
-  otaFile: null,
+  loadedFw: null, // { name, bytes, pkg }
+  snapBlobUrl: null,
   cliHistory: [],
   cliHistIdx: -1,
-  busy: false,
 };
 
-const $ = (id) => document.getElementById(id);
+const $ = (id) => (typeof document !== 'undefined' ? document.getElementById(id) : null);
 
 let toastTimer = null;
 function toast(msg, ms = 3200) {
@@ -46,9 +53,9 @@ function fmtSize(bytes) {
   return `${(b / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function applyMirror(rawURL) {
+function applyMirrorWithPrefix(rawURL, prefix) {
   const u = String(rawURL || '').trim();
-  const p = String(state.mirror || '').trim();
+  const p = String(prefix || '').trim();
   if (!u || !p) return u;
   const pref = p.endsWith('/') ? p : `${p}/`;
   if (u.startsWith(pref)) return u;
@@ -60,6 +67,10 @@ function applyMirror(rawURL) {
     return pref + u;
   }
   return u;
+}
+
+function applyMirror(rawURL) {
+  return applyMirrorWithPrefix(rawURL, state.mirror);
 }
 
 async function sha256Hex(bytes) {
@@ -82,6 +93,14 @@ function setProgress(prefix, visible, pct, stage) {
   }
 }
 
+function escapeHtml(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 function formatTimeSyncCommand(date = new Date()) {
   const epoch = Math.floor(date.getTime() / 1000);
   let tzHours = Math.round(-date.getTimezoneOffset() / 60);
@@ -95,12 +114,94 @@ function formatTimeSyncCommand(date = new Date()) {
   return { cmd: `time set ${epoch} ${tzHours}`, display };
 }
 
-function escapeHtml(s) {
-  return String(s || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+// ---- Exported Pure Parsers (verified against real firmware CLI outputs) ----
+
+export function parseOTAStatusText(text) {
+  const raw = String(text || '');
+  const out = {
+    available: raw.includes('OTA A/B Status') || raw.includes('booted=Slot'),
+    soc: '',
+    bootedSlot: '—',
+    activeSlot: '—',
+    confirmedSlot: '—',
+    trialPending: false,
+    triesLeft: 0,
+    rolledBack: false,
+    slotA: '—',
+    slotB: '—',
+    slotAValid: false,
+    slotBValid: false,
+  };
+  const mSoc = raw.match(/SoC=([^)]+)\)/);
+  if (mSoc) out.soc = mSoc[1].trim();
+  const mBoot = raw.match(/booted=Slot\s+([AB])/i);
+  if (mBoot) out.bootedSlot = `Slot ${mBoot[1].toUpperCase()}`;
+  const mAct = raw.match(/active=Slot\s+([AB])/i);
+  if (mAct) out.activeSlot = `Slot ${mAct[1].toUpperCase()}`;
+  const mConf = raw.match(/confirmed=Slot\s+([AB])/i);
+  if (mConf) out.confirmedSlot = `Slot ${mConf[1].toUpperCase()}`;
+  const mTrial = raw.match(/trial=(\d+)/i);
+  if (mTrial) out.trialPending = mTrial[1] === '1';
+  const mTries = raw.match(/tries_left=(\d+)/i);
+  if (mTries) out.triesLeft = Number(mTries[1]);
+  const mRoll = raw.match(/rolled_back=(\d+)/i);
+  if (mRoll) out.rolledBack = mRoll[1] === '1';
+
+  const mA = raw.match(/Slot A:\s*(VALID|EMPTY)\s*\(([^)]*)\)/i);
+  if (mA) {
+    out.slotAValid = mA[1].toUpperCase() === 'VALID';
+    out.slotA = out.slotAValid ? (mA[2].trim() || 'VALID') : 'EMPTY';
+  }
+  const mB = raw.match(/Slot B:\s*(VALID|EMPTY)\s*\(([^)]*)\)/i);
+  if (mB) {
+    out.slotBValid = mB[1].toUpperCase() === 'VALID';
+    out.slotB = out.slotBValid ? (mB[2].trim() || 'VALID') : 'EMPTY';
+  }
+  return out;
+}
+
+export function parseBatteryText(text) {
+  const raw = String(text || '');
+  const mVolt = raw.match(/voltage=(\d+)\s*mV/i);
+  const mPct = raw.match(/pct=(-?\d+)%/i);
+  const mPres = raw.match(/present=(\d)/i);
+  const mChrg = raw.match(/charging=(\d)/i);
+  if (!mVolt && !mPct) return { valid: false, label: '—' };
+  const present = mPres ? mPres[1] === '1' : true;
+  const charging = mChrg ? mChrg[1] === '1' : false;
+  const mv = mVolt ? Number(mVolt[1]) : 0;
+  const pct = mPct ? Number(mPct[1]) : 0;
+  if (!present) {
+    return { valid: true, present: false, mv, pct, charging, label: `USB 供电 (${mv} mV)` };
+  }
+  return {
+    valid: true,
+    present: true,
+    mv,
+    pct,
+    charging,
+    label: `${pct}% · ${(mv / 1000).toFixed(2)}V${charging ? ' ⚡充电中' : ''}`,
+  };
+}
+
+export function parseWifiScanText(text) {
+  const aps = [];
+  const re = /\[\s*(\d+)\]\s+ch=\s*(\d+)\s+rssi=\s*(-?\d+)\s+(\S+)\s+([0-9A-Fa-f:]{17})\s+(.*)$/;
+  for (const line of String(text || '').split('\n')) {
+    const m = line.match(re);
+    if (!m) continue;
+    const ssid = m[6].trim();
+    aps.push({
+      index: Number(m[1]),
+      channel: Number(m[2]),
+      rssi: Number(m[3]),
+      security: m[4].trim(),
+      bssid: m[5].trim(),
+      ssid,
+      hidden: !ssid || ssid === '<hidden>',
+    });
+  }
+  return aps;
 }
 
 // ---- Pure-JS ZIP Extractor (STORED + native DecompressionStream deflate-raw) ----
@@ -115,12 +216,11 @@ async function inflateRawBytes(compBytes) {
   return new Uint8Array(ab);
 }
 
-async function parseZipEntries(arrayBuffer) {
-  const u8 = new Uint8Array(arrayBuffer);
+export async function extractZipRawEntries(arrayBuffer) {
+  const u8 = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
   const view = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
   const decoder = new TextDecoder();
 
-  // Locate End of Central Directory (EOCD) signature 0x06054b50
   const minPos = Math.max(0, u8.length - 65557);
   let eocdOff = -1;
   for (let i = u8.length - 22; i >= minPos; i--) {
@@ -181,12 +281,14 @@ async function parseZipEntries(arrayBuffer) {
     }
     rawFiles.push({ rel: parts.join('/'), data });
   }
+  return rawFiles;
+}
 
+async function parseOperatorZip(arrayBuffer) {
+  const rawFiles = await extractZipRawEntries(arrayBuffer);
   if (rawFiles.length === 0) {
     throw new Error('ZIP 压缩包内没有有效文件');
   }
-
-  // Strip common single top-level directory (matching tools/gen_store_index.py)
   const topDirs = new Set(rawFiles.filter((f) => f.rel.includes('/')).map((f) => f.rel.split('/')[0]));
   const hasRootFile = rawFiles.some((f) => !f.rel.includes('/'));
   let stripPrefix = '';
@@ -195,7 +297,6 @@ async function parseZipEntries(arrayBuffer) {
     suggestedId = [...topDirs][0];
     stripPrefix = `${suggestedId}/`;
   }
-
   const files = rawFiles
     .map((f) => ({
       rel: stripPrefix && f.rel.startsWith(stripPrefix) ? f.rel.slice(stripPrefix.length) : f.rel,
@@ -203,40 +304,82 @@ async function parseZipEntries(arrayBuffer) {
     }))
     .filter((f) => f.rel);
 
-  const hasEpconfig = files.some((f) => f.rel.toLowerCase() === 'epconfig.json');
-  if (!hasEpconfig) {
+  if (!files.some((f) => f.rel.toLowerCase() === 'epconfig.json')) {
     throw new Error('压缩包内未找到 epconfig.json（须位于根目录或单一顶层子目录内）');
   }
-
   return { files, suggestedId };
 }
 
-// ---- Device UI State Synchronization ----
+// ---- Recursive Safe Directory Delete (fixes FatFs f_unlink on non-empty dirs) ----
+
+async function deletePathRecursive(rawOrRelPath, isDirHint = null) {
+  const norm = normalizeEpmPath(rawOrRelPath);
+  if (isProtectedEpmPath(norm.displayPath) || !norm.epmRelPath || norm.epmRelPath === 'sd') {
+    throw new Error(`受保护系统路径禁止删除: ${norm.displayPath}`);
+  }
+
+  let isDir = isDirHint;
+  if (isDir === null) {
+    try {
+      const st = await client.fileStat(norm.epmRelPath);
+      isDir = st.isDir;
+    } catch {
+      isDir = false;
+    }
+  }
+
+  if (isDir) {
+    const listed = await client.fileList(norm.displayPath);
+    for (const f of listed.files) {
+      const childDisp = `${norm.displayPath}/${f}`;
+      if (isProtectedEpmPath(childDisp)) {
+        throw new Error(`目录内含受保护系统文件: ${childDisp}`);
+      }
+      await client.fileDelete(`${norm.epmRelPath}/${f}`);
+    }
+    for (const d of listed.dirs) {
+      await deletePathRecursive(`${norm.displayPath}/${d}`, true);
+    }
+  }
+  await client.fileDelete(norm.epmRelPath);
+}
+
+// ---- Connection & UI State ----
 
 function updateConnectionUI() {
   const on = client.connected;
   $('btn-connect').style.display = on ? 'none' : 'inline-flex';
   $('btn-disconnect').style.display = on ? 'inline-flex' : 'none';
-  $('btn-sync-time').disabled = !on;
-  $('btn-refresh-overview').disabled = !on;
-  $('btn-fm-refresh').disabled = !on;
-  $('btn-fm-mkdir').disabled = !on;
-  $('btn-fm-upload').disabled = !on;
-  $('cli-input').disabled = !on;
-  $('btn-cli-send').disabled = !on;
-  $('btn-ota-start').disabled = !(on && state.otaFile);
 
-  document.querySelectorAll('[data-cmd], [data-cli]').forEach((btn) => {
+  const epmOnlyIds = [
+    'btn-sync-time', 'btn-refresh-overview', 'btn-snap',
+    'rng-brightness', 'btn-apply-brightness', 'sel-usb-mode', 'btn-switch-usb',
+    'btn-apps-list-dev', 'btn-app-stop', 'btn-dbg-install',
+    'btn-local-ops-refresh', 'btn-prts-reload',
+    'btn-wifi-status', 'btn-wifi-scan', 'wifi-ssid', 'wifi-pass',
+    'btn-wifi-connect', 'btn-wifi-disconnect', 'btn-wifi-clear',
+    'btn-fm-refresh', 'btn-fm-mkdir', 'btn-fm-upload',
+    'cli-input', 'btn-cli-send',
+  ];
+  for (const id of epmOnlyIds) {
+    const el = $(id);
+    if (el) el.disabled = !on;
+  }
+  document.querySelectorAll('[data-cmd], [data-cli], [data-fm-jump]').forEach((btn) => {
     btn.disabled = !on;
   });
 
+  $('btn-ota-start').disabled = !(on && state.loadedFw);
+  updateFelUI();
+
   if (!on || !state.devInfo) {
-    $('st-conn').textContent = '未连接（请将设备切至 EPASS 模式）';
+    $('st-conn').textContent = '未连接（请切至 EPASS 模式）';
     $('st-conn').style.color = 'var(--muted)';
     $('st-serial').textContent = '—';
     $('st-model').textContent = '—';
-    $('st-kernel').textContent = '—';
+    $('st-battery').textContent = '—';
     $('st-storage').textContent = '—';
+    $('local-ops-badge').textContent = '未连接';
     return;
   }
 
@@ -245,7 +388,6 @@ function updateConnectionUI() {
   $('st-conn').style.color = 'var(--ok)';
   $('st-serial').textContent = d.serial || '—';
   $('st-model').textContent = [d.model, d.screen].filter(Boolean).join(' · ') || 'ArkEPass';
-  $('st-kernel').textContent = [d.kernel, d.arch].filter(Boolean).join(' / ') || 'FreeRTOS';
   const flashTxt = d.nandTotalBytes
     ? `Flash ${fmtSize(d.nandFreeBytes)}/${fmtSize(d.nandTotalBytes)}`
     : 'Flash —';
@@ -255,13 +397,35 @@ function updateConnectionUI() {
   $('st-storage').textContent = flashTxt + sdTxt;
 }
 
+function updateFelUI() {
+  const felOn = felClient.connected;
+  const badge = $('fel-conn-badge');
+  if (badge) {
+    if (felOn && state.felInfo) {
+      badge.textContent = `FEL 已连接 · ${state.felInfo.socName}`;
+      badge.className = 'badge ok';
+    } else if (felOn) {
+      badge.textContent = 'FEL 已连接 (1F3A:EFE8)';
+      badge.className = 'badge ok';
+    } else {
+      badge.textContent = '未连接 FEL (1F3A:EFE8)';
+      badge.className = 'badge warn';
+    }
+  }
+  if ($('btn-fel-reset')) $('btn-fel-reset').disabled = !felOn;
+  if ($('btn-fel-disconnect')) $('btn-fel-disconnect').style.display = felOn ? 'inline-flex' : 'none';
+  if ($('btn-fel-flash')) {
+    $('btn-fel-flash').disabled = !(felOn && state.loadedFw && state.loadedFw.pkg && state.loadedFw.pkg.isEPU);
+  }
+}
+
 async function syncDeviceTime(manual = false) {
   if (!client.connected) return;
   const { cmd, display } = formatTimeSyncCommand(new Date());
   try {
     const res = await client.execCommand(cmd, 4000);
     if (res.stdout && res.stdout.toLowerCase().includes('unknown command')) {
-      if (manual) toast('当前设备固件暂不支持 time set 校时指令');
+      if (manual) toast('当前固件暂不支持 time set 校时指令');
       return;
     }
     $('st-timesync').textContent = display;
@@ -274,21 +438,32 @@ async function syncDeviceTime(manual = false) {
   }
 }
 
-function parseOTAStatusText(text) {
-  const out = { slot: '—', slotA: '—', slotB: '—', trial: '已确认' };
-  const lines = String(text || '').split('\n');
-  for (const ln of lines) {
-    const mSlot = ln.match(/booted_slot\s*[:=]\s*([AB01])/i) || ln.match(/active\s+slot\s*[:=]\s*([AB])/i);
-    if (mSlot) out.slot = mSlot[1] === '0' ? 'Slot A' : mSlot[1] === '1' ? 'Slot B' : `Slot ${mSlot[1].toUpperCase()}`;
-    const mA = ln.match(/slot[_\s]*A[^A-Za-z0-9]*(.+)/i);
-    if (mA) out.slotA = mA[1].trim();
-    const mB = ln.match(/slot[_\s]*B[^A-Za-z0-9]*(.+)/i);
-    if (mB) out.slotB = mB[1].trim();
-    if (/trial[_\s]*pending\s*[:=]\s*1/i.test(ln) || /试启中|pending/i.test(ln)) {
-      out.trial = '试启待确认';
+// ---- Tab 1: Overview, Screenshot & Quick Controls ----
+
+async function captureScreenshot(silent = false) {
+  if (!client.connected) return;
+  const meta = $('snap-meta');
+  if (!silent) meta.textContent = '正在截取设备实时画面…';
+  try {
+    const res = await client.execCommand('screenshot 1:/_web_snap.bmp', 8000);
+    if (res.stdout && /fail|err|unknown/i.test(res.stdout)) {
+      throw new Error(res.stdout.trim());
     }
+    const bytes = await client.fileGet('_web_snap.bmp');
+    await client.fileDelete('_web_snap.bmp').catch(() => {});
+    const blob = new Blob([bytes], { type: 'image/bmp' });
+    if (state.snapBlobUrl) URL.revokeObjectURL(state.snapBlobUrl);
+    state.snapBlobUrl = URL.createObjectURL(blob);
+    const img = $('snap-img');
+    img.src = state.snapBlobUrl;
+    img.style.display = 'block';
+    $('snap-placeholder').style.display = 'none';
+    const ts = new Date().toLocaleTimeString();
+    meta.textContent = `最新截屏：${ts} · ${fmtSize(bytes.length)}`;
+  } catch (err) {
+    meta.textContent = `截屏失败：${err.message}`;
+    if (!silent) toast(`截屏失败: ${err.message}`);
   }
-  return out;
 }
 
 async function refreshDeviceOverview() {
@@ -296,38 +471,35 @@ async function refreshDeviceOverview() {
   try {
     state.devInfo = await client.devInfo();
     updateConnectionUI();
-    const res = await client.execCommand('ota status', 5000);
-    const txt = (res.stdout || '').trim() || '(无输出)';
-    $('ov-ota-raw').textContent = txt;
-    const parsed = parseOTAStatusText(txt);
-    $('ov-ota-slot').textContent = parsed.slot;
-    $('ov-ota-a').textContent = parsed.slotA;
-    $('ov-ota-b').textContent = parsed.slotB;
-    $('ov-ota-trial').textContent = parsed.trial;
-  } catch (err) {
-    toast(`刷新设备信息失败: ${err.message}`);
-  }
-}
 
-async function scanInstalledAppsOnDevice() {
-  state.installedAppsFlash.clear();
-  state.installedAppsSD.clear();
-  if (!client.connected) return;
-  try {
-    const flashList = await client.fileList('1:/apps');
-    flashList.dirs.forEach((d) => state.installedAppsFlash.add(d));
-  } catch {
-    // 1:/apps may not exist yet
-  }
-  if (state.devInfo && state.devInfo.sdMounted) {
-    try {
-      const sdList = await client.fileList('0:/apps');
-      sdList.dirs.forEach((d) => state.installedAppsSD.add(d));
-    } catch {
-      // 0:/apps may not exist yet
+    const [otaRes, batRes, cfgRes] = await Promise.all([
+      client.execCommand('ota status', 5000).catch(() => ({ stdout: '' })),
+      client.execCommand('bat', 4000).catch(() => ({ stdout: '' })),
+      client.execCommand('syscfg', 4000).catch(() => ({ stdout: '' })),
+    ]);
+
+    const otaTxt = (otaRes.stdout || '').trim() || '(无输出)';
+    $('ov-ota-raw').textContent = otaTxt;
+    const ota = parseOTAStatusText(otaTxt);
+    $('ov-ota-slot').textContent = ota.bootedSlot;
+    $('ov-ota-conf').textContent = ota.available
+      ? `${ota.confirmedSlot} · ${ota.trialPending ? `试启中(${ota.triesLeft})` : '已确认'}`
+      : '—';
+    $('ov-ota-a').textContent = ota.slotA;
+    $('ov-ota-b').textContent = ota.slotB;
+
+    const bat = parseBatteryText(batRes.stdout);
+    $('st-battery').textContent = bat.label;
+
+    const mBright = (cfgRes.stdout || '').match(/bright=(-?\d+)/i);
+    if (mBright) {
+      const b = Math.max(1, Math.min(9, Number(mBright[1]) || 6));
+      $('rng-brightness').value = String(b);
+      $('lbl-brightness').textContent = `${b} / 9`;
     }
+  } catch (err) {
+    toast(`刷新设备状态失败: ${err.message}`);
   }
-  renderAppsGrid();
 }
 
 async function connectDevice(allowAny = false) {
@@ -336,15 +508,15 @@ async function connectDevice(allowAny = false) {
     state.devInfo = await client.devInfo();
     updateConnectionUI();
     toast(`已连接设备: ${state.devInfo.model || state.devInfo.serial || 'ArkEPass'}`);
-    // Auto clock sync on connect
     await syncDeviceTime(false);
     await Promise.allSettled([
       refreshDeviceOverview(),
       scanInstalledAppsOnDevice(),
+      loadLocalOperators(),
       loadFileManagerDir(state.fmPath),
     ]);
   } catch (err) {
-    if (err && err.name === 'NotFoundError') return; // User canceled picker
+    if (err && err.name === 'NotFoundError') return;
     toast(`连接失败: ${err.message || err}`);
     updateConnectionUI();
   }
@@ -355,15 +527,49 @@ async function disconnectDevice() {
   state.devInfo = null;
   state.installedAppsFlash.clear();
   state.installedAppsSD.clear();
+  state.deviceAppSlugs.clear();
+  state.localOperators = [];
   updateConnectionUI();
   renderAppsGrid();
-  toast('已断开 WebUSB 设备');
+  renderLocalOperators();
+  toast('已断开 WebUSB EPM 设备');
 }
 
-// ---- Tab 2: Cloud App Store (store-apps) ----
+// ---- Tab 2: Cloud App Store & Installed Apps ----
+
+async function scanInstalledAppsOnDevice() {
+  state.installedAppsFlash.clear();
+  state.installedAppsSD.clear();
+  state.deviceAppSlugs.clear();
+  if (!client.connected) return;
+  try {
+    const flashList = await client.fileList('1:/apps');
+    flashList.dirs.forEach((d) => {
+      state.installedAppsFlash.add(d);
+      state.deviceAppSlugs.add(d);
+    });
+  } catch { /* ignore */ }
+  if (state.devInfo && state.devInfo.sdMounted) {
+    try {
+      const sdList = await client.fileList('0:/apps');
+      sdList.dirs.forEach((d) => {
+        state.installedAppsSD.add(d);
+        state.deviceAppSlugs.add(d);
+      });
+    } catch { /* ignore */ }
+  }
+  try {
+    const res = await client.execCommand('app list', 5000);
+    for (const line of (res.stdout || '').split('\n')) {
+      const m = line.match(/^\s*\[\d+\]\s+([A-Za-z0-9_-]+)/);
+      if (m) state.deviceAppSlugs.add(m[1]);
+    }
+  } catch { /* ignore */ }
+  renderAppsGrid();
+}
 
 async function loadCloudApps() {
-  $('apps-count-badge').textContent = '加载中...';
+  $('apps-count-badge').textContent = '加载中…';
   try {
     const url = applyMirror(`${RAW_BASE}/store-apps/index.json`);
     const resp = await fetch(url, { cache: 'no-store' });
@@ -374,7 +580,7 @@ async function loadCloudApps() {
     renderAppsGrid();
   } catch (err) {
     $('apps-count-badge').textContent = '加载失败';
-    $('apps-grid').innerHTML = `<div class="card-sub">拉取 store-apps/index.json 失败：${escapeHtml(err.message)}（可尝试切换右上角 GitHub 加速镜像）</div>`;
+    $('apps-grid').innerHTML = `<div class="card-sub">拉取 store-apps/index.json 失败：${escapeHtml(err.message)}（可尝试切换右上角加速镜像）</div>`;
   }
 }
 
@@ -389,7 +595,8 @@ function renderAppsGrid() {
   grid.innerHTML = '';
 
   for (const app of state.appsCatalog) {
-    const installed = instSet.has(app.slug);
+    const installedHere = instSet.has(app.slug);
+    const installedAny = installedHere || state.deviceAppSlugs.has(app.slug);
     const iconUrl = app.icon_path ? applyMirror(`${RAW_BASE}/store-apps/${app.icon_path}`) : '';
     const card = document.createElement('div');
     card.className = 'app-card';
@@ -400,7 +607,7 @@ function renderAppsGrid() {
           <div class="app-name">
             <span>${escapeHtml(app.name || app.slug)}</span>
             <span class="badge">${escapeHtml(app.version || '')}</span>
-            ${installed ? '<span class="badge ok">已安装</span>' : ''}
+            ${installedHere ? '<span class="badge ok">已安装</span>' : (installedAny ? '<span class="badge info">另一盘已装</span>' : '')}
           </div>
           <div class="app-desc">${escapeHtml(app.desc || '')}</div>
         </div>
@@ -408,8 +615,9 @@ function renderAppsGrid() {
       <div class="row spread" style="margin-top:auto">
         <span class="card-sub" style="font-family:var(--mono)">${escapeHtml(app.slug)} · ${fmtSize(app.size)}</span>
         <div class="row">
-          <button type="button" class="sm primary" data-app-install="${escapeHtml(app.slug)}">${installed ? '重装/更新' : '安装'}</button>
-          ${installed ? `<button type="button" class="sm danger" data-app-uninstall="${escapeHtml(app.slug)}">卸载</button>` : ''}
+          ${installedAny && client.connected ? `<button type="button" class="sm success" data-app-run="${escapeHtml(app.slug)}">启动</button>` : ''}
+          <button type="button" class="sm primary" data-app-install="${escapeHtml(app.slug)}">${installedHere ? '重装' : '安装'}</button>
+          ${installedHere ? `<button type="button" class="sm danger" data-app-uninstall="${escapeHtml(app.slug)}">卸载</button>` : ''}
         </div>
       </div>
     `;
@@ -419,7 +627,7 @@ function renderAppsGrid() {
 
 async function installCloudApp(slug) {
   if (!client.connected) {
-    toast('请先连接 WebUSB 设备');
+    toast('请先连接 WebUSB EPM 设备');
     return;
   }
   const app = state.appsCatalog.find((a) => a.slug === slug);
@@ -458,9 +666,7 @@ async function installCloudApp(slug) {
     setProgress('apps', true, 45, `正在创建设备目录 ${baseRel}…`);
     await client.fileMkdir(baseRel, true);
     await client.filePut(`${baseRel}/manifest.json`, manBytes);
-    if (iconBytes) {
-      await client.filePut(`${baseRel}/icon.png`, iconBytes);
-    }
+    if (iconBytes) await client.filePut(`${baseRel}/icon.png`, iconBytes);
     await client.filePut(`${baseRel}/app.epapp`, binBytes, (done, total) => {
       const pct = 50 + (total > 0 ? Math.round((done / total) * 44) : 44);
       setProgress('apps', true, pct, `正在推送 ${app.name} (${fmtSize(done)} / ${fmtSize(total)})…`);
@@ -472,7 +678,7 @@ async function installCloudApp(slug) {
     await scanInstalledAppsOnDevice();
     await refreshDeviceOverview();
     toast(`已安装 ${app.name} 到 ${toSD ? 'TF 卡' : '板载 Flash'}`);
-    setTimeout(() => setProgress('apps', false), 1500);
+    setTimeout(() => setProgress('apps', false), 1400);
   } catch (err) {
     setProgress('apps', false);
     toast(`安装 ${app.name} 失败: ${err.message}`);
@@ -480,19 +686,13 @@ async function installCloudApp(slug) {
 }
 
 async function uninstallCloudApp(slug) {
-  if (!client.connected) {
-    toast('请先连接 WebUSB 设备');
-    return;
-  }
+  if (!client.connected) return;
   const toSD = state.appsTarget === 'sd';
   if (!confirm(`确定从${toSD ? ' TF 卡' : '板载 Flash '}卸载应用「${slug}」吗？`)) return;
-  const baseRel = toSD ? `sd/apps/${slug}` : `apps/${slug}`;
+  const targetDisp = toSD ? `0:/apps/${slug}` : `1:/apps/${slug}`;
   try {
-    setProgress('apps', true, 30, `正在移除 ${baseRel}…`);
-    for (const f of ['app.epapp', 'manifest.json', 'icon.png']) {
-      await client.fileDelete(`${baseRel}/${f}`).catch(() => {});
-    }
-    await client.fileDelete(baseRel).catch(() => {});
+    setProgress('apps', true, 30, `正在递归移除 ${targetDisp}…`);
+    await deletePathRecursive(targetDisp, true);
     await client.execCommand('app reload', 8000).catch(() => {});
     await scanInstalledAppsOnDevice();
     await refreshDeviceOverview();
@@ -504,10 +704,107 @@ async function uninstallCloudApp(slug) {
   }
 }
 
-// ---- Tab 3: Cloud Operator Library (store-operators) ----
+async function installDebugLocalEpapp() {
+  if (!client.connected) {
+    toast('请先连接 WebUSB EPM 设备');
+    return;
+  }
+  const epappFile = $('dbg-epapp-file').files && $('dbg-epapp-file').files[0];
+  const manFile = $('dbg-manifest-file').files && $('dbg-manifest-file').files[0];
+  const iconFile = $('dbg-icon-file').files && $('dbg-icon-file').files[0];
+  if (!epappFile || !manFile) {
+    toast('请同时选择 app.epapp 与 manifest.json');
+    return;
+  }
+  try {
+    const manText = await manFile.text();
+    const manObj = JSON.parse(manText);
+    const slug = String(manObj.slug || '').trim();
+    if (!slug || !/^[A-Za-z0-9_-]{1,19}$/.test(slug)) {
+      throw new Error(`manifest.json 中的 slug 无效: ${slug}`);
+    }
+    const toSD = state.appsTarget === 'sd';
+    const baseRel = toSD ? `sd/apps/${slug}` : `apps/${slug}`;
+    setProgress('apps', true, 10, `调试安装 ${slug} -> ${baseRel}…`);
+    await client.fileMkdir(baseRel, true);
+    await client.filePut(`${baseRel}/manifest.json`, new TextEncoder().encode(manText));
+    if (iconFile) {
+      await client.filePut(`${baseRel}/icon.png`, new Uint8Array(await iconFile.arrayBuffer()));
+    }
+    const bin = new Uint8Array(await epappFile.arrayBuffer());
+    await client.filePut(`${baseRel}/app.epapp`, bin, (done, total) => {
+      setProgress('apps', true, 25 + Math.round((done / Math.max(1, total)) * 68), `上传 ${slug}/app.epapp (${fmtSize(done)}/${fmtSize(total)})…`);
+    });
+    await client.execCommand('app reload', 8000);
+    setProgress('apps', true, 100, `调试安装完成: ${slug}`);
+    await scanInstalledAppsOnDevice();
+    toast(`本地调试应用「${slug}」已安装并热刷新`);
+    setTimeout(() => setProgress('apps', false), 1400);
+  } catch (err) {
+    setProgress('apps', false);
+    toast(`本地调试安装失败: ${err.message}`);
+  }
+}
+
+// ---- Tab 3: On-Device Operators & Cloud Operators (with Auto CORS Mirror Fallback) ----
+
+async function loadLocalOperators() {
+  if (!client.connected) return;
+  const items = [];
+  try {
+    const prtsRes = await client.execCommand('prts status', 5000);
+    const line = (prtsRes.stdout || '').split('\n')[0] || 'prts status 无输出';
+    $('prts-status-line').textContent = line;
+  } catch (err) {
+    $('prts-status-line').textContent = `读取 prts status 失败: ${err.message}`;
+  }
+
+  try {
+    const fl = await client.fileList('1:/assets');
+    fl.dirs.forEach((d) => items.push({ id: d, drive: '1:', path: `1:/assets/${d}`, storage: 'Flash' }));
+  } catch { /* ignore */ }
+  if (state.devInfo && state.devInfo.sdMounted) {
+    try {
+      const sd = await client.fileList('0:/assets');
+      sd.dirs.forEach((d) => items.push({ id: d, drive: '0:', path: `0:/assets/${d}`, storage: 'TF 卡' }));
+    } catch { /* ignore */ }
+  }
+
+  state.localOperators = items;
+  $('local-ops-badge').textContent = `${items.length} 个已装目录`;
+  renderLocalOperators();
+}
+
+function renderLocalOperators() {
+  const box = $('local-ops-list');
+  if (!client.connected) {
+    box.innerHTML = '';
+    return;
+  }
+  if (!state.localOperators.length) {
+    box.innerHTML = '<div class="card-sub">设备 1:/assets/ 与 0:/assets/ 下暂无自定义干员目录（当前使用内置默认回退动画）。</div>';
+    return;
+  }
+  box.innerHTML = '';
+  state.localOperators.forEach((op, idx) => {
+    const el = document.createElement('div');
+    el.className = 'local-op-item';
+    el.innerHTML = `
+      <div style="min-width:0">
+        <div style="font-family:var(--mono);font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">[${idx}] ${escapeHtml(op.id)}</div>
+        <div class="card-sub">${escapeHtml(op.storage)} · ${escapeHtml(op.path)}</div>
+      </div>
+      <div class="row" style="flex-shrink:0">
+        <button type="button" class="sm primary" data-local-op-play="${idx}">播放</button>
+        <button type="button" class="sm danger" data-local-op-del="${escapeHtml(op.path)}">删除</button>
+      </div>
+    `;
+    box.appendChild(el);
+  });
+}
 
 async function loadCloudOperators() {
-  $('ops-count-badge').textContent = '加载中...';
+  $('ops-count-badge').textContent = '加载中…';
   try {
     const url = applyMirror(`${RAW_BASE}/store-operators/index.json`);
     const resp = await fetch(url, { cache: 'no-store' });
@@ -601,15 +898,38 @@ function renderOperatorsPage() {
   $('btn-ops-next').disabled = state.opsPage >= totalPages;
 }
 
+async function fetchWithMirrorFallback(rawUrl, onTry = null) {
+  const prefixes = [];
+  if (state.mirror) prefixes.push(state.mirror);
+  else prefixes.push('');
+  for (const fb of FALLBACK_MIRRORS) {
+    if (!prefixes.includes(fb)) prefixes.push(fb);
+  }
+
+  let lastErr = null;
+  for (const pref of prefixes) {
+    const targetUrl = applyMirrorWithPrefix(rawUrl, pref);
+    if (onTry) onTry(pref || '直连');
+    try {
+      const resp = await fetch(targetUrl);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return await resp.arrayBuffer();
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('所有下载源均失败');
+}
+
 async function pushOperatorZipBuffer(opId, arrayBuffer, label) {
   if (!client.connected) {
-    toast('请先连接 WebUSB 设备');
+    toast('请先连接 WebUSB EPM 设备');
     return;
   }
   const toSD = state.opsTarget === 'sd';
   try {
     setProgress('ops', true, 10, `正在浏览器内解压 ${label}…`);
-    const { files, suggestedId } = await parseZipEntries(arrayBuffer);
+    const { files, suggestedId } = await parseOperatorZip(arrayBuffer);
     const cleanId = (opId || suggestedId || 'custom_operator').replace(/[^a-zA-Z0-9._-]/g, '_');
     const baseRel = toSD ? `sd/assets/${cleanId}` : `assets/${cleanId}`;
 
@@ -643,9 +963,9 @@ async function pushOperatorZipBuffer(opId, arrayBuffer, label) {
     setProgress('ops', true, 96, '推送完成，正在热刷新干员目录 (prts reload)…');
     await client.execCommand('prts reload', 8000).catch(() => {});
     setProgress('ops', true, 100, `已推送干员 ${label} -> ${toSD ? '0:/assets/' : '1:/assets/'}${cleanId}`);
-    await refreshDeviceOverview();
+    await Promise.allSettled([loadLocalOperators(), refreshDeviceOverview()]);
     toast(`干员「${label}」推送成功并已热刷新！`);
-    setTimeout(() => setProgress('ops', false), 1800);
+    setTimeout(() => setProgress('ops', false), 1600);
   } catch (err) {
     setProgress('ops', false);
     toast(`推送干员失败: ${err.message}`);
@@ -654,7 +974,7 @@ async function pushOperatorZipBuffer(opId, arrayBuffer, label) {
 
 async function pushCloudOperator(opId) {
   if (!client.connected) {
-    toast('请先连接 WebUSB 设备');
+    toast('请先连接 WebUSB EPM 设备');
     return;
   }
   const op = state.opsCatalog.find((o) => o.id === opId);
@@ -667,12 +987,10 @@ async function pushCloudOperator(opId) {
     toast('该干员缺少压缩包地址');
     return;
   }
-  const dlUrl = applyMirror(rawUrl);
   try {
-    setProgress('ops', true, 5, `正在下载干员包 ${op.name} (${fmtSize(op.size)})…`);
-    const resp = await fetch(dlUrl);
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const ab = await resp.arrayBuffer();
+    const ab = await fetchWithMirrorFallback(rawUrl, (srcLabel) => {
+      setProgress('ops', true, 5, `正在拉取 ${op.name}（通道：${srcLabel}，${fmtSize(op.size)}）…`);
+    });
     if (op.sha256) {
       const got = await sha256Hex(new Uint8Array(ab));
       if (got && got.toLowerCase() !== String(op.sha256).toLowerCase()) {
@@ -682,17 +1000,77 @@ async function pushCloudOperator(opId) {
     await pushOperatorZipBuffer(op.id, ab, op.name);
   } catch (err) {
     setProgress('ops', false);
+    const dlUrl = applyMirror(rawUrl);
     const openManual = confirm(
-      `浏览器直连下载「${op.name}」失败（${err.message}），可能是 GitHub Release 跨站 CORS 限制。\n\n` +
-      `解决方法：\n1. 切换右上角 GitHub 加速镜像后重试；\n2. 点击「确定」用浏览器下载该 .zip 后直接拖入页面上方导入框。`
+      `自动尝试直连与镜像均未能直接拉取「${op.name}」（${err.message}）。\n\n点击「确定」由浏览器直接下载该 .zip，然后拖入上方「本地导入干员压缩包」框即可一键推送！`
     );
-    if (openManual) {
-      window.open(dlUrl, '_blank', 'noopener');
-    }
+    if (openManual) window.open(dlUrl, '_blank', 'noopener');
   }
 }
 
-// ---- Tab 4: Device File Manager ----
+// ---- Tab 4: Wi-Fi Provisioning & Bambu Status ----
+
+async function refreshWifiAndBambuStatus() {
+  if (!client.connected) return;
+  const outEl = $('wifi-status-out');
+  outEl.textContent = '正在查询 wifi status / wifi cfg / net / bambu stat…';
+  try {
+    const [wSt, wCfg, netRes, bRes] = await Promise.all([
+      client.execCommand('wifi status', 5000).catch((e) => ({ stdout: `[wifi status err] ${e.message}` })),
+      client.execCommand('wifi cfg', 4000).catch(() => ({ stdout: '' })),
+      client.execCommand('net', 4000).catch(() => ({ stdout: '' })),
+      client.execCommand('bambu stat', 4000).catch(() => ({ stdout: '' })),
+    ]);
+    const blocks = [
+      '=== wifi status ===\n' + (wSt.stdout || '(无输出)').trim(),
+      '=== wifi cfg ===\n' + (wCfg.stdout || '(无输出)').trim(),
+      '=== net ===\n' + (netRes.stdout || '(无输出)').trim(),
+      '=== bambu stat ===\n' + (bRes.stdout || '(无输出)').trim(),
+    ];
+    outEl.textContent = blocks.join('\n\n');
+  } catch (err) {
+    outEl.textContent = `查询失败: ${err.message}`;
+  }
+}
+
+async function scanWifiAPs() {
+  if (!client.connected) return;
+  const box = $('wifi-ap-list');
+  box.innerHTML = '<div class="card-sub">正在扫描附近 2.4 GHz Wi-Fi（约需 3~5 秒）…</div>';
+  try {
+    const res = await client.execCommand('wifi scan', 12000);
+    const aps = parseWifiScanText(res.stdout);
+    if (!aps.length) {
+      box.innerHTML = `<div class="card-sub">未扫描到热点：${escapeHtml((res.stdout || '').trim())}</div>`;
+      return;
+    }
+    box.innerHTML = '';
+    for (const ap of aps) {
+      const div = document.createElement('div');
+      div.className = 'wifi-ap';
+      div.dataset.ssid = ap.hidden ? '' : ap.ssid;
+      div.innerHTML = `
+        <div>
+          <strong>${escapeHtml(ap.ssid)}</strong>
+          <div class="card-sub" style="font-family:var(--mono)">CH ${ap.channel} · ${escapeHtml(ap.security)} · ${escapeHtml(ap.bssid)}</div>
+        </div>
+        <span class="badge ${ap.rssi >= -65 ? 'ok' : (ap.rssi >= -80 ? 'warn' : 'danger')}">${ap.rssi} dBm</span>
+      `;
+      div.addEventListener('click', () => {
+        if (!ap.hidden) {
+          $('wifi-ssid').value = ap.ssid;
+          $('wifi-pass').focus();
+          toast(`已选中热点: ${ap.ssid}`);
+        }
+      });
+      box.appendChild(div);
+    }
+  } catch (err) {
+    box.innerHTML = `<div class="card-sub">扫描失败：${escapeHtml(err.message)}</div>`;
+  }
+}
+
+// ---- Tab 5: File Manager ----
 
 function renderBreadcrumbs() {
   const box = $('fm-breadcrumbs');
@@ -754,7 +1132,7 @@ async function loadFileManagerDir(rawPath) {
         <td>
           <div class="row">
             ${!e.isDir ? `<button type="button" class="sm" data-fm-dl="${escapeHtml(e.relPath)}" data-fm-name="${escapeHtml(e.name)}">下载</button>` : ''}
-            <button type="button" class="sm danger" data-fm-del="${escapeHtml(e.relPath)}" data-fm-path="${escapeHtml(e.path)}" ${e.protected ? 'disabled title="受保护系统文件禁止删除"' : ''}>删除</button>
+            <button type="button" class="sm danger" data-fm-del="${escapeHtml(e.path)}" data-fm-isdir="${e.isDir ? '1' : '0'}" ${e.protected ? 'disabled title="受保护系统文件禁止删除"' : ''}>删除</button>
           </div>
         </td>
       `;
@@ -765,39 +1143,76 @@ async function loadFileManagerDir(rawPath) {
   }
 }
 
-// ---- Tab 5: A/B OTA Upgrade ----
+// ---- Tab 6: Unified Firmware Loader (OTA + WebUSB FEL 8s Flasher) & Cloud Releases API ----
 
-function setSelectedOTAFile(file) {
-  state.otaFile = file;
-  $('ota-file-label').textContent = file
-    ? `已选择: ${file.name} (${fmtSize(file.size)})`
-    : '支持标准完整版与大屏精简版 .epu（上传至 1:/update/epass-universal.epu）';
-  $('btn-ota-start').disabled = !(client.connected && file);
+async function handleSelectedFirmwareFile(file) {
+  const badge = $('fw-loaded-badge');
+  const label = $('ota-file-label');
+  try {
+    badge.textContent = '解析校验中…';
+    badge.className = 'badge info';
+    let fwBytes;
+    let fwName = file.name;
+    const rawAb = await file.arrayBuffer();
+
+    if (/\.zip$/i.test(file.name)) {
+      const entries = await extractZipRawEntries(rawAb);
+      const epuEntry = entries.find((e) => /\.epu$/i.test(e.rel));
+      const epfwEntry = entries.find((e) => /\.epfw$/i.test(e.rel) && !/bootloader/i.test(e.rel));
+      const picked = epuEntry || epfwEntry;
+      if (!picked) {
+        throw new Error('ZIP 固件包内未找到 .epu 或 .epfw 文件');
+      }
+      fwBytes = picked.data;
+      fwName = `${file.name} -> ${picked.rel}`;
+    } else {
+      fwBytes = new Uint8Array(rawAb);
+    }
+
+    const pkg = parseEPU(fwBytes);
+    state.loadedFw = { name: fwName, bytes: pkg.raw, pkg };
+    const blDesc = pkg.blSize > 0 ? `含中文 Bootloader (${Math.round(pkg.blSize / 1024)} KiB)` : '不含 Bootloader（仅支持 OTA）';
+    badge.textContent = `${pkg.releaseTag || '已校验'} · ${fmtSize(pkg.raw.length)}`;
+    badge.className = 'badge ok';
+    label.textContent = `已加载：${fwName} · ${pkg.isEPU ? '通用 EPU1' : '单槽 EPFW'} · ${blDesc}`;
+    $('ota-log').textContent = `[固件就绪] ${pkg.releaseTag} (${fmtSize(pkg.raw.length)}) · ${blDesc}`;
+    $('fel-log').textContent = pkg.isEPU
+      ? `[FEL 固件就绪] ${pkg.releaseTag} (${fmtSize(pkg.raw.length)}) · ${blDesc}，连接 FEL 芯片后即可开始 8 秒线刷。`
+      : '[提示] 当前为单槽 .epfw，FEL 8 秒线刷需要完整 epass-universal.epu。';
+    updateConnectionUI();
+    toast(`固件校验通过: ${pkg.releaseTag}`);
+  } catch (err) {
+    state.loadedFw = null;
+    badge.textContent = '解析失败';
+    badge.className = 'badge danger';
+    label.textContent = `固件解析失败：${err.message}`;
+    updateConnectionUI();
+    toast(`固件无效: ${err.message}`);
+  }
 }
 
 async function runOTAFlow() {
-  if (!client.connected || !state.otaFile) return;
-  if (!confirm(`确定上传「${state.otaFile.name}」并刷写到非活动 A/B 槽位吗？\n\n刷写期间请勿拔掉 USB 线。`)) return;
+  if (!client.connected || !state.loadedFw) return;
+  if (!confirm(`确定上传「${state.loadedFw.pkg.releaseTag}」并刷写到非活动 A/B 槽位吗？\n\n刷写期间请勿拔掉 USB 线。`)) return;
 
   const logEl = $('ota-log');
   const appendOta = (line) => {
     logEl.textContent += `\n${line}`;
     logEl.scrollTop = logEl.scrollHeight;
   };
-  logEl.textContent = `[OTA] 准备上传 ${state.otaFile.name} (${fmtSize(state.otaFile.size)})…`;
+  logEl.textContent = `[OTA] 准备上传 ${state.loadedFw.pkg.releaseTag} (${fmtSize(state.loadedFw.bytes.length)})…`;
   $('btn-ota-start').disabled = true;
   $('btn-ota-reboot').style.display = 'none';
 
   try {
-    const data = new Uint8Array(await state.otaFile.arrayBuffer());
     setProgress('ota', true, 2, '创建 1:/update 目录…');
     await client.fileMkdir('update', true).catch(() => {});
 
-    await client.filePut('update/epass-universal.epu', data, (done, total) => {
+    await client.filePut('update/epass-universal.epu', state.loadedFw.bytes, (done, total) => {
       const pct = total > 0 ? Math.round((done / total) * 80) : 80;
       setProgress('ota', true, pct, `正在上传固件 (${fmtSize(done)} / ${fmtSize(total)})…`);
     });
-    appendOta('[OTA] 上传完成，开始执行 ota flash 1:/update/epass-universal.epu …');
+    appendOta('[OTA] 上传完成，执行 ota flash 1:/update/epass-universal.epu …');
     setProgress('ota', true, 85, '板端正在写入非活动槽并校验 CRC32（约需 15~40 秒）…');
 
     const res = await client.execCommand('ota flash 1:/update/epass-universal.epu', 120000);
@@ -812,52 +1227,123 @@ async function runOTAFlow() {
     setProgress('ota', false);
     toast(`OTA 升级失败: ${err.message}`);
   } finally {
-    $('btn-ota-start').disabled = !(client.connected && state.otaFile);
+    $('btn-ota-start').disabled = !(client.connected && state.loadedFw);
   }
 }
 
-async function loadCloudUpdateManifest() {
-  const box = $('ota-cloud-box');
-  box.textContent = '正在拉取 update-manifest.json…';
+async function connectFelDevice() {
+  const logEl = $('fel-log');
   try {
-    const url = applyMirror(`${GH_BASE}/releases/latest/download/update-manifest.json`);
-    const resp = await fetch(url, { cache: 'no-store' });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const m = await resp.json();
-    const fwVer = (m.firmware && m.firmware.version) || '未知';
-    const variants = (m.firmware && m.firmware.variants) || [];
-    const relUrl = m.release_url || `${GH_BASE}/releases`;
+    await felClient.connect({ allowAny: false });
+    const ver = await felClient.verifyDevice();
+    state.felInfo = ver;
+    updateFelUI();
+    logEl.textContent = `[WebUSB FEL] 握手成功：${ver.socName} (ChipID=0x${ver.chipID.toString(16).padStart(8, '0')}, Proto=0x${ver.protocol.toString(16).padStart(4, '0')})`;
+    toast(`已连接全志 FEL 芯片: ${ver.socName}`);
+  } catch (err) {
+    if (err && err.name === 'NotFoundError') return;
+    logEl.textContent = `[WebUSB FEL 连接失败] ${err.message}\n提示：请拔出 TF 卡、按住 FEL 键上电，并在 Windows 下确认 1F3A:EFE8 已绑定 WinUSB 驱动。`;
+    toast(`FEL 连接失败: ${err.message}`);
+    updateFelUI();
+  }
+}
 
+async function runFelFlashFlow() {
+  if (!felClient.connected || !state.loadedFw || !state.loadedFw.pkg.isEPU) return;
+  const factoryClean = $('fel-erase-all').checked;
+  const preconfig = $('fel-preconfig').checked;
+  const opts = {
+    factoryClean,
+    preconfig,
+    boardRev: Number($('fel-board-rev').value || 3),
+    screenType: Number($('fel-screen-type').value || 0),
+    swapBR: $('fel-swap-br').checked,
+    bootMode: Number($('fel-boot-mode').value || 1),
+    brightness: Number($('fel-brightness').value || 6),
+  };
+  if (
+    !confirm(
+      `确定启动 WebUSB FEL 8 秒极速线刷吗？\n\n固件：${state.loadedFw.pkg.releaseTag}\n整片擦除：${factoryClean ? '是（清空板载数据）' : '否（保留数据升级）'}\n硬件预配置：${preconfig ? '启用' : '关闭'}`
+    )
+  ) {
+    return;
+  }
+
+  const logEl = $('fel-log');
+  logEl.textContent = `[WebUSB FEL] 开始 8 秒极速线刷 ${state.loadedFw.pkg.releaseTag}…`;
+  $('btn-fel-flash').disabled = true;
+  try {
+    await felClient.flashSpinand(state.loadedFw.bytes, opts, (pct, stage, line) => {
+      setProgress('fel', true, pct, stage);
+      if (line) {
+        logEl.textContent += `\n${line}`;
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+    });
+    state.felInfo = null;
+    updateFelUI();
+    toast('WebUSB FEL 8 秒线刷完成！设备正在重启');
+  } catch (err) {
+    logEl.textContent += `\n[WebUSB FEL 失败] ${err.message}`;
+    setProgress('fel', false);
+    toast(`FEL 线刷失败: ${err.message}`);
+    updateFelUI();
+  }
+}
+
+async function loadCloudLatestRelease() {
+  const box = $('ota-cloud-box');
+  box.textContent = '正在通过 GitHub REST API 查询最新版本…';
+  try {
+    const resp = await fetch(GH_API_LATEST, {
+      headers: { Accept: 'application/vnd.github+json' },
+      cache: 'no-store',
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const rel = await resp.json();
+    const assets = Array.isArray(rel.assets) ? rel.assets : [];
+    const pubDate = rel.published_at ? new Date(rel.published_at).toLocaleString() : '—';
+
+    const interesting = assets.filter((a) => /\.(zip|tar\.gz|apk|epu)$/i.test(a.name));
     let html = `<div class="kv-grid" style="margin-bottom:10px">
-      <div class="kv"><div class="k">云端最新固件版本</div><div class="v">${escapeHtml(fwVer)}</div></div>
-      <div class="kv"><div class="k">发布时间</div><div class="v">${escapeHtml(m.published_at || '—')}</div></div>
+      <div class="kv"><div class="k">最新正式版本</div><div class="v">${escapeHtml(rel.tag_name || rel.name || '—')}</div></div>
+      <div class="kv"><div class="k">发布时间</div><div class="v">${escapeHtml(pubDate)}</div></div>
+      <div class="kv"><div class="k">发布页</div><div class="v"><a href="${escapeHtml(rel.html_url || GH_RELEASES_PAGE)}" target="_blank" rel="noopener">GitHub Releases ↗</a></div></div>
     </div>`;
-    for (const v of variants) {
-      const asset = v.epu || v.bundle;
-      const dlLink = asset && asset.url ? applyMirror(asset.url) : relUrl;
-      html += `<div class="kv" style="margin-bottom:8px">
-        <div class="row spread">
-          <div>
-            <strong>${escapeHtml(v.label || v.id)}</strong>
-            <div class="card-sub">${escapeHtml(v.desc || '')}</div>
+
+    if (interesting.length) {
+      html += '<div class="kv-grid">';
+      for (const a of interesting) {
+        const dl = applyMirror(a.browser_download_url);
+        let tagLabel = '附件';
+        if (/Firmware-Standard/i.test(a.name)) tagLabel = '标准完整版固件 (.zip)';
+        else if (/Firmware-Lite/i.test(a.name)) tagLabel = '大屏精简版固件 (.zip)';
+        else if (/Desktop-Win64/i.test(a.name)) tagLabel = 'Windows 桌面工具箱';
+        else if (/Desktop-Linux/i.test(a.name)) tagLabel = 'Linux 纯 Go 工具箱';
+        else if (/Android/i.test(a.name)) tagLabel = 'Android 配套端 APK';
+
+        html += `<div class="kv">
+          <div class="k">${escapeHtml(tagLabel)} · ${fmtSize(a.size)}</div>
+          <div class="row spread" style="margin-top:6px">
+            <span style="font-family:var(--mono);font-size:11.5px;word-break:break-all">${escapeHtml(a.name)}</span>
+            <a href="${escapeHtml(dl)}" target="_blank" rel="noopener"><button type="button" class="sm primary">下载 ↗</button></a>
           </div>
-          <a href="${escapeHtml(dlLink)}" target="_blank" rel="noopener">
-            <button type="button" class="sm primary">下载 ${escapeHtml(asset ? asset.name : '固件包')} ↗</button>
-          </a>
-        </div>
-      </div>`;
+        </div>`;
+      }
+      html += '</div>';
     }
-    html += `<div class="card-sub">下载后解压出 <code>epass-universal.epu</code> 并拖入左侧即可通过 WebUSB 免拆机升级。</div>`;
+    html += '<div class="card-sub" style="margin-top:8px">提示：下载 Standard / Lite 固件 <code>.zip</code> 后无需解压，直接拖入本页最上方「统一固件加载区」即可用于 OTA 或 FEL 8 秒线刷！</div>';
     box.innerHTML = html;
   } catch (err) {
-    box.innerHTML = `<div class="card-sub">拉取云端清单失败：${escapeHtml(err.message)}。可切换右上角镜像或直接前往 <a href="${GH_BASE}/releases" target="_blank" rel="noopener">GitHub Releases ↗</a> 下载最新固件包。</div>`;
+    box.innerHTML = `<div class="card-sub">查询失败：${escapeHtml(err.message)}。请直接访问 <a href="${GH_RELEASES_PAGE}" target="_blank" rel="noopener">GitHub Releases ↗</a> 下载最新固件包。</div>`;
   }
 }
 
-// ---- Tab 6: CLI ----
+// ---- Tab 7: CLI & Kernel Logs ----
 
 function appendCli(text) {
   const out = $('cli-output');
+  if (!out) return;
   out.textContent += (out.textContent ? '\n' : '') + text;
   out.scrollTop = out.scrollHeight;
 }
@@ -866,7 +1352,7 @@ async function runCliCommand(cmd) {
   const c = String(cmd || '').trim();
   if (!c) return;
   if (!client.connected) {
-    toast('请先连接 WebUSB 设备');
+    toast('请先连接 WebUSB EPM 设备');
     return;
   }
   appendCli(`$ ${c}`);
@@ -879,7 +1365,7 @@ async function runCliCommand(cmd) {
   }
 }
 
-// ---- Wire Events & Bootstrap ----
+// ---- DOM Bootstrap ----
 
 function bindDropzone(zoneEl, inputEl, onFile) {
   zoneEl.addEventListener('click', () => inputEl.click());
@@ -905,10 +1391,14 @@ function init() {
   if (!EPMWebUSBClient.isSupported()) {
     $('compat-banner').style.display = 'flex';
     $('btn-connect').disabled = true;
+    $('btn-fel-connect').disabled = true;
   } else {
     navigator.usb.addEventListener('disconnect', (ev) => {
-      if (client.device && ev.device === client.device) {
-        disconnectDevice();
+      if (client.device && ev.device === client.device) disconnectDevice();
+      if (felClient.device && ev.device === felClient.device) {
+        felClient.disconnect();
+        state.felInfo = null;
+        updateFelUI();
       }
     });
   }
@@ -920,19 +1410,24 @@ function init() {
     toast(state.mirror ? `已切换加速镜像: ${state.mirror}` : '已切换为 GitHub 直连');
   });
 
-  // Tabs
+  // 7 Tabs
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = btn.dataset.tab;
       document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
       document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${target}`));
       if (target === 'apps' && state.appsCatalog.length === 0) loadCloudApps();
-      if (target === 'operators' && state.opsCatalog.length === 0) loadCloudOperators();
+      if (target === 'operators') {
+        if (state.opsCatalog.length === 0) loadCloudOperators();
+        if (client.connected) loadLocalOperators();
+      }
+      if (target === 'wifi' && client.connected) refreshWifiAndBambuStatus();
       if (target === 'files' && client.connected) loadFileManagerDir(state.fmPath);
+      if (target === 'flash' && $('ota-cloud-box').textContent.includes('点击')) loadCloudLatestRelease();
     });
   });
 
-  // Topbar actions
+  // Topbar
   $('btn-connect').addEventListener('click', () => connectDevice(false));
   $('link-connect-any').addEventListener('click', (e) => {
     e.preventDefault();
@@ -941,8 +1436,9 @@ function init() {
   $('btn-disconnect').addEventListener('click', () => disconnectDevice());
   $('btn-sync-time').addEventListener('click', () => syncDeviceTime(true));
   $('btn-refresh-overview').addEventListener('click', () => refreshDeviceOverview());
+  $('btn-snap').addEventListener('click', () => captureScreenshot(false));
 
-  // Remote & quick commands
+  // Tab 1: Remote & Quick Controls
   document.querySelectorAll('[data-cmd]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const cmd = btn.dataset.cmd;
@@ -950,14 +1446,61 @@ function init() {
       try {
         const res = await client.execCommand(cmd, 8000);
         toast(res.stdout ? res.stdout.trim().slice(0, 80) : `已执行: ${cmd}`);
+        if (btn.dataset.remote === '1' && $('chk-auto-snap').checked) {
+          setTimeout(() => captureScreenshot(true), 260);
+        }
       } catch (err) {
         toast(`指令失败: ${err.message}`);
       }
     });
   });
 
-  // Apps tab
+  $('rng-brightness').addEventListener('input', (e) => {
+    $('lbl-brightness').textContent = `${e.target.value} / 9`;
+  });
+  $('btn-apply-brightness').addEventListener('click', async () => {
+    if (!client.connected) return;
+    const lv = Math.max(1, Math.min(9, Number($('rng-brightness').value) || 6));
+    const pwm = Math.max(20, Math.round((lv * 255) / 9));
+    try {
+      await client.execCommand(`syscfg set brightness ${lv}`, 4000);
+      await client.execCommand(`bl ${pwm}`, 4000).catch(() => {});
+      await client.execCommand('syscfg save', 4000);
+      toast(`背光亮度已设为 ${lv} / 9 并保存`);
+    } catch (err) {
+      toast(`亮度设置失败: ${err.message}`);
+    }
+  });
+  $('btn-switch-usb').addEventListener('click', async () => {
+    if (!client.connected) return;
+    const mode = $('sel-usb-mode').value;
+    if (mode !== 'epm' && !confirm(`切换到 USB 模式「${mode}」后，设备将重新枚举 USB，当前 WebUSB 会话将断开，确定继续吗？`)) {
+      return;
+    }
+    try {
+      const res = await client.execCommand(`usb mode ${mode}`, 5000);
+      toast(res.stdout ? res.stdout.trim() : `已切换至 USB ${mode}`);
+    } catch (err) {
+      toast(`切换失败: ${err.message}`);
+    }
+  });
+
+  // Tab 2: Apps
   $('btn-apps-refresh').addEventListener('click', () => loadCloudApps());
+  $('btn-apps-list-dev').addEventListener('click', async () => {
+    await scanInstalledAppsOnDevice();
+    toast(`已刷新设备应用列表（共 ${state.deviceAppSlugs.size} 个）`);
+  });
+  $('btn-app-stop').addEventListener('click', async () => {
+    if (!client.connected) return;
+    try {
+      const res = await client.execCommand('app stop', 5000);
+      toast((res.stdout || '已发送停止前台应用指令').trim());
+    } catch (err) {
+      toast(`停止失败: ${err.message}`);
+    }
+  });
+  $('btn-dbg-install').addEventListener('click', () => installDebugLocalEpapp());
   document.querySelectorAll('#apps-target-seg button').forEach((b) => {
     b.addEventListener('click', () => {
       state.appsTarget = b.dataset.target;
@@ -965,14 +1508,62 @@ function init() {
       renderAppsGrid();
     });
   });
-  $('apps-grid').addEventListener('click', (e) => {
+  $('apps-grid').addEventListener('click', async (e) => {
+    const runBtn = e.target.closest('[data-app-run]');
+    if (runBtn) {
+      try {
+        const res = await client.execCommand(`app run ${runBtn.dataset.appRun}`, 6000);
+        toast((res.stdout || `已启动 ${runBtn.dataset.appRun}`).trim());
+      } catch (err) {
+        toast(`启动失败: ${err.message}`);
+      }
+      return;
+    }
     const inst = e.target.closest('[data-app-install]');
     if (inst) installCloudApp(inst.dataset.appInstall);
     const uninst = e.target.closest('[data-app-uninstall]');
     if (uninst) uninstallCloudApp(uninst.dataset.appUninstall);
   });
 
-  // Operators tab
+  // Tab 3: Operators
+  $('btn-local-ops-refresh').addEventListener('click', () => loadLocalOperators());
+  $('btn-prts-reload').addEventListener('click', async () => {
+    if (!client.connected) return;
+    try {
+      const res = await client.execCommand('prts reload', 8000);
+      toast((res.stdout || '已热刷新干员目录').trim());
+      await loadLocalOperators();
+    } catch (err) {
+      toast(`热刷新失败: ${err.message}`);
+    }
+  });
+  $('local-ops-list').addEventListener('click', async (e) => {
+    const playBtn = e.target.closest('[data-local-op-play]');
+    if (playBtn) {
+      try {
+        const res = await client.execCommand(`prts op ${playBtn.dataset.localOpPlay}`, 5000);
+        toast((res.stdout || `已切换干员 #${playBtn.dataset.localOpPlay}`).trim());
+        await loadLocalOperators();
+      } catch (err) {
+        toast(`切换失败: ${err.message}`);
+      }
+      return;
+    }
+    const delBtn = e.target.closest('[data-local-op-del]');
+    if (delBtn) {
+      const target = delBtn.dataset.localOpDel;
+      if (!confirm(`确定递归删除干员目录「${target}」并释放空间吗？`)) return;
+      try {
+        await deletePathRecursive(target, true);
+        await client.execCommand('prts reload', 8000).catch(() => {});
+        toast(`已删除 ${target}`);
+        await Promise.allSettled([loadLocalOperators(), refreshDeviceOverview()]);
+      } catch (err) {
+        toast(`删除失败: ${err.message}`);
+      }
+    }
+  });
+
   $('btn-ops-refresh').addEventListener('click', () => loadCloudOperators());
   document.querySelectorAll('#ops-target-seg button').forEach((b) => {
     b.addEventListener('click', () => {
@@ -1003,12 +1594,55 @@ function init() {
     await pushOperatorZipBuffer('', ab, baseId);
   });
 
-  // File manager tab
+  // Tab 4: Wi-Fi
+  $('btn-wifi-status').addEventListener('click', () => refreshWifiAndBambuStatus());
+  $('btn-wifi-scan').addEventListener('click', () => scanWifiAPs());
+  $('btn-wifi-connect').addEventListener('click', async () => {
+    if (!client.connected) return;
+    const ssid = ($('wifi-ssid').value || '').trim();
+    const pass = $('wifi-pass').value || '';
+    if (!ssid) {
+      toast('请先输入或点选 Wi-Fi SSID');
+      return;
+    }
+    try {
+      toast(`正在保存并连接「${ssid}」…`);
+      const saveCmd = pass ? `wifi save ${ssid} ${pass}` : `wifi save ${ssid}`;
+      const joinCmd = pass ? `wifi join ${ssid} ${pass}` : `wifi join ${ssid}`;
+      await client.execCommand(saveCmd, 6000);
+      const joinRes = await client.execCommand(joinCmd, 20000);
+      toast((joinRes.stdout || '连接命令已执行').trim().slice(0, 90));
+      await refreshWifiAndBambuStatus();
+    } catch (err) {
+      toast(`Wi-Fi 连接失败: ${err.message}`);
+    }
+  });
+  $('btn-wifi-disconnect').addEventListener('click', async () => {
+    if (!client.connected) return;
+    await client.execCommand('wifi disconnect', 6000).catch(() => {});
+    toast('已断开 Wi-Fi');
+    await refreshWifiAndBambuStatus();
+  });
+  $('btn-wifi-clear').addEventListener('click', async () => {
+    if (!client.connected || !confirm('确定清除设备上保存的 Wi-Fi 配置吗？')) return;
+    await client.execCommand('wifi clear', 6000).catch(() => {});
+    toast('已清除 Wi-Fi 配置');
+    await refreshWifiAndBambuStatus();
+  });
+
+  // Tab 5: File Manager
   document.querySelectorAll('#fm-drive-seg button').forEach((b) => {
     b.addEventListener('click', () => {
       state.fmDrive = b.dataset.drive;
       state.fmPath = `${state.fmDrive}/`;
       if (client.connected) loadFileManagerDir(state.fmPath);
+    });
+  });
+  document.querySelectorAll('[data-fm-jump]').forEach((b) => {
+    b.addEventListener('click', () => {
+      if (!client.connected) return;
+      const sub = b.dataset.fmJump;
+      loadFileManagerDir(sub ? `${state.fmDrive}/${sub}` : `${state.fmDrive}/`);
     });
   });
   $('btn-fm-refresh').addEventListener('click', () => loadFileManagerDir(state.fmPath));
@@ -1074,14 +1708,16 @@ function init() {
     }
     const delBtn = e.target.closest('[data-fm-del]');
     if (delBtn && !delBtn.disabled) {
-      const dispPath = delBtn.dataset.fmPath;
+      const dispPath = delBtn.dataset.fmDel;
+      const isDir = delBtn.dataset.fmIsdir === '1';
       if (isProtectedEpmPath(dispPath)) {
         toast('受保护系统文件禁止删除');
         return;
       }
-      if (!confirm(`确定删除 ${dispPath} 吗？`)) return;
+      const msg = isDir ? `确定递归删除文件夹「${dispPath}」及其全部子文件吗？` : `确定删除文件「${dispPath}」吗？`;
+      if (!confirm(msg)) return;
       try {
-        await client.fileDelete(delBtn.dataset.fmDel);
+        await deletePathRecursive(dispPath, isDir);
         toast(`已删除 ${dispPath}`);
         await loadFileManagerDir(state.fmPath);
       } catch (err) {
@@ -1090,22 +1726,74 @@ function init() {
     }
   });
 
-  // OTA tab
-  bindDropzone($('ota-dropzone'), $('ota-file-input'), setSelectedOTAFile);
+  // Tab 6: Flash (OTA + FEL)
+  bindDropzone($('ota-dropzone'), $('ota-file-input'), handleSelectedFirmwareFile);
   $('btn-ota-start').addEventListener('click', () => runOTAFlow());
   $('btn-ota-reboot').addEventListener('click', async () => {
     if (!client.connected) return;
     await client.execCommand('reboot', 5000).catch(() => {});
     toast('已发送重启指令，请等待设备重新启动');
   });
-  $('btn-ota-check-cloud').addEventListener('click', () => loadCloudUpdateManifest());
+  $('btn-ota-check-cloud').addEventListener('click', () => loadCloudLatestRelease());
 
-  // CLI tab
+  $('btn-fel-connect').addEventListener('click', () => connectFelDevice());
+  $('btn-fel-disconnect').addEventListener('click', async () => {
+    await felClient.disconnect();
+    state.felInfo = null;
+    updateFelUI();
+    toast('已断开 FEL 设备');
+  });
+  $('btn-fel-reset').addEventListener('click', async () => {
+    if (!felClient.connected) return;
+    try {
+      await felClient.resetDevice();
+      await felClient.disconnect();
+      state.felInfo = null;
+      updateFelUI();
+      toast('已发送 FEL 看门狗软件复位指令');
+    } catch (err) {
+      toast(`FEL 复位失败: ${err.message}`);
+    }
+  });
+  $('btn-fel-flash').addEventListener('click', () => runFelFlashFlow());
+
+  // Hardware preconfig auto-linkage: B0.1 -> lcd10, screenType -> defaultSwapBRForScreen
+  $('fel-board-rev').addEventListener('change', (e) => {
+    const rev = Number(e.target.value);
+    const scrSel = $('fel-screen-type');
+    if (rev === 4) {
+      scrSel.value = '6';
+      $('fel-swap-br').checked = defaultSwapBRForScreen(6);
+    } else if (Number(scrSel.value) === 6) {
+      scrSel.value = '0';
+      $('fel-swap-br').checked = defaultSwapBRForScreen(0);
+    }
+  });
+  $('fel-screen-type').addEventListener('change', (e) => {
+    const scr = Number(e.target.value);
+    $('fel-swap-br').checked = defaultSwapBRForScreen(scr);
+  });
+  $('fel-preconfig').addEventListener('change', (e) => {
+    $('fel-preconfig-fields').style.opacity = e.target.checked ? '1' : '0.45';
+  });
+  $('fel-swap-br').checked = defaultSwapBRForScreen(Number($('fel-screen-type').value));
+
+  // Tab 7: CLI
   document.querySelectorAll('[data-cli]').forEach((b) => {
     b.addEventListener('click', () => runCliCommand(b.dataset.cli));
   });
   $('btn-cli-clear').addEventListener('click', () => {
     $('cli-output').textContent = '';
+  });
+  $('btn-cli-export').addEventListener('click', () => {
+    const txt = $('cli-output').textContent || '';
+    const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `arkepass-cli-${new Date().toISOString().replace(/[:.]/g, '-')}.txt`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
   $('cli-form').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -1138,4 +1826,6 @@ function init() {
   loadCloudApps();
 }
 
-document.addEventListener('DOMContentLoaded', init);
+if (typeof document !== 'undefined') {
+  document.addEventListener('DOMContentLoaded', init);
+}
