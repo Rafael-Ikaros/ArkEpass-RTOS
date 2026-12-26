@@ -1,0 +1,15 @@
+# ArkEPass RTOS USB udev rules
+# Allows non-root desktop users to access ArkEPass EPM, Allwinner FEL, MTP and RNDIS devices.
+
+# ArkEPass ePass Device Manager (WebUSB / EPM)
+SUBSYSTEM=="usb", ATTR{idVendor}=="1d6b", ATTR{idProduct}=="0203", MODE="0666", TAG+="uaccess"
+
+# Allwinner BROM FEL flashing mode (F1C100s / F1C200s)
+SUBSYSTEM=="usb", ATTR{idVendor}=="1f3a", ATTR{idProduct}=="efe8", MODE="0666", TAG+="uaccess"
+
+# ArkEPass USB MTP / MSC / RNDIS modes
+SUBSYSTEM=="usb", ATTR{idVendor}=="1d6b", ATTR{idProduct}=="0101", MODE="0666", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1d6b", ATTR{idProduct}=="0103", MODE="0666", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1d6b", ATTR{idProduct}=="0104", MODE="0666", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1d6b", ATTR{idProduct}=="0204", MODE="0666", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0525", ATTR{idProduct}=="a4a2", MODE="0666", TAG+="uaccess"

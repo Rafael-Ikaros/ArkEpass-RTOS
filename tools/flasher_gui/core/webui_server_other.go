@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -19,7 +21,21 @@ func readARPNeighborsPlatform() []arpNeighbor {
 }
 
 func openURLInDefaultBrowser(rawURL string) {
-	// On Android/mobile, AppStateOptions.OpenURL should be supplied by the host shell.
+	u := strings.TrimSpace(rawURL)
+	if u == "" || runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		return
+	}
+	var bin string
+	switch runtime.GOOS {
+	case "darwin":
+		bin = "open"
+	case "linux":
+		bin = "xdg-open"
+	default:
+		return
+	}
+	cmd := exec.Command(bin, u)
+	_ = cmd.Start()
 }
 
 type platformState struct {
@@ -135,11 +151,12 @@ func (a *AppState) fillPlatformStateLocked(resp map[string]any) {
 		"err":       "",
 		"busy":      false,
 	}
+	mtp := ProbeMTPDevice()
 	resp["mtp"] = map[string]any{
-		"connected": false,
-		"count":     0,
-		"name":      "",
-		"serial":    "",
+		"connected": mtp.Connected,
+		"count":     mtp.Count,
+		"name":      mtp.Name,
+		"serial":    mtp.Serial,
 	}
 	resp["batch"] = map[string]any{
 		"pre_board_rev": 3,

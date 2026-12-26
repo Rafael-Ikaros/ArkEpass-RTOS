@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ArkEPass RTOS · WebUSB 在线设备管理台</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Unsupported browser banner (Safari / Firefox) -->
+    <div class="compat-banner" id="compat-banner" style="display:none">
+      <div>
+        <strong>当前浏览器不支持 WebUSB</strong>
+        <p>请使用 <strong>Google Chrome</strong>、<strong>Microsoft Edge</strong> 或 Chromium 内核浏览器访问本页面，或下载免浏览器的原生桌面/Android 客户端。</p>
+      </div>
+      <div class="row">
+        <a href="https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases" target="_blank" rel="noopener">
+          <button type="button" class="amber">下载桌面版 / Android 版 ↗</button>
+        </a>
+      </div>
+    </div>
+
+    <!-- Top Device Bar -->
+    <header class="topbar">
+      <div class="topbar-row">
+        <div class="brand">
+          <div class="brand-mark">EP</div>
+          <div>
+            <h1>ArkEPass RTOS · WebUSB 在线管理台</h1>
+            <div class="brand-sub">免安装跨平台设备管理（macOS / Linux / Chromebook / Windows · Chrome / Edge）</div>
+          </div>
+        </div>
+        <div class="row">
+          <label class="row" style="gap:6px;font-size:12px;color:var(--muted)">
+            <span>GitHub 镜像</span>
+            <select id="mirror-select" title="加速拉取云端商店与固件清单">
+              <option value="">直连 GitHub</option>
+              <option value="https://ghfast.top/">ghfast.top 加速</option>
+              <option value="https://gh-proxy.com/">gh-proxy.com 加速</option>
+            </select>
+          </label>
+          <button type="button" id="btn-sync-time" disabled title="将浏览器当前时间与时区同步至设备">一键校时</button>
+          <button type="button" id="btn-connect" class="primary">连接 WebUSB 设备</button>
+          <button type="button" id="btn-disconnect" class="danger" style="display:none">断开设备</button>
+        </div>
+      </div>
+
+      <div class="dev-strip">
+        <div class="dev-stat">
+          <div class="k">连接状态</div>
+          <div class="v" id="st-conn">未连接（请将设备切至 EPASS 模式）</div>
+        </div>
+        <div class="dev-stat">
+          <div class="k">设备序列号</div>
+          <div class="v" id="st-serial">—</div>
+        </div>
+        <div class="dev-stat">
+          <div class="k">硬件型号 / 屏幕</div>
+          <div class="v" id="st-model">—</div>
+        </div>
+        <div class="dev-stat">
+          <div class="k">内核 / 架构</div>
+          <div class="v" id="st-kernel">—</div>
+        </div>
+        <div class="dev-stat">
+          <div class="k">板载 Flash / TF 卡</div>
+          <div class="v" id="st-storage">—</div>
+        </div>
+        <div class="dev-stat">
+          <div class="k">最近校时</div>
+          <div class="v" id="st-timesync">尚未校时</div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Primary Tabs -->
+    <nav class="tabs" role="tablist">
+      <button type="button" class="tab-btn active" data-tab="overview">1. 总览与遥控</button>
+      <button type="button" class="tab-btn" data-tab="apps">2. 云端应用商店</button>
+      <button type="button" class="tab-btn" data-tab="operators">3. 云端干员素材库</button>
+      <button type="button" class="tab-btn" data-tab="files">4. 设备文件管理</button>
+      <button type="button" class="tab-btn" data-tab="ota">5. 免拆机 A/B OTA</button>
+      <button type="button" class="tab-btn" data-tab="cli">6. 交互式终端 (CLI)</button>
+    </nav>
+
+    <!-- TAB 1: Overview & Remote -->
+    <section class="panel active" id="tab-overview">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">实时硬件与分区状态</div>
+            <button type="button" class="sm" id="btn-refresh-overview" disabled>刷新状态</button>
+          </div>
+          <div class="kv-grid">
+            <div class="kv"><div class="k">当前运行槽位</div><div class="v" id="ov-ota-slot">—</div></div>
+            <div class="kv"><div class="k">槽位 A 固件</div><div class="v" id="ov-ota-a">—</div></div>
+            <div class="kv"><div class="k">槽位 B 固件</div><div class="v" id="ov-ota-b">—</div></div>
+            <div class="kv"><div class="k">试启确认状态</div><div class="v" id="ov-ota-trial">—</div></div>
+          </div>
+          <pre class="cli-out" id="ov-ota-raw" style="min-height:110px;max-height:190px">连接设备后自动读取 ota status 分区信息…</pre>
+        </div>
+
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">虚拟按键遥控与电源控制</div>
+            <span class="badge info">WebUSB EPM 直连</span>
+          </div>
+          <div class="remote-grid">
+            <button type="button" class="remote-btn" data-cmd="ui key left" disabled>
+              <span>◀ KEY1 · 左 / 上</span>
+              <span class="sub">ui key left</span>
+            </button>
+            <button type="button" class="remote-btn" data-cmd="ui key right" disabled>
+              <span>▶ KEY2 · 右 / 下</span>
+              <span class="sub">ui key right</span>
+            </button>
+            <button type="button" class="remote-btn primary" data-cmd="ui key enter" disabled>
+              <span>● KEY3 · 确认 / 菜单</span>
+              <span class="sub">ui key enter</span>
+            </button>
+            <button type="button" class="remote-btn" data-cmd="ui key esc" disabled>
+              <span>↩ KEY4 · 返回 / 退出</span>
+              <span class="sub">ui key esc</span>
+            </button>
+          </div>
+          <div class="row" style="margin-top:4px">
+            <button type="button" class="sm" data-cmd="ui scr hide" disabled>返回主页视频</button>
+            <button type="button" class="sm" data-cmd="ui scr main" disabled>主菜单</button>
+            <button type="button" class="sm" data-cmd="ui scr app" disabled>应用列表</button>
+            <button type="button" class="sm" data-cmd="ui scr set" disabled>系统设置</button>
+          </div>
+          <div class="row" style="padding-top:8px;border-top:1px solid var(--border)">
+            <button type="button" class="sm danger" data-cmd="reboot" data-confirm="确定立即重启通行证设备吗？" disabled>安全重启</button>
+            <button type="button" class="sm amber" data-cmd="reboot bl" data-confirm="确定重启进入 Bootloader 吗？" disabled>进入 Bootloader</button>
+            <button type="button" class="sm amber" data-cmd="reboot fel" data-confirm="确定重启进入全志 USB FEL 刷机模式吗？" disabled>进入 FEL 模式</button>
+          </div>
+          <div class="card-sub">提示：若点击「连接 WebUSB 设备」未发现设备，请在设备「设置 → USB 模式」选择 <strong>ePass 管理</strong>，或尝试 <a href="#" id="link-connect-any">显示全部 USB 设备</a>。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: Cloud App Store (store-apps) -->
+    <section class="panel" id="tab-apps">
+      <div class="card">
+        <div class="card-hdr">
+          <div class="card-title">
+            云端应用商店（store-apps）
+            <span class="badge info" id="apps-count-badge">未加载</span>
+          </div>
+          <div class="row">
+            <div class="seg" id="apps-target-seg">
+              <button type="button" class="active" data-target="flash">安装到板载 Flash (1:/apps/)</button>
+              <button type="button" data-target="sd">安装到 TF 卡 (0:/apps/)</button>
+            </div>
+            <button type="button" class="sm primary" id="btn-apps-refresh">刷新云端商店</button>
+          </div>
+        </div>
+        <div class="prog-wrap" id="apps-prog-box" style="display:none">
+          <div class="row spread">
+            <span id="apps-prog-stage">准备中...</span>
+            <span id="apps-prog-pct" style="font-family:var(--mono);color:var(--accent)">0%</span>
+          </div>
+          <div class="prog-bar"><div class="prog-fill" id="apps-prog-bar"></div></div>
+        </div>
+        <div class="apps-grid" id="apps-grid">
+          <div class="card-sub">正在准备云端应用索引…</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: Cloud Operator Library (store-operators) -->
+    <section class="panel" id="tab-operators">
+      <div class="card">
+        <div class="card-hdr">
+          <div class="card-title">
+            云端干员素材库（store-operators）
+            <span class="badge info" id="ops-count-badge">未加载</span>
+          </div>
+          <div class="row">
+            <div class="seg" id="ops-target-seg">
+              <button type="button" class="active" data-target="flash">推送到 Flash (1:/assets/)</button>
+              <button type="button" data-target="sd">推送到 TF 卡 (0:/assets/)</button>
+            </div>
+            <button type="button" class="sm primary" id="btn-ops-refresh">拉取干员目录</button>
+          </div>
+        </div>
+
+        <div class="dropzone" id="ops-dropzone">
+          <strong>本地导入干员压缩包（.zip）</strong>：点击选择或直接将干员 `.zip` 拖入此处（内置纯 JS 解压，校验 `epconfig.json` 后自动推送至设备并热刷新）
+          <input type="file" id="ops-zip-input" accept=".zip" style="display:none">
+        </div>
+
+        <div class="prog-wrap" id="ops-prog-box" style="display:none">
+          <div class="row spread">
+            <span id="ops-prog-stage">准备推送...</span>
+            <span id="ops-prog-pct" style="font-family:var(--mono);color:var(--accent)">0%</span>
+          </div>
+          <div class="prog-bar"><div class="prog-fill" id="ops-prog-bar"></div></div>
+        </div>
+
+        <div class="row">
+          <input type="search" id="ops-search" placeholder="搜索干员名称 / 代号 / 作者 / 标签…" style="flex:1;min-width:200px">
+          <select id="ops-faction-filter"><option value="">全部分类</option></select>
+          <select id="ops-res-filter">
+            <option value="">全部分辨率</option>
+            <option value="360">360p (360×640)</option>
+            <option value="720">720p (720×1280)</option>
+          </select>
+        </div>
+
+        <div class="ops-grid" id="ops-grid">
+          <div class="card-sub">点击「拉取干员目录」浏览全部云端干员素材，或直接拖入本地 `.zip` 素材包。</div>
+        </div>
+
+        <div class="row spread" id="ops-pager" style="display:none">
+          <span class="card-sub" id="ops-page-info"></span>
+          <div class="row">
+            <button type="button" class="sm" id="btn-ops-prev">上一页</button>
+            <button type="button" class="sm" id="btn-ops-next">下一页</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: Device File Manager -->
+    <section class="panel" id="tab-files">
+      <div class="card">
+        <div class="card-hdr">
+          <div class="row">
+            <div class="seg" id="fm-drive-seg">
+              <button type="button" class="active" data-drive="1:">板载 Flash (1:/)</button>
+              <button type="button" data-drive="0:">TF 卡 (0:/)</button>
+            </div>
+            <div class="breadcrumbs" id="fm-breadcrumbs"></div>
+          </div>
+          <div class="row">
+            <button type="button" class="sm" id="btn-fm-refresh" disabled>刷新</button>
+            <button type="button" class="sm" id="btn-fm-mkdir" disabled>新建文件夹</button>
+            <button type="button" class="sm primary" id="btn-fm-upload" disabled>上传文件…</button>
+            <input type="file" id="fm-upload-input" multiple style="display:none">
+          </div>
+        </div>
+
+        <div class="prog-wrap" id="fm-prog-box" style="display:none">
+          <div class="row spread">
+            <span id="fm-prog-stage">正在传输...</span>
+            <span id="fm-prog-pct" style="font-family:var(--mono);color:var(--accent)">0%</span>
+          </div>
+          <div class="prog-bar"><div class="prog-fill" id="fm-prog-bar"></div></div>
+        </div>
+
+        <div style="overflow-x:auto">
+          <table class="file-table">
+            <thead>
+              <tr>
+                <th>名称</th>
+                <th style="width:120px">大小</th>
+                <th style="width:200px">操作</th>
+              </tr>
+            </thead>
+            <tbody id="fm-tbody">
+              <tr><td colspan="3" class="card-sub">连接设备后点击「刷新」浏览设备文件系统。</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: A/B OTA Upgrade -->
+    <section class="panel" id="tab-ota">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">本地 `.epu` 固件免拆机 A/B OTA 升级</div>
+            <span class="badge ok">双槽安全回滚</span>
+          </div>
+          <div class="dropzone" id="ota-dropzone">
+            <strong>选择或拖入 `epass-universal.epu` 固件包</strong>
+            <div class="card-sub" style="margin-top:4px" id="ota-file-label">支持标准完整版与大屏精简版 .epu（上传至 1:/update/epass-universal.epu）</div>
+            <input type="file" id="ota-file-input" accept=".epu,.epfw" style="display:none">
+          </div>
+          <div class="prog-wrap" id="ota-prog-box" style="display:none">
+            <div class="row spread">
+              <span id="ota-prog-stage">准备上传...</span>
+              <span id="ota-prog-pct" style="font-family:var(--mono);color:var(--accent)">0%</span>
+            </div>
+            <div class="prog-bar"><div class="prog-fill" id="ota-prog-bar"></div></div>
+          </div>
+          <div class="row">
+            <button type="button" class="primary" id="btn-ota-start" disabled>上传并刷写非活动槽 (ota flash)</button>
+            <button type="button" class="amber" id="btn-ota-reboot" style="display:none">立即重启试启新固件</button>
+          </div>
+          <pre class="cli-out" id="ota-log" style="min-height:130px;max-height:220px">等待选择本地 .epu 固件包…</pre>
+        </div>
+
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">云端最新版本信息（update-manifest.json）</div>
+            <button type="button" class="sm" id="btn-ota-check-cloud">拉取云端清单</button>
+          </div>
+          <div id="ota-cloud-box" class="card-sub">点击「拉取云端清单」查看最新标准版与大屏精简版固件版本与下载地址。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 6: Interactive CLI -->
+    <section class="panel" id="tab-cli">
+      <div class="card">
+        <div class="card-hdr">
+          <div class="card-title">交互式命令行终端 (CLI)</div>
+          <div class="row">
+            <button type="button" class="sm" data-cli="info" disabled>info</button>
+            <button type="button" class="sm" data-cli="ota status" disabled>ota status</button>
+            <button type="button" class="sm" data-cli="time" disabled>time</button>
+            <button type="button" class="sm" data-cli="wifi status" disabled>wifi status</button>
+            <button type="button" class="sm" data-cli="free" disabled>free</button>
+            <button type="button" class="sm" data-cli="ls 1:/" disabled>ls 1:/</button>
+            <button type="button" class="sm ghost" id="btn-cli-clear">清屏</button>
+          </div>
+        </div>
+        <pre class="cli-out" id="cli-output">ArkEPass RTOS WebUSB CLI 终端就绪。连接设备后可点击上方快捷指令或输入任意命令。</pre>
+        <form class="row" id="cli-form">
+          <input type="text" id="cli-input" placeholder="输入固件 CLI 指令（如 help / info / ota status / app list）…" style="flex:1;font-family:var(--mono)" disabled>
+          <button type="submit" class="primary" id="btn-cli-send" disabled>执行</button>
+        </form>
+      </div>
+    </section>
+  </div>
+
+  <div id="toast"></div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

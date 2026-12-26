@@ -131,6 +131,10 @@ jobs:
             go build -ldflags="-H=windowsgui -s -w -X main.AppVersion=${REL_TAG} -X main.AppCommit=${SHORT_SHA} -X main.AppBuildDate=${BUILD_DATE}" \
             -o ../../build-arm/ArkEPass-Flasher.exe .
           ls -lh ../../build-arm/ArkEPass-Flasher.exe
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
+            go build -ldflags="-s -w -X main.AppVersion=${REL_TAG} -X main.AppCommit=${SHORT_SHA} -X main.AppBuildDate=${BUILD_DATE}" \
+            -o ../../build-arm/arkepass-toolbox .
+          ls -lh ../../build-arm/arkepass-toolbox
 
       - name: Fetch official Windows xfel v1.4.0 (with libusb-1.0.dll & Zadig)
         id: xfel
@@ -199,6 +203,29 @@ jobs:
                   assert v["bundle"]["name"].endswith(".zip") and len(v["bundle"]["sha256"]) == 64
               print("Manifest verified:", m["toolbox"]["version"], [v["id"] for v in m["firmware"]["variants"]])
           '
+          REL_TAG="${{ steps.ver.outputs.tag }}"
+          LINUX_STAGE="$(mktemp -d)"
+          mkdir -p "${LINUX_STAGE}/arkepass-toolbox-${REL_TAG}"
+          cp -f build-arm/arkepass-toolbox "${LINUX_STAGE}/arkepass-toolbox-${REL_TAG}/arkepass-toolbox"
+          cp -f tools/linux/99-arkepass.rules "${LINUX_STAGE}/arkepass-toolbox-${REL_TAG}/99-arkepass.rules"
+          cp -f tools/linux/install-udev.sh "${LINUX_STAGE}/arkepass-toolbox-${REL_TAG}/install-udev.sh"
+          chmod +x "${LINUX_STAGE}/arkepass-toolbox-${REL_TAG}/arkepass-toolbox" "${LINUX_STAGE}/arkepass-toolbox-${REL_TAG}/install-udev.sh"
+          cat > "${LINUX_STAGE}/arkepass-toolbox-${REL_TAG}/README-Linux.txt" <<'EOF'
+          ArkEPass RTOS Linux Desktop Toolbox (Pure Go / Zero-CGO)
+          ========================================================
+          1. Install udev rules once (recommended for non-root USB EPM & FEL access):
+               sudo ./install-udev.sh
+             Then unplug and replug your ArkEPass USB cable.
+          2. Start the toolbox (automatically opens local WebUI in your default browser):
+               ./arkepass-toolbox
+          3. Optional flags:
+               ./arkepass-toolbox --no-browser   # Headless mode (prints WEBUI_URL)
+               ./arkepass-toolbox --tab=flash    # Open directly on Firmware/FEL/OTA tab
+          EOF
+          LINUX_TAR="ArkEPass-Desktop-Linux-amd64-${REL_TAG}.tar.gz"
+          tar -C "${LINUX_STAGE}" -czf "dist/${LINUX_TAR}" "arkepass-toolbox-${REL_TAG}"
+          rm -rf "${LINUX_STAGE}"
+          (cd dist && sha256sum "${LINUX_TAR}" >> SHA256SUMS)
           cat dist/SHA256SUMS
 
       - name: Upload firmware build artifacts
@@ -207,6 +234,7 @@ jobs:
           name: arkepass-rtos-firmware-${{ steps.ver.outputs.tag }}
           path: |
             dist/ArkEPass-Desktop-Win64-*.zip
+            dist/ArkEPass-Desktop-Linux-amd64-*.tar.gz
             dist/ArkEPass-RTOS-Firmware-*.zip
             dist/update-manifest.json
             dist/SHA256SUMS
@@ -225,6 +253,7 @@ jobs:
             echo "### 发布产物说明（极简 4 主文件 + 清单）"
             echo "#### 1. 客户端软件（推荐优先下载 · 内置软件自更新与固件按需下载）"
             echo "- **Windows 轻量桌面版**：\`ArkEPass-Desktop-Win64-${REL_TAG}.zip\`（含 \`ArkEPass-Flasher.exe\` + \`xfel.exe\` + \`libusb-1.0.dll\` + \`Drivers/zadig\`；不含大体积固件，内置「更新中心」、应用商店、干员素材库与全通路免 FEL OTA）"
+            echo "- **Linux 轻量桌面版（纯 Go 免 CGO）**：\`ArkEPass-Desktop-Linux-amd64-${REL_TAG}.tar.gz\`（含 \`arkepass-toolbox\` + \`99-arkepass.rules\` + \`install-udev.sh\`；原生支持 USB EPM 管理与 USB FEL 极速线刷）"
             echo "- **Android 配套端（EP设备管理器）**：\`ArkEPass-Android-${REL_TAG}.apk\`（Android 8.0+，支持 USB OTG WinUSB EPM 与局域网 Wi-Fi/RNDIS 管理及应用内检查/下载更新，由 Android 流水线自动构建附加）"
             echo ""
             echo "#### 2. 板端固件包（含板载 \`.epu\` + TF 卡 \`epass-sdcard.img\`，可由客户端在线按需拉取或手动导入）"
@@ -262,6 +291,7 @@ jobs:
           body_path: dist/RELEASE_NOTES.md
           files: |
             dist/ArkEPass-Desktop-Win64-*.zip
+            dist/ArkEPass-Desktop-Linux-amd64-*.tar.gz
             dist/ArkEPass-RTOS-Firmware-*.zip
             dist/update-manifest.json
             dist/SHA256SUMS
@@ -282,6 +312,7 @@ jobs:
           # Keep ArkEPass-Android-${REL_TAG}.apk if present (managed & updated by android-companion.yml).
           KEEP_LIST=(
             "ArkEPass-Desktop-Win64-${REL_TAG}.zip"
+            "ArkEPass-Desktop-Linux-amd64-${REL_TAG}.tar.gz"
             "ArkEPass-RTOS-Firmware-Standard-${REL_TAG}.zip"
             "ArkEPass-RTOS-Firmware-Lite-${REL_TAG}.zip"
             "ArkEPass-Android-${REL_TAG}.apk"
