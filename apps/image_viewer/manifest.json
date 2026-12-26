@@ -1,0 +1,19 @@
+{
+  "slug": "image_viewer",
+  "name": "图片查看器",
+  "desc": "支持 JPG/PNG/BMP/GIF，同目录四键翻页查看",
+  "version": "1.3.1",
+  "entry": "app_image_viewer_main",
+  "needs_file": true,
+  "needs_dma": false,
+  "exts": [
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".bmp",
+    ".gif"
+  ],
+  "default_file": "/root/res/fallback/pr_glitch.jpg",
+  "size": 12436,
+  "crc32": "0xeaef999c"
+}

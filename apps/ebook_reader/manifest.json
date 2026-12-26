@@ -1,0 +1,18 @@
+{
+  "slug": "ebook_reader",
+  "name": "电子书阅读器",
+  "desc": "支持 UTF-8 与 GBK 编码 TXT/LOG/JSON/MD 阅读",
+  "version": "1.3.1",
+  "entry": "app_ebook_reader_main",
+  "needs_file": true,
+  "needs_dma": false,
+  "exts": [
+    ".txt",
+    ".log",
+    ".json",
+    ".md"
+  ],
+  "default_file": "/mnt/epass-data/boot-animation/README.txt",
+  "size": 27368,
+  "crc32": "0x16536b4f"
+}
