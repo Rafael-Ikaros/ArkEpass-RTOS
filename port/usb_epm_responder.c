@@ -464,7 +464,7 @@ static void handle_devinfo(epm_responder_t *r, uint32_t req_id)
 #endif
 
 #ifndef EPASS_VERSION_STR
-#define EPASS_VERSION_STR "1.3.0"
+#define EPASS_VERSION_STR "1.3.1"
 #endif
     epm_kv_out_t kvs[13] = {
         { "model",            model_str },

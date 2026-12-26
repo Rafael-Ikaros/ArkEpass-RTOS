@@ -8,7 +8,7 @@
 
 ## 核心特性
 
-- **极速秒启 & 动态功耗治理**：自研 16 KiB `eGON.BT0` SPL（SPI0 50 MHz Dual-RX），默认 **CPU 600 MHz / DRAM 204 MHz**，支持 `F1C100s (32 MiB)` / `F1C200s (64 MiB)` 运行时自动探测与内存划分；加载完整固件 + IEEE CRC32 校验仅需约 **648 ms**，内置 `power_gov` 动态调频与空闲降频治理。
+- **极速秒启 & 动态功耗治理**：自研 16 KiB `eGON.BT0` SPL（SPI0 50 MHz Dual-RX），默认 **CPU 600 MHz / DRAM 204 MHz**，支持 `F1C100s (32 MiB)` / `F1C200s (64 MiB)` 运行时自动探测与内存划分；加载完整固件 + IEEE CRC32 校验仅需约 **648 ms**，内置 `power_gov` 动态调频与空闲降频治理，支持 Clean / srgnboot BIOS 双开机样式及 `splash.txt` 底部文字叠加与 VE 硬件旋转/降采样加速。
 - **双固件分支（标准通用版 Full + 大屏精简版 BigScreen Lite）**：
   - **标准通用版（Full）**：面向电子通行证（主板 `v0.2 ~ v0.6` 与 6 种屏幕驱动）及 B0.1 800×1280 大屏，提供完整的 PRTS 干员播放、MicroPython v1.24 与动态 `.epapp` 应用商店。
   - **大屏精简版（BigScreen Lite，`EPASS_BIGSCREEN_LITE=ON`）**：专为 B0.1 10 寸价签、拓竹副屏与 USB 副屏投屏优化，内置 `bambu_panel`、`usb_cast` 与 `system_maintenance`，裁剪 PRTS / MicroPython / 动态应用加载以释放更大连续 Non-Cacheable DMA 池，支撑 1080p RTSPS 实时硬解与三缓冲硬件旋转（~29.7 fps）。
@@ -17,10 +17,10 @@
   - 采用 `SPL A/B` + `bootctrl A/B` + `Bootloader` + `Slot A (8 MiB)` + `Slot B (8 MiB)` 架构；支持屏内或工具箱一键免拆机 OTA 写入非活动槽，3 秒自动确认、3 次试启失败自动回滚。
 - **解耦式动态 `.epapp` 应用生态**：
   - 标准版固件仅内置「快速上手」与「系统维护」2 款核心应用，其余 7 款可重定位 `.epapp` 应用（**`bilibili`** 手机风硬解客户端、**`usb_cast`** 60 FPS H.264 副屏投屏、**`pc_monitor`** 横竖屏电脑性能监控、**`bambu_panel`** 拓竹 3D 打印机副屏与 1080p RTSPS 硬解监控、**`video_player`**、**`image_viewer`**、**`ebook_reader`**）按需在线安装、CRC32 增量更新与卸载。
-- **一体化 WebView2 桌面工具箱（`ArkEPass-Flasher.exe`）与 Android 配套端**：
-  - 纯 Go (`CGO_ENABLED=0`) 单文件桌面工具箱（解耦为桌面壳 + 共享 `core` + `gomobile` 桥接），支持独立轻量版（内置**软件与固件更新中心**、一键自更新、GitHub/国内镜像按需下载缓存双版固件、**云端 `.epapp` 应用商店**与**干员素材库**）及一体化离线工具包；集成 8 秒 RAM 辅助极速烧录、产测批量预配置连刷、零临时文件流式写 TF 卡、ADB 免拆机进 FEL、**USB RNDIS / Wi-Fi 局域网 HTTP / WinUSB EPM 全通路免 FEL A/B OTA**、Wi-Fi 扫描配网、拓竹 `:6000` 相机自动桥接、60 FPS 副屏投屏（含 Windows CCD / MttVDD 虚拟扩展屏）与免 ICS 反向网络隧道。
-  - 配套 **Android 端（`ArkEPass-Android-Companion`）**：基于 `gomobile` 复用同一套 Go 核心与 WebUI，支持 Android 8.0+ 设备通过 USB OTG（WinUSB EPM）或局域网 Wi-Fi/RNDIS 管理通行证、安装应用与 OTA 升级。
-- **XR819 SDIO Wi-Fi 与多模式 USB**：支持 XR819 SDIO Wi-Fi STA / DHCP / 持久化自动重连与局域网无线控制；USB 支持 **MTP**、**ePass 设备管理器 (WinUSB EPM)**、**RNDIS（内置 `http://192.168.7.1` Web 管理页）** 与 **USB CDC Shell** 实时热切换。
+- **一体化 WebView2 桌面工具箱（`ArkEPass-Flasher.exe`）与 Android 配套端（EP设备管理器）**：
+  - 纯 Go (`CGO_ENABLED=0`) 单文件桌面工具箱（解耦为桌面壳 + 共享 `core` + `gomobile` 桥接），三端统一品牌图标；支持独立轻量版（内置**软件与固件更新中心**、一键自更新、GitHub/国内镜像按需下载缓存双版固件、**云端 `.epapp` 应用商店**与**干员素材库**）及一体化离线工具包；集成 8 秒 RAM 辅助极速烧录、产测批量预配置连刷、零临时文件流式写 TF 卡、ADB 免拆机进 FEL、**RNDIS/局域网 ARP 自动发现与代理 TUN 绕过**、**USB RNDIS / Wi-Fi 局域网 HTTP / WinUSB EPM 全通路免 FEL A/B OTA**、Wi-Fi 扫描配网、拓竹 `:6000` 相机自动桥接、60 FPS 副屏投屏（含 Windows CCD / MttVDD 虚拟扩展屏）与免 ICS 反向网络隧道。
+  - 配套 **Android 端（EP设备管理器）**：基于 `gomobile` 复用同一套 Go 核心与响应式 WebUI，支持 Android 8.0+ 设备通过 USB OTG（WinUSB EPM）或局域网 Wi-Fi/RNDIS 管理通行证、安装应用、OTA 升级与应用内自更新。
+- **XR819 SDIO Wi-Fi 与多模式 USB**：支持 XR819 SDIO Wi-Fi STA / DHCP / 持久化自动重连与局域网无线控制；USB 支持 **ePass 设备管理器 (默认，WinUSB EPM，基于 SPI-NAND 工厂 UID 生成唯一序列号)**、**MTP**、**RNDIS（内置 `http://192.168.7.1` Web 管理页）** 与 **USB CDC Shell** 实时热切换。
 
 ---
 

@@ -2,6 +2,26 @@
 
 本项目遵循语义化版本号规则，从 **`1.0.0`** 起依次递增发布。GitHub Actions 会自动识别本文件顶部最新版本号与对应日志内容并发布正式版 GitHub Release。
 
+## [1.3.1] - 2026-12-26
+
+### 修复与优化
+- **开机画面文字显示修复与三端应用图标统一**：
+  - 修复默认静态开机 LOGO 未渲染底部 `splash.txt` 文字的问题：`boot_splash_show_logo` / `boot_splash_show_logo_styled` 改为在离屏缓冲中一次性合成 LOGO、`splash.txt`（默认回退内置文字，兼容 UTF-8 BOM 与尾部空白）及 BIOS 顶底栏后等 VSync 提交，消除首帧闪烁；BIOS 样式下自动将文字置于进度条区域上方（360×640 为 `Y=520`，800×1280 为 `Y=1040`），确保后续进度更新不擦除文字；同步修复大屏模式下自定义 GIF / 静态图底部文字漏乘缩放系数的问题。
+  - 统一 Windows 桌面端（`.ico` + Win32 `.syso` 资源 ID `2`）、WebUI（`/logo.png`、`/favicon.ico`）与 Android 端（`ic_launcher` / `ic_launcher_round` 及自适应前景背景）三端品牌图标与资源，新增零依赖 Go 图标生成脚本 `tools/gen_app_icons.go`。
+- **桌面与移动端「EP设备管理器」连接路由、自动发现与响应式打磨**：
+  - 新增 RNDIS / 局域网设备 ARP 与网卡自动发现，自动绕过本机代理 TUN/虚拟网卡直连设备 IP；Windows 端新增 WinUSB VID/PID 回退探测、远程设备屏幕/主板元数据解析，并默认开启单机烧录硬件预配置。
+  - 优化 `execRemoteCommandTimeout()` 遥控通道路由（仅在 HTTP 已在线且 EPM 未连时优先 HTTP，并将建连超时收敛至 1.5 秒），新增 2 秒 USB RNDIS 切换抑制窗口与旧通道对称清零机制（保持 Wi-Fi LAN 目标不受 USB 切换影响），修复 USB 模式切换时的状态回写竞态与 EPM 在线时被失效 HTTP 阻塞的问题。
+  - 重构移动端 WebUI 响应式布局（窄屏操作栏与阵营筛选横向滚动），并新增安全 Markdown 更新日志渲染器。
+- **SPI-NAND 唯一 USB 序列号、引导体验与板端交互加固**：
+  - 在 `bsp_spinand` 初始化阶段读取 SPI-NAND OTP Page 0x00 的 16 字节工厂唯一 UID（含反码校验与 `REG_CONFIG` 恢复），按 `SPI-NAND UID → SD 卡 CID → 非 suniv SoC SID` 优先级生成 `EP-0203-<HEX>` 唯一 USB 序列号，避免 F1C100s/F1C200s 多机序列号冲突，并在 CLI `nand` / `usb` 命令中输出。
+  - 跳过 FEL 烧录完成重启后的 Bootloader 热键误触发，默认 USB 模式调整为 WinUSB EPM 并暴露 USB 2.0 BOS 描述符；修复 `HG4274` 屏幕驱动显示，补充 SPI-NAND 坏块统计上报。
+  - 加固电源键与升频触发逻辑，板端系统维护页硬件信息改为只读防误改，细化电量与关于页 UI。
+- **视频硬件旋转/降采样、功耗治理与 LVGL 9.6 迁移**：
+  - 面板垂直翻转（`yflip`）统一由 `bsp_disp` 经 Cedrus VE MPEG SDROT 硬件加速并去除应用层重复翻转；新增 VE `0x501` 1/2 硬件降采样、ST12 右侧黑边检测、DEFE 子瓦片裁剪与分屏感知 DRAM QoS。
+  - 将高清 MP4 读合并窗口约束为 96 KiB，修复 `power_gov` 在 `opinfo`/busy 锁期间的空闲遥测保活；完成 LVGL 9.6 公共头文件、`lv_conf.h` 与对象标志辅助 API 迁移。
+- **发布流水线维护**：
+  - CI 发布阶段自动清理 GitHub Release 中旧命名残留产物，并去重 Android 配套端工作流的重复触发。
+
 ## [1.3.0] - 2026-12-25
 
 ### 新增特性

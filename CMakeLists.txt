@@ -9,7 +9,7 @@ option(EPASS_EMBED_CJK_FONTS "Embed CJK OTF fonts inside firmware romfs" ON)
 option(EPASS_ENABLE_MICROPYTHON "Build embedded MicroPython runtime and host" ON)
 option(EPASS_BIGSCREEN_LITE "Build stripped big-screen firmware (Bambu Panel + USB Cast built-in, no PRTS/MPy/dynamic .epapp)" OFF)
 set(EPASS_FW_TAG "ArkEPass-RTOS-AB" CACHE STRING "Firmware build tag embedded in EPFW/EPU")
-set(EPASS_VERSION_STR "1.3.0" CACHE STRING "ArkEPass RTOS firmware version string")
+set(EPASS_VERSION_STR "1.3.1" CACHE STRING "ArkEPass RTOS firmware version string")
 
 if(EPASS_BIGSCREEN_LITE)
     set(EPASS_ENABLE_MICROPYTHON OFF CACHE BOOL "Disabled in EPASS_BIGSCREEN_LITE" FORCE)

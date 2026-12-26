@@ -174,7 +174,7 @@ void ui_backend_init(void *prts, void *apps)
 }
 
 #ifndef EPASS_VERSION_STR
-#define EPASS_VERSION_STR "1.3.0"
+#define EPASS_VERSION_STR "1.3.1"
 #endif
 
 const char *ui_backend_version(void)
