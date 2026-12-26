@@ -78,6 +78,7 @@ typedef enum {
     SM_ACT_FACTORY_RESET,
     SM_ACT_REBOOT,
     SM_ACT_OTA_ROLLBACK,
+    SM_ACT_RERUN_FIRSTBOOT,
 } sm_confirm_act_t;
 
 #define SM_MENU_COUNT   8
@@ -415,12 +416,20 @@ static void render_view(sm_ctx_t *ctx)
         snprintf(v_op, sizeof(v_op), "%d 位干员", g_prts.operator_count);
 #endif
 
+#ifdef EPASS_BIGSCREEN_LITE
+        const char *fb_title = "重跑快速上手向导";
+        const char *fb_val   = "精简版无向导";
+#else
+        const char *fb_title = "重跑快速上手向导";
+        const char *fb_val   = (cfg && cfg->onboarding_done) ? "已完成" : "待引导";
+#endif
+
         const char *titles[SM_MENU_COUNT] = {
             "硬件与屏幕信息",
             "固件更新 (A/B 槽)",
             "系统与存储总览",
             "同步存储与刷新干员",
-            "重跑首次引导向导",
+            fb_title,
             "格式化 TF 卡数据盘",
             "恢复出厂设置",
             "安全重启设备",
@@ -430,7 +439,7 @@ static void render_view(sm_ctx_t *ctx)
             v_ota,
             v_sto,
             v_op,
-            (cfg && cfg->hw_configured && cfg->onboarding_done) ? "已完成" : "待引导",
+            fb_val,
             tf_ok ? "已插卡" : "未插卡",
             "重置配置",
             "立即重启",
@@ -617,7 +626,7 @@ static void render_view(sm_ctx_t *ctx)
                  (unsigned long)ost.bootctrl_seq);
         snprintf(rev_s, sizeof(rev_s), "Rev %s  swap_br=%lu",
                  syscfg_board_rev_name(cfg ? cfg->board_rev : EPASS_BOARD_REV_0_6),
-                 (unsigned long)(cfg ? cfg->swap_br : 1U));
+                 (unsigned long)(cfg ? cfg->swap_br : syscfg_default_swap_br(EPASS_SCREEN_LAOWU)));
         snprintf(scr_s, sizeof(scr_s), "%s", screen_label_pretty(cfg ? cfg->screen_type : 0U));
         add_kv_row(c1, "系统内核", "FreeRTOS 11.3.3", SM_TEXT_PRI);
         add_kv_row(c1, "主控平台", cpu_s, SM_TEXT_PRI);
@@ -694,6 +703,10 @@ static void render_view(sm_ctx_t *ctx)
             ctitle = "确认切换至备用固件槽？";
             cdesc = "将修改 A/B bootctrl 引导槽为另一分区并安全重启。板载干员素材与配置均不受影响。";
             cok = "确认切换并重启";
+        } else if (ctx->confirm_act == SM_ACT_RERUN_FIRSTBOOT) {
+            ctitle = "确认重跑快速上手向导？";
+            cdesc = "将保留当前主板与屏幕配置，仅重置新手引导标记并清除默认开机应用，同步落盘后立即重启进入「快速上手」。";
+            cok = "确认重置并重启";
         }
 
         lv_label_set_text(ctx->hdr_title, "安全操作确认");
@@ -755,7 +768,7 @@ static void open_hw_screen_view(sm_ctx_t *ctx)
     syscfg_data_t *cfg = vfs_get_syscfg();
     ctx->draft_rev = cfg ? cfg->board_rev : EPASS_BOARD_REV_0_6;
     ctx->draft_screen = cfg ? cfg->screen_type : EPASS_SCREEN_LAOWU;
-    ctx->draft_swap_br = cfg ? cfg->swap_br : 1U;
+    ctx->draft_swap_br = cfg ? cfg->swap_br : syscfg_default_swap_br(ctx->draft_screen);
     ctx->orig_swap_br = (ctx->draft_swap_br != 0U);
     ctx->hw_idx = 0;
     ctx->view = SM_VIEW_HW_SCREEN;
@@ -785,11 +798,40 @@ static void execute_confirmed_action(sm_ctx_t *ctx)
         epass_safe_reboot();
         return;
     }
+    if (ctx->confirm_act == SM_ACT_RERUN_FIRSTBOOT) {
+        syscfg_data_t *cfg = vfs_get_syscfg();
+        if (cfg) {
+            cfg->hw_configured = 1U;
+            cfg->onboarding_done = 0U;
+            cfg->boot_app = EPASS_BOOT_APP_NONE;
+            int save_rc = vfs_save_syscfg();
+            if (save_rc != 0) {
+                char err[128];
+                snprintf(err, sizeof(err),
+                         "保存配置失败 (rc=%d)，当前存储可能为只读状态，未执行重启。",
+                         save_rc);
+                show_message(ctx, "重置快速上手向导失败", err, SM_RED_BG, SM_RED, SM_VIEW_MENU);
+                return;
+            }
+            (void)vfs_storage_sync_nand();
+        }
+        epass_safe_reboot();
+        return;
+    }
     if (ctx->confirm_act == SM_ACT_FACTORY_RESET) {
         syscfg_data_t *cfg = vfs_get_syscfg();
         if (cfg) {
             syscfg_defaults(cfg);
-            (void)vfs_save_syscfg();
+            int save_rc = vfs_save_syscfg();
+            if (save_rc != 0) {
+                char err[128];
+                snprintf(err, sizeof(err),
+                         "写入出厂默认配置失败 (rc=%d)，当前存储可能为只读状态。",
+                         save_rc);
+                show_message(ctx, "恢复出厂设置失败", err, SM_RED_BG, SM_RED, SM_VIEW_MENU);
+                return;
+            }
+            (void)vfs_storage_sync_nand();
         }
         epass_safe_reboot();
         return;
@@ -858,18 +900,15 @@ static void handle_key(sm_ctx_t *ctx, hal_key_t k)
                 show_message(ctx, "存储同步完成", msg, SM_GREEN_BG, SM_GREEN, SM_VIEW_MENU);
                 break;
             }
-            case 4: {
-                syscfg_data_t *cfg = vfs_get_syscfg();
-                if (cfg) {
-                    cfg->hw_configured = 0U;
-                    cfg->onboarding_done = 0U;
-                    (void)vfs_save_syscfg();
-                }
-                show_message(ctx, "已重置首次引导",
-                             "已重置硬件向导与新手教程标记并同步落盘。\n下次开机将依次进入「首次硬件初始化」与「快速上手」。",
-                             SM_GREEN_BG, SM_GREEN, SM_VIEW_MENU);
+            case 4:
+#ifdef EPASS_BIGSCREEN_LITE
+                show_message(ctx, "精简版无快速上手向导",
+                             "大屏精简版已自动识别 B0.1 硬件且未内置「快速上手」教程。",
+                             SM_BG_CARD, SM_AMBER, SM_VIEW_MENU);
+#else
+                open_confirm(ctx, SM_ACT_RERUN_FIRSTBOOT);
+#endif
                 break;
-            }
             case 5: {
                 const mmc_card_info_t *ci = bsp_mmc_get_info();
                 if (!ci || ci->sector_count == 0U) {

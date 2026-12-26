@@ -682,10 +682,15 @@ int vfs_storage_init(bool nand_read_only)
             printf("[vfs] Auto-configuring ArkEPass B0.1 (SSD2828 LCD10, EPM, skip HW wizard)\n");
             s_syscfg.board_rev = EPASS_BOARD_REV_B0_1;
             s_syscfg.screen_type = EPASS_SCREEN_LCD10_SSD2828;
-            s_syscfg.swap_br = 1U;
+            s_syscfg.swap_br = syscfg_default_swap_br(EPASS_SCREEN_LCD10_SSD2828);
             s_syscfg.usb_mode = 5U; /* USB_SVC_MODE_EPASS */
+            s_syscfg.migration_flags |= SYSCFG_MIG_B01_DEFAULT_EPM;
             s_syscfg.hw_configured = 1U;
             s_syscfg.onboarding_done = 1U;
+            (void)vfs_save_syscfg();
+        } else if (syscfg_migrate_b01_default_epm(&s_syscfg)) {
+            printf("[vfs] Migrated legacy B0.1 syscfg default USB mode -> %lu (EPM flag set)\n",
+                   (unsigned long)s_syscfg.usb_mode);
             (void)vfs_save_syscfg();
         }
     } else {

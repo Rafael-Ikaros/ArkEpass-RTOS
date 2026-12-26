@@ -158,18 +158,30 @@ static int hif_raw_write(uint16_t reg_id, const void *buf, size_t len, uint8_t b
 
 static int hif_reg_read32(uint16_t reg_id, uint32_t *val)
 {
-    int rc;
+    int rc = -1;
     bsp_sdio_lock();
-    rc = hif_raw_read(reg_id, val, 4U, 0U);
+    for (int retry = 0; retry < 3; retry++) {
+        rc = hif_raw_read(reg_id, val, 4U, 0U);
+        if (rc == 0) {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
     bsp_sdio_unlock();
     return rc;
 }
 
 static int hif_reg_write32(uint16_t reg_id, uint32_t val)
 {
-    int rc;
+    int rc = -1;
     bsp_sdio_lock();
-    rc = hif_raw_write(reg_id, &val, 4U, 0U);
+    for (int retry = 0; retry < 3; retry++) {
+        rc = hif_raw_write(reg_id, &val, 4U, 0U);
+        if (rc == 0) {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
     bsp_sdio_unlock();
     return rc;
 }
@@ -463,6 +475,9 @@ static void log_tx_confirm_entry(const uint8_t *e, uint32_t seq_idx)
     /* Only treat actual TX failures (status != 0) as anomalies; single-retry 802.11
      * ACKs (ack_fail > 0, status == 0) are normal on 2.4 GHz and flood UART during RTSPS. */
     bool is_anom = (status != 0U);
+    if (is_anom) {
+        s_caps.tx_failures++;
+    }
 
     if (seq_idx <= 16U || (is_anom && s_err_logs < 128U)) {
         if (is_anom) {
@@ -721,21 +736,31 @@ static void xr819_bh_task(void *arg)
     uint16_t next_len = 0U;
 
     for (;;) {
-        /* 30ms timeout matches xradio bh.c HZ/30 missed-interrupt recovery */
-        (void)xSemaphoreTake(s_bh_sem, pdMS_TO_TICKS(30));
+        /* 5ms fallback once ready minimizes PE3 missed-edge jitter during RTSPS streaming;
+         * keep 30ms before FW startup completes. */
+        uint32_t wait_ms = s_caps.ready ? 5U : 30U;
+        (void)xSemaphoreTake(s_bh_sem, pdMS_TO_TICKS(wait_ms));
         if (s_bh_stop) {
             break;
         }
 
         for (;;) {
             int txd = bh_do_tx_one();
-            int rxd = bh_do_rx_one(&next_len);
+            int rxd = 0;
+            int rx_burst = 0;
+            do {
+                rxd = bh_do_rx_one(&next_len);
+                if (rxd <= 0) {
+                    break;
+                }
+                rx_burst++;
+            } while (next_len != 0U && rx_burst < 16 && !s_bh_stop);
             if (txd < 0 || rxd < 0) {
                 s_caps.bh_errors++;
                 next_len = 0U;
                 break;
             }
-            if (txd == 0 && rxd == 0) {
+            if (txd == 0 && rx_burst == 0) {
                 break;
             }
         }
@@ -782,6 +807,8 @@ static int wsm_send_cmd_sync(uint16_t cmd_id, uint8_t if_id,
     if (xSemaphoreTake(s_cmd_done_sem, pdMS_TO_TICKS(timeout_ms)) == pdTRUE) {
         rc = s_cmd_status;
     } else {
+        s_caps.cmd_timeouts++;
+        s_cmd_pending = false;
         s_cmd_expect_id = 0xFFFFU;
         printf("[xr819] WSM cmd 0x%04x timeout\n", (unsigned)cmd_id);
     }
@@ -910,6 +937,28 @@ int xr819_wsm_set_bss_params(uint8_t beacon_lost_cnt, uint16_t aid,
     return wsm_send_cmd_sync(0x0011U, if_id, p, sizeof(p), 2000U);
 }
 
+int xr819_wsm_set_association_mode(uint8_t flags, uint8_t preamble_type,
+                                   uint32_t basic_rate_set, uint8_t if_id)
+{
+    uint8_t p[8];
+    p[0] = flags;
+    p[1] = preamble_type;
+    p[2] = 0U; /* greenfield */
+    p[3] = 0U; /* mpduStartSpacing */
+    wr_le32(p + 4U, basic_rate_set);
+    return xr819_wsm_write_mib(XR819_MIB_SET_ASSOCIATION_MODE, p, sizeof(p), if_id);
+}
+
+int xr819_wsm_set_beacon_wakeup_period(uint8_t dtim_period, uint16_t listen_interval,
+                                       uint8_t if_id)
+{
+    uint8_t p[4];
+    p[0] = dtim_period;
+    p[1] = 0U;
+    wr_le16(p + 2U, listen_interval);
+    return xr819_wsm_write_mib(XR819_MIB_BEACON_WAKEUP_PERIOD, p, sizeof(p), if_id);
+}
+
 int xr819_wsm_set_pm(uint8_t pm_mode, uint8_t if_id)
 {
     uint8_t p[4] = { pm_mode, 0U, 0U, 0U };
@@ -945,18 +994,18 @@ int xr819_wsm_configure_sta_defaults(uint8_t if_id)
     wr_le32(edca + 28U, 0xC8UL); wr_le32(edca + 32U, 0xC8UL); wr_le32(edca + 36U, 0xC8UL); wr_le32(edca + 40U, 0xC8UL);
     int rc_edca = wsm_send_cmd_sync(0x0013U, if_id, edca, sizeof(edca), 2000U);
 
-    /* 2. TX rate retry policy #0 (fallback ladder: 54M -> 24M -> 12M -> 6M -> 11M -> 1M) */
+    /* 2. TX rate retry policy #0 (smooth fallback: 54M->36M->24M->18M->12M->6M->11M->2M->1M) */
     uint8_t pol[24];
     memset(pol, 0, sizeof(pol));
     pol[0] = 1U;    /* numTxRatePolicies = 1 */
     pol[4] = 0U;    /* policyIndex = 0 */
-    pol[5] = 7U;    /* shortRetryCount */
-    pol[6] = 4U;    /* longRetryCount */
+    pol[5] = 15U;   /* shortRetryCount */
+    pol[6] = 12U;   /* longRetryCount */
     pol[7] = 0x0CU; /* policyFlags: BIT(2) terminate retries | BIT(3) count initial tx */
     pol[8] = 0U;    /* rateRecoveryCount */
-    /* rateCountIndices[0..2]: nibble per rate index (0..23), 4 retries on 1M/11M/6M/24M/54M */
-    wr_le32(pol + 12U, 0x04000044UL); /* rates 0(1M):4, 1(2M):4, 6(6M):4 */
-    wr_le32(pol + 16U, 0x00400400UL); /* rates 10(24M):4, 13(54M):4 */
+    /* rateCountIndices[0..2]: nibble per rate index (0..23), 2 retries on high rates, 4 on 1M */
+    wr_le32(pol + 12U, 0x02002024UL); /* rates 0(1M):4, 1(2M):2, 3(11M):2, 6(6M):2 */
+    wr_le32(pol + 16U, 0x00202222UL); /* rates 8(12M):2, 9(18M):2, 10(24M):2, 11(36M):2, 13(54M):2 */
     wr_le32(pol + 20U, 0x00000000UL);
     int rc_pol = xr819_wsm_write_mib(XR819_MIB_TX_RATE_RETRY_POLICY, pol, sizeof(pol), if_id);
 
@@ -976,15 +1025,17 @@ int xr819_wsm_configure_sta_defaults(uint8_t if_id)
     uint32_t bcn_flt[2] = { 0UL, 0UL };
     int rc_bcn = xr819_wsm_write_mib(XR819_MIB_BEACON_FILTER_ENABLE, bcn_flt, sizeof(bcn_flt), if_id);
 
-    /* 7. RX filter & BSSID filter (matches xradio sta.c defaults) */
+    /* 7. RX filter, BSSID filter & TX power (restore 20.0 dBm after wsm_reset) */
     uint32_t rx_flt = 0UL;
     int rc_rxf = xr819_wsm_write_mib(XR819_MIB_RX_FILTER, &rx_flt, sizeof(rx_flt), if_id);
     uint8_t bssid_flt[4] = { 0U, 0U, 0U, 0U }; /* filter=0 => BSSID filtering enabled */
     int rc_bssidf = xr819_wsm_write_mib(XR819_MIB_DISABLE_BSSID_FILTER, bssid_flt, sizeof(bssid_flt), if_id);
+    uint32_t tx_pwr = 200UL; /* 20.0 dBm (unit: 0.1 dBm) */
+    int rc_pwr = xr819_wsm_write_mib(XR819_MIB_DOT11_TX_POWER, &tx_pwr, sizeof(tx_pwr), if_id);
 
-    if (rc_edca || rc_pol || rc_mgmt || rc_ba || rc_pm || rc_bcn || rc_rxf || rc_bssidf) {
-        printf("[xr819] sta_defaults err: edca=%d pol=%d mgmt=%d ba=%d pm=%d bcn=%d rxf=%d bssidf=%d\n",
-               rc_edca, rc_pol, rc_mgmt, rc_ba, rc_pm, rc_bcn, rc_rxf, rc_bssidf);
+    if (rc_edca || rc_pol || rc_mgmt || rc_ba || rc_pm || rc_bcn || rc_rxf || rc_bssidf || rc_pwr) {
+        printf("[xr819] sta_defaults err: edca=%d pol=%d mgmt=%d ba=%d pm=%d bcn=%d rxf=%d bssidf=%d pwr=%d\n",
+               rc_edca, rc_pol, rc_mgmt, rc_ba, rc_pm, rc_bcn, rc_rxf, rc_bssidf, rc_pwr);
     }
 
     return 0;
@@ -1251,7 +1302,20 @@ void xr819_hif_deinit(void)
     s_caps.ready = false;
     s_bh_stop = true;
     xr819_wake_bh();
-    vTaskDelay(pdMS_TO_TICKS(50));
+    for (int i = 0; i < 20 && s_bh_task != NULL; i++) {
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    if (s_tx_q) {
+        tx_slot_t *slot = NULL;
+        while (xQueueReceive(s_tx_q, &slot, 0) == pdTRUE) {
+            if (slot) {
+                free(slot);
+            }
+        }
+    }
+    s_cmd_pending = false;
+    s_cmd_expect_id = 0xFFFFU;
+    s_hw_bufs_used = 0;
     bsp_sdio_deinit();
 }
 

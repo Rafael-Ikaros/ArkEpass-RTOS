@@ -36,8 +36,9 @@ void bsp_battery_calc_from_raw(int raw, bsp_battery_info_t *out)
     /* V_adc = raw * 3000 / 4095 mV; V_bat = V_adc * 2294 / 1000 */
     uint32_t mv = (uint32_t)(((uint64_t)(uint32_t)raw * 3000ULL * 2294ULL + 2047500ULL) / 4095000ULL);
     out->voltage_mv = mv;
-    out->present = (mv >= BSP_BAT_PRESENT_MIN_MV);
-    out->charging = (mv >= BSP_BAT_CHARGING_THRESH_MV);
+    bool saturated = (raw >= BSP_BAT_SATURATED_RAW) || (mv > BSP_BAT_PRESENT_MAX_MV);
+    out->present = !saturated && (mv >= BSP_BAT_PRESENT_MIN_MV);
+    out->charging = out->present && (mv >= BSP_BAT_CHARGING_THRESH_MV);
     out->capacity_reliable = out->present && !out->charging;
 
     if (!out->present) {

@@ -719,6 +719,7 @@ static void wifi_rx_cb(const xr819_rx_meta_t *meta, const uint8_t *frame, size_t
             } else if (s_sta.st.state == WIFI_STATE_CONNECTED &&
                        memcmp(frame + 16U, s_sta.st.bssid, 6U) == 0) {
                 s_sta.st.rssi = meta->rssi_dbm;
+                s_sta.bss_lost_pending = false;
             }
             return;
         }
@@ -749,6 +750,7 @@ static void wifi_rx_cb(const xr819_rx_meta_t *meta, const uint8_t *frame, size_t
                 memcmp(frame + 16U, s_sta.st.bssid, 6U) == 0) {
                 uint16_t reason = (len >= 26U) ? rd_le16(frame + 24U) : 0U;
                 printf("[wifi] received deauth/disassoc from AP (reason=%u)\n", (unsigned)reason);
+                s_sta.st.deauth_cnt++;
                 s_sta.st.state = WIFI_STATE_IDLE;
                 s_sta.keys_installed = false;
                 s_sta.need_wsm_reset = true;
@@ -814,6 +816,7 @@ static void wifi_rx_cb(const xr819_rx_meta_t *meta, const uint8_t *frame, size_t
         if ((eth[0] & 0x01U) == 0U) {
             /* Unicast RX frame: mark active while ignoring idle LAN broadcast/multicast chatter */
             s_sta.last_traffic_us = bsp_timer_get_us64();
+            s_sta.bss_lost_pending = false;
         }
         net_service_wifi_rx_eth(eth, (uint16_t)(14U + payload_len));
     }
@@ -832,13 +835,15 @@ static void wifi_scan_done_cb(uint32_t status, uint8_t num_ch, void *ctx)
 
 static void wifi_event_cb(uint32_t event_id, uint32_t event_data, void *ctx)
 {
-    (void)event_data;
     (void)ctx;
     if (event_id == XR819_EVENT_BSS_LOST && s_sta.st.state == WIFI_STATE_CONNECTED) {
+        s_sta.st.bss_lost_cnt++;
         if (!s_sta.bss_lost_pending) {
             s_sta.bss_lost_pending = true;
             s_sta.bss_lost_us = bsp_timer_get_us64();
-            printf("[wifi] WSM event: BSS lost (waiting 5s for regain)\n");
+            printf("[wifi] WSM event: BSS lost (miss=%lu ev=0x%lx, waiting 5s for regain)\n",
+                   (unsigned long)((event_data >> 8) & 0xFFU),
+                   (unsigned long)(event_data & 0xFFU));
         }
     } else if (event_id == XR819_EVENT_BSS_REGAINED) {
         if (s_sta.bss_lost_pending) {
@@ -1061,24 +1066,29 @@ int wifi_sta_join(const char *ssid, const char *password, uint32_t timeout_ms)
     (void)xr819_wsm_configure_sta_defaults(0U);
 
     /* 1. WSM_JOIN (0x000B) */
+    uint8_t preamble = (target.cap_info & 0x0020U)
+        ? XR819_JOIN_PREAMBLE_SHORT
+        : XR819_JOIN_PREAMBLE_LONG;
     xr819_wsm_join_t j;
     memset(&j, 0, sizeof(j));
     j.mode            = XR819_JOIN_MODE_BSS;
     j.band            = XR819_BAND_2_4G;
     j.channel         = target.channel;
     memcpy(j.bssid, target.bssid, 6U);
-    j.preamble_type   = XR819_JOIN_PREAMBLE_LONG;
+    j.preamble_type   = preamble;
     j.probe_for_join  = 1U;
     j.dtim_period     = 1U;
     j.ssid_len        = (uint32_t)strlen(target.ssid);
     memcpy(j.ssid, target.ssid, j.ssid_len);
     j.beacon_interval = target.beacon_int ? target.beacon_int : 100U;
-    j.basic_rate_set  = 7UL; /* 1, 2, 5.5 Mbps */
+    j.basic_rate_set  = 0x0000000FUL; /* 1, 2, 5.5, 11 Mbps (matches AssocReq) */
 
     int rc = xr819_wsm_join(&j, 0U);
     if (rc != 0) {
         printf("[wifi] wsm_join failed (rc=%d)\n", rc);
         s_sta.st.state = WIFI_STATE_IDLE;
+        s_sta.need_wsm_reset = true;
+        s_sta.scan_cnt = 0U;
         xSemaphoreGive(s_sta.api_mtx);
         return -4;
     }
@@ -1090,6 +1100,8 @@ int wifi_sta_join(const char *ssid, const char *password, uint32_t timeout_ms)
     if (rc != 0 || xSemaphoreTake(s_sta.auth_sem, pdMS_TO_TICKS(2000)) != pdTRUE || s_sta.auth_res != 0) {
         printf("[wifi] 802.11 Auth failed (rc=%d status=%d)\n", rc, s_sta.auth_res);
         s_sta.st.state = WIFI_STATE_IDLE;
+        s_sta.need_wsm_reset = true;
+        s_sta.scan_cnt = 0U;
         xSemaphoreGive(s_sta.api_mtx);
         return -5;
     }
@@ -1101,17 +1113,23 @@ int wifi_sta_join(const char *ssid, const char *password, uint32_t timeout_ms)
     if (rc != 0 || xSemaphoreTake(s_sta.assoc_sem, pdMS_TO_TICKS(2000)) != pdTRUE || s_sta.assoc_res != 0) {
         printf("[wifi] 802.11 Assoc failed (rc=%d status=%d)\n", rc, s_sta.assoc_res);
         s_sta.st.state = WIFI_STATE_IDLE;
+        s_sta.need_wsm_reset = true;
+        s_sta.scan_cnt = 0U;
         xSemaphoreGive(s_sta.api_mtx);
         return -6;
     }
     s_sta.st.aid = s_sta.assoc_aid;
 
-    /* 4. Apply BSS params, keep WSM_PSM_ACTIVE, and enable 30s Null-frame Keep-Alive */
-    (void)xr819_wsm_set_bss_params(45U, s_sta.st.aid, 0x00003FFFUL, 0U);
-    (void)xr819_wsm_set_pm(XR819_PSM_ACTIVE, 0U);
+    /* 4. Post-association WSM MIB sequence matching upstream xradio/ap.c BSS_CHANGED_ASSOC */
+    (void)xr819_wsm_set_association_mode(0x1FU, preamble, 0x0000000FUL, 0U);
     (void)wifi_upload_null_frame_template();
     uint8_t ka_period[4] = { 30U, 0U, 0U, 0U }; /* 30 seconds */
     (void)xr819_wsm_write_mib(XR819_MIB_KEEP_ALIVE_PERIOD, ka_period, sizeof(ka_period), 0U);
+    (void)xr819_wsm_set_bss_params(80U, s_sta.st.aid, 0x00003FFFUL, 0U);
+    (void)xr819_wsm_set_beacon_wakeup_period(1U, 0U, 0U);
+    uint32_t slot_us = (target.cap_info & 0x0400U) ? 9UL : 20UL;
+    (void)xr819_wsm_write_mib(XR819_MIB_DOT11_SLOT_TIME, &slot_us, 4U, 0U);
+    (void)xr819_wsm_set_pm(XR819_PSM_ACTIVE, 0U);
 
     /* 5. WPA2-PSK 4-Way Handshake (if password provided) */
     if (s_sta.use_wpa2) {
@@ -1122,6 +1140,8 @@ int wifi_sta_join(const char *ssid, const char *password, uint32_t timeout_ms)
             printf("[wifi] WPA2 4-Way handshake timeout (step=%u)\n", (unsigned)s_sta.wpa_step);
             (void)wifi_send_mgmt_deauth(target.bssid, 2U);
             s_sta.st.state = WIFI_STATE_IDLE;
+            s_sta.need_wsm_reset = true;
+            s_sta.scan_cnt = 0U;
             xSemaphoreGive(s_sta.api_mtx);
             return -7;
         }
@@ -1131,6 +1151,8 @@ int wifi_sta_join(const char *ssid, const char *password, uint32_t timeout_ms)
         if (rc != 0) {
             printf("[wifi] wsm_add_key failed (rc=%d)\n", rc);
             s_sta.st.state = WIFI_STATE_IDLE;
+            s_sta.need_wsm_reset = true;
+            s_sta.scan_cnt = 0U;
             xSemaphoreGive(s_sta.api_mtx);
             return -8;
         }
@@ -1254,7 +1276,8 @@ static void wifi_auto_connect_task(void *arg)
     /* Let splash fade-out, LVGL first frame, and USB settle before SDIO init */
     vTaskDelay(pdMS_TO_TICKS(1500));
 
-    uint32_t backoff_ms = 5000U;
+    uint32_t backoff_ms = 2000U;
+    uint32_t consec_fail = 0U;
     uint64_t next_reconnect_us = 0ULL;
 
     for (;;) {
@@ -1263,21 +1286,30 @@ static void wifi_auto_connect_task(void *arg)
             sta_install_gtk_rekey();
         }
 
-        /* 2. Confirm BSS_LOST only if not regained within 5s grace window */
+        /* 2. Confirm BSS_LOST only if not regained and no recent live traffic within 5s window */
         if (s_sta_inited && s_sta.bss_lost_pending && s_sta.st.state == WIFI_STATE_CONNECTED &&
             !s_sta.scanning) {
-            if (bsp_timer_get_us64() - s_sta.bss_lost_us >= 5000000ULL) {
+            uint64_t now_bss = bsp_timer_get_us64();
+            if (now_bss - s_sta.bss_lost_us >= 5000000ULL) {
                 xSemaphoreTake(s_sta.api_mtx, portMAX_DELAY);
                 if (s_sta.bss_lost_pending && s_sta.st.state == WIFI_STATE_CONNECTED) {
-                    printf("[wifi] BSS lost confirmed after 5s -> wl0 DOWN\n");
-                    s_sta.bss_lost_pending = false;
-                    s_sta.gtk_rekey_pending = false;
-                    s_sta.keys_installed = false;
-                    s_sta.need_wsm_reset = true;
-                    s_sta.st.state = WIFI_STATE_IDLE;
-                    net_service_wifi_set_link(false);
-                    next_reconnect_us = bsp_timer_get_us64() + 2000000ULL;
-                    backoff_ms = 5000U;
+                    if (s_sta.last_traffic_us != 0ULL &&
+                        now_bss >= s_sta.last_traffic_us &&
+                        (now_bss - s_sta.last_traffic_us) < 5000000ULL) {
+                        s_sta.bss_lost_pending = false;
+                        printf("[wifi] BSS lost suppressed (live traffic %llums ago)\n",
+                               (unsigned long long)((now_bss - s_sta.last_traffic_us) / 1000ULL));
+                    } else {
+                        printf("[wifi] BSS lost confirmed after 5s -> wl0 DOWN\n");
+                        s_sta.bss_lost_pending = false;
+                        s_sta.gtk_rekey_pending = false;
+                        s_sta.keys_installed = false;
+                        s_sta.need_wsm_reset = true;
+                        s_sta.st.state = WIFI_STATE_IDLE;
+                        net_service_wifi_set_link(false);
+                        next_reconnect_us = bsp_timer_get_us64() + 2000000ULL;
+                        backoff_ms = 2000U;
+                    }
                 }
                 xSemaphoreGive(s_sta.api_mtx);
             }
@@ -1290,7 +1322,8 @@ static void wifi_auto_connect_task(void *arg)
             wifi_sta_status_t wst;
             wifi_sta_get_status(&wst);
             if (wst.state == WIFI_STATE_CONNECTED) {
-                backoff_ms = 5000U;
+                backoff_ms = 2000U;
+                consec_fail = 0U;
             } else if (wst.state == WIFI_STATE_DOWN || wst.state == WIFI_STATE_IDLE) {
                 uint64_t now = bsp_timer_get_us64();
                 if (now >= next_reconnect_us) {
@@ -1300,6 +1333,27 @@ static void wifi_auto_connect_task(void *arg)
                     snprintf(pass, sizeof(pass), "%s", cfg->wifi_pass);
 
                     int rc = 0;
+                    bool need_hard_reset = (consec_fail >= 2U) ||
+                                           (wst.hw_ready && !xr819_hif_is_ready());
+                    if (need_hard_reset) {
+                        sta_ensure_objects();
+                        xSemaphoreTake(s_sta.api_mtx, portMAX_DELAY);
+                        printf("[wifi] auto-connect: hard-resetting XR819 (consec_fail=%lu, hif_ready=%d)\n",
+                               (unsigned long)consec_fail, xr819_hif_is_ready() ? 1 : 0);
+                        net_service_wifi_set_link(false);
+                        xr819_hif_deinit();
+                        s_sta.st.hw_ready = false;
+                        s_sta.st.state = WIFI_STATE_DOWN;
+                        s_sta.scan_cnt = 0U;
+                        s_sta.need_wsm_reset = false;
+                        s_sta.bss_lost_pending = false;
+                        s_sta.gtk_rekey_pending = false;
+                        s_sta.st.hard_reset_cnt++;
+                        xSemaphoreGive(s_sta.api_mtx);
+                        vTaskDelay(pdMS_TO_TICKS(200));
+                        wst.hw_ready = false;
+                    }
+
                     if (!wst.hw_ready) {
                         rc = wifi_sta_probe();
                         if (rc != 0) {
@@ -1324,20 +1378,25 @@ static void wifi_auto_connect_task(void *arg)
                             } else {
                                 printf("[wifi] auto-connect associated '%s' (DHCP still pending)\n", ssid);
                             }
-                            backoff_ms = 5000U;
+                            consec_fail = 0U;
+                            backoff_ms = 2000U;
                             next_reconnect_us = bsp_timer_get_us64() + 5000000ULL;
                         } else {
-                            printf("[wifi] auto-connect failed (rc=%d), retry in %lus\n",
-                                   rc, (unsigned long)(backoff_ms / 1000U));
+                            consec_fail++;
+                            printf("[wifi] auto-connect failed (rc=%d, fail#%lu), retry in %lums\n",
+                                   rc, (unsigned long)consec_fail, (unsigned long)backoff_ms);
                             next_reconnect_us = bsp_timer_get_us64() + (uint64_t)backoff_ms * 1000ULL;
-                            if (backoff_ms < 30000U) {
-                                backoff_ms += 5000U;
+                            if (backoff_ms < 15000U) {
+                                backoff_ms += 3000U;
+                                if (backoff_ms > 15000U) backoff_ms = 15000U;
                             }
                         }
                     } else {
+                        consec_fail++;
                         next_reconnect_us = bsp_timer_get_us64() + (uint64_t)backoff_ms * 1000ULL;
-                        if (backoff_ms < 30000U) {
-                            backoff_ms += 5000U;
+                        if (backoff_ms < 15000U) {
+                            backoff_ms += 3000U;
+                            if (backoff_ms > 15000U) backoff_ms = 15000U;
                         }
                     }
                 }

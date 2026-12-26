@@ -520,6 +520,7 @@ int ota_flash_file(const char *path, ota_progress_cb_t cb, void *cb_ctx,
     (void)nand_load_bootctrl(&bc);
     bc.confirmed_slot = st.booted_slot & 1U;
     bootctrl_prepare_trial(&bc, target_slot, EPASS_BOOTCTRL_DEFAULT_TRIES, img.payload_crc);
+    bootctrl_request_skip_bl_key(&bc);
     if (nand_save_bootctrl(&bc) != OTA_OK) {
         set_err(err_buf, err_sz, "写入 bootctrl 元数据失败");
         return OTA_ERR_NAND_WRITE;
@@ -549,6 +550,7 @@ int ota_request_rollback(char *err_buf, size_t err_sz)
     bc.confirmed_slot = other;
     bc.trial_pending = 0U;
     bc.tries_left = 0U;
+    bootctrl_request_skip_bl_key(&bc);
     if (nand_save_bootctrl(&bc) != OTA_OK) {
         set_err(err_buf, err_sz, "写入 bootctrl 失败");
         return OTA_ERR_NAND_WRITE;

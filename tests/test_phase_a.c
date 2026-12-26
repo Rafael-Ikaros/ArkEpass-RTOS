@@ -44,6 +44,19 @@ static void test_battery_ocv_and_charging(void)
     assert(bi.present && bi.charging && !bi.capacity_reliable);
     assert(bi.voltage_mv == 4370U);
 
+    /* Saturated / floating high ADC (e.g. battery-less B0.1 PA1 raw=4095 -> 6882 mV) must NOT report present */
+    bsp_battery_calc_from_raw(4095, &bi);
+    assert(!bi.present && !bi.charging && !bi.capacity_reliable && bi.percent == 0);
+    assert(bi.voltage_mv == 6882U);
+
+    bsp_battery_calc_from_raw(4090, &bi);
+    assert(!bi.present && !bi.charging && !bi.capacity_reliable && bi.percent == 0);
+
+    /* Out-of-range over-voltage (> 4600 mV) also filtered out */
+    bsp_battery_calc_from_raw(2800, &bi);
+    assert(bi.voltage_mv > BSP_BAT_PRESENT_MAX_MV);
+    assert(!bi.present && !bi.charging && !bi.capacity_reliable && bi.percent == 0);
+
     /* Monotonic sweep across OCV curve */
     int prev_pct = -1;
     for (int raw = 2100; raw <= 2550; raw += 10) {

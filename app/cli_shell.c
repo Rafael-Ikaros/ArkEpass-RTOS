@@ -288,6 +288,32 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                    (unsigned long)bsp_dma_pool_base());
     } else if (strcmp(argv[0], "ps") == 0) {
         cmd_ps(out, ctx);
+    } else if (strcmp(argv[0], "dmesg") == 0) {
+        uint32_t want = 2048U;
+        if (argc >= 2) {
+            unsigned long v = strtoul(argv[1], NULL, 10);
+            if (v > 0UL) {
+                want = (uint32_t)v;
+            }
+        }
+        if (want > 4096U) {
+            want = 4096U;
+        }
+        char *lbuf = (char *)malloc((size_t)want + 1U);
+        if (!lbuf) {
+            cli_printf(out, ctx, "dmesg: OOM\n");
+            return;
+        }
+        size_t n = bsp_log_ring_copy_tail(lbuf, (size_t)want + 1U);
+        if (n == 0U) {
+            cli_printf(out, ctx, "(dmesg empty)\n");
+        } else {
+            out(lbuf, ctx);
+            if (lbuf[n - 1U] != '\n') {
+                out("\n", ctx);
+            }
+        }
+        free(lbuf);
     } else if (strcmp(argv[0], "oc") == 0) {
         if (argc < 2) {
             cli_printf(out, ctx, "Usage: oc <mhz> (e.g. oc 336 / oc 480 / oc 600)\n");
@@ -1361,6 +1387,13 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                        (cfg && cfg->wifi_ssid[0]) ? cfg->wifi_ssid : "-",
                        (cfg && cfg->wifi_auto_connect) ? 1U : 0U,
                        (cfg && cfg->wifi_pass[0]) ? "set" : "none");
+            cli_printf(out, ctx,
+                       "  diag: tx_fail=%lu cmd_tmo=%lu bss_lost=%lu deauth=%lu reinit=%lu\n",
+                       (unsigned long)caps.tx_failures,
+                       (unsigned long)caps.cmd_timeouts,
+                       (unsigned long)wst.bss_lost_cnt,
+                       (unsigned long)wst.deauth_cnt,
+                       (unsigned long)wst.hard_reset_cnt);
         } else {
             cli_printf(out, ctx, "Usage: wifi [probe|scan|join <ssid> [pass]|save <ssid> [pass]|clear|cfg|disconnect|status]\n");
         }
@@ -1534,7 +1567,7 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
     } else if (strcmp(argv[0], "bambu") == 0) {
 #ifdef EPASS_BIGSCREEN_LITE
         if (argc < 2 || strcmp(argv[1], "stat") == 0) {
-            char st[320];
+            char st[512];
             (void)bambu_panel_get_live_stats(st, sizeof(st));
             cli_printf(out, ctx, "BAMBU: %s\n", st);
         } else if (strcmp(argv[1], "scale") == 0 && argc >= 3) {

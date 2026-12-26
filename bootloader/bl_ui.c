@@ -6,7 +6,12 @@
 #include <stdio.h>
 #include <string.h>
 
-static uint16_t *s_fb = NULL;
+static uint16_t *s_fb_slab = NULL;
+static size_t    s_fb_slab_bytes = 0U;
+static uint16_t *s_buf[2] = { NULL, NULL };
+static int       s_front_idx = 0;
+static bool      s_double_buf = false;
+static uint16_t *s_fb = NULL;                  /* Active backbuffer draw target */
 static int       s_fb_scale = 1;               /* 2 on >=640px high-DPI panels (B0.1 800x1280 / 720p) */
 static int       s_fb_w = (int)DISP_SAFE_WIDTH;
 static int       s_fb_h = (int)DISP_SAFE_HEIGHT;
@@ -18,30 +23,53 @@ static void bind_layer(void)
     int want_scale = (sw >= 640U && sh >= 1000U) ? 2 : 1;
     uint32_t want_w = (want_scale == 2) ? sw : DISP_SAFE_WIDTH;
     uint32_t want_h = (want_scale == 2) ? sh : DISP_SAFE_HEIGHT;
-    if (!s_fb) {
+    if (!s_fb_slab) {
         /* Allocate up to 800x1280x2 (2.0 MiB, fits in 3 MiB BL DMA pool) once so runtime
-         * panel switching between 360x640 and 800x1280 fills the entire panel edge-to-edge. */
-        s_fb = (uint16_t *)bsp_dma_pool_alloc(800U * 1280U * 2U, 4096U);
-        if (!s_fb) {
+         * panel switching between 360x640 and 800x1280 fills the entire panel edge-to-edge,
+         * and 360x640 (450 KiB/frame) automatically gets tear-free hardware double buffering. */
+        size_t slab_sz = 800U * 1280U * 2U;
+        s_fb_slab = (uint16_t *)bsp_dma_pool_alloc(slab_sz, 4096U);
+        if (s_fb_slab) {
+            s_fb_slab_bytes = slab_sz;
+        } else {
             want_scale = 1;
             want_w = DISP_SAFE_WIDTH;
             want_h = DISP_SAFE_HEIGHT;
-            s_fb = (uint16_t *)bsp_dma_pool_alloc((size_t)DISP_SAFE_WIDTH * (size_t)DISP_SAFE_HEIGHT * 2U, 4096U);
+            size_t min_sz = (size_t)DISP_SAFE_WIDTH * (size_t)DISP_SAFE_HEIGHT * 2U;
+            s_fb_slab = (uint16_t *)bsp_dma_pool_alloc(min_sz, 4096U);
+            s_fb_slab_bytes = s_fb_slab ? min_sz : 0U;
         }
     }
-    if (!s_fb) return;
+    if (!s_fb_slab) return;
     if (want_w > 800U) want_w = 800U;
     if (want_h > 1280U) want_h = 1280U;
     s_fb_scale = want_scale;
     s_fb_w = (int)want_w;
     s_fb_h = (int)want_h;
+
+    size_t frame_bytes = (size_t)s_fb_w * (size_t)s_fb_h * 2U;
+    size_t stride_aligned = (frame_bytes + 4095U) & ~(size_t)4095U;
+    if (s_fb_slab_bytes >= stride_aligned * 2U) {
+        s_double_buf = true;
+        s_buf[0] = s_fb_slab;
+        s_buf[1] = (uint16_t *)((uint8_t *)s_fb_slab + stride_aligned);
+        s_front_idx = 0;
+        s_fb = s_buf[1];
+    } else {
+        s_double_buf = false;
+        s_buf[0] = s_fb_slab;
+        s_buf[1] = s_fb_slab;
+        s_front_idx = 0;
+        s_fb = s_fb_slab;
+    }
+
     uint32_t safe_ox = bsp_disp_get_safe_offset_x();
     uint32_t ox = (sw > (uint32_t)s_fb_w) ? (safe_ox + (sw - (uint32_t)s_fb_w) / 2U) : safe_ox;
     uint32_t oy = (sh > (uint32_t)s_fb_h) ? ((sh - (uint32_t)s_fb_h) / 2U) : 0U;
     bsp_disp_layer_config(0, 0, DISP_FMT_RGB565,
                           ox, oy,
                           (uint32_t)s_fb_w, (uint32_t)s_fb_h,
-                          (uint32_t)s_fb_w * 2U, s_fb, 255U, false);
+                          (uint32_t)s_fb_w * 2U, s_buf[s_front_idx], 255U, false);
     bsp_disp_layer_enable(0, true);
     bsp_disp_layer_enable(1, false);
     bsp_disp_layer_enable(2, false);
@@ -56,7 +84,7 @@ const uint16_t *bl_ui_get_fb(int *out_w, int *out_h)
 {
     if (out_w) *out_w = s_fb_w;
     if (out_h) *out_h = s_fb_h;
-    return s_fb;
+    return s_buf[s_front_idx] ? s_buf[s_front_idx] : s_fb;
 }
 
 void bl_ui_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
@@ -65,6 +93,7 @@ void bl_ui_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
     bind_layer();
     if (s_fb) {
         bl_ui_clear(BL_COL_BG);
+        bl_ui_present();
     }
     bsp_pwm0_init();
     bsp_pwm0_set_backlight(220);
@@ -260,38 +289,87 @@ int bl_ui_measure_text(const char *s, int scale)
     return (w > max_w) ? w : max_w;
 }
 
-static void draw_text_impl(int x, int y, const char *s, uint16_t fg, uint16_t bg, bool opaque, int scale)
+static int measure_line_w(const bl_font_t *f, const char *s)
+{
+    int w = 0;
+    while (*s && *s != '\n') {
+        uint32_t cp = utf8_next(&s);
+        const bl_glyph_t *g = find_glyph(f, cp);
+        if (!g) g = find_glyph(f, '?');
+        w += g ? (int)g->adv : (int)(f->px_size / 2U);
+    }
+    return w;
+}
+
+static void draw_text_impl(int x, int y, int max_w, const char *s, uint16_t fg, uint16_t bg, bool opaque, int scale)
 {
     if (!s || !s_fb) return;
     const bl_font_t *f = pick_font(scale);
+    int limit_w = (max_w > 0) ? max_w : (s_fb_w - x);
+    if (limit_w <= 0) return;
+    if (x + limit_w > s_fb_w) {
+        limit_w = s_fb_w - x;
+        if (limit_w <= 0) return;
+    }
+    int limit_x = x + limit_w;
+    int dots_w = measure_line_w(f, "...");
     int cx = x;
     int cy = y;
+    bool line_start = true;
+    bool clip_line = false;
+
     while (*s) {
+        if (line_start) {
+            clip_line = (measure_line_w(f, s) > limit_w);
+            line_start = false;
+        }
         uint32_t cp = utf8_next(&s);
         if (cp == '\n') {
             cx = x;
             cy += (int)f->line_h;
+            line_start = true;
             continue;
         }
         const bl_glyph_t *g = find_glyph(f, cp);
         if (!g) g = find_glyph(f, '?');
+        int adv = g ? (int)g->adv : (int)(f->px_size / 2U);
+        if (clip_line && (cx + adv > limit_x - dots_w)) {
+            if (cx + dots_w <= limit_x) {
+                const char *dp = "...";
+                while (*dp) {
+                    uint32_t dcp = utf8_next(&dp);
+                    const bl_glyph_t *dg = find_glyph(f, dcp);
+                    if (dg) {
+                        draw_glyph(f, dg, cx, cy, fg, bg, opaque);
+                        cx += (int)dg->adv;
+                    }
+                }
+            }
+            while (*s && *s != '\n') {
+                s++;
+            }
+            continue;
+        }
         if (g) {
             draw_glyph(f, g, cx, cy, fg, bg, opaque);
-            cx += (int)g->adv;
-        } else {
-            cx += (int)(f->px_size / 2U);
         }
+        cx += adv;
     }
 }
 
 void bl_ui_draw_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int scale)
 {
-    draw_text_impl(x, y, s, fg, bg, true, scale);
+    draw_text_impl(x, y, 0, s, fg, bg, true, scale);
 }
 
 void bl_ui_draw_text_trans(int x, int y, const char *s, uint16_t fg, int scale)
 {
-    draw_text_impl(x, y, s, fg, 0U, false, scale);
+    draw_text_impl(x, y, 0, s, fg, 0U, false, scale);
+}
+
+void bl_ui_draw_text_trans_clip(int x, int y, int max_w, const char *s, uint16_t fg, int scale)
+{
+    draw_text_impl(x, y, max_w, s, fg, 0U, false, scale);
 }
 
 void bl_ui_draw_header(const char *title, const char *badge)
@@ -305,28 +383,43 @@ void bl_ui_draw_header(const char *title, const char *badge)
     bl_ui_fill_rect(0, 48 * sc, s_fb_w, 2 * sc, BL_COL_CYAN);
     /* Tactical left accent bar */
     bl_ui_fill_rect(ax, 8 * sc, 4 * sc, 32 * sc, BL_COL_AMBER);
-    bl_ui_draw_text_trans(tx, 4 * sc, title ? title : "ArkEPass 引导程序", BL_COL_WHITE, 2);
-    bl_ui_draw_text_trans(tx, 27 * sc, "STAGE 1.5 // 系统救砖与 A/B 引导", BL_COL_CYAN, 1);
+
+    int title_max_w = s_fb_w - tx - pad;
     if (badge && badge[0]) {
         int tw = bl_ui_measure_text(badge, 1);
-        int bw = tw + 14 * sc;
-        int bh = 21 * sc;
+        int bw = tw + 12 * sc;
+        int bh = 20 * sc;
         int bx = s_fb_w - bw - pad;
-        int by = (s_fb_w >= 760) ? (14 * sc) : (23 * sc);
+        int by = 5 * sc;
         bl_ui_draw_card(bx, by, bw, bh, BL_COL_BG, BL_COL_AMBER);
-        bl_ui_draw_text_trans(bx + 7 * sc, by + 2 * sc, badge, BL_COL_AMBER, 1);
+        bl_ui_draw_text_trans(bx + 6 * sc, by + 2 * sc, badge, BL_COL_AMBER, 1);
+        title_max_w = bx - tx - 8 * sc;
     }
+    bl_ui_draw_text_trans_clip(tx, 4 * sc, title_max_w,
+                               title ? title : "ArkEPass 引导程序", BL_COL_WHITE, 2);
+    bl_ui_draw_text_trans_clip(tx, 28 * sc, s_fb_w - tx - pad,
+                               "STAGE 1.5 // 系统救砖与 A/B 引导", BL_COL_CYAN, 1);
 }
 
 void bl_ui_draw_footer(const char *hint)
 {
     const int sc = s_fb_scale;
     const int pad = (s_fb_w >= 760) ? 28 : (12 * sc);
-    bl_ui_fill_rect(0, s_fb_h - 36 * sc, s_fb_w, sc, BL_COL_BORDER);
-    bl_ui_fill_rect(0, s_fb_h - 35 * sc, s_fb_w, 35 * sc, BL_COL_CARD);
-    bl_ui_draw_text_trans(pad, s_fb_h - 26 * sc,
-                          hint ? hint : "KEY1/2: 移动   KEY3: 确认   KEY4: 返回",
-                          BL_COL_MUTED, 1);
+    const int bar_h = 40 * sc;
+    const int border_h = sc;
+    const int top_y = s_fb_h - bar_h;
+    const bl_font_t *f = pick_font(1);
+    int line_h = f ? (int)f->line_h : (18 * sc);
+    int text_y = top_y + border_h + ((bar_h - border_h) - line_h) / 2;
+    if (text_y < top_y + border_h + sc) {
+        text_y = top_y + border_h + sc;
+    }
+
+    bl_ui_fill_rect(0, top_y, s_fb_w, border_h, BL_COL_BORDER);
+    bl_ui_fill_rect(0, top_y + border_h, s_fb_w, bar_h - border_h, BL_COL_CARD);
+    bl_ui_draw_text_trans_clip(pad, text_y, s_fb_w - 2 * pad,
+                               hint ? hint : "KEY1/2: 移动   KEY3: 确认   KEY4: 返回",
+                               BL_COL_WHITE, 1);
 }
 
 void bl_ui_draw_progress(const char *title, const char *subtitle, int pct, const char *detail)
@@ -334,6 +427,7 @@ void bl_ui_draw_progress(const char *title, const char *subtitle, int pct, const
     const int sc = s_fb_scale;
     const int pad = (s_fb_w >= 760) ? 28 : (16 * sc);
     const int cw = s_fb_w - 2 * pad;
+    const int tw = cw - 28 * sc;
 
     if (pct < 0) pct = 0;
     if (pct > 100) pct = 100;
@@ -341,13 +435,14 @@ void bl_ui_draw_progress(const char *title, const char *subtitle, int pct, const
     bl_ui_draw_header(title ? title : "正在刷写固件", "请勿断电");
 
     bl_ui_draw_card(pad, 150 * sc, cw, 180 * sc, BL_COL_CARD, BL_COL_CYAN);
-    bl_ui_draw_text_trans(pad + 14 * sc, 166 * sc, subtitle ? subtitle : "处理中...", BL_COL_WHITE, 2);
+    bl_ui_draw_text_trans_clip(pad + 14 * sc, 166 * sc, tw,
+                               subtitle ? subtitle : "处理中...", BL_COL_WHITE, 2);
 
     char pb[16];
     snprintf(pb, sizeof(pb), "%3d%%", pct);
     bl_ui_draw_text_trans(pad + 14 * sc, 198 * sc, pb, BL_COL_CYAN, 2);
 
-    int bar_x = pad + 14 * sc, bar_y = 232 * sc, bar_w = cw - 28 * sc, bar_h = 22 * sc;
+    int bar_x = pad + 14 * sc, bar_y = 232 * sc, bar_w = tw, bar_h = 22 * sc;
     int inset = 2 * sc;
     bl_ui_draw_card(bar_x, bar_y, bar_w, bar_h, BL_COL_BG, BL_COL_BORDER);
     int fill = ((bar_w - 2 * inset) * pct) / 100;
@@ -355,30 +450,45 @@ void bl_ui_draw_progress(const char *title, const char *subtitle, int pct, const
         bl_ui_fill_rect(bar_x + inset, bar_y + inset, fill, bar_h - 2 * inset, BL_COL_CYAN);
     }
     if (detail && detail[0]) {
-        bl_ui_draw_text_trans(pad + 14 * sc, 270 * sc, detail, BL_COL_MUTED, 1);
+        bl_ui_draw_text_trans_clip(pad + 14 * sc, 270 * sc, tw, detail, BL_COL_MUTED, 1);
     }
     bl_ui_draw_footer("刷写与校验期间请勿断开电源或拔线");
     bl_ui_present();
 }
 
-void bl_ui_draw_message(const char *title, const char *line1, const char *line2, uint16_t accent)
+void bl_ui_draw_message_ex(const char *title, const char *line1, const char *line2,
+                           const char *footer, uint16_t accent)
 {
     const int sc = s_fb_scale;
     const int pad = (s_fb_w >= 760) ? 28 : (16 * sc);
     const int cw = s_fb_w - 2 * pad;
+    const int tw = cw - 28 * sc;
 
     bl_ui_clear(BL_COL_BG);
     bl_ui_draw_header("ArkEPass 引导程序", "提示");
     bl_ui_draw_card(pad, 180 * sc, cw, 136 * sc, BL_COL_CARD, accent);
-    bl_ui_draw_text_trans(pad + 14 * sc, 196 * sc, title ? title : "", accent, 2);
-    if (line1) bl_ui_draw_text_trans(pad + 14 * sc, 234 * sc, line1, BL_COL_WHITE, 1);
-    if (line2) bl_ui_draw_text_trans(pad + 14 * sc, 260 * sc, line2, BL_COL_MUTED, 1);
-    bl_ui_draw_footer("按任意键继续...");
+    bl_ui_draw_text_trans_clip(pad + 14 * sc, 196 * sc, tw, title ? title : "", accent, 2);
+    if (line1) bl_ui_draw_text_trans_clip(pad + 14 * sc, 234 * sc, tw, line1, BL_COL_WHITE, 1);
+    if (line2) bl_ui_draw_text_trans_clip(pad + 14 * sc, 260 * sc, tw, line2, BL_COL_MUTED, 1);
+    bl_ui_draw_footer(footer ? footer : "请稍候...");
     bl_ui_present();
+}
+
+void bl_ui_draw_message(const char *title, const char *line1, const char *line2, uint16_t accent)
+{
+    bl_ui_draw_message_ex(title, line1, line2, "按任意键继续...", accent);
 }
 
 void bl_ui_present(void)
 {
-    /* Framebuffer is allocated in Non-Cacheable DMA pool -> instant DEBE visibility */
+    if (s_double_buf && s_fb) {
+        bsp_disp_layer_set_addr(0, s_fb);
+        bsp_disp_commit();
+        (void)bsp_disp_wait_vsync(30U);
+        s_front_idx ^= 1;
+        s_fb = s_buf[s_front_idx ^ 1];
+        return;
+    }
+    /* Single-buffer fallback (800x1280): Non-Cacheable DMA pool -> instant DEBE visibility */
     bsp_disp_commit();
 }

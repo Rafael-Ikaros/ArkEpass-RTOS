@@ -37,11 +37,14 @@
 #include "ff.h"
 #include "hal_input.h"
 #include "net_service.h"
+#include "syscfg.h"
 #include "ui/font_registry.h"
 #include "ui_host.h"
+#include "usb_service.h"
 #include "vdec/h264_dpb.h"
 #include "vdec/h264_parser.h"
 #include "vdec/nalu.h"
+#include "vfs_storage.h"
 
 #include "mbedtls/ctr_drbg.h"
 #include "mbedtls/entropy.h"
@@ -114,6 +117,7 @@ typedef struct {
     size_t                   rx_cap;
     size_t                   rx_pos;
     size_t                   rx_len;
+    int                      last_rc;
     bool                     open;
 } bm_tls_t;
 
@@ -304,7 +308,9 @@ static int bm_tcp_dial(int ch, const char *host, uint16_t port)
     bool wifi_up = net_service_wifi_get_ip(wip, sizeof(wip), NULL, 0);
     bool has_tun = net_tunnel_has_peer();
 
-    if (has_tun || !wifi_up) {
+    /* Prefer direct onboard Wi-Fi (wl0) whenever connected; only use PC reverse tunnel
+     * when Wi-Fi is not up and a tunnel peer is available (e.g. USB RNDIS on 32M Pass). */
+    if (!wifi_up && has_tun) {
         if (net_tunnel_acquire_ch(ch, 2500U) == 0) {
             char req[256];
             int n = snprintf(req, sizeof(req),
@@ -365,7 +371,11 @@ static int bm_tls_open(bm_tls_t *t, int ch, atomic_int *stop_req,
      * then restore caller's recv_tmo_ms once handshake succeeds. */
     t->bio.recv_timeout_ms = (recv_tmo_ms > 8000U) ? recv_tmo_ms : 8000U;
 
-    if (bm_tcp_dial(ch, host, port) != 0) return -1;
+    int dial_rc = bm_tcp_dial(ch, host, port);
+    if (dial_rc != 0) {
+        t->last_rc = dial_rc;
+        return -1;
+    }
 
     uint64_t t_hs = bsp_timer_get_us64();
     mbedtls_ssl_init(&t->ssl);
@@ -374,13 +384,17 @@ static int bm_tls_open(bm_tls_t *t, int ch, atomic_int *stop_req,
     mbedtls_entropy_init(&t->entropy);
 
     const char *pers = "arkepass_bambu";
-    if (mbedtls_ctr_drbg_seed(&t->drbg, mbedtls_entropy_func, &t->entropy,
-                              (const unsigned char *)pers, strlen(pers)) != 0) {
+    int ret = mbedtls_ctr_drbg_seed(&t->drbg, mbedtls_entropy_func, &t->entropy,
+                                    (const unsigned char *)pers, strlen(pers));
+    if (ret != 0) {
+        t->last_rc = ret;
         goto fail;
     }
-    if (mbedtls_ssl_config_defaults(&t->conf, MBEDTLS_SSL_IS_CLIENT,
-                                    MBEDTLS_SSL_TRANSPORT_STREAM,
-                                    MBEDTLS_SSL_PRESET_DEFAULT) != 0) {
+    ret = mbedtls_ssl_config_defaults(&t->conf, MBEDTLS_SSL_IS_CLIENT,
+                                      MBEDTLS_SSL_TRANSPORT_STREAM,
+                                      MBEDTLS_SSL_PRESET_DEFAULT);
+    if (ret != 0) {
+        t->last_rc = ret;
         goto fail;
     }
     if (prefer_chacha) {
@@ -388,22 +402,29 @@ static int bm_tls_open(bm_tls_t *t, int ch, atomic_int *stop_req,
     }
     mbedtls_ssl_conf_authmode(&t->conf, MBEDTLS_SSL_VERIFY_NONE);
     mbedtls_ssl_conf_rng(&t->conf, mbedtls_ctr_drbg_random, &t->drbg);
-    if (mbedtls_ssl_setup(&t->ssl, &t->conf) != 0) goto fail;
+    ret = mbedtls_ssl_setup(&t->ssl, &t->conf);
+    if (ret != 0) {
+        t->last_rc = ret;
+        goto fail;
+    }
     /* Set SNI only for hostnames (skip numeric IPs if needed, harmless either way) */
     if (!isdigit((unsigned char)host[0])) {
         (void)mbedtls_ssl_set_hostname(&t->ssl, host);
     }
     mbedtls_ssl_set_bio(&t->ssl, &t->bio, bm_bio_send, bm_bio_recv, NULL);
 
-    int ret;
     while ((ret = mbedtls_ssl_handshake(&t->ssl)) != 0) {
         if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
+            t->last_rc = ret;
             printf("[bambu] ch%d TLS handshake(%s:%u) failed: -0x%04X state=%d (%lums)\n",
                    ch, host, (unsigned)port, (unsigned)(-ret), (int)t->ssl.state,
                    (unsigned long)((bsp_timer_get_us64() - t_hs) / 1000ULL));
             goto fail;
         }
-        if (stop_req && atomic_load(stop_req)) goto fail;
+        if (stop_req && atomic_load(stop_req)) {
+            t->last_rc = MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY;
+            goto fail;
+        }
     }
     if (rx_buf_cap > 0U) {
         t->rx_buf = (uint8_t *)malloc(rx_buf_cap);
@@ -457,7 +478,10 @@ static int bm_tls_write_all(bm_tls_t *t, const uint8_t *buf, size_t len)
     while (sent < len) {
         int r = mbedtls_ssl_write(&t->ssl, buf + sent, len - sent);
         if (r == MBEDTLS_ERR_SSL_WANT_WRITE || r == MBEDTLS_ERR_SSL_WANT_READ) continue;
-        if (r <= 0) return -1;
+        if (r <= 0) {
+            t->last_rc = r;
+            return -1;
+        }
         sent += (size_t)r;
     }
     return 0;
@@ -474,9 +498,13 @@ static int bm_tls_read_exact(bm_tls_t *t, uint8_t *buf, size_t need, bool allow_
             if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
             if (r == MBEDTLS_ERR_SSL_TIMEOUT) {
                 if (got == 0U && allow_idle_timeout) return 0;
+                t->last_rc = r;
                 return -2;
             }
-            if (r <= 0) return -1;
+            if (r <= 0) {
+                t->last_rc = r;
+                return -1;
+            }
             got += (size_t)r;
         }
         return (int)got;
@@ -497,9 +525,13 @@ static int bm_tls_read_exact(bm_tls_t *t, uint8_t *buf, size_t need, bool allow_
         if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
         if (r == MBEDTLS_ERR_SSL_TIMEOUT) {
             if (got == 0U && allow_idle_timeout) return 0;
+            t->last_rc = r;
             return -2;
         }
-        if (r <= 0) return -1;
+        if (r <= 0) {
+            t->last_rc = r;
+            return -1;
+        }
         t->rx_pos = 0U;
         t->rx_len = (size_t)r;
     }
@@ -529,9 +561,13 @@ static int bm_tls_read_exact_stream(bm_tls_t *t, uint8_t *buf, size_t need,
             if (last_rx_us && (bsp_timer_get_us64() - *last_rx_us) < max_stall_us) {
                 continue;
             }
+            t->last_rc = r;
             return -2;
         }
-        if (r <= 0) return -1;
+        if (r <= 0) {
+            t->last_rc = r;
+            return -1;
+        }
         if (last_rx_us) *last_rx_us = bsp_timer_get_us64();
         if (t->rx_buf) {
             t->rx_pos = 0U;
@@ -575,8 +611,15 @@ static int bm_tls_peek_byte(bm_tls_t *t, uint8_t *out, bool allow_idle_timeout)
         if (t->bio.stop_req && atomic_load(t->bio.stop_req)) return -1;
         int r = mbedtls_ssl_read(&t->ssl, t->rx_buf, t->rx_cap);
         if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
-        if (r == MBEDTLS_ERR_SSL_TIMEOUT) return allow_idle_timeout ? 0 : -2;
-        if (r <= 0) return -1;
+        if (r == MBEDTLS_ERR_SSL_TIMEOUT) {
+            if (allow_idle_timeout) return 0;
+            t->last_rc = r;
+            return -2;
+        }
+        if (r <= 0) {
+            t->last_rc = r;
+            return -1;
+        }
         t->rx_pos = 0U;
         t->rx_len = (size_t)r;
         *out = t->rx_buf[0];
@@ -804,12 +847,32 @@ static void bambu_mqtt_task_entry(void *arg)
             }
         }
 
+        /* Wait for onboard Wi-Fi (wl0) or reverse tunnel before dialing so boot-time
+         * Wi-Fi auto-connect (~5-10s) never triggers false LAN failures or CLOUD fallback. */
+        char wip[20];
+        bool wifi_up = net_service_wifi_get_ip(wip, sizeof(wip), NULL, 0);
+        bool has_tun = net_tunnel_has_peer();
+        bool net_ready = wifi_up || has_tun;
+        if (!net_ready) {
+            syscfg_data_t *scfg = vfs_get_syscfg();
+            bool wifi_auto = (scfg && scfg->wifi_auto_connect && syscfg_has_wifi(scfg));
+            net_status_t ns;
+            net_service_get_status(&ns);
+            if (wifi_auto || !(ns.active && ns.link_up)) {
+                bm_set_conn_note(b, "等待网络连接...");
+                for (int w = 0; w < 5 && !atomic_load(&b->stop_req); w++) {
+                    vTaskDelay(pdMS_TO_TICKS(100));
+                }
+                continue;
+            }
+        }
+
         const char *host   = use_cloud ? b->cfg.cloud_host : b->cfg.printer_ip;
         const char *user   = use_cloud ? b->cfg.cloud_account : "bblp";
         const char *pass   = use_cloud ? b->cfg.cloud_token : b->cfg.access_code;
         const char *serial = bambu_cfg_effective_serial(&b->cfg, use_cloud);
 
-        bm_set_conn_note(b, use_cloud ? "正在连接拓竹云…" : "正在连接局域网打印机…");
+        bm_set_conn_note(b, use_cloud ? "正在连接拓竹云..." : "正在连接局域网打印机...");
 
         bm_tls_t tls;
         atomic_store(&b->mqtt_ready, 0);
@@ -819,14 +882,22 @@ static void bambu_mqtt_task_entry(void *arg)
         int tls_rc = bm_tls_open(&tls, 0, &b->stop_req, host, BAMBU_MQTT_PORT, 1000U, false, 4096U);
         atomic_store(&b->mqtt_handshaking, 0);
         if (tls_rc != 0) {
+            bool net_now = net_service_wifi_get_ip(wip, sizeof(wip), NULL, 0) || net_tunnel_has_peer();
             if (!use_cloud) {
-                lan_fails++;
-                if (lan_fails >= 3 && bambu_cfg_has_cloud(&b->cfg)) {
-                    printf("[bambu] LAN failed 3x -> auto fallback to Bambu Cloud\n");
-                    use_cloud = true;
+                if (net_ready && net_now) {
+                    lan_fails++;
+                    if (lan_fails >= 3 && bambu_cfg_has_cloud(&b->cfg)) {
+                        printf("[bambu] LAN failed 3x while network up -> auto fallback to Bambu Cloud\n");
+                        use_cloud = true;
+                    }
                 }
+            } else if (b->cfg.mode != BAMBU_MODE_CLOUD && bambu_cfg_has_lan(&b->cfg)) {
+                printf("[bambu] CLOUD reconnect failed -> retrying preferred LAN\n");
+                use_cloud = false;
+                lan_fails = 0;
             }
-            bm_set_conn_note(b, use_cloud ? "云端重连中…" : "局域网连接失败，重连中…");
+            bm_set_conn_note(b, !net_now ? "等待网络连接..."
+                                         : (use_cloud ? "云端重连中..." : "局域网连接失败，重连中..."));
             for (int w = 0; w < 30 && !atomic_load(&b->stop_req); w++) {
                 vTaskDelay(pdMS_TO_TICKS(100));
             }
@@ -852,7 +923,18 @@ static void bambu_mqtt_task_entry(void *arg)
             printf("[bambu] MQTT CONNACK failed (read=%d hdr=0x%02x rc=%u)\n",
                    ack_rc, (unsigned)ack[0], (unsigned)ack[3]);
             bm_tls_close(&tls);
-            bm_set_conn_note(b, (ack_rc == 4) ? "MQTT 认证被拒绝" : "MQTT 握手超时，重连中…");
+            bool net_now = net_service_wifi_get_ip(wip, sizeof(wip), NULL, 0) || net_tunnel_has_peer();
+            if (!use_cloud && net_ready && net_now) {
+                lan_fails++;
+                if (lan_fails >= 3 && bambu_cfg_has_cloud(&b->cfg)) {
+                    printf("[bambu] LAN MQTT auth/handshake failed 3x -> auto fallback to Bambu Cloud\n");
+                    use_cloud = true;
+                }
+            } else if (use_cloud && b->cfg.mode != BAMBU_MODE_CLOUD && bambu_cfg_has_lan(&b->cfg)) {
+                use_cloud = false;
+                lan_fails = 0;
+            }
+            bm_set_conn_note(b, (ack_rc == 4) ? "MQTT 认证被拒绝" : "MQTT 握手超时，重连中...");
             for (int w = 0; w < 30 && !atomic_load(&b->stop_req); w++) {
                 vTaskDelay(pdMS_TO_TICKS(100));
             }
@@ -1000,10 +1082,15 @@ static void bambu_mqtt_task_entry(void *arg)
         printf("[bambu] ch0 MQTT disconnected (%s)\n", exit_reason);
         atomic_store(&b->mqtt_ready, 0);
         bm_tls_close(&tls);
+        if (use_cloud && b->cfg.mode != BAMBU_MODE_CLOUD && bambu_cfg_has_lan(&b->cfg)) {
+            printf("[bambu] CLOUD session ended -> resetting to prefer LAN on reconnect\n");
+            use_cloud = false;
+            lan_fails = 0;
+        }
         if (!atomic_load(&b->stop_req)) {
             xSemaphoreTake(b->lock, portMAX_DELAY);
             b->st.online = false;
-            snprintf(b->conn_note, sizeof(b->conn_note), "连接断开，重连中…");
+            snprintf(b->conn_note, sizeof(b->conn_note), "连接断开，重连中...");
             xSemaphoreGive(b->lock);
             atomic_store(&b->state_dirty, 1);
             for (int w = 0; w < 25 && !atomic_load(&b->stop_req); w++) {
@@ -1616,12 +1703,26 @@ static bool bm_au_ring_pop(bm_au_ring_t *r, uint8_t *dst_buf, size_t dst_cap,
  *   mode 3 = landscape VE H.264 secondary output 0x240 direct probe with ctrl_raw */
 static _Atomic uint32_t s_bm_vscale_mode = 2U;
 static _Atomic uint32_t s_bm_vscale_ctrl = 0x00000501U;
-static char s_bm_live_stats[320] = "no live RTSPS stats yet";
+static char     s_bm_live_stats[320]  = "no live RTSPS stats yet";
+static uint32_t s_bm_diag_reconn      = 0U;
+static char     s_bm_diag_target[64]  = "none";
+static char     s_bm_diag_exit[32]    = "none";
+static int      s_bm_diag_rc          = 0;
+static uint32_t s_bm_diag_dur_s       = 0U;
+static uint32_t s_bm_diag_frames      = 0U;
 
 int bambu_panel_get_live_stats(char *buf, size_t cap)
 {
     if (!buf || cap == 0U) return -1;
-    snprintf(buf, cap, "%s", s_bm_live_stats);
+    snprintf(buf, cap,
+             "%s | target=%s reconn=%lu last_exit=%s last_rc=%d last_dur_s=%lu last_frames=%lu",
+             s_bm_live_stats,
+             s_bm_diag_target,
+             (unsigned long)s_bm_diag_reconn,
+             s_bm_diag_exit,
+             s_bm_diag_rc,
+             (unsigned long)s_bm_diag_dur_s,
+             (unsigned long)s_bm_diag_frames);
     return 0;
 }
 
@@ -2326,6 +2427,11 @@ static int bm_rtsp_request(bm_rtsp_client_t *rc, const char *method,
 static int bm_cam_run_rtsps_session(bambu_ctx_t *b, const char *host,
                                     uint16_t port, const char *path)
 {
+    uint64_t sess_t0_us = bsp_timer_get_us64();
+    s_bm_diag_reconn++;
+    snprintf(s_bm_diag_target, sizeof(s_bm_diag_target), "%s:%u",
+             (host && host[0]) ? host : "none", (unsigned)port);
+
     bm_h264_dec_t *dec = (bm_h264_dec_t *)calloc(1, sizeof(*dec));
     uint8_t *au_buf    = (uint8_t *)malloc(BM_RTSP_AU_CAP);
     uint8_t *rtp_buf   = (uint8_t *)malloc(BM_RTSP_RTP_CAP);
@@ -2334,6 +2440,10 @@ static int bm_cam_run_rtsps_session(bambu_ctx_t *b, const char *host,
     bm_tls_t *tls      = (bm_tls_t *)calloc(1, sizeof(*tls));
     if (!dec || !au_buf || !rtp_buf || !hdr_buf || !sdp_buf || !tls) {
         free(dec); free(au_buf); free(rtp_buf); free(hdr_buf); free(sdp_buf); free(tls);
+        snprintf(s_bm_diag_exit, sizeof(s_bm_diag_exit), "oom");
+        s_bm_diag_rc = -1;
+        s_bm_diag_dur_s = 0U;
+        s_bm_diag_frames = 0U;
         bm_set_cam_note(b, "内存不足");
         return -1;
     }
@@ -2342,10 +2452,15 @@ static int bm_cam_run_rtsps_session(bambu_ctx_t *b, const char *host,
     dec->wait_idr = true;
     h264_parser_init(&dec->parser);
 
-    bm_set_cam_note(b, "连接 RTSPS…");
+    bm_set_cam_note(b, "连接 RTSPS...");
     /* Use a full 16 KiB TLS read buffer matching max TLS record size to absorb
      * keyframe bursts smoothly over Wi-Fi without mid-record stalls. */
-    if (bm_tls_open(tls, 1, &b->stop_req, host, port, 8000U, true, 16384U) != 0) {
+    int open_rc = bm_tls_open(tls, 1, &b->stop_req, host, port, 8000U, true, 16384U);
+    if (open_rc != 0) {
+        snprintf(s_bm_diag_exit, sizeof(s_bm_diag_exit), "tls_open_fail");
+        s_bm_diag_rc = tls->last_rc ? tls->last_rc : open_rc;
+        s_bm_diag_dur_s = (uint32_t)((bsp_timer_get_us64() - sess_t0_us) / 1000000ULL);
+        s_bm_diag_frames = 0U;
         bm_set_cam_note(b, "RTSPS 等待连接");
         free(dec); free(au_buf); free(rtp_buf); free(hdr_buf); free(sdp_buf); free(tls);
         return -1;
@@ -2393,7 +2508,11 @@ static int bm_cam_run_rtsps_session(bambu_ctx_t *b, const char *host,
     }
 
     if (!ok) {
-        printf("[bambu] RTSPS handshake failed (last status=%d, url=%s)\n", st, base_url);
+        snprintf(s_bm_diag_exit, sizeof(s_bm_diag_exit), "rtsp_hs_fail");
+        s_bm_diag_rc = (st != 0) ? st : (tls->last_rc ? tls->last_rc : -2);
+        s_bm_diag_dur_s = (uint32_t)((bsp_timer_get_us64() - sess_t0_us) / 1000000ULL);
+        s_bm_diag_frames = 0U;
+        printf("[bambu] RTSPS handshake failed (last status=%d, rc=%d, url=%s)\n", st, s_bm_diag_rc, base_url);
         bm_set_cam_note(b, (st == 401) ? "RTSPS 密码错误" : "RTSPS 握手失败");
         bm_tls_close(tls);
         free(dec); free(au_buf); free(rtp_buf); free(hdr_buf); free(sdp_buf); free(tls);
@@ -2403,7 +2522,7 @@ static int bm_cam_run_rtsps_session(bambu_ctx_t *b, const char *host,
     printf("[bambu] RTSPS PLAY ok (%s, pt=%d, ch=%u-%u, sid=%s, tmo=%lus)\n",
            base_url, sdp.video_pt, (unsigned)rtp_ch, (unsigned)rtcp_ch,
            rc.session_id, (unsigned long)rc.session_timeout_s);
-    bm_set_cam_note(b, "等待首帧(H264)…");
+    bm_set_cam_note(b, "等待首帧(H264)...");
 
     /* 5s recv timeout (internally 500ms-sliced for fast KEY4 exit) plus 12s stall
      * retry window prevents transient Wi-Fi jitter from dropping live RTSPS. */
@@ -2411,6 +2530,10 @@ static int bm_cam_run_rtsps_session(bambu_ctx_t *b, const char *host,
 
     bm_au_ring_t ring;
     if (!bm_au_ring_init(&ring, dec->sps_pps_cache, dec->sps_pps_len)) {
+        snprintf(s_bm_diag_exit, sizeof(s_bm_diag_exit), "ring_oom");
+        s_bm_diag_rc = -1;
+        s_bm_diag_dur_s = (uint32_t)((bsp_timer_get_us64() - sess_t0_us) / 1000000ULL);
+        s_bm_diag_frames = 0U;
         bm_set_cam_note(b, "内存不足");
         bm_tls_close(tls);
         free(dec); free(au_buf); free(rtp_buf); free(hdr_buf); free(sdp_buf); free(tls);
@@ -2444,7 +2567,14 @@ static int bm_cam_run_rtsps_session(bambu_ctx_t *b, const char *host,
         }
 
         uint64_t now = bsp_timer_get_us64();
-        if (now - last_rtp_us >= 3000000ULL) {
+        if (now - last_rtp_us >= 15000000ULL) {
+            printf("[bambu] RTSPS video RTP idle timeout (%llums >= 15s), reconnecting\n",
+                   (unsigned long long)((now - last_rtp_us) / 1000ULL));
+            bm_set_cam_note(b, "视频流超时，重连中...");
+            exit_reason = "rtp_idle_tmo";
+            break;
+        }
+        if (now - last_rtp_us >= 5000000ULL) {
             if (!rtp_paused_noted) {
                 rtp_paused_noted = true;
                 dec->fps_x10 = 0U;
@@ -2544,11 +2674,6 @@ static int bm_cam_run_rtsps_session(bambu_ctx_t *b, const char *host,
         int pr = bm_tls_peek_byte(tls, &b0, true);
         dec->stat_tls_us += (bsp_timer_get_us64() - t_tls0);
         if (pr == 0) {
-            if (bsp_timer_get_us64() - last_rtp_us >= 12000000ULL) {
-                printf("[bambu] RTSPS RTP idle timeout (>12s), reconnecting\n");
-                exit_reason = "rtp_idle_tmo";
-                break;
-            }
             continue;
         }
         if (pr < 0) {
@@ -2558,8 +2683,9 @@ static int bm_cam_run_rtsps_session(bambu_ctx_t *b, const char *host,
 
         if (b0 == 0x24U) { /* '$' Interleaved RTP/RTCP frame */
             uint8_t ihdr[4];
-            t_tls0 = bsp_timer_get_us64();
-            int hr = bm_tls_read_exact_stream(tls, ihdr, 4U, &last_rtp_us, 12000000ULL);
+            uint64_t io_rx_us = bsp_timer_get_us64();
+            t_tls0 = io_rx_us;
+            int hr = bm_tls_read_exact_stream(tls, ihdr, 4U, &io_rx_us, 12000000ULL);
             dec->stat_tls_us += (bsp_timer_get_us64() - t_tls0);
             if (hr != 4) {
                 exit_reason = "ihdr_read_err";
@@ -2568,13 +2694,15 @@ static int bm_cam_run_rtsps_session(bambu_ctx_t *b, const char *host,
             uint8_t ich = ihdr[1];
             uint16_t ilen = (uint16_t)(((uint16_t)ihdr[2] << 8) | (uint16_t)ihdr[3]);
             if (ich == rtp_ch && ilen > 0U && ilen <= BM_RTSP_RTP_CAP) {
-                t_tls0 = bsp_timer_get_us64();
-                int rr = bm_tls_read_exact_stream(tls, rtp_buf, ilen, &last_rtp_us, 12000000ULL);
+                io_rx_us = bsp_timer_get_us64();
+                t_tls0 = io_rx_us;
+                int rr = bm_tls_read_exact_stream(tls, rtp_buf, ilen, &io_rx_us, 12000000ULL);
                 dec->stat_tls_us += (bsp_timer_get_us64() - t_tls0);
                 if (rr != (int)ilen) {
                     exit_reason = "rtp_read_err";
                     break;
                 }
+                last_rtp_us = bsp_timer_get_us64();
                 if (rtp_paused_noted) {
                     rtp_paused_noted = false;
                     dec->fps_t0_us = last_rtp_us;
@@ -2584,7 +2712,6 @@ static int bm_cam_run_rtsps_session(bambu_ctx_t *b, const char *host,
                              (unsigned long)dec->cedrus.width, (unsigned long)dec->cedrus.height);
                     bm_set_cam_note(b, note);
                 }
-                last_rtp_us = bsp_timer_get_us64();
                 uint32_t prev_gaps = depack.seq_gaps;
                 size_t bg = bm_tls_rx_backlog(tls);
                 xSemaphoreTake(ring.mtx, portMAX_DELAY);
@@ -2599,8 +2726,10 @@ static int bm_cam_run_rtsps_session(bambu_ctx_t *b, const char *host,
                     dec->wait_idr = true;
                 }
             } else if (ilen > 0U) {
-                t_tls0 = bsp_timer_get_us64();
-                int sr = bm_tls_skip_exact_stream(tls, ilen, &last_rtp_us, 12000000ULL);
+                /* Drain RTCP/other channel without refreshing last_rtp_us! */
+                io_rx_us = bsp_timer_get_us64();
+                t_tls0 = io_rx_us;
+                int sr = bm_tls_skip_exact_stream(tls, ilen, &io_rx_us, 12000000ULL);
                 dec->stat_tls_us += (bsp_timer_get_us64() - t_tls0);
                 if (sr != 0) {
                     exit_reason = "rtcp_skip_err";
@@ -2650,8 +2779,16 @@ static int bm_cam_run_rtsps_session(bambu_ctx_t *b, const char *host,
     }
 
     uint32_t decoded = dec->frames_ok;
-    printf("[bambu] RTSPS session ended (%s): frames=%lu rtp=%lu au=%lu drop=%lu gaps=%lu err=%lu\n",
-           exit_reason, (unsigned long)decoded, (unsigned long)depack.rtp_packets,
+    uint32_t dur_s = (uint32_t)((bsp_timer_get_us64() - sess_t0_us) / 1000000ULL);
+    snprintf(s_bm_diag_exit, sizeof(s_bm_diag_exit), "%s", exit_reason);
+    s_bm_diag_rc = (strcmp(exit_reason, "rtp_idle_tmo") == 0 || strcmp(exit_reason, "stop_req") == 0)
+        ? 0 : tls->last_rc;
+    s_bm_diag_dur_s = dur_s;
+    s_bm_diag_frames = decoded;
+    printf("[bambu] RTSPS session ended (%s, rc=%d, dur=%lus): target=%s reconn=%lu frames=%lu rtp=%lu au=%lu drop=%lu gaps=%lu err=%lu\n",
+           exit_reason, s_bm_diag_rc, (unsigned long)dur_s,
+           s_bm_diag_target, (unsigned long)s_bm_diag_reconn,
+           (unsigned long)decoded, (unsigned long)depack.rtp_packets,
            (unsigned long)depack.au_emitted, (unsigned long)depack.au_dropped,
            (unsigned long)depack.seq_gaps, (unsigned long)dec->err_cnt);
     bm_h264_close(b, dec);
@@ -2678,10 +2815,10 @@ static int bm_cam_run_jpeg_session(bambu_ctx_t *b, const char *cam_host,
     uint8_t auth[BAMBU_CAM_AUTH_LEN];
     bambu_cam_build_auth(auth, b->cfg.access_code);
 
-    bm_set_cam_note(b, "连接相机…");
+    bm_set_cam_note(b, "连接相机...");
     bm_tls_t tls;
     if (bm_tls_open(&tls, 1, &b->stop_req, cam_host, cam_port, 3000U, false, 8192U) != 0) {
-        bm_set_cam_note(b, b->cfg.camera_host[0] ? "等待相机桥…" : "相机等待连接");
+        bm_set_cam_note(b, b->cfg.camera_host[0] ? "等待相机桥..." : "相机等待连接");
         free(jpg_buf);
         return -1;
     }
@@ -2692,7 +2829,7 @@ static int bm_cam_run_jpeg_session(bambu_ctx_t *b, const char *cam_host,
         return -1;
     }
 
-    bm_set_cam_note(b, "等待首帧…");
+    bm_set_cam_note(b, "等待首帧...");
     uint8_t hdr[BAMBU_CAM_HDR_LEN];
     uint64_t last_rx_us = bsp_timer_get_us64();
     while (!atomic_load(&b->stop_req)) {
@@ -2765,12 +2902,58 @@ static void bambu_cam_task_entry(void *arg)
 
     uint32_t empty_retries = 0U;
     bool auto_switched_rtsps = false;
+    bool fallback_direct_printer = false;
+    bool direct_override_logged = false;
 
     while (!atomic_load(&b->stop_req)) {
-        const char *cam_host = bambu_cfg_effective_cam_host(&b->cfg);
+        /* On B0.1 (EPASS_BIGSCREEN_LITE or big_screen with >=64M DMA pool), force direct
+         * printer RTSPS :322 in AUTO mode, ignoring any residual PC camera_host/camera_port=6000
+         * left in bambulab.txt. Only explicit camera_proto=jpeg uses the :6000 bridge. */
+        bool force_direct_rtsps = false;
+        if (b->cfg.camera_proto == BAMBU_CAM_PROTO_AUTO &&
+            b->cfg.printer_ip[0] != '\0' &&
+            bsp_dma_pool_total() >= BM_RTSP_DMA_MIN) {
+#ifdef EPASS_BIGSCREEN_LITE
+            force_direct_rtsps = true;
+#else
+            force_direct_rtsps = b->big_screen;
+#endif
+        }
+
+        const char *cam_host = (force_direct_rtsps || fallback_direct_printer)
+            ? b->cfg.printer_ip
+            : bambu_cfg_effective_cam_host(&b->cfg);
         if (!b->cfg.camera || !cam_host[0] || !b->cfg.access_code[0]) {
             vTaskDelay(pdMS_TO_TICKS(500));
             continue;
+        }
+
+        if (force_direct_rtsps && b->cfg.camera_host[0] != '\0' && !direct_override_logged) {
+            direct_override_logged = true;
+            printf("[bambu] B0.1 direct RTSPS override: ignoring residual camera_host=%s:%u -> rtsps://%s:%u%s\n",
+                   b->cfg.camera_host, (unsigned)bambu_cfg_effective_cam_port(&b->cfg),
+                   b->cfg.printer_ip, (unsigned)BAMBU_RTSPS_PORT,
+                   bambu_cfg_effective_rtsp_path(&b->cfg));
+        }
+
+        /* Wait for Wi-Fi / tunnel readiness before dialing camera so boot-time
+         * Wi-Fi auto-connect never burns through empty_retries prematurely. */
+        {
+            char wip[20];
+            bool net_ready = net_service_wifi_get_ip(wip, sizeof(wip), NULL, 0) || net_tunnel_has_peer();
+            if (!net_ready) {
+                syscfg_data_t *scfg = vfs_get_syscfg();
+                bool wifi_auto = (scfg && scfg->wifi_auto_connect && syscfg_has_wifi(scfg));
+                net_status_t ns;
+                net_service_get_status(&ns);
+                if (wifi_auto || !(ns.active && ns.link_up)) {
+                    bm_set_cam_note(b, "等待网络连接...");
+                    for (int w = 0; w < 5 && !atomic_load(&b->stop_req); w++) {
+                        vTaskDelay(pdMS_TO_TICKS(100));
+                    }
+                    continue;
+                }
+            }
         }
 
         for (int w = 0; w < 100 && atomic_load(&b->mqtt_handshaking) && !atomic_load(&b->stop_req); w++) {
@@ -2778,7 +2961,7 @@ static void bambu_cam_task_entry(void *arg)
         }
         if (atomic_load(&b->stop_req)) break;
 
-        bool want_rtsps = bambu_cfg_prefers_rtsps(&b->cfg) || auto_switched_rtsps;
+        bool want_rtsps = force_direct_rtsps || bambu_cfg_prefers_rtsps(&b->cfg) || auto_switched_rtsps;
         if (want_rtsps) {
             if (bsp_dma_pool_total() < BM_RTSP_DMA_MIN) {
                 bm_set_cam_note(b, "需 64M 或相机桥");
@@ -2787,7 +2970,9 @@ static void bambu_cam_task_entry(void *arg)
                 }
                 continue;
             }
-            uint16_t rtsp_port = bambu_cfg_effective_rtsp_port(&b->cfg);
+            uint16_t rtsp_port = (force_direct_rtsps || fallback_direct_printer)
+                ? BAMBU_RTSPS_PORT
+                : bambu_cfg_effective_rtsp_port(&b->cfg);
             const char *rtsp_path = bambu_cfg_effective_rtsp_path(&b->cfg);
             int rrc = bm_cam_run_rtsps_session(b, cam_host, rtsp_port, rtsp_path);
             int wait_ticks = (rrc == 0) ? 20 : 40;
@@ -2806,10 +2991,17 @@ static void bambu_cam_task_entry(void *arg)
             empty_retries++;
             if (empty_retries >= 2U &&
                 b->cfg.camera_proto == BAMBU_CAM_PROTO_AUTO &&
-                !b->cfg.camera_host[0] &&
-                bsp_dma_pool_total() >= BM_RTSP_DMA_MIN) {
-                printf("[bambu] :%u closed with 0 JPEG frames -> auto-switching to direct RTSPS :%u\n",
-                       (unsigned)cam_port, (unsigned)BAMBU_RTSPS_PORT);
+                bsp_dma_pool_total() >= BM_RTSP_DMA_MIN &&
+                b->cfg.printer_ip[0] != '\0') {
+                if (b->cfg.camera_host[0] != '\0' && !fallback_direct_printer) {
+                    printf("[bambu] camera bridge %s:%u unreachable -> falling back to direct RTSPS %s:%u\n",
+                           cam_host, (unsigned)cam_port,
+                           b->cfg.printer_ip, (unsigned)BAMBU_RTSPS_PORT);
+                    fallback_direct_printer = true;
+                } else {
+                    printf("[bambu] :%u closed with 0 JPEG frames -> auto-switching to direct RTSPS :%u\n",
+                           (unsigned)cam_port, (unsigned)BAMBU_RTSPS_PORT);
+                }
                 auto_switched_rtsps = true;
                 empty_retries = 0U;
                 wait_ticks = 5;
@@ -3046,9 +3238,14 @@ static void bambu_build_ui(bambu_ctx_t *b)
         if (split_band) {
             /* Stream badge lives inside top header pill so DEFE Layer 0 owns y=[cam_y..cam_y+cam_h-1] cleanly */
             b->cam_wait_lbl = lv_label_create(cam_box);
-            lv_label_set_text(b->cam_wait_lbl, "连接实时画面中…");
+            lv_label_set_text(b->cam_wait_lbl, "正在连接实时画面...");
+            lv_label_set_long_mode(b->cam_wait_lbl, LV_LABEL_LONG_CLIP);
+            lv_obj_set_size(b->cam_wait_lbl, (int)b->cam_w - 32, 36);
             lv_obj_set_style_text_font(b->cam_wait_lbl, bm_ftitle(24), 0);
             lv_obj_set_style_text_color(b->cam_wait_lbl, lv_color_hex(BM_TEXT_SEC), 0);
+            lv_obj_set_style_text_align(b->cam_wait_lbl, LV_TEXT_ALIGN_CENTER, 0);
+            lv_obj_set_style_bg_color(b->cam_wait_lbl, lv_color_hex(0x05080DU), 0);
+            lv_obj_set_style_bg_opa(b->cam_wait_lbl, LV_OPA_COVER, 0);
             lv_obj_align(b->cam_wait_lbl, LV_ALIGN_CENTER, 0, 0);
 
             lv_obj_t *cam_bot_line = lv_obj_create(b->root);
@@ -3221,9 +3418,14 @@ static void bambu_build_ui(bambu_ctx_t *b)
         lv_image_set_src(b->cam_img, &b->cam_dsc);
 
         b->cam_wait_lbl = lv_label_create(vpane);
-        lv_label_set_text(b->cam_wait_lbl, "连接实时画面中…");
+        lv_label_set_text(b->cam_wait_lbl, "正在连接实时画面...");
+        lv_label_set_long_mode(b->cam_wait_lbl, LV_LABEL_LONG_CLIP);
+        lv_obj_set_size(b->cam_wait_lbl, W - 80, big ? 40 : 24);
         lv_obj_set_style_text_font(b->cam_wait_lbl, bm_ftitle(big ? 26 : 14), 0);
         lv_obj_set_style_text_color(b->cam_wait_lbl, lv_color_hex(BM_TEXT_SEC), 0);
+        lv_obj_set_style_text_align(b->cam_wait_lbl, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_bg_color(b->cam_wait_lbl, lv_color_hex(0x05080DU), 0);
+        lv_obj_set_style_bg_opa(b->cam_wait_lbl, LV_OPA_COVER, 0);
         lv_obj_align(b->cam_wait_lbl, LV_ALIGN_CENTER, 0, big ? 0 : (bar_h / 2));
 
         /* Top HUD Overlay Bar (full width x bar_h; translucent on ARGB8888, opaque crisp bar on B0.1 RGB565) */
@@ -3266,15 +3468,15 @@ static void bambu_build_ui(bambu_ctx_t *b)
             b->hdr_name_lbl = lv_label_create(bar);
             lv_label_set_text(b->hdr_name_lbl, b->cfg.printer_name);
             lv_label_set_long_mode(b->hdr_name_lbl, LV_LABEL_LONG_DOT);
-            lv_obj_set_width(b->hdr_name_lbl, 254);
+            lv_obj_set_size(b->hdr_name_lbl, 254, 28);
             lv_obj_set_style_text_font(b->hdr_name_lbl, bm_ftitle(22), 0);
             lv_obj_set_style_text_color(b->hdr_name_lbl, lv_color_hex(BM_TEXT_PRI), 0);
             lv_obj_set_pos(b->hdr_name_lbl, 28, 11);
 
             b->hdr_conn_lbl = lv_label_create(bar);
-            lv_label_set_text(b->hdr_conn_lbl, "LAN · 连接中…");
+            lv_label_set_text(b->hdr_conn_lbl, "LAN · 连接中...");
             lv_label_set_long_mode(b->hdr_conn_lbl, LV_LABEL_LONG_DOT);
-            lv_obj_set_width(b->hdr_conn_lbl, 254);
+            lv_obj_set_size(b->hdr_conn_lbl, 254, 22);
             lv_obj_set_style_text_font(b->hdr_conn_lbl, bm_fbody(15), 0);
             lv_obj_set_style_text_color(b->hdr_conn_lbl, lv_color_hex(BM_MINT_HI), 0);
             lv_obj_set_pos(b->hdr_conn_lbl, 28, 44);
@@ -3306,7 +3508,7 @@ static void bambu_build_ui(bambu_ctx_t *b)
             b->subtask_lbl = lv_label_create(bar);
             lv_label_set_text(b->subtask_lbl, "当前无打印任务");
             lv_label_set_long_mode(b->subtask_lbl, LV_LABEL_LONG_DOT);
-            lv_obj_set_width(b->subtask_lbl, 232);
+            lv_obj_set_size(b->subtask_lbl, 232, 24);
             lv_obj_set_style_text_font(b->subtask_lbl, bm_fbody(17), 0);
             lv_obj_set_style_text_color(b->subtask_lbl, lv_color_hex(BM_TEXT_PRI), 0);
             lv_obj_set_pos(b->subtask_lbl, 496, 13);
@@ -3314,7 +3516,7 @@ static void bambu_build_ui(bambu_ctx_t *b)
             b->meta_lbl = lv_label_create(bar);
             lv_label_set_text(b->meta_lbl, "剩余 --  ·  层 --/--");
             lv_label_set_long_mode(b->meta_lbl, LV_LABEL_LONG_DOT);
-            lv_obj_set_width(b->meta_lbl, 316);
+            lv_obj_set_size(b->meta_lbl, 316, 22);
             lv_obj_set_style_text_font(b->meta_lbl, bm_fbody(15), 0);
             lv_obj_set_style_text_color(b->meta_lbl, lv_color_hex(BM_TEXT_SEC), 0);
             lv_obj_set_pos(b->meta_lbl, 412, 41);
@@ -3443,7 +3645,7 @@ static void bambu_build_ui(bambu_ctx_t *b)
             b->subtask_lbl = lv_label_create(bar);
             lv_label_set_text(b->subtask_lbl, "无打印任务");
             lv_label_set_long_mode(b->subtask_lbl, LV_LABEL_LONG_DOT);
-            lv_obj_set_width(b->subtask_lbl, 128);
+            lv_obj_set_size(b->subtask_lbl, 128, 15);
             lv_obj_set_style_text_font(b->subtask_lbl, bm_fbody(10), 0);
             lv_obj_set_style_text_color(b->subtask_lbl, lv_color_hex(BM_TEXT_PRI), 0);
             lv_obj_set_pos(b->subtask_lbl, 282, 7);
@@ -3451,7 +3653,7 @@ static void bambu_build_ui(bambu_ctx_t *b)
             b->meta_lbl = lv_label_create(bar);
             lv_label_set_text(b->meta_lbl, "剩余 -- · 层 --/--");
             lv_label_set_long_mode(b->meta_lbl, LV_LABEL_LONG_DOT);
-            lv_obj_set_width(b->meta_lbl, 178);
+            lv_obj_set_size(b->meta_lbl, 178, 15);
             lv_obj_set_style_text_font(b->meta_lbl, bm_fbody(10), 0);
             lv_obj_set_style_text_color(b->meta_lbl, lv_color_hex(BM_TEXT_SEC), 0);
             lv_obj_set_pos(b->meta_lbl, 232, 23);
@@ -3529,7 +3731,11 @@ static void bambu_refresh_widgets(bambu_ctx_t *b)
         if (has_frame) {
             lv_obj_set_hidden(b->cam_wait_lbl, true);
         } else {
-            lv_label_set_text(b->cam_wait_lbl, cm);
+            const char *prev_txt = lv_label_get_text(b->cam_wait_lbl);
+            if (!prev_txt || strcmp(prev_txt, cm) != 0) {
+                lv_label_set_text(b->cam_wait_lbl, cm);
+                lv_obj_invalidate(b->cam_wait_lbl);
+            }
             lv_obj_set_hidden(b->cam_wait_lbl, false);
         }
     }
@@ -3692,12 +3898,35 @@ int app_bambu_panel_main(void)
         bambu_init_mock_state(b);
     }
 
+    usb_svc_mode_t saved_usb = USB_SVC_MODE_EPASS;
+    bool entered_temp_rndis = false;
     if (!use_mock) {
         char wip[20];
-        if (net_service_wifi_get_ip(wip, sizeof(wip), NULL, 0)) {
-            printf("[bambu] wl0 ready (%s), keeping current USB mode\n", wip);
+        syscfg_data_t *scfg = vfs_get_syscfg();
+        bool wifi_ready = net_service_wifi_get_ip(wip, sizeof(wip), NULL, 0);
+        bool wifi_saved = syscfg_has_wifi(scfg);
+#ifdef EPASS_BIGSCREEN_LITE
+        bool is_b01 = true;
+#else
+        bool is_b01 = (scfg && scfg->board_rev == EPASS_BOARD_REV_B0_1);
+#endif
+        if (wifi_ready) {
+            printf("[bambu] wl0 ready (%s), keeping current USB mode (%s)\n",
+                   wip, usb_service_mode_name(usb_service_get_mode()));
+        } else if (is_b01) {
+            printf("[bambu] B0.1 uses onboard Wi-Fi directly, keeping USB mode (%s)\n",
+                   usb_service_mode_name(usb_service_get_mode()));
+        } else if (wifi_saved) {
+            printf("[bambu] wl0 auto-connect pending (ssid=%s), keeping current USB mode (%s)\n",
+                   scfg->wifi_ssid, usb_service_mode_name(usb_service_get_mode()));
+        } else if (usb_service_get_mode() != USB_SVC_MODE_RNDIS && usb_service_is_configured()) {
+            printf("[bambu] no Wi-Fi configured & USB attached -> entering temp RNDIS for reverse tunnel\n");
+            if (usb_service_enter_temp_rndis(&saved_usb) == 0) {
+                entered_temp_rndis = true;
+            }
         } else {
-            printf("[bambu] wl0 pending, keeping current USB mode\n");
+            printf("[bambu] wl0 pending, keeping current USB mode (%s)\n",
+                   usb_service_mode_name(usb_service_get_mode()));
         }
     }
 
@@ -3808,6 +4037,9 @@ int app_bambu_panel_main(void)
     ui_host_set_landscape_top_overlay(0U, 255U);
     ui_host_set_landscape(false);
     hal_input_destroy(&in);
+    if (entered_temp_rndis) {
+        usb_service_restore_temp_mode(saved_usb);
+    }
     if (b->cam_fb) free(b->cam_fb);
     vSemaphoreDelete(b->lock);
     free(b);

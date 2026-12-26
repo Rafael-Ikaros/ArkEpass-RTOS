@@ -67,6 +67,7 @@ void syscfg_defaults(syscfg_data_t *cfg)
     cfg->boot_style = 0;       /* Default Style 0: Clean Logo + 18-frame fade */
     cfg->tz_offset_hours = 8;  /* Default UTC+8 */
     cfg->boot_app = EPASS_BOOT_APP_NONE;
+    cfg->migration_flags = SYSCFG_MIG_B01_DEFAULT_EPM;
     cfg->crc32 = syscfg_crc32(cfg, offsetof(syscfg_data_t, crc32));
     syscfg_stamp_wifi_ext(cfg);
 }
@@ -217,9 +218,14 @@ const char *syscfg_screen_name(uint32_t screen)
 uint32_t syscfg_default_swap_br(uint32_t screen)
 {
     switch (screen) {
+    case EPASS_SCREEN_LAOWU:
+    case EPASS_SCREEN_HSD:
+    case EPASS_SCREEN_BOE:
     case EPASS_SCREEN_HSD_NV3052:
     case EPASS_SCREEN_HG4274:
         return 0U;
+    case EPASS_SCREEN_BOE_035:
+    case EPASS_SCREEN_LCD10_SSD2828:
     default:
         return 1U;
     }
@@ -269,4 +275,19 @@ bool syscfg_parse_boot_app(const char *str, uint8_t *out_boot_app)
         return true;
     }
     return false;
+}
+
+bool syscfg_migrate_b01_default_epm(syscfg_data_t *cfg)
+{
+    if (!cfg || cfg->board_rev != EPASS_BOARD_REV_B0_1) {
+        return false;
+    }
+    if ((cfg->migration_flags & SYSCFG_MIG_B01_DEFAULT_EPM) != 0U) {
+        return false;
+    }
+    cfg->migration_flags |= SYSCFG_MIG_B01_DEFAULT_EPM;
+    if (cfg->usb_mode == 2U) { /* Legacy USB_SVC_MODE_RNDIS -> USB_SVC_MODE_EPASS */
+        cfg->usb_mode = 5U;
+    }
+    return true;
 }

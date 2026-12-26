@@ -774,7 +774,7 @@ int app_quick_start_main(void)
     uint32_t rev = cfg ? cfg->board_rev : EPASS_BOARD_REV_0_6;
 
     while (ctx.running && !hal_freertos_stop_requested()) {
-        /* On Page 2 in key_test_mode, directly catch raw KEY0 (power button) before hal_input maps it to KEY4 */
+        /* On Page 2 in key_test_mode, directly catch raw KEY0 (power button; intentionally ignored by hal_input) */
         if (ctx.page == 1 && ctx.key_test_mode) {
             epass_key_t raw = bsp_lradc_poll_key(rev);
             if (raw == EPASS_KEY_0 && ctx.prev_raw_key != EPASS_KEY_0) {
@@ -790,11 +790,6 @@ int app_quick_start_main(void)
         hal_input_event_t ev;
         while (hal_input_next_event(&input, &ev)) {
             if (ev.pressed && !ev.repeat) {
-                /* Avoid double-reporting KEY0 as KEY4 during Page 2 test mode */
-                if (ctx.page == 1 && ctx.key_test_mode &&
-                    ev.key == HAL_KEY_4 && bsp_lradc_poll_key(rev) == EPASS_KEY_0) {
-                    continue;
-                }
                 handle_key_event(&ctx, ev.key);
                 if (!ctx.running) break;
             }

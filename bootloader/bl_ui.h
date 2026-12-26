@@ -30,9 +30,12 @@ void bl_ui_draw_rect(int x, int y, int w, int h, uint16_t color);
 void bl_ui_draw_card(int x, int y, int w, int h, uint16_t bg, uint16_t border);
 void bl_ui_draw_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int scale);
 void bl_ui_draw_text_trans(int x, int y, const char *s, uint16_t fg, int scale);
+void bl_ui_draw_text_trans_clip(int x, int y, int max_w, const char *s, uint16_t fg, int scale);
 int  bl_ui_measure_text(const char *s, int scale);
 void bl_ui_draw_header(const char *title, const char *badge);
 void bl_ui_draw_footer(const char *hint);
 void bl_ui_draw_progress(const char *title, const char *subtitle, int pct, const char *detail);
 void bl_ui_draw_message(const char *title, const char *line1, const char *line2, uint16_t accent);
+void bl_ui_draw_message_ex(const char *title, const char *line1, const char *line2,
+                           const char *footer, uint16_t accent);
 void bl_ui_present(void);

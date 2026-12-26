@@ -9,6 +9,7 @@
 #define SYSCFG_WIFI_EXT_MAGIC   0x31464957UL /* "WIF1" */
 #define SYSCFG_WIFI_SSID_MAX    32U
 #define SYSCFG_WIFI_PASS_MAX    64U
+#define SYSCFG_MIG_B01_DEFAULT_EPM (1U << 0) /* Legacy B0.1 usb_mode=2 -> 5 (EPM) one-time migration */
 
 typedef enum {
     EPASS_BOARD_REV_0_2  = 0,
@@ -54,7 +55,8 @@ typedef struct {
     uint8_t  onboarding_done;  /* 0 = launch quick_start tutorial on boot; 1 = completed/skipped */
     uint8_t  hw_configured;    /* 0 = factory universal boot (run HW/screen wizard); 1 = confirmed */
     uint8_t  boot_app;         /* 0 = none (menu), 1 = bambu_panel, 2 = usb_cast */
-    uint8_t  reserved[9];
+    uint8_t  migration_flags;  /* Bitmask of completed one-time config migrations (SYSCFG_MIG_*) */
+    uint8_t  reserved[8];
     uint32_t crc32;
 
     /* Appended v1.1 Wi-Fi auto-connect extension (offset 72..183, independent CRC32 so
@@ -88,3 +90,4 @@ const char *syscfg_screen_name(uint32_t screen);
 uint32_t    syscfg_default_swap_br(uint32_t screen);
 const char *syscfg_boot_app_name(uint8_t boot_app);
 bool syscfg_parse_boot_app(const char *str, uint8_t *out_boot_app);
+bool syscfg_migrate_b01_default_epm(syscfg_data_t *cfg);

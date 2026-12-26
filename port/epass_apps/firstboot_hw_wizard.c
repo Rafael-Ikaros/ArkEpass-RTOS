@@ -308,7 +308,7 @@ int app_firstboot_hw_main(void)
     ctx.init_screen   = cfg ? cfg->screen_type : EPASS_SCREEN_LAOWU;
     ctx.draft_rev     = ctx.init_rev;
     ctx.draft_screen  = ctx.init_screen;
-    ctx.draft_swap_br = cfg ? cfg->swap_br : 1U;
+    ctx.draft_swap_br = cfg ? cfg->swap_br : syscfg_default_swap_br(ctx.init_screen);
 
     memset(&s_remote_req, 0, sizeof(s_remote_req));
     s_wizard_active = true;

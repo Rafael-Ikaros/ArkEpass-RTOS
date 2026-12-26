@@ -18,16 +18,17 @@
 
 static void heartbeat_task(void *arg)
 {
-    uint32_t beat = 0;
+    uint32_t secs = 0;
     (void)arg;
 
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(5000));
-        beat++;
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        secs++;
+        ui_host_poll_ota_trial_confirm();
         /* Keep periodic alive log lightweight once CLI is active */
-        if (beat <= 2U) {
+        if ((secs % 5U) == 0U && secs <= 10U) {
             printf("[rtos] heartbeat #%lu uptime=%llu ms\n",
-                   (unsigned long)beat,
+                   (unsigned long)(secs / 5U),
                    (unsigned long long)(bsp_timer_get_us64() / 1000ULL));
         }
     }
@@ -137,7 +138,7 @@ int main(void)
         printf("[i2c] CardKB detected @ 0x5F\n");
     }
 
-    xTaskCreate(heartbeat_task, "heartbeat", 1024, NULL, 2, NULL);
+    xTaskCreate(heartbeat_task, "heartbeat", 2048, NULL, 2, NULL);
     cli_shell_start_task();
     ui_host_start();
 

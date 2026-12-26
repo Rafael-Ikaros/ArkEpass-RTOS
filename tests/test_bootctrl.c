@@ -151,6 +151,20 @@ static void test_epfw_and_epu_soc_isolation(void)
     assert(bootctrl_consume_bootloader_request(&bc));
     assert(!bootctrl_consume_bootloader_request(&bc));
 
+    /* bootctrl_prepare_trial must clear stale boot_mode; OTA skip-BL-key one-shot round-trip */
+    bootctrl_request_bootloader(&bc);
+    bootctrl_prepare_trial(&bc, 1U, 3U, 0x55AA1234UL);
+    assert(bc.boot_mode == EPASS_BOOT_MODE_NORMAL);
+    assert(!bootctrl_consume_bootloader_request(&bc));
+    assert(!bootctrl_consume_skip_bl_key(&bc));
+
+    bootctrl_request_skip_bl_key(&bc);
+    (void)bootctrl_seal_next(&bc);
+    assert(bootctrl_is_valid(&bc));
+    assert(bootctrl_consume_skip_bl_key(&bc));
+    assert(!bootctrl_consume_skip_bl_key(&bc));
+    assert(bc.boot_mode == EPASS_BOOT_MODE_NORMAL);
+
     /* RAM-assisted high-speed FEL flash job descriptor ("RFJ1") validation */
     epass_ramflash_job_t rfj;
     memset(&rfj, 0, sizeof(rfj));

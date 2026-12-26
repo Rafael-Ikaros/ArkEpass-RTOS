@@ -248,9 +248,9 @@ static void test_syscfg_ab_recovery(void)
     assert(syscfg_load(&be, &cfg) == 1); /* defaults */
     assert(cfg.onboarding_done == 0U);
     assert(strcmp(syscfg_screen_name(EPASS_SCREEN_HG4274), "hg4274") == 0);
-    assert(syscfg_default_swap_br(EPASS_SCREEN_LAOWU) == 1U);
-    assert(syscfg_default_swap_br(EPASS_SCREEN_HSD) == 1U);
-    assert(syscfg_default_swap_br(EPASS_SCREEN_BOE) == 1U);
+    assert(syscfg_default_swap_br(EPASS_SCREEN_LAOWU) == 0U);
+    assert(syscfg_default_swap_br(EPASS_SCREEN_HSD) == 0U);
+    assert(syscfg_default_swap_br(EPASS_SCREEN_BOE) == 0U);
     assert(syscfg_default_swap_br(EPASS_SCREEN_BOE_035) == 1U);
     assert(syscfg_default_swap_br(EPASS_SCREEN_HSD_NV3052) == 0U);
     assert(syscfg_default_swap_br(EPASS_SCREEN_HG4274) == 0U);
@@ -338,6 +338,69 @@ static void test_syscfg_ab_recovery(void)
     syscfg_defaults(&loaded);
     assert(loaded.onboarding_done == 0U);
     assert(loaded.boot_app == EPASS_BOOT_APP_NONE);
+    assert((loaded.migration_flags & SYSCFG_MIG_B01_DEFAULT_EPM) != 0U);
+}
+
+static void test_syscfg_b01_epm_migration(void)
+{
+    assert(SYSCFG_V1_BASE_SIZE == 72U);
+
+    /* 1. Simulate legacy c1d753a B0.1 record stored on SPI-NAND (hw_configured=1,
+     *    board_rev=B0_1, screen_type=LCD10, usb_mode=2 RNDIS, migration_flags=0). */
+    mem_syscfg_t mem = {0};
+    syscfg_backend_t be = { mem_cfg_read, mem_cfg_write, &mem };
+    syscfg_data_t legacy_b01;
+    syscfg_defaults(&legacy_b01);
+    legacy_b01.seq = 3U;
+    legacy_b01.board_rev = EPASS_BOARD_REV_B0_1;
+    legacy_b01.screen_type = EPASS_SCREEN_LCD10_SSD2828;
+    legacy_b01.swap_br = 1U;
+    legacy_b01.usb_mode = 2U; /* Legacy USB_SVC_MODE_RNDIS */
+    legacy_b01.hw_configured = 1U;
+    legacy_b01.onboarding_done = 1U;
+    legacy_b01.migration_flags = 0U; /* Pre-migration firmware left reserved[0] = 0 */
+    legacy_b01.crc32 = syscfg_crc32(&legacy_b01, offsetof(syscfg_data_t, crc32));
+    memset((uint8_t *)&legacy_b01 + SYSCFG_V1_BASE_SIZE, 0, sizeof(legacy_b01) - SYSCFG_V1_BASE_SIZE);
+    mem.slots[1] = legacy_b01;
+    mem.present[1] = true;
+
+    syscfg_data_t cfg;
+    assert(syscfg_load(&be, &cfg) == 0);
+    assert(cfg.board_rev == EPASS_BOARD_REV_B0_1);
+    assert(cfg.usb_mode == 2U);
+    assert(cfg.migration_flags == 0U);
+
+    /* First boot on new firmware migrates usb_mode 2 -> 5 and persists flag */
+    assert(syscfg_migrate_b01_default_epm(&cfg));
+    assert(cfg.usb_mode == 5U);
+    assert((cfg.migration_flags & SYSCFG_MIG_B01_DEFAULT_EPM) != 0U);
+    assert(syscfg_save(&be, &cfg) == 0);
+
+    /* Second boot is idempotent (no-op) */
+    syscfg_data_t reloaded;
+    assert(syscfg_load(&be, &reloaded) == 0);
+    assert(reloaded.usb_mode == 5U);
+    assert(!syscfg_migrate_b01_default_epm(&reloaded));
+
+    /* User manually switches back to RNDIS (usb_mode=2): must NOT be forced back to EPM */
+    reloaded.usb_mode = 2U;
+    assert(syscfg_save(&be, &reloaded) == 0);
+
+    syscfg_data_t after_manual;
+    assert(syscfg_load(&be, &after_manual) == 0);
+    assert(after_manual.usb_mode == 2U);
+    assert(!syscfg_migrate_b01_default_epm(&after_manual));
+    assert(after_manual.usb_mode == 2U);
+
+    /* Non-B0.1 board with legacy usb_mode=2 and migration_flags=0 is untouched */
+    syscfg_data_t std_cfg;
+    syscfg_defaults(&std_cfg);
+    std_cfg.board_rev = EPASS_BOARD_REV_0_6;
+    std_cfg.usb_mode = 2U;
+    std_cfg.migration_flags = 0U;
+    assert(!syscfg_migrate_b01_default_epm(&std_cfg));
+    assert(std_cfg.usb_mode == 2U);
+    assert(std_cfg.migration_flags == 0U);
 }
 
 static void test_vfs_path_mapping(void)
@@ -612,6 +675,7 @@ int main(void)
     test_w25n01_942_block_mkfs();
     test_sd_auto_expand();
     test_syscfg_ab_recovery();
+    test_syscfg_b01_epm_migration();
     test_vfs_path_mapping();
     test_nand_anti_accidental_format_gate();
     printf("test_storage: ALL PASSED\n");

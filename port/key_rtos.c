@@ -135,15 +135,21 @@ static void key_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 
     /* Dedicated press/hold timing for EPASS_KEY_0 (Power button, LRADC 0mV on v0.6):
      *   - hold >= 800 ms -> EPASS_LV_KEY_PWR_LONG  (opens Power Dialog: Cancel/Reboot/PowerOff)
-     *   - release < 800 ms -> EPASS_LV_KEY_PWR_SHORT (dismiss dialog / return to playback; never opens menu) */
+     *   - release < 800 ms -> EPASS_LV_KEY_PWR_SHORT (dismiss dialog / return to playback; never opens menu)
+     *   - s_pwr_wait_idle: after any KEY0 activity, suppress adjacent LRADC ladder steps
+     *     (especially KEY4/ESC at 444mV) until LRADC returns cleanly to NONE. */
     static bool s_pwr_down = false;
     static bool s_pwr_long_fired = false;
+    static bool s_pwr_wait_idle = false;
     static TickType_t s_pwr_down_tick = 0;
 
     if (s_wait_release) {
         if (hw == EPASS_KEY_NONE && raw_hw == EPASS_KEY_NONE) {
             s_wait_release = false;
             s_prev_hw = EPASS_KEY_NONE;
+            s_pwr_down = false;
+            s_pwr_long_fired = false;
+            s_pwr_wait_idle = false;
         }
         s_last_lv_key = 0;
         s_last_lv_state = LV_INDEV_STATE_RELEASED;
@@ -152,7 +158,12 @@ static void key_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
         return;
     }
 
-    if (hw != s_prev_hw) {
+    if (s_pwr_wait_idle && !s_pwr_down) {
+        if (hw == EPASS_KEY_NONE && raw_hw == EPASS_KEY_NONE) {
+            s_pwr_wait_idle = false;
+            s_prev_hw = EPASS_KEY_NONE;
+        }
+    } else if (hw != s_prev_hw) {
         if (s_prev_hw == EPASS_KEY_0) {
             if (s_pwr_down && !s_pwr_long_fired) {
                 q_push(EPASS_LV_KEY_PWR_SHORT, true);
@@ -160,23 +171,32 @@ static void key_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
             }
             s_pwr_down = false;
             s_pwr_long_fired = false;
-        } else if (s_prev_hw != EPASS_KEY_NONE) {
-            uint32_t oldk = map_hw_key(s_prev_hw);
-            if (oldk != 0) {
-                q_push(oldk, false);
+            if (hw == EPASS_KEY_NONE && raw_hw == EPASS_KEY_NONE) {
+                s_pwr_wait_idle = false;
+            } else {
+                s_pwr_wait_idle = true;
             }
-        }
-        if (hw == EPASS_KEY_0) {
-            s_pwr_down = true;
-            s_pwr_long_fired = false;
-            s_pwr_down_tick = now_tick;
-        } else if (hw != EPASS_KEY_NONE) {
-            uint32_t newk = map_hw_key(hw);
-            if (newk != 0) {
-                q_push(newk, true);
+            s_prev_hw = EPASS_KEY_NONE;
+        } else {
+            if (s_prev_hw != EPASS_KEY_NONE) {
+                uint32_t oldk = map_hw_key(s_prev_hw);
+                if (oldk != 0) {
+                    q_push(oldk, false);
+                }
             }
+            if (hw == EPASS_KEY_0) {
+                s_pwr_down = true;
+                s_pwr_long_fired = false;
+                s_pwr_wait_idle = true;
+                s_pwr_down_tick = now_tick;
+            } else if (hw != EPASS_KEY_NONE) {
+                uint32_t newk = map_hw_key(hw);
+                if (newk != 0) {
+                    q_push(newk, true);
+                }
+            }
+            s_prev_hw = hw;
         }
-        s_prev_hw = hw;
     } else if (s_pwr_down && !s_pwr_long_fired &&
                (now_tick - s_pwr_down_tick) >= pdMS_TO_TICKS(800)) {
         s_pwr_long_fired = true;

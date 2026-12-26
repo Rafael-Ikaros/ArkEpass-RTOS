@@ -36,7 +36,7 @@
 #define UART_IER_ERBFI      BIT(0)
 
 #define RX_RING_SIZE        256U
-#define LOG_RING_SIZE       4096U
+#define LOG_RING_SIZE       8192U
 
 static volatile char s_rx_ring[RX_RING_SIZE];
 static volatile uint32_t s_rx_head = 0;

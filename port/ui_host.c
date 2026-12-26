@@ -57,6 +57,10 @@ static uint32_t  s_ui_h = DISP_SAFE_HEIGHT;
 static bool      s_ui_rgb565 = false; /* True on >=640px wide panels (B0.1 800x1280) to halve DDR1 scanout BW */
 static size_t    s_ui_fb_bytes = DISP_SAFE_WIDTH * DISP_SAFE_HEIGHT * 4U;
 static size_t    s_ui_draw_bytes = DISP_SAFE_WIDTH * UI_DRAW_BUF_ROWS * 4U;
+static volatile bool s_handoff_promoted = false;
+static volatile bool s_ota_trial_pending = false;
+static volatile bool s_ota_confirm_done = false;
+static uint64_t  s_ui_started_us = 0ULL;
 
 static TaskHandle_t s_ui_task = NULL;
 static volatile bool s_running = false;
@@ -491,7 +495,7 @@ static void ui_task_entry(void *arg)
     syscfg_data_t *cfg = vfs_get_syscfg();
     uint32_t rev   = cfg ? cfg->board_rev : EPASS_BOARD_REV_0_5;
     uint32_t scr   = cfg ? cfg->screen_type : EPASS_SCREEN_LAOWU;
-    bool swap_br   = cfg ? (cfg->swap_br != 0U) : true;
+    bool swap_br   = cfg ? (cfg->swap_br != 0U) : (syscfg_default_swap_br(scr) != 0U);
     int brightness = cfg ? cfg->brightness : 6;
     uint8_t boot_style = cfg ? cfg->boot_style : 0U;
 
@@ -506,13 +510,18 @@ static void ui_task_entry(void *arg)
         printf("[disp] Auto-detected ArkEPass B0.1 (SSD2828 0x2828, 800x1280 LCD10)\n");
         rev = EPASS_BOARD_REV_B0_1;
         scr = EPASS_SCREEN_LCD10_SSD2828;
-        swap_br = true;
         cfg->board_rev = rev;
         cfg->screen_type = scr;
-        cfg->swap_br = 1U;
+        cfg->swap_br = syscfg_default_swap_br(scr);
+        swap_br = (cfg->swap_br != 0U);
         cfg->usb_mode = 5U; /* Default to USB_SVC_MODE_EPASS (EPM) across all devices */
+        cfg->migration_flags |= SYSCFG_MIG_B01_DEFAULT_EPM;
         cfg->hw_configured = 1U;
         cfg->onboarding_done = 1U;
+        (void)vfs_save_syscfg();
+    } else if (cfg && cfg->hw_configured && syscfg_migrate_b01_default_epm(cfg)) {
+        printf("[disp] Migrated legacy B0.1 syscfg default USB mode -> %lu (EPM flag set)\n",
+               (unsigned long)cfg->usb_mode);
         (void)vfs_save_syscfg();
     }
 
@@ -708,22 +717,12 @@ static void ui_task_entry(void *arg)
 
     /* Boot orchestration:
      *  - hw_configured == 0 -> launch universal hardware & screen selection wizard
-     *  - boot_app != none   -> auto-launch configured default app (bambu_panel / usb_cast)
-     *  - onboarding_done == 0 (full build only) -> launch 7-page quick_start tutorial */
+     *  - onboarding_done == 0 (full build only) -> launch 7-page quick_start tutorial
+     *  - boot_app != none   -> auto-launch configured default app (bambu_panel / usb_cast) */
     bool boot_auto_queued = false;
     if (cfg && cfg->hw_configured == 0U) {
         printf("[ui] universal first boot (hw_configured=0) -> launching hardware/screen wizard\n");
         (void)epass_apps_request_launch(EPASS_APP_FIRSTBOOT_HW, NULL);
-    } else if (cfg && cfg->boot_app != EPASS_BOOT_APP_NONE) {
-        const char *bslug = syscfg_boot_app_name(cfg->boot_app);
-        epass_app_id_t bid = epass_apps_find_by_slug(bslug);
-        if (bid != EPASS_APP_NONE) {
-            printf("[ui] boot_app='%s' -> auto-launching\n", bslug);
-            boot_auto_queued = true;
-            (void)epass_apps_request_launch(bid, NULL);
-        } else {
-            printf("[ui] boot_app='%s' not available, staying on menu\n", bslug);
-        }
     }
 #ifndef EPASS_BIGSCREEN_LITE
     else if (cfg && cfg->onboarding_done == 0U) {
@@ -734,7 +733,22 @@ static void ui_task_entry(void *arg)
         (void)epass_apps_request_launch(EPASS_APP_QUICK_START, NULL);
     }
 #endif
+    else if (cfg && cfg->boot_app != EPASS_BOOT_APP_NONE) {
+        const char *bslug = syscfg_boot_app_name(cfg->boot_app);
+        epass_app_id_t bid = epass_apps_find_by_slug(bslug);
+        if (bid != EPASS_APP_NONE) {
+            printf("[ui] boot_app='%s' -> auto-launching\n", bslug);
+            boot_auto_queued = true;
+            (void)epass_apps_request_launch(bid, NULL);
+        } else {
+            printf("[ui] boot_app='%s' not available, staying on menu\n", bslug);
+        }
+    }
 
+    s_ui_started_us = bsp_timer_get_us64();
+    s_handoff_promoted = false;
+    s_ota_trial_pending = ota_needs_confirm();
+    s_ota_confirm_done = !s_ota_trial_pending;
     s_running = true;
 #ifdef EPASS_BIGSCREEN_LITE
     printf("[ui] BigScreen Lite LVGL 9.6 + USB(%s) started (builtin_apps=%d boot_app=%s)\n",
@@ -748,16 +762,20 @@ static void ui_task_entry(void *arg)
            g_prts.operator_count);
 #endif
 
-    bool handoff_promoted = false;
-    bool ota_trial_pending = ota_needs_confirm();
-    bool ota_confirm_checked = false;
-    uint64_t ui_started_us = bsp_timer_get_us64();
     TickType_t last_tick = xTaskGetTickCount();
     while (s_running) {
         if (epass_apps_poll_and_run_pending()) {
             /* If Stage-1 hardware wizard just completed without needing reboot,
              * seamlessly launch boot_app or Stage-2 onboarding tutorial next. */
             if (!boot_auto_queued && cfg && cfg->hw_configured == 1U) {
+#ifndef EPASS_BIGSCREEN_LITE
+                if (cfg->onboarding_done == 0U) {
+                    extern void quick_start_set_first_boot_mode(bool is_first_boot);
+                    boot_auto_queued = true;
+                    quick_start_set_first_boot_mode(true);
+                    (void)epass_apps_request_launch(EPASS_APP_QUICK_START, NULL);
+                } else
+#endif
                 if (cfg->boot_app != EPASS_BOOT_APP_NONE) {
                     const char *bslug = syscfg_boot_app_name(cfg->boot_app);
                     epass_app_id_t bid = epass_apps_find_by_slug(bslug);
@@ -766,56 +784,13 @@ static void ui_task_entry(void *arg)
                         (void)epass_apps_request_launch(bid, NULL);
                     }
                 }
-#ifndef EPASS_BIGSCREEN_LITE
-                else if (cfg->onboarding_done == 0U) {
-                    extern void quick_start_set_first_boot_mode(bool is_first_boot);
-                    boot_auto_queued = true;
-                    quick_start_set_first_boot_mode(true);
-                    (void)epass_apps_request_launch(EPASS_APP_QUICK_START, NULL);
-                }
-#endif
             }
             last_tick = xTaskGetTickCount();
             continue;
         }
-        /* A/B OTA strict trial confirmation gate: require >=5s uptime, display handoff,
-         * healthy storage (no blocked NAND format), no video fatal error, and >=3 frames
-         * presented (unless video is covered or a foreground app/wizard owns the screen). */
-        if (ota_trial_pending && !ota_confirm_checked) {
-            uint64_t up_us = bsp_timer_get_us64() - ui_started_us;
-            if (up_us >= 5000000ULL) {
-                bootctrl_trial_health_t th = {
-                    .uptime_ms = (uint32_t)(up_us / 1000ULL),
-#ifdef EPASS_BIGSCREEN_LITE
-                    .display_handoff_ready = true,
-                    .storage_mounted = vfs_storage_is_nand_mounted() || vfs_storage_is_sd_mounted(),
-                    .nand_format_blocked = vfs_storage_is_nand_format_blocked(),
-                    .video_fatal_error = false,
-                    .video_paused_or_app_active = true,
-                    .video_presented_frames = 3U,
-#else
-                    .display_handoff_ready = handoff_promoted || drm_warpper_is_boot_handoff_ready(&g_drm_warpper),
-                    .storage_mounted = vfs_storage_is_nand_mounted() || vfs_storage_is_sd_mounted(),
-                    .nand_format_blocked = vfs_storage_is_nand_format_blocked(),
-                    .video_fatal_error = mediaplayer_has_fatal_error(&g_mediaplayer) != 0,
-                    .video_paused_or_app_active = (screens_current() == SCREEN_DISPLAYIMG) || epass_apps_is_running(),
-                    .video_presented_frames = mediaplayer_get_presented_frames(&g_mediaplayer),
-#endif
-                };
-                if (bootctrl_trial_health_ready(&th)) {
-                    ota_confirm_checked = true;
-                    (void)ota_confirm_current_slot();
-                } else if (up_us >= 30000000ULL) {
-                    ota_confirm_checked = true;
-                    printf("[ota] Trial health gate NOT met after 30s (handoff=%d stor=%d blk=%d verr=%d frames=%lu) -> leaving slot unconfirmed for safe rollback\n",
-                           th.display_handoff_ready ? 1 : 0,
-                           th.storage_mounted ? 1 : 0,
-                           th.nand_format_blocked ? 1 : 0,
-                           th.video_fatal_error ? 1 : 0,
-                           (unsigned long)th.video_presented_frames);
-                }
-            }
-        }
+        /* A/B OTA trial confirmation is driven by background heartbeat_task via
+         * ui_host_poll_ota_trial_confirm() so foreground blocking boot_app
+         * (e.g. bambu_panel / usb_cast) never starves slot confirmation. */
         if (s_usb_dirty_pending && (bsp_timer_get_us64() - s_usb_dirty_us) >= 1500000ULL) {
             if (usb_service_is_transfer_active()) {
                 /* Wait until active WebUSB / MTP file upload completes before scanning NAND */
@@ -873,21 +848,24 @@ static void ui_task_entry(void *arg)
             }
         }
 #ifndef EPASS_BIGSCREEN_LITE
-        if (!handoff_promoted && drm_warpper_is_boot_handoff_ready(&g_drm_warpper)) {
-            handoff_promoted = true;
+        if (!s_handoff_promoted && drm_warpper_is_boot_handoff_ready(&g_drm_warpper)) {
+            s_handoff_promoted = true;
         }
         screen_id_t cur = screens_current();
         /* Keep live 60 FPS video animating smoothly behind transparent Next glass panels! */
         bool covered = (cur == SCREEN_DISPLAYIMG);
         mediaplayer_set_background_covered(&g_mediaplayer, covered);
 #else
-        (void)handoff_promoted;
+        screen_id_t cur = screens_current();
 #endif
 
         uint32_t wait_ms = lv_timer_handler();
         screens_tick();
 #ifdef EPASS_BIGSCREEN_LITE
-        bool ui_busy = s_usb_dirty_pending;
+        bool ui_busy = (cur != SCREEN_MAINMENU) ||
+                       s_usb_dirty_pending ||
+                       usb_service_is_transfer_active() ||
+                       epass_apps_is_running();
 #else
         bool ui_busy = (cur != SCREEN_SPINNER) ||
                        (g_prts.state != PRTS_STATE_IDLE) ||
@@ -918,6 +896,54 @@ int ui_host_start(void)
 bool ui_host_is_running(void)
 {
     return s_running;
+}
+
+void ui_host_poll_ota_trial_confirm(void)
+{
+    if (!s_running || !s_ota_trial_pending || s_ota_confirm_done) {
+        return;
+    }
+    uint64_t up_us = bsp_timer_get_us64() - s_ui_started_us;
+    if (up_us < 5000000ULL) {
+        return;
+    }
+    if (usb_service_is_transfer_active()) {
+        return;
+    }
+
+    bootctrl_trial_health_t th = {
+        .uptime_ms = (uint32_t)(up_us / 1000ULL),
+#ifdef EPASS_BIGSCREEN_LITE
+        .display_handoff_ready = !s_boot_splash_active,
+        .storage_mounted = vfs_storage_is_nand_mounted() || vfs_storage_is_sd_mounted(),
+        .nand_format_blocked = vfs_storage_is_nand_format_blocked(),
+        .video_fatal_error = false,
+        .video_paused_or_app_active = true,
+        .video_presented_frames = 3U,
+#else
+        .display_handoff_ready = s_handoff_promoted ||
+                                 drm_warpper_is_boot_handoff_ready(&g_drm_warpper) ||
+                                 (epass_apps_is_running() && !s_boot_splash_active),
+        .storage_mounted = vfs_storage_is_nand_mounted() || vfs_storage_is_sd_mounted(),
+        .nand_format_blocked = vfs_storage_is_nand_format_blocked(),
+        .video_fatal_error = mediaplayer_has_fatal_error(&g_mediaplayer) != 0,
+        .video_paused_or_app_active = (screens_current() == SCREEN_DISPLAYIMG) || epass_apps_is_running(),
+        .video_presented_frames = mediaplayer_get_presented_frames(&g_mediaplayer),
+#endif
+    };
+
+    if (bootctrl_trial_health_ready(&th)) {
+        s_ota_confirm_done = true;
+        (void)ota_confirm_current_slot();
+    } else if (up_us >= 30000000ULL) {
+        s_ota_confirm_done = true;
+        printf("[ota] Trial health gate NOT met after 30s (handoff=%d stor=%d blk=%d verr=%d frames=%lu) -> leaving slot unconfirmed for safe rollback\n",
+               th.display_handoff_ready ? 1 : 0,
+               th.storage_mounted ? 1 : 0,
+               th.nand_format_blocked ? 1 : 0,
+               th.video_fatal_error ? 1 : 0,
+               (unsigned long)th.video_presented_frames);
+    }
 }
 
 void ui_host_show_screen(const char *name)

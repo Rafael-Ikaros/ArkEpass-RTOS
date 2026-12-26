@@ -365,25 +365,33 @@ static bool spl_bootloader_trigger_held(void)
         spl_puts("[SPL] B0.1 (SSD2828 0x2828) detected -> skip LRADC hotkey\n");
         return false;
     }
-    /* LRADC ch0: enable 250 Hz sampling, 20ms settle + 2 consecutive depressed reads */
+    /* LRADC ch0: enable 250 Hz sampling, 25ms settle + 3 consecutive stable depressed reads */
     REG32(SPL_LRADC_INTC) = 0U;
     REG32(SPL_LRADC_INTS) = 0xFFFFFFFFUL;
     REG32(SPL_LRADC_CTRL) = (2UL << 24) | (1UL << 8) | BIT(6) | BIT(0);
-    bsp_udelay(20000);
+    bsp_udelay(25000);
     uint32_t s1 = REG32(SPL_LRADC_DATA0) & 0x3FU;
-    bsp_udelay(5000);
+    bsp_udelay(8000);
     uint32_t s2 = REG32(SPL_LRADC_DATA0) & 0x3FU;
+    bsp_udelay(8000);
+    uint32_t s3 = REG32(SPL_LRADC_DATA0) & 0x3FU;
     /* Idle pull-up is 62..63 (~2000 mV).
      * On ArkEPass v0.6, raw 0 (~0 mV) is KEY0 (the physical Power-On button!) and is also
      * the cold-reset LRADC_DATA0 value before VREF settles. Ignore raw 0..8 (< ~254 mV)
-     * so normal power-on NEVER falsely enters Bootloader; require a stable functional key
-     * (KEY1/KEY2/KEY3/KEY4 on v0.6, KEY1..KEY3 on v0.3/v0.5, KEY2..KEY6 on v0.2 -> raw 9..50). */
-    uint32_t diff = (s1 >= s2) ? (s1 - s2) : (s2 - s1);
-    if (s1 >= 9U && s1 <= 50U && s2 >= 9U && s2 <= 50U && diff <= 3U) {
+     * so normal power-on NEVER falsely enters Bootloader; require 3 stable reads of a
+     * functional key (KEY1/KEY2/KEY3/KEY4 on v0.6, KEY1..KEY3 on v0.3/v0.5, KEY2..KEY6 on v0.2 -> raw 9..50). */
+    uint32_t smin = s1, smax = s1;
+    if (s2 < smin) smin = s2;
+    if (s2 > smax) smax = s2;
+    if (s3 < smin) smin = s3;
+    if (s3 > smax) smax = s3;
+    if (smin >= 9U && smax <= 50U && (smax - smin) <= 3U) {
         spl_puts("[SPL] Functional key held (lradc=");
         spl_putdec(s1);
         spl_putc('/');
         spl_putdec(s2);
+        spl_putc('/');
+        spl_putdec(s3);
         spl_puts(") -> Bootloader\n");
         return true;
     }
@@ -656,7 +664,7 @@ void spl_main(void)
             bool vb = spl_read_bootctrl_bank(ninfo, EPASS_NAND_BOOTCTRL_BLOCK_B, &bb);
             (void)bootctrl_select(va ? &ba : NULL, vb ? &bb : NULL, &bc, NULL);
             if (bootctrl_consume_skip_bl_key(&bc)) {
-                spl_puts("[SPL] Post-FEL one-shot skip-BL-hotkey active -> direct normal boot\n");
+                spl_puts("[SPL] One-shot skip-BL-hotkey active (post-flash/OTA) -> direct normal boot\n");
                 (void)spl_write_bootctrl(ninfo, &bc);
                 want_bl = false;
             } else if (!want_bl && bootctrl_consume_bootloader_request(&bc)) {

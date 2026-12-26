@@ -852,7 +852,7 @@ static int bl_execute_ramflash_job(const epass_ramflash_job_t *job)
                 cfg.onboarding_done = (job->boot_mode >= EPASS_RAMFLASH_BOOT_MAIN_SCREEN) ? 1U : 0U;
                 if (cfg.board_rev == EPASS_BOARD_REV_B0_1) {
                     cfg.screen_type = EPASS_SCREEN_LCD10_SSD2828;
-                    cfg.swap_br = 1U;
+                    cfg.swap_br = syscfg_default_swap_br(EPASS_SCREEN_LCD10_SSD2828);
                     cfg.usb_mode = 5U; /* USB_SVC_MODE_EPASS (default EPM for all devices) */
                     cfg.hw_configured = 1U;
                     cfg.onboarding_done = 1U;
@@ -967,7 +967,7 @@ static int flash_package_to_slot(const char *path, int target_slot /* 0=A, 1=B, 
     if (rc != 0) return rc;
 
     bootctrl_prepare_trial(&s_st.bc, slot, EPASS_BOOTCTRL_DEFAULT_TRIES, fw_hdr.payload_crc);
-    s_st.bc.boot_mode = EPASS_BOOT_MODE_NORMAL;
+    bootctrl_request_skip_bl_key(&s_st.bc);
     (void)save_bootctrl(&s_st.bc);
     refresh_state();
     return 0;
@@ -999,7 +999,8 @@ static bl_key_t poll_physical_key(void)
 
 static void bl_poweroff_now(void)
 {
-    bl_ui_draw_message("正在关机", "正在关闭系统硬件...", "拉低 PE2 电源保持引脚 (v0.6)", BL_COL_AMBER);
+    bl_ui_draw_message_ex("正在关机", "正在关闭系统硬件...", "拉低 PE2 电源保持引脚 (v0.6)",
+                          "请等待断电或通过串口按 R 重启", BL_COL_AMBER);
     bl_usb_msc_stop();
     bsp_pwm0_set_backlight(0);
     bsp_udelay(50000);
@@ -1073,10 +1074,10 @@ static void render_main(void)
              (unsigned long)s_st.bc.seq);
     snprintf(l3, sizeof(l3), "槽位 A: %.42s", s_st.slot_a_tag);
     snprintf(l4, sizeof(l4), "槽位 B: %.42s", s_st.slot_b_tag);
-    bl_ui_draw_text_trans(pad + 12 * sc, 60 * sc,  l1, BL_COL_CYAN, 1);
-    bl_ui_draw_text_trans(pad + 12 * sc, 82 * sc,  l2, BL_COL_AMBER, 1);
-    bl_ui_draw_text_trans(pad + 12 * sc, 104 * sc, l3, s_st.slot_a_ok ? BL_COL_GREEN : BL_COL_RED, 1);
-    bl_ui_draw_text_trans(pad + 12 * sc, 126 * sc, l4, s_st.slot_b_ok ? BL_COL_GREEN : BL_COL_MUTED, 1);
+    bl_ui_draw_text_trans_clip(pad + 12 * sc, 60 * sc,  cw - 24 * sc, l1, BL_COL_CYAN, 1);
+    bl_ui_draw_text_trans_clip(pad + 12 * sc, 82 * sc,  cw - 24 * sc, l2, BL_COL_AMBER, 1);
+    bl_ui_draw_text_trans_clip(pad + 12 * sc, 104 * sc, cw - 24 * sc, l3, s_st.slot_a_ok ? BL_COL_GREEN : BL_COL_RED, 1);
+    bl_ui_draw_text_trans_clip(pad + 12 * sc, 126 * sc, cw - 24 * sc, l4, s_st.slot_b_ok ? BL_COL_GREEN : BL_COL_MUTED, 1);
 
     static const char *const titles[MAIN_ITEMS] = {
         "1. 启动槽位 A (Slot A)",
@@ -1106,12 +1107,12 @@ static void render_main(void)
         if (sel) {
             bl_ui_fill_rect(pad, y, 5 * sc, 52 * sc, BL_COL_CYAN);
         }
-        bl_ui_draw_text_trans(pad + 14 * sc, y + 7 * sc,  titles[i], BL_COL_WHITE, 1);
-        bl_ui_draw_text_trans(pad + 14 * sc, y + 28 * sc, subs[i],   sel ? BL_COL_CYAN : BL_COL_MUTED, 1);
+        bl_ui_draw_text_trans_clip(pad + 14 * sc, y + 7 * sc,  cw - 24 * sc, titles[i], BL_COL_WHITE, 1);
+        bl_ui_draw_text_trans_clip(pad + 14 * sc, y + 28 * sc, cw - 24 * sc, subs[i],   sel ? BL_COL_CYAN : BL_COL_MUTED, 1);
         y += 58 * sc;
     }
 
-    bl_ui_draw_text_trans(pad, 574 * sc, s_status_line, BL_COL_AMBER, 1);
+    bl_ui_draw_text_trans_clip(pad, 574 * sc, cw, s_status_line, BL_COL_AMBER, 1);
     bl_ui_draw_footer("KEY1/2: 移动   KEY3: 确认   串口: help");
     bl_ui_present();
 }
@@ -1127,23 +1128,24 @@ static void render_usb_msc(void)
     bl_ui_draw_header("USB 救砖虚拟 U 盘", "EPASS-BOOT");
 
     bl_ui_draw_card(pad, 66 * sc, cw, 248 * sc, BL_COL_CARD, BL_COL_CYAN);
-    bl_ui_draw_text_trans(pad + 14 * sc, 78 * sc, "EPASS-BOOT (10 MiB 内存盘)", BL_COL_WHITE, 2);
-    bl_ui_draw_text_trans(pad + 14 * sc, 114 * sc,
-                          bl_usb_msc_is_configured()
-                              ? "USB 状态: 已连接电脑主机"
-                              : "USB 状态: 等待连接电脑...",
-                          bl_usb_msc_is_configured() ? BL_COL_GREEN : BL_COL_AMBER, 1);
+    const int tw = cw - 28 * sc;
+    bl_ui_draw_text_trans_clip(pad + 14 * sc, 78 * sc, tw, "EPASS-BOOT (10 MiB 内存盘)", BL_COL_WHITE, 2);
+    bl_ui_draw_text_trans_clip(pad + 14 * sc, 114 * sc, tw,
+                               bl_usb_msc_is_configured()
+                                   ? "USB 状态: 已连接电脑主机"
+                                   : "USB 状态: 等待连接电脑...",
+                               bl_usb_msc_is_configured() ? BL_COL_GREEN : BL_COL_AMBER, 1);
 
     char wb[64];
     snprintf(wb, sizeof(wb), "主机写入: %lu 扇区", (unsigned long)bl_usb_msc_write_sectors());
-    bl_ui_draw_text_trans(pad + 14 * sc, 138 * sc, wb, BL_COL_CYAN, 1);
+    bl_ui_draw_text_trans_clip(pad + 14 * sc, 138 * sc, tw, wb, BL_COL_CYAN, 1);
 
-    bl_ui_draw_text_trans(pad + 14 * sc, 174 * sc, "1. 使用数据线连接设备与电脑", BL_COL_WHITE, 1);
-    bl_ui_draw_text_trans(pad + 14 * sc, 198 * sc, "2. 打开 EPASS-BOOT 磁盘（免驱动）", BL_COL_WHITE, 1);
-    bl_ui_draw_text_trans(pad + 14 * sc, 222 * sc, "3. 复制 .epu 或 .epfw 到根目录", BL_COL_WHITE, 1);
-    bl_ui_draw_text_trans(pad + 14 * sc, 246 * sc, "4. 自动校验、刷入非活动槽并重启！", BL_COL_GREEN, 1);
+    bl_ui_draw_text_trans_clip(pad + 14 * sc, 174 * sc, tw, "1. 使用数据线连接设备与电脑", BL_COL_WHITE, 1);
+    bl_ui_draw_text_trans_clip(pad + 14 * sc, 198 * sc, tw, "2. 打开 EPASS-BOOT 磁盘（免驱动）", BL_COL_WHITE, 1);
+    bl_ui_draw_text_trans_clip(pad + 14 * sc, 222 * sc, tw, "3. 复制 .epu 或 .epfw 到根目录", BL_COL_WHITE, 1);
+    bl_ui_draw_text_trans_clip(pad + 14 * sc, 246 * sc, tw, "4. 自动校验、刷入非活动槽并重启！", BL_COL_GREEN, 1);
 
-    bl_ui_draw_text_trans(pad, 336 * sc, s_status_line, BL_COL_AMBER, 1);
+    bl_ui_draw_text_trans_clip(pad, 336 * sc, cw, s_status_line, BL_COL_AMBER, 1);
     bl_ui_draw_footer("KEY4: 取消并返回引导主菜单");
     bl_ui_present();
 }
@@ -1159,9 +1161,9 @@ static void render_maint(void)
     bl_ui_draw_header("维护与显示工具", "工具");
 
     char r0[80], r1[80], r2[80];
-    snprintf(r0, sizeof(r0), "1. 主板版本: %s（实时生效并保存）", syscfg_board_rev_name(s_cfg.board_rev));
-    snprintf(r1, sizeof(r1), "2. 屏幕驱动: %s（实时生效并保存）", syscfg_screen_name(s_cfg.screen_type));
-    snprintf(r2, sizeof(r2), "3. 红蓝通道反转: %s（实时生效并保存）", s_cfg.swap_br ? "开启" : "关闭");
+    snprintf(r0, sizeof(r0), "1. 主板版本: %s（实时保存）", syscfg_board_rev_name(s_cfg.board_rev));
+    snprintf(r1, sizeof(r1), "2. 屏幕驱动: %s（实时保存）", syscfg_screen_name(s_cfg.screen_type));
+    snprintf(r2, sizeof(r2), "3. 红蓝反转: %s（实时保存）", s_cfg.swap_br ? "开启" : "关闭");
     const char *items[MAINT_ITEMS] = {
         r0,
         r1,
@@ -1178,11 +1180,11 @@ static void render_maint(void)
         bl_ui_draw_card(pad, y, cw, 52 * sc, sel ? BL_COL_CARD_SEL : BL_COL_CARD,
                         sel ? BL_COL_CYAN : BL_COL_BORDER);
         if (sel) bl_ui_fill_rect(pad, y, 5 * sc, 52 * sc, BL_COL_CYAN);
-        bl_ui_draw_text_trans(pad + 14 * sc, y + 17 * sc, items[i], BL_COL_WHITE, 1);
+        bl_ui_draw_text_trans_clip(pad + 14 * sc, y + 17 * sc, cw - 24 * sc, items[i], BL_COL_WHITE, 1);
         y += 58 * sc;
     }
 
-    bl_ui_draw_text_trans(pad, 480 * sc, s_status_line, BL_COL_AMBER, 1);
+    bl_ui_draw_text_trans_clip(pad, 480 * sc, cw, s_status_line, BL_COL_AMBER, 1);
     bl_ui_draw_footer("KEY1/2: 移动   KEY3: 执行   KEY4: 返回");
     bl_ui_present();
 }
@@ -1259,9 +1261,17 @@ static void flash_from_update_dirs(void)
 static void do_software_fel(void)
 {
     printf("[bl] Jumping to Allwinner BROM FEL (0xFFFF0020)...\n");
-    bl_ui_draw_message("正在进入 FEL 模式", "正在跳转全志 BROM 0xFFFF0020", "请在电脑使用 xfel 连接 (1F3A:EFE8)", BL_COL_AMBER);
+    bl_ui_draw_message_ex("正在进入 FEL 模式", "正在跳转全志 BROM 0xFFFF0020",
+                          "请在电脑使用 xfel 连接 (1F3A:EFE8)",
+                          "即将进入全志 FEL 刷机模式，请勿断电", BL_COL_AMBER);
     bl_usb_msc_stop();
-    vTaskDelay(pdMS_TO_TICKS(250));
+    vTaskDelay(pdMS_TO_TICKS(300));
+    /* Shut off backlight and present solid black BEFORE cutting DEBE/TCON0 clocks
+     * inside bl_jump_to_fel(), preventing white-flash / horizontal-stripe artifacts. */
+    bsp_pwm0_set_backlight(0);
+    bl_ui_clear(0x0000U);
+    bl_ui_present();
+    vTaskDelay(pdMS_TO_TICKS(50));
     bl_jump_to_fel();
 }
 
@@ -1310,10 +1320,16 @@ static void handle_key(bl_key_t k)
                 snprintf(s_status_line, sizeof(s_status_line), "红蓝通道反转 -> %s（已保存）", s_cfg.swap_br ? "开启" : "关闭");
                 render_maint();
             } else if (s_maint_focus == 3) {
-                s_cfg.hw_configured = 0U;
+                if (s_cfg.board_rev != EPASS_BOARD_REV_B0_1) {
+                    s_cfg.hw_configured = 0U;
+                }
                 s_cfg.onboarding_done = 0U;
+                s_cfg.boot_app = EPASS_BOOT_APP_NONE;
                 bl_persist_syscfg();
-                snprintf(s_status_line, sizeof(s_status_line), "已重置，下次进入系统将启动硬件向导");
+                snprintf(s_status_line, sizeof(s_status_line),
+                         s_cfg.board_rev == EPASS_BOARD_REV_B0_1
+                             ? "已重置新手教程与默认应用，下次开机生效"
+                             : "已重置首次引导与默认应用，下次开机生效");
                 render_maint();
             } else if (s_maint_focus == 4) {
                 const spinand_info_t *ni = bsp_spinand_get_info();
@@ -1539,6 +1555,9 @@ static void bl_task(void *arg)
     char cli_buf[160];
     size_t cli_len = 0U;
     uint32_t last_usb_ui_ms = 0U;
+    bool usb_ui_tracked = false;
+    bool last_usb_cfg = false;
+    uint32_t last_usb_sec = 0U;
 
     printf("\n============================================\n");
     printf("  ArkEPass Standalone Bootloader (Stage 1.5)\n");
@@ -1592,8 +1611,18 @@ static void bl_task(void *arg)
         /* 3. USB Rescue Drive drag-and-drop monitor */
         if (s_view == VIEW_USB_MSC) {
             uint32_t now_ms = (uint32_t)(bsp_timer_get_us64() / 1000ULL);
-            if (now_ms - last_usb_ui_ms >= 500U) {
+            bool cur_cfg = bl_usb_msc_is_configured();
+            uint32_t cur_sec = bl_usb_msc_write_sectors();
+            if (!usb_ui_tracked) {
+                usb_ui_tracked = true;
+                last_usb_cfg = cur_cfg;
+                last_usb_sec = cur_sec;
                 last_usb_ui_ms = now_ms;
+            } else if ((cur_cfg != last_usb_cfg || cur_sec != last_usb_sec) &&
+                       (now_ms - last_usb_ui_ms >= 250U)) {
+                last_usb_ui_ms = now_ms;
+                last_usb_cfg = cur_cfg;
+                last_usb_sec = cur_sec;
                 render_usb_msc();
             }
             if (bl_usb_msc_write_sectors() > 128U && bl_usb_msc_idle_ms() >= 1500U) {
@@ -1616,6 +1645,8 @@ static void bl_task(void *arg)
                     bl_usb_msc_reset_write_stats();
                 }
             }
+        } else {
+            usb_ui_tracked = false;
         }
 
         vTaskDelay(pdMS_TO_TICKS(20));
@@ -1656,7 +1687,7 @@ int main(void)
         printf("[bl] Auto-detected ArkEPass B0.1 (SSD2828 0x2828, LCD10 800x1280)\n");
         s_cfg.board_rev = EPASS_BOARD_REV_B0_1;
         s_cfg.screen_type = EPASS_SCREEN_LCD10_SSD2828;
-        s_cfg.swap_br = 1U;
+        s_cfg.swap_br = syscfg_default_swap_br(EPASS_SCREEN_LCD10_SSD2828);
         s_cfg.usb_mode = 5U; /* USB_SVC_MODE_EPASS */
         s_cfg.hw_configured = 1U;
         s_cfg.onboarding_done = 1U;

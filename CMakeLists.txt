@@ -8,8 +8,18 @@ option(EPASS_BUILD_HOST_TESTS "Build host unit tests instead of ARM firmware" OF
 option(EPASS_EMBED_CJK_FONTS "Embed CJK OTF fonts inside firmware romfs" ON)
 option(EPASS_ENABLE_MICROPYTHON "Build embedded MicroPython runtime and host" ON)
 option(EPASS_BIGSCREEN_LITE "Build stripped big-screen firmware (Bambu Panel + USB Cast built-in, no PRTS/MPy/dynamic .epapp)" OFF)
-set(EPASS_FW_TAG "ArkEPass-RTOS-AB" CACHE STRING "Firmware build tag embedded in EPFW/EPU")
 set(EPASS_VERSION_STR "1.3.1" CACHE STRING "ArkEPass RTOS firmware version string")
+set(EPASS_FW_TAG "" CACHE STRING "Optional firmware build tag override embedded in EPFW/EPU (empty = auto from variant & EPASS_VERSION_STR)")
+
+if(EPASS_FW_TAG STREQUAL "" OR EPASS_FW_TAG STREQUAL "ArkEPass-RTOS-AB")
+    if(EPASS_BIGSCREEN_LITE)
+        set(EPASS_EFFECTIVE_FW_TAG "ArkEPass-Lite-v${EPASS_VERSION_STR}")
+    else()
+        set(EPASS_EFFECTIVE_FW_TAG "ArkEPass-RTOS-v${EPASS_VERSION_STR}")
+    endif()
+else()
+    set(EPASS_EFFECTIVE_FW_TAG "${EPASS_FW_TAG}")
+endif()
 
 if(EPASS_BIGSCREEN_LITE)
     set(EPASS_ENABLE_MICROPYTHON OFF CACHE BOOL "Disabled in EPASS_BIGSCREEN_LITE" FORCE)
@@ -317,6 +327,9 @@ target_include_directories(lwip_rtos PUBLIC
     ${LWIP_DIR}/src/include
     ${CMAKE_CURRENT_SOURCE_DIR}/port
     ${CMAKE_CURRENT_SOURCE_DIR}/bsp/suniv
+)
+target_compile_definitions(lwip_rtos PUBLIC
+    $<$<BOOL:${EPASS_BIGSCREEN_LITE}>:EPASS_BIGSCREEN_LITE=1>
 )
 target_compile_options(lwip_rtos PRIVATE -Os -ffunction-sections -fdata-sections -Wno-unused-parameter -Wno-sign-compare -Wno-address)
 
@@ -1094,6 +1107,6 @@ add_custom_target(epass_images ALL
             --bl-bin ${CMAKE_CURRENT_BINARY_DIR}/epass-bootloader.bin
             --rtos-bin ${CMAKE_CURRENT_BINARY_DIR}/epass-rtos.bin
             --out-dir ${CMAKE_CURRENT_BINARY_DIR}/images
-            --tag "${EPASS_FW_TAG}"
+            --tag "${EPASS_EFFECTIVE_FW_TAG}"
     COMMENT "Packaging eGON.BT0 SPL, Bootloader, EPFW, SPI-NAND & SD cold-boot images"
 )

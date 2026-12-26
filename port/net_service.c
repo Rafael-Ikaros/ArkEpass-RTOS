@@ -1438,7 +1438,11 @@ int net_cast_send_ctrl(const uint8_t *data, size_t len)
 
 /* ---------- Outbound blocking TCP client (for mbedTLS / HTTP(S)) ---------- */
 
+#ifdef EPASS_BIGSCREEN_LITE
+#define NETC_RX_RING_SIZE  (128U * 1024U)
+#else
 #define NETC_RX_RING_SIZE  (64U * 1024U)
+#endif
 #define NETC_TX_BUF_SIZE   (4096U)
 
 typedef enum {
@@ -2237,7 +2241,7 @@ void net_service_init(const uint8_t host_mac[6])
         tcp_accept(s_tun_listen, tun_accept_cb);
     }
 
-    (void)xTaskCreate(net_task_entry, "lwip_net", 6144, NULL, 4, &s_net_task);
+    (void)xTaskCreate(net_task_entry, "lwip_net", 6144, NULL, 5, &s_net_task);
     s_lwip_inited = true;
     printf("[net] LwIP + DHCP(192.168.7.1) + HTTP(:80) + Cast(:9000) + PCMon(:9001) + RevTun(:9002) ready\n");
 }

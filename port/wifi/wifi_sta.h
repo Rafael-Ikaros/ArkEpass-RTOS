@@ -50,6 +50,9 @@ typedef struct {
     uint32_t     rx_data_pkts;
     uint32_t     eapol_rx_pkts;
     uint32_t     eapol_tx_pkts;
+    uint32_t     bss_lost_cnt;
+    uint32_t     deauth_cnt;
+    uint32_t     hard_reset_cnt;
 } wifi_sta_status_t;
 
 /* Probe & initialize XR819 hardware + register LwIP wl0 netif */

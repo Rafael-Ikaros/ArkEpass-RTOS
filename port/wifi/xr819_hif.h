@@ -49,6 +49,7 @@ extern "C" {
 #define XR819_RX_ENC_AES                3U
 
 /* WSM MIB IDs */
+#define XR819_MIB_DOT11_SLOT_TIME       0x0003U
 #define XR819_MIB_DOT11_TX_POWER        0x0006U
 #define XR819_MIB_TEMPLATE_FRAME        0x1002U
 #define XR819_MIB_RX_FILTER             0x1003U
@@ -57,11 +58,19 @@ extern "C" {
 #define XR819_MIB_BEACON_WAKEUP_PERIOD  0x1007U
 #define XR819_MIB_BLOCK_ACK_POLICY      0x100EU
 #define XR819_MIB_SET_ASSOC_MODE        0x1010U
+#define XR819_MIB_SET_ASSOCIATION_MODE  0x1010U
 #define XR819_MIB_TX_RATE_RETRY_POLICY  0x1016U
 #define XR819_MIB_PROTECTED_MGMT_POLICY 0x1020U
 #define XR819_MIB_USE_MULTI_TX_CONF     0x1024U
 #define XR819_MIB_KEEP_ALIVE_PERIOD     0x1025U
 #define XR819_MIB_DISABLE_BSSID_FILTER  0x1026U
+
+/* WSM_ASSOCIATION_MODE flags (0x1010) */
+#define XR819_ASSOC_MODE_USE_PREAMBLE_TYPE      0x01U
+#define XR819_ASSOC_MODE_USE_HT_MODE            0x02U
+#define XR819_ASSOC_MODE_USE_BASIC_RATE_SET     0x04U
+#define XR819_ASSOC_MODE_USE_MPDU_START_SPACING 0x08U
+#define XR819_ASSOC_MODE_SNOOP_ASSOC_FRAMES     0x10U
 
 /* WSM events (0x0805) */
 #define XR819_EVENT_ERROR               0U
@@ -85,6 +94,8 @@ typedef struct {
     uint32_t tx_confirms;
     uint32_t rx_frames;
     uint32_t bh_errors;
+    uint32_t tx_failures;
+    uint32_t cmd_timeouts;
 } xr819_caps_t;
 
 typedef struct {
@@ -160,6 +171,10 @@ int  xr819_wsm_stop_scan(uint8_t if_id);
 int  xr819_wsm_join(const xr819_wsm_join_t *arg, uint8_t if_id);
 int  xr819_wsm_set_bss_params(uint8_t beacon_lost_cnt, uint16_t aid,
                               uint32_t operational_rate_set, uint8_t if_id);
+int  xr819_wsm_set_association_mode(uint8_t flags, uint8_t preamble_type,
+                                    uint32_t basic_rate_set, uint8_t if_id);
+int  xr819_wsm_set_beacon_wakeup_period(uint8_t dtim_period, uint16_t listen_interval,
+                                        uint8_t if_id);
 int  xr819_wsm_set_pm(uint8_t pm_mode, uint8_t if_id);
 int  xr819_wsm_add_key(const xr819_wsm_add_key_t *key, uint8_t if_id);
 int  xr819_wsm_remove_key(uint8_t entry_index, uint8_t if_id);

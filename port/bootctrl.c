@@ -116,6 +116,7 @@ void bootctrl_prepare_trial(epass_bootctrl_t *bc,
     bc->active_slot = target_slot;
     bc->trial_pending = 1U;
     bc->tries_left = tries;
+    bc->boot_mode = EPASS_BOOT_MODE_NORMAL;
     if (target_slot == 0U) {
         bc->slot_a_crc = payload_crc;
     } else {

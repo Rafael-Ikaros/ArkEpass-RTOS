@@ -54,6 +54,7 @@ static volatile bool     s_force_stop = false;
 static epass_key_t s_hw_debounce_last = EPASS_KEY_NONE;
 static epass_key_t s_hw_stable = EPASS_KEY_NONE;
 static epass_key_t s_hw_prev = EPASS_KEY_NONE;
+static bool        s_hw_pwr_wait_idle = false;
 static uint64_t    s_hw_hold_next_us = 0;
 static uint64_t    s_last_kb_poll_us = 0;
 
@@ -90,7 +91,7 @@ static bool map_epass_to_hal(epass_key_t ek, hal_key_t *out)
     case EPASS_KEY_2: *out = HAL_KEY_2; return true;
     case EPASS_KEY_3: *out = HAL_KEY_3; return true;
     case EPASS_KEY_4: *out = HAL_KEY_4; return true;
-    case EPASS_KEY_0: *out = HAL_KEY_4; return true; /* Power/menu acts as BACK */
+    /* EPASS_KEY_0 is the physical Power key (0mV on v0.6): never map it to BACK! */
     default:          return false;
     }
 }
@@ -102,8 +103,7 @@ void epass_apps_inject_key(uint32_t lv_key)
     case LV_KEY_LEFT:  hk = HAL_KEY_1; break;
     case LV_KEY_RIGHT: hk = HAL_KEY_2; break;
     case LV_KEY_ENTER: hk = HAL_KEY_3; break;
-    case LV_KEY_ESC:
-    case LV_KEY_END:   hk = HAL_KEY_4; break;
+    case LV_KEY_ESC:   hk = HAL_KEY_4; break;
     default:           return;
     }
     in_q_push(hk, true, false);
@@ -137,6 +137,7 @@ int hal_input_init(hal_input_t *in)
     s_hw_debounce_last = cur;
     s_hw_stable = cur;
     s_hw_prev = cur;
+    s_hw_pwr_wait_idle = (cur == EPASS_KEY_0);
     s_hw_hold_next_us = bsp_timer_get_us64() + 600000ULL;
     s_last_kb_poll_us = bsp_timer_get_us64();
     return 1;
@@ -162,7 +163,23 @@ bool hal_input_next_event(hal_input_t *in, hal_input_event_t *ev)
     s_hw_debounce_last = raw;
 
     uint64_t now = bsp_timer_get_us64();
-    if (s_hw_stable != s_hw_prev) {
+    /* Guard against LRADC ladder crossover (KEY0 @ 0mV -> KEY4 @ 444mV -> NONE)
+     * when releasing the physical power key inside a native/.epapp app. */
+    if (s_hw_stable == EPASS_KEY_0) {
+        s_hw_pwr_wait_idle = true;
+    }
+    if (s_hw_pwr_wait_idle) {
+        if (s_hw_prev != EPASS_KEY_NONE) {
+            hal_key_t hk;
+            if (map_epass_to_hal(s_hw_prev, &hk)) {
+                in_q_push(hk, false, false);
+            }
+            s_hw_prev = EPASS_KEY_NONE;
+        }
+        if (s_hw_stable == EPASS_KEY_NONE && raw == EPASS_KEY_NONE) {
+            s_hw_pwr_wait_idle = false;
+        }
+    } else if (s_hw_stable != s_hw_prev) {
         hal_key_t hk;
         if (s_hw_prev != EPASS_KEY_NONE && map_epass_to_hal(s_hw_prev, &hk)) {
             in_q_push(hk, false, false);
