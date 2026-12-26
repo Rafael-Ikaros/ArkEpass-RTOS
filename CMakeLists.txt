@@ -842,6 +842,7 @@ add_executable(epass-rtos.elf
 )
 if(NOT EPASS_BIGSCREEN_LITE)
     target_sources(epass-rtos.elf PRIVATE
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_lockhint.c
         port/operator_catalog.c
         port/mp4_demux_rtos.c
         port/drm_warpper_rtos.c
@@ -887,6 +888,12 @@ set_source_files_properties(
     ${NEXT_UI_SRC}/ui_screens/screens/screen_clock.c
     PROPERTIES COMPILE_DEFINITIONS EPASS_RUNTIME_UI_SCALE=1
 )
+if(NOT EPASS_BIGSCREEN_LITE)
+    set_source_files_properties(
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_lockhint.c
+        PROPERTIES COMPILE_DEFINITIONS EPASS_RUNTIME_UI_SCALE=1
+    )
+endif()
 target_sources(epass-rtos.elf PRIVATE
 
     third_party/dhara/dhara/error.c

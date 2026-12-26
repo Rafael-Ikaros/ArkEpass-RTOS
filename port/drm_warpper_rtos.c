@@ -42,9 +42,19 @@ typedef struct {
     uint8_t alpha;
     uint32_t pitch;
     bool enabled;
+    uint32_t *argb32_fb;
+    uint32_t fb_w;
+    uint32_t fb_h;
 } layer_hw_state_t;
 
 static layer_hw_state_t s_hw_state[4];
+
+static inline void pin_hw_layer_argb32(const layer_hw_state_t *hs)
+{
+    if (hs && hs->argb32_fb && hs->fb_w > 0U && hs->fb_h > 0U) {
+        bsp_disp_pin_debe_lastline_argb32(hs->argb32_fb, hs->fb_w, hs->fb_h);
+    }
+}
 
 static void recycle_item(layer_t *l, drm_warpper_queue_item_t *item)
 {
@@ -105,6 +115,17 @@ static void apply_layer_fb(drm_warpper_t *w, int layer_id, drm_warpper_queue_ite
         int zpos = (layer_id == DRM_WARPPER_LAYER_OVERLAY) ? 1 :
                    (layer_id == DRM_WARPPER_LAYER_UI)      ? 2 : 0;
 
+        if (fmt == DISP_FMT_ARGB8888) {
+            hs->argb32_fb = (uint32_t *)(uintptr_t)item->mount.arg0;
+            hs->fb_w = (uint32_t)l->width;
+            hs->fb_h = (uint32_t)l->height;
+            pin_hw_layer_argb32(hs);
+        } else {
+            hs->argb32_fb = NULL;
+            hs->fb_w = 0U;
+            hs->fb_h = 0U;
+        }
+
         bsp_disp_layer_config(layer_id, zpos, fmt,
                               bsp_disp_get_safe_offset_x() + (uint32_t)hs->x, (uint32_t)hs->y,
                               (uint32_t)l->width, (uint32_t)l->height,
@@ -121,10 +142,12 @@ static void apply_layer_fb(drm_warpper_t *w, int layer_id, drm_warpper_queue_ite
         int16_t cy = (int16_t)(item->mount.arg0 >> 16);
         hs->x = cx;
         hs->y = cy;
+        pin_hw_layer_argb32(hs);
         bsp_disp_layer_set_pos(layer_id, (int32_t)bsp_disp_get_safe_offset_x() + cx, cy);
         bsp_disp_commit();
     } else if (item->mount.type == DRM_SRGN_ATOMIC_COMMIT_MOUNT_SET_ALPHA) {
         hs->alpha = (uint8_t)(item->mount.arg0 & 0xFFU);
+        pin_hw_layer_argb32(hs);
         bsp_disp_layer_set_alpha(layer_id, hs->alpha);
         bsp_disp_commit();
     }
@@ -329,7 +352,12 @@ int drm_warpper_allocate_buffer(drm_warpper_t *w, int layer_id, buffer_object_t 
 int drm_warpper_free_buffer(drm_warpper_t *w, int layer_id, buffer_object_t *buf)
 {
     (void)w;
-    (void)layer_id;
+    if (layer_id >= 0 && layer_id < 4 && buf && buf->vaddr &&
+        (void *)s_hw_state[layer_id].argb32_fb == (void *)buf->vaddr) {
+        s_hw_state[layer_id].argb32_fb = NULL;
+        s_hw_state[layer_id].fb_w = 0U;
+        s_hw_state[layer_id].fb_h = 0U;
+    }
     if (buf && buf->vaddr) {
         bsp_dma_pool_free(buf->vaddr);
         memset(buf, 0, sizeof(*buf));
@@ -362,6 +390,16 @@ int drm_warpper_mount_layer(drm_warpper_t *w, int layer_id, int x, int y, buffer
                             ? DISP_FMT_ARGB8888 : DISP_FMT_RGB565;
         int zpos = (layer_id == DRM_WARPPER_LAYER_OVERLAY) ? 1 :
                    (layer_id == DRM_WARPPER_LAYER_UI)      ? 2 : 0;
+        if (fmt == DISP_FMT_ARGB8888) {
+            s_hw_state[layer_id].argb32_fb = (uint32_t *)buf->vaddr;
+            s_hw_state[layer_id].fb_w = buf->width;
+            s_hw_state[layer_id].fb_h = buf->height;
+            pin_hw_layer_argb32(&s_hw_state[layer_id]);
+        } else {
+            s_hw_state[layer_id].argb32_fb = NULL;
+            s_hw_state[layer_id].fb_w = 0U;
+            s_hw_state[layer_id].fb_h = 0U;
+        }
         bsp_disp_layer_config(layer_id, zpos, fmt,
                               bsp_disp_get_safe_offset_x() + (uint32_t)x, (uint32_t)y,
                               buf->width, buf->height, buf->pitch,
@@ -456,6 +494,7 @@ int drm_warpper_set_layer_coord(drm_warpper_t *w, int layer_id, int x, int y)
     if (!w || layer_id < 0 || layer_id >= 4) return -1;
     s_hw_state[layer_id].x = x;
     s_hw_state[layer_id].y = y;
+    pin_hw_layer_argb32(&s_hw_state[layer_id]);
     bsp_disp_layer_set_pos(layer_id, (int32_t)bsp_disp_get_safe_offset_x() + x, y);
     bsp_disp_commit();
     return 0;
@@ -473,6 +512,7 @@ int drm_warpper_set_layer_alpha(drm_warpper_t *w, int layer_id, int alpha)
     if (alpha == 0) {
         bsp_disp_layer_enable(layer_id, false);
     } else {
+        pin_hw_layer_argb32(&s_hw_state[layer_id]);
         bsp_disp_layer_set_alpha(layer_id, (uint8_t)alpha);
         bsp_disp_layer_enable(layer_id, true);
     }
@@ -513,6 +553,7 @@ int drm_warpper_set_layer_pose(drm_warpper_t *w, int layer_id, int x, int y, int
     if (alpha == 0) {
         bsp_disp_layer_enable(layer_id, false);
     } else {
+        pin_hw_layer_argb32(&s_hw_state[layer_id]);
         /* On suniv DEBE ARGB8888 overlay, global alpha < 255 turns transparent A=0 pixels
          * into a translucent black box; keep per-pixel alpha (255) while sliding x/y smoothly! */
         uint8_t hw_alpha = (layer_id == DRM_WARPPER_LAYER_OVERLAY) ? 255U : (uint8_t)alpha;

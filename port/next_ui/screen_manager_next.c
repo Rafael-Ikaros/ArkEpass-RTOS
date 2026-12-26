@@ -29,6 +29,12 @@
 #include "ui_screens/screens/screen_confirm.h"
 #include "ui_screens/screens/screen_usbselect.h"
 #include "ui_screens/screens/screen_maintain.h"
+#ifndef EPASS_BIGSCREEN_LITE
+#include "ui_screens/screens/screen_lockhint.h"
+#include "bsp_lradc.h"
+#include "syscfg.h"
+#include "vfs_storage.h"
+#endif
 #include "next_ui/screen_shell_next.h"
 #include "next_ui/ui_status_bar_next.h"
 
@@ -68,6 +74,9 @@ static screen_entry_t pages[SCREEN_COUNT] = {
     [SCREEN_MAINTAIN]    = { screen_maintain_create, screen_maintain_tick, screen_maintain_key },
     [SCREEN_CLOCK]       = { screen_clock_create, screen_clock_tick, screen_clock_key },
     [SCREEN_SHELL]       = { screen_shell_create, screen_shell_tick, screen_shell_key },
+#ifndef EPASS_BIGSCREEN_LITE
+    [SCREEN_LOCKHINT]    = { screen_lockhint_create },
+#endif
 };
 
 static _Atomic(screen_id_t) current = SCREEN_SPINNER;
@@ -78,6 +87,131 @@ static lv_timer_t *motion;
 static int opacity, plane_x, from_alpha, from_x;
 static uint32_t motion_start;
 enum { REVEAL_MS = 136, UI_PLANE_MOTION_MS = 16 };
+
+#ifndef EPASS_BIGSCREEN_LITE
+static struct {
+    bool     active;
+    bool     holding;
+    bool     interrupted;
+    bool     autolock_notice;
+    bool     autolock_pending_notice;
+    bool     prev_enabled;
+    uint8_t  release_misses;
+    uint32_t hint_since;
+    uint32_t hold_start;
+    uint32_t last_activity;
+} lock_st;
+
+static bool lock_is_key1_held(void)
+{
+    syscfg_data_t *cfg = vfs_get_syscfg();
+    uint32_t rev = cfg ? cfg->board_rev : EPASS_BOARD_REV_0_5;
+    return bsp_lradc_poll_key(rev) == EPASS_KEY_1;
+}
+
+static bool lock_is_blocking_screen(screen_id_t id)
+{
+    return id == SCREEN_SPINNER || id == SCREEN_LOCKHINT;
+}
+
+static void lock_reset_all(void)
+{
+    lock_st.active = false;
+    lock_st.holding = false;
+    lock_st.interrupted = false;
+    lock_st.autolock_notice = false;
+    lock_st.autolock_pending_notice = false;
+    lock_st.release_misses = 0U;
+}
+
+static void lock_tick(void)
+{
+    bool enabled = ui_backend_key_lock_get();
+    if (!enabled) {
+        bool was_showing_hint = (current == SCREEN_LOCKHINT);
+        lock_reset_all();
+        lock_st.prev_enabled = false;
+        if (was_showing_hint) {
+            screen_show(SCREEN_SPINNER);
+        }
+        return;
+    }
+
+    uint32_t now = lv_tick_get();
+    if (!lock_st.prev_enabled) {
+        lock_st.prev_enabled = true;
+        lock_st.last_activity = now;
+        if (current == SCREEN_SPINNER) {
+            lock_st.active = true;
+        }
+    }
+
+    if (lock_st.holding) {
+        if (current != SCREEN_LOCKHINT) {
+            lock_st.holding = false;
+            lock_st.release_misses = 0U;
+            return;
+        }
+        uint32_t held = lv_tick_elaps(lock_st.hold_start);
+        uint32_t target = ui_backend_unlock_hold_ms();
+        if (lock_is_key1_held()) {
+            lock_st.release_misses = 0U;
+            if (held >= target) {
+                lock_st.active = false;
+                lock_st.holding = false;
+                lock_st.interrupted = false;
+                lock_st.autolock_notice = false;
+                lock_st.autolock_pending_notice = false;
+                lock_st.last_activity = now;
+                screen_show(SCREEN_SPINNER);
+            } else {
+                screen_lockhint_show_progress(held, target);
+            }
+        } else {
+            /* Short 2-sample / 40ms debounce filters LRADC transition glitches */
+            if (held >= 40U) {
+                lock_st.release_misses++;
+            }
+            if (lock_st.release_misses >= 2U) {
+                lock_st.holding = false;
+                lock_st.release_misses = 0U;
+                lock_st.interrupted = true;
+                lock_st.autolock_notice = false;
+                lock_st.hint_since = now;
+                screen_lockhint_show_interrupted();
+            }
+        }
+        return;
+    }
+
+    if (current == SCREEN_LOCKHINT) {
+        uint32_t tmo = lock_st.interrupted ? 1500U
+                     : (lock_st.autolock_notice ? 2000U : 4000U);
+        if (lv_tick_elaps(lock_st.hint_since) >= tmo) {
+            lock_st.interrupted = false;
+            lock_st.autolock_notice = false;
+            screen_show(SCREEN_SPINNER);
+        }
+        return;
+    }
+
+    if (!lock_st.active) {
+        if (lv_tick_elaps(lock_st.last_activity) >= ui_backend_auto_lock_ms()) {
+            lock_st.active = true;
+            if (current == SCREEN_SPINNER) {
+                lock_st.autolock_notice = true;
+                lock_st.interrupted = false;
+                lock_st.holding = false;
+                lock_st.hint_since = now;
+                screen_lockhint_show_locked();
+                screen_show(SCREEN_LOCKHINT);
+            } else {
+                lock_st.autolock_pending_notice = true;
+            }
+        }
+    }
+}
+#endif
 
 __attribute__((weak)) void ui_hook_shutdown_request(void)
 {
@@ -233,6 +367,12 @@ void screens_init(void)
     active_theme = ui_theme_current();
     motion = lv_timer_create(animate_step, UI_PLANE_MOTION_MS, NULL);
     lv_timer_pause(motion);
+#ifndef EPASS_BIGSCREEN_LITE
+    lock_reset_all();
+    lock_st.prev_enabled = ui_backend_key_lock_get();
+    lock_st.active = lock_st.prev_enabled;
+    lock_st.last_activity = lv_tick_get();
+#endif
     load(SCREEN_SPINNER);
 }
 
@@ -271,6 +411,7 @@ void screen_show(screen_id_t id)
     lv_group_remove_all_objs(group);
     lv_group_set_editing(group, false);
     lv_group_set_wrap(group, id != SCREEN_CONFIRM && id != SCREEN_USBSELECT);
+    screen_id_t prev = current;
     if (id == SCREEN_OPLIST) {
         oplist_return = (current == SCREEN_SPINNER) ? SCREEN_SPINNER : SCREEN_MAINMENU;
     }
@@ -281,8 +422,34 @@ void screen_show(screen_id_t id)
         opacity = 0;
         ui_status_bar_next_refresh();
         load(SCREEN_SPINNER);
+#ifndef EPASS_BIGSCREEN_LITE
+        if (ui_backend_key_lock_get() && prev != SCREEN_LOCKHINT) {
+            lock_st.active = true;
+            lock_st.holding = false;
+            lock_st.interrupted = false;
+            if (lock_st.autolock_pending_notice) {
+                lock_st.autolock_pending_notice = false;
+                lock_st.autolock_notice = true;
+                lock_st.hint_since = lv_tick_get();
+                screen_lockhint_show_locked();
+                screen_show(SCREEN_LOCKHINT);
+            }
+        }
+#else
+        (void)prev;
+#endif
         return;
     }
+#ifndef EPASS_BIGSCREEN_LITE
+    if (id != SCREEN_LOCKHINT) {
+        lock_st.holding = false;
+        lock_st.interrupted = false;
+        lock_st.autolock_notice = false;
+        lock_st.last_activity = lv_tick_get();
+    }
+#else
+    (void)prev;
+#endif
     ui_status_bar_next_refresh();
     draw_page(id, direction * S(16));
 }
@@ -290,6 +457,9 @@ void screen_show(screen_id_t id)
 void screens_tick(void)
 {
     if (ui_plane_fade_active()) return;
+#ifndef EPASS_BIGSCREEN_LITE
+    lock_tick();
+#endif
     int theme = ui_backend_theme_get();
     if (theme != active_theme || palette_pending) {
         if (owned && !hide_page(-S(12))) return;
@@ -350,6 +520,14 @@ void screens_restore_after_app(screen_id_t target)
         ui_status_bar_next_refresh();
         load(SCREEN_SPINNER);
         ui_plane_release();
+#ifndef EPASS_BIGSCREEN_LITE
+        if (ui_backend_key_lock_get()) {
+            lock_st.active = true;
+            lock_st.holding = false;
+            lock_st.interrupted = false;
+            lock_st.autolock_notice = false;
+        }
+#endif
         return;
     }
     current = target;
@@ -378,12 +556,24 @@ void screens_power_short(void)
      * do NOT jump back to main/playback screen from menus. */
     if (screen_confirm_is_shutdown()) {
         screen_confirm_shutdown_cancel();
+        return;
     }
+#ifndef EPASS_BIGSCREEN_LITE
+    if (ui_backend_key_lock_get() && lock_st.active && lock_is_blocking_screen(current)) {
+        return;
+    }
+#endif
 }
 
 void screens_power_double(void)
 {
     if (ui_plane_fade_active() || screen_confirm_is_shutdown() || screen_maintain_busy()) return;
+#ifndef EPASS_BIGSCREEN_LITE
+    if (ui_backend_key_lock_get() && lock_st.active && lock_is_blocking_screen(current)) {
+        return;
+    }
+    lock_st.last_activity = lv_tick_get();
+#endif
     screen_show(SCREEN_DISPLAYIMG);
 }
 
@@ -416,6 +606,32 @@ bool screens_handle_key(uint32_t key)
         /* Let LV_KEY_LEFT / LV_KEY_RIGHT / LV_KEY_ENTER drive the 3-choice LVGL group */
         return false;
     }
+#ifndef EPASS_BIGSCREEN_LITE
+    if (ui_backend_key_lock_get() && lock_st.active && lock_is_blocking_screen(current)) {
+        if (key == LV_KEY_LEFT) {
+            uint32_t now = lv_tick_get();
+            if (current == SCREEN_SPINNER) {
+                lock_st.holding = false;
+                lock_st.interrupted = false;
+                lock_st.autolock_notice = false;
+                lock_st.release_misses = 0U;
+                lock_st.hint_since = now;
+                screen_lockhint_show_prompt();
+                screen_show(SCREEN_LOCKHINT);
+            } else if (current == SCREEN_LOCKHINT && !lock_st.holding) {
+                lock_st.holding = true;
+                lock_st.interrupted = false;
+                lock_st.autolock_notice = false;
+                lock_st.release_misses = 0U;
+                lock_st.hold_start = now;
+                lock_st.hint_since = now;
+                screen_lockhint_show_progress(0U, ui_backend_unlock_hold_ms());
+            }
+        }
+        return true;
+    }
+    lock_st.last_activity = lv_tick_get();
+#endif
     if (pages[current].key) return pages[current].key(key);
     if (current == SCREEN_ABOUT) {
         if (key == LV_KEY_ESC || key == LV_KEY_ENTER) screen_show(SCREEN_MAINMENU);

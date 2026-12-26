@@ -108,6 +108,12 @@ void ui_plane_position(int x, int y, int alpha)
      * x + panel_w > DEBE_DISSIZE overflows the suniv DEBE line DMA accumulator! */
     int pos_x = ui_host_is_rgb565() ? s_x_off : (s_x_off + x);
     int pos_y = ui_host_is_rgb565() ? 0 : y;
+    if (!ui_host_is_rgb565()) {
+        uint32_t *fb = ui_host_get_scanout_fb();
+        uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
+        bsp_disp_get_safe_size(&sw, &sh);
+        bsp_disp_pin_debe_lastline_argb32(fb, sw, sh);
+    }
     bsp_disp_layer_set_pos(s_layer, pos_x, pos_y);
     bsp_disp_layer_enable(s_layer, true);
     bsp_disp_commit();

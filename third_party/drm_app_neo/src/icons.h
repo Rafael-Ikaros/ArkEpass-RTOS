@@ -41,3 +41,4 @@
 #define UI_ICON_FACE_FLUSHED "\uf579"
 #define UI_ICON_FACE_SAD_CRY "\uf5b3"
 #define UI_ICON_SD_CARD "\uf7c2"
+#define UI_ICON_LOCK "\xEF\x80\xA3"

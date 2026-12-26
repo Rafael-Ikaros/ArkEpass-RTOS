@@ -15,7 +15,11 @@
 #include <string.h>
 
 enum { BACK, BRIGHTNESS, LOW_BATTERY, SKIP_INTRO, HIDE_OVERLAY, MODE,
-       INTERVAL, THEME, BOOT_MODE, CLOCK,
+       INTERVAL, THEME,
+#ifndef EPASS_BIGSCREEN_LITE
+       KEY_LOCK, AUTO_LOCK, UNLOCK_HOLD,
+#endif
+       BOOT_MODE, CLOCK,
 #if !EPASS_PLATFORM_F1C
        BLUETOOTH, PACKAGES,
 #endif
@@ -25,6 +29,12 @@ enum { BACK, BRIGHTNESS, LOW_BATTERY, SKIP_INTRO, HIDE_OVERLAY, MODE,
        USB_MENU, SYSMAINT_APP, SHELL, REBOOT,
        DISPLAY, PLAYBACK, CONNECTIONS, SYSTEM, MAINTENANCE,
        ITEM_COUNT, VISIBLE = 7 };
+
+#ifndef EPASS_BIGSCREEN_LITE
+#define SETTINGS_SYNC_LAST UNLOCK_HOLD
+#else
+#define SETTINGS_SYNC_LAST THEME
+#endif
 
 static const struct {
     const char *icon;
@@ -43,7 +53,11 @@ static const struct {
         BLUETOOTH,
 #endif
         USB_MENU}},
-    {UI_ICON_GEAR, SYSTEM, {CLOCK, LOW_BATTERY}},
+    {UI_ICON_GEAR, SYSTEM, {CLOCK, LOW_BATTERY
+#ifndef EPASS_BIGSCREEN_LITE
+        , KEY_LOCK, AUTO_LOCK, UNLOCK_HOLD
+#endif
+    }},
     {LV_SYMBOL_REFRESH, MAINTENANCE, {
 #if !EPASS_PLATFORM_F1C
         PACKAGES,
@@ -53,7 +67,11 @@ static const struct {
 
 static const char *const names[] = {
     "返回主菜单", "屏幕亮度", "低电量自动关机", "跳过入场动画", "不显示信息层",
-    "切换模式", "自动切换间隔", "主题", "启动画面", "日期和时间",
+    "切换模式", "自动切换间隔", "主题",
+#ifndef EPASS_BIGSCREEN_LITE
+    "主界面按键锁", "自动锁定时间", "长按解锁时间",
+#endif
+    "启动画面", "日期和时间",
 #if !EPASS_PLATFORM_F1C
     "蓝牙与设备", "系统与应用更新",
 #endif
@@ -67,6 +85,11 @@ static const char *const notes[] = {
     "", "屏幕背光档位。", "电量不足时自动关机。", "切换干员时直接进入循环播放。",
     "切换干员时隐藏附加信息层。", "干员之间的切换方式。", "自动切换时的等待时间。",
     "更换所有菜单的配色。",
+#ifndef EPASS_BIGSCREEN_LITE
+    "开启后主界面按键默认锁定，长按 KEY1 可解锁。",
+    "解锁后无操作自动重新锁定的等待时间。",
+    "解除主界面按键锁需持续按住 KEY1 的时长。",
+#endif
     "选择下次开机风格：简洁 Logo 或 srgnboot BIOS。",
     "设置本机软时钟日期与时间。",
 #if !EPASS_PLATFORM_F1C
@@ -81,8 +104,14 @@ static const char *const notes[] = {
     "打开 FreeRTOS 命令行维护终端。",
     "立即同步存储并安全重启设备。"
 };
+_Static_assert(sizeof(names) / sizeof(names[0]) == ITEM_COUNT, "settings row names");
+_Static_assert(sizeof(notes) / sizeof(notes[0]) == DISPLAY, "settings row notes");
 static const char *const modes[] = { "顺序播放", "随机播放", "手动切换" };
 static const char *const intervals[] = { "1 分钟", "3 分钟", "5 分钟", "10 分钟", "30 分钟" };
+#ifndef EPASS_BIGSCREEN_LITE
+static const char *const auto_locks[] = { "10 秒", "30 秒", "1 分钟", "3 分钟", "5 分钟" };
+static const char *const unlock_holds[] = { "1 秒", "2 秒", "3 秒", "4 秒", "5 秒" };
+#endif
 static const char *const boot_modes[] = {"简洁 Logo", "srgnboot BIOS"};
 extern void ui_backend_launch_sysmaint(void);
 static struct {
@@ -128,6 +157,11 @@ static int current(int item)
     case MODE: return ui_backend_sw_mode_get();
     case INTERVAL: return ui_backend_sw_interval_get();
     case THEME: return ui_backend_theme_get();
+#ifndef EPASS_BIGSCREEN_LITE
+    case KEY_LOCK: return ui_backend_key_lock_get();
+    case AUTO_LOCK: return ui_backend_auto_lock_get();
+    case UNLOCK_HOLD: return ui_backend_unlock_hold_get();
+#endif
     default: return 0;
     }
 }
@@ -139,6 +173,10 @@ static int maximum(int item)
     case MODE: return 2;
     case INTERVAL: return 4;
     case THEME: return ui_theme_count() - 1;
+#ifndef EPASS_BIGSCREEN_LITE
+    case AUTO_LOCK: return 4;
+    case UNLOCK_HOLD: return 4;
+#endif
     case BOOT_MODE: return 1;
     default: return 1;
     }
@@ -148,10 +186,18 @@ static const char *value_text(int item, int value, char *out, size_t size)
 {
     switch (item) {
     case BRIGHTNESS: snprintf(out, size, "%d / 9", value); return out;
-    case LOW_BATTERY: case SKIP_INTRO: case HIDE_OVERLAY: return value ? "开" : "关";
+    case LOW_BATTERY: case SKIP_INTRO: case HIDE_OVERLAY:
+#ifndef EPASS_BIGSCREEN_LITE
+    case KEY_LOCK:
+#endif
+        return value ? "开" : "关";
     case MODE: return modes[LV_CLAMP(0, value, 2)];
     case INTERVAL: return intervals[LV_CLAMP(0, value, 4)];
     case THEME: return ui_theme_name(value);
+#ifndef EPASS_BIGSCREEN_LITE
+    case AUTO_LOCK: return auto_locks[LV_CLAMP(0, value, 4)];
+    case UNLOCK_HOLD: return unlock_holds[LV_CLAMP(0, value, 4)];
+#endif
     case BOOT_MODE: return value >= 0 && value <= 1 ? boot_modes[value] : "未知";
 #ifdef EPASS_RADIO
     case FLIGHT: return value == -3 ? "失败" : value == -2 ? "切换中" : value < 0 ? "未知" : value ? "开" : "关";
@@ -170,7 +216,7 @@ static bool update_text(lv_obj_t *label, const char *text)
 
 static void render_list(void)
 {
-    for (int item = BRIGHTNESS; item <= THEME; ++item) ui.values[item] = current(item);
+    for (int item = BRIGHTNESS; item <= SETTINGS_SYNC_LAST; ++item) ui.values[item] = current(item);
 #ifdef EPASS_RADIO
     ui.values[FLIGHT] = radio_flight();
 #endif
@@ -194,6 +240,9 @@ static void render_list(void)
         if (update_text(ui.name[i], ui.in_group && !i ? "返回设置" : names[item]))
             hf_center_label(ui.name[i], ui.in_group ? 10 : 42, 22);
         bool toggle = item >= LOW_BATTERY && item <= HIDE_OVERLAY;
+#ifndef EPASS_BIGSCREEN_LITE
+        if (item == KEY_LOCK) toggle = true;
+#endif
 #ifdef EPASS_RADIO
         if (item == FLIGHT) toggle = ui.values[item] >= 0;
 #endif
@@ -345,6 +394,10 @@ static void save(void)
     case MODE: ui_backend_sw_mode_set(ui.draft); break;
     case INTERVAL: ui_backend_sw_interval_set(ui.draft); break;
     case THEME: ui_backend_theme_set(ui.draft); break;
+#ifndef EPASS_BIGSCREEN_LITE
+    case AUTO_LOCK: ui_backend_auto_lock_set(ui.draft); break;
+    case UNLOCK_HOLD: ui_backend_unlock_hold_set(ui.draft); break;
+#endif
     }
 }
 
@@ -390,6 +443,9 @@ bool screen_settings_key(uint32_t key)
             case LOW_BATTERY: ui_backend_lowbat_trip_set(!current(LOW_BATTERY)); break;
             case SKIP_INTRO: ui_backend_no_intro_set(!current(SKIP_INTRO)); break;
             case HIDE_OVERLAY: ui_backend_no_overlay_set(!current(HIDE_OVERLAY)); break;
+#ifndef EPASS_BIGSCREEN_LITE
+            case KEY_LOCK: ui_backend_key_lock_set(!current(KEY_LOCK)); break;
+#endif
             case CLOCK: screen_show(SCREEN_CLOCK); return true;
 #if !EPASS_PLATFORM_F1C
 #ifdef EPASS_RADIO
@@ -486,7 +542,7 @@ void screen_settings_tick(void)
 #ifdef EPASS_RADIO
     if (ui.values[FLIGHT] != radio_flight()) changed = true;
 #endif
-    for (int item = BRIGHTNESS; item <= THEME; ++item)
+    for (int item = BRIGHTNESS; item <= SETTINGS_SYNC_LAST; ++item)
         if (current(item) != ui.values[item]) changed = true;
     if (usb_menu != ui.usb_menu) {
         ui.usb_menu = usb_menu;

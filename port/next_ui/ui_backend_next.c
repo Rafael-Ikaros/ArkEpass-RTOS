@@ -663,6 +663,66 @@ void ui_backend_theme_set(int id)
     save_cfg_best_effort();
 }
 
+bool ui_backend_key_lock_get(void)
+{
+    return cfg_ptr()->key_lock_enabled != 0U;
+}
+
+void ui_backend_key_lock_set(bool v)
+{
+    cfg_ptr()->key_lock_enabled = v ? 1U : 0U;
+    save_cfg_best_effort();
+}
+
+int ui_backend_auto_lock_get(void)
+{
+    int idx = (int)cfg_ptr()->auto_lock_idx;
+    if (idx < 0 || idx > 4) idx = 0;
+    return idx;
+}
+
+void ui_backend_auto_lock_set(int v)
+{
+    if (v < 0) v = 0;
+    if (v > 4) v = 4;
+    cfg_ptr()->auto_lock_idx = (uint8_t)v;
+    save_cfg_best_effort();
+}
+
+uint32_t ui_backend_auto_lock_ms(void)
+{
+    static const uint32_t k_auto_lock_ms[5] = {
+        10000U,  /* 0: 10s */
+        30000U,  /* 1: 30s */
+        60000U,  /* 2: 1m  */
+        180000U, /* 3: 3m  */
+        300000U, /* 4: 5m  */
+    };
+    return k_auto_lock_ms[ui_backend_auto_lock_get()];
+}
+
+int ui_backend_unlock_hold_get(void)
+{
+    uint8_t sec = cfg_ptr()->unlock_hold_sec;
+    if (sec < 1U || sec > 5U) {
+        sec = 3U; /* 0 or invalid -> default 3s (index 2) */
+    }
+    return (int)(sec - 1U);
+}
+
+void ui_backend_unlock_hold_set(int v)
+{
+    if (v < 0) v = 0;
+    if (v > 4) v = 4;
+    cfg_ptr()->unlock_hold_sec = (uint8_t)(v + 1);
+    save_cfg_best_effort();
+}
+
+uint32_t ui_backend_unlock_hold_ms(void)
+{
+    return (uint32_t)(ui_backend_unlock_hold_get() + 1) * 1000U;
+}
+
 /* ---- USB Mode Selector (screen_usbselect.c) ---- */
 static uint32_t usb_svc_to_choice(usb_svc_mode_t m)
 {

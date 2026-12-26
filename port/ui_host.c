@@ -169,6 +169,9 @@ void ui_host_bind_ui_layer(void)
     bsp_disp_get_safe_size(&sw, &sh);
     disp_pixfmt_t fmt = s_ui_rgb565 ? DISP_FMT_RGB565 : DISP_FMT_ARGB8888;
     uint32_t pitch = sw * (s_ui_rgb565 ? 2U : 4U);
+    if (!s_ui_rgb565) {
+        bsp_disp_pin_debe_lastline_argb32(s_ui_scanout_fb, sw, sh);
+    }
     bsp_disp_layer_config(DRM_WARPPER_LAYER_UI, 2, fmt,
                           bsp_disp_get_safe_offset_x(), 0U, sw, sh, pitch,
                           s_ui_scanout_fb, 255U, false);
@@ -442,6 +445,7 @@ static void disp_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px
                     memcpy(dst, src, copy_px * 4U);
                     src += src_stride_px;
                 }
+                bsp_disp_pin_debe_lastline_argb32(s_ui_scanout_fb, s_ui_w, s_ui_h);
             }
             s_flush_count++;
         }
@@ -481,6 +485,7 @@ static void disp_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px
                     }
                     src += src_stride_px;
                 }
+                bsp_disp_pin_debe_lastline_argb32(s_ui_scanout_fb, s_ui_w, s_ui_h);
             }
             s_flush_count++;
         }

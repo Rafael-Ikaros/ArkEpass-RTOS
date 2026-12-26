@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "syscfg.h"
 
@@ -106,6 +107,34 @@ bool bsp_disp_video_get_state(uint32_t *src_w, uint32_t *src_h,
                               const void **y_dma, const void **uv_dma);
 void bsp_disp_fill_tiled_nv12_black(void *buf, uint32_t tiled_stride,
                                     uint32_t uv_offset, uint32_t total_bytes);
+
+/* Allwinner F1C100s/F1C200s DEBE silicon quirk (drm_app_neo Issue #22):
+ * DEBE replicates the last pixel (x = w - 1) of the final visible line across
+ * the entire line. Pin both (w-1, 0) (inverted BOE) and (w-1, h-1) (upright
+ * panels) to opaque black 0xFF000000U on 32-bit ARGB8888 layers so white/light
+ * corner pixels never stretch into a 1px full-width white line. */
+static inline void bsp_disp_pin_debe_lastline_argb32(uint32_t *fb, uint32_t w, uint32_t h)
+{
+    if (!fb || w == 0U || h == 0U) {
+        return;
+    }
+    uint32_t *top_corner = &fb[(size_t)(w - 1U)];
+    uint32_t *bot_corner = &fb[(size_t)(h - 1U) * (size_t)w + (size_t)(w - 1U)];
+    *top_corner = 0xFF000000U;
+    *bot_corner = 0xFF000000U;
+#if defined(__arm__) && !defined(EPASS_HOST_TEST)
+    uintptr_t a0 = (uintptr_t)top_corner & ~(uintptr_t)31U;
+    uintptr_t a1 = (uintptr_t)bot_corner & ~(uintptr_t)31U;
+    uint32_t zero = 0U;
+    __asm__ volatile(
+        "mcr p15, 0, %0, c7, c10, 1\n\t"
+        "mcr p15, 0, %1, c7, c10, 1\n\t"
+        "mcr p15, 0, %2, c7, c10, 4\n\t"
+        :
+        : "r"(a0), "r"(a1), "r"(zero)
+        : "memory");
+#endif
+}
 
 /* B0.1 SSD2828 diagnostic readback (non-destructive; assumes PA2 already high) */
 uint16_t bsp_disp_ssd2828_read_reg(uint8_t reg);

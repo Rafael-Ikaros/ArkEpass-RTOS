@@ -32,6 +32,7 @@ typedef enum {
     SCREEN_STREETPASS,
     SCREEN_PACKAGES,
     SCREEN_SHELL,
+    SCREEN_LOCKHINT,
 #ifdef EPASS_RADIO
     SCREEN_WIFI,
 #endif

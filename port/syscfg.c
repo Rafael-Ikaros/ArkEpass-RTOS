@@ -68,6 +68,9 @@ void syscfg_defaults(syscfg_data_t *cfg)
     cfg->tz_offset_hours = 8;  /* Default UTC+8 */
     cfg->boot_app = EPASS_BOOT_APP_NONE;
     cfg->migration_flags = SYSCFG_MIG_B01_DEFAULT_EPM;
+    cfg->key_lock_enabled = 0U;
+    cfg->auto_lock_idx = 0U;
+    cfg->unlock_hold_sec = 3U;
     cfg->crc32 = syscfg_crc32(cfg, offsetof(syscfg_data_t, crc32));
     syscfg_stamp_wifi_ext(cfg);
 }

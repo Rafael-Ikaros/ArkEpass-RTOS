@@ -247,12 +247,46 @@ static void test_st12_right_bar_and_cover_crop(void)
     printf("[PASS] test_st12_right_bar_and_cover_crop\n");
 }
 
+static void test_debe_pin_lastline_argb32(void)
+{
+    const uint32_t w = 16U;
+    const uint32_t h = 8U;
+    uint32_t fb[16U * 8U];
+
+    /* Null / zero-dimension safety */
+    bsp_disp_pin_debe_lastline_argb32(NULL, w, h);
+    bsp_disp_pin_debe_lastline_argb32(fb, 0U, h);
+    bsp_disp_pin_debe_lastline_argb32(fb, w, 0U);
+
+    /* Fill every pixel with bright white opaque 0xFFFFFFFFU */
+    for (uint32_t i = 0; i < w * h; i++) {
+        fb[i] = 0xFFFFFFFFU;
+    }
+
+    bsp_disp_pin_debe_lastline_argb32(fb, w, h);
+
+    /* Exactly (w-1, 0) and (w-1, h-1) pinned to opaque black 0xFF000000U */
+    const uint32_t top_idx = w - 1U;
+    const uint32_t bot_idx = (h - 1U) * w + (w - 1U);
+    assert(fb[top_idx] == 0xFF000000U);
+    assert(fb[bot_idx] == 0xFF000000U);
+
+    /* All neighboring and remaining pixels untouched */
+    for (uint32_t i = 0; i < w * h; i++) {
+        if (i == top_idx || i == bot_idx) continue;
+        assert(fb[i] == 0xFFFFFFFFU);
+    }
+
+    printf("[PASS] test_debe_pin_lastline_argb32\n");
+}
+
 int main(void)
 {
     test_battery_ocv_and_charging();
     test_hwc_battery_bitmap();
     test_cedrus_sdrot_logic();
     test_st12_right_bar_and_cover_crop();
+    test_debe_pin_lastline_argb32();
     printf("ALL PHASE A HOST TESTS PASSED\n");
     return 0;
 }
