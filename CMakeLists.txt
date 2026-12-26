@@ -612,6 +612,14 @@ target_compile_definitions(epass_app_usb_cast_obj PRIVATE ${EPASS_APPS_COMMON_DE
 target_compile_options(epass_app_usb_cast_obj PRIVATE ${EPASS_DYN_APP_OPTS} -include ${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h)
 target_link_libraries(epass_app_usb_cast_obj PRIVATE lvgl)
 
+add_library(epass_app_lilith_pet_obj OBJECT
+    port/epass_apps/lilith_pet_rtos.c
+)
+target_include_directories(epass_app_lilith_pet_obj PRIVATE ${EPASS_APPS_COMMON_INC})
+target_compile_definitions(epass_app_lilith_pet_obj PRIVATE ${EPASS_APPS_COMMON_DEFS} USE_360_640_SCREEN=1 EPASS_PLATFORM_F1C=1)
+target_compile_options(epass_app_lilith_pet_obj PRIVATE ${EPASS_DYN_APP_OPTS} -include ${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h)
+target_link_libraries(epass_app_lilith_pet_obj PRIVATE lvgl)
+
 add_library(epass_app_bilibili_obj OBJECT
     port/epass_apps/bilibili_rtos.c
 )
@@ -805,6 +813,9 @@ epass_pack_epapp("tetris" epass_app_tetris_obj "app_tetris_main"
 epass_pack_epapp("epniccc" epass_app_epniccc_obj "app_epniccc_main"
     "EP-NICCC" "Atari ST ST-NICCC 2000 经典 3D 多边形流式动画演示"
     "${EPASS_APPS_DIR}/applications/epniccc/icon.png" "" "" FALSE "" FALSE)
+epass_pack_epapp("lilith_pet" epass_app_lilith_pet_obj "app_lilith_pet_main"
+    "莉莉丝桌宠" "60FPS Cedrus 硬解 Spine 互动桌宠，支持摸头、换姿态与动作点播"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/lilith_pet.png" "" "" FALSE "" TRUE)
 
 set(EPAPP_SYMTAB_C "${CMAKE_CURRENT_BINARY_DIR}/generated/epapp_symtab.c")
 add_custom_command(
