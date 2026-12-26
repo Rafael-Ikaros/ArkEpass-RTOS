@@ -1,0 +1,13 @@
+{
+  "slug": "game_2048",
+  "name": "2048",
+  "desc": "适配四键操作的经典 2048 数字合并益智游戏",
+  "version": "1.4.0",
+  "entry": "app_game_2048_main",
+  "needs_file": false,
+  "needs_dma": false,
+  "exts": [],
+  "default_file": "",
+  "size": 7540,
+  "crc32": "0x6430511c"
+}

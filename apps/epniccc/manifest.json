@@ -1,0 +1,13 @@
+{
+  "slug": "epniccc",
+  "name": "EP-NICCC",
+  "desc": "Atari ST ST-NICCC 2000 经典 3D 多边形流式动画演示",
+  "version": "1.4.0",
+  "entry": "app_epniccc_main",
+  "needs_file": false,
+  "needs_dma": false,
+  "exts": [],
+  "default_file": "",
+  "size": 1111280,
+  "crc32": "0xfd9e039f"
+}

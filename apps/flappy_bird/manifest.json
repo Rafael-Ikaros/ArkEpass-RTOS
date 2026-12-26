@@ -1,0 +1,13 @@
+{
+  "slug": "flappy_bird",
+  "name": "Flappy Bird",
+  "desc": "使用 360x640 逻辑坐标、自动适配屏幕的经典像素小鸟游戏",
+  "version": "1.4.0",
+  "entry": "app_flappy_bird_main",
+  "needs_file": false,
+  "needs_dma": false,
+  "exts": [],
+  "default_file": "",
+  "size": 4560,
+  "crc32": "0xae910ebd"
+}
