@@ -895,10 +895,12 @@ body.is-mobile .mobile-nav{
                   <span class="badge" id="ov-bootapp-badge">未读取</span>
                 </div>
                 <div class="row">
+                  <button class="sm" id="btn-sync-time" onclick="syncDeviceTime()" disabled title="将当前本机时间同步到通行证">同步时间</button>
                   <button class="sm amber mob-hide" id="btn-ov-reboot-bl" onclick="remoteCmd('reboot bl')">进 Bootloader</button>
                   <button class="sm danger" onclick="remoteCmd('reboot')">重启</button>
                 </div>
               </div>
+              <div class="card-sub" id="ov-time-sync" style="display:none;font-family:var(--mono)"></div>
             </div>
           </div>
 
@@ -2529,6 +2531,8 @@ function resetDeviceBoundViewsAfterSwitch(){
   if(targetInp) targetInp.value = '192.168.7.1';
   const wifiManualInp = document.getElementById('wifi-manual-ip');
   if(wifiManualInp) wifiManualInp.value = '';
+  const ovTs = document.getElementById('ov-time-sync');
+  if(ovTs) ovTs.style.display = 'none';
 
   ['app-grid','ops-grid','themes-grid','bootanim-grid','topbar-epm-select','ov-epm-select'].forEach(gid=>{
     const el = document.getElementById(gid);
@@ -3571,6 +3575,19 @@ function renderWifiAPs(){
   });
 }
 
+async function syncDeviceTime(){
+  const btn = document.getElementById('btn-sync-time');
+  if(btn) btn.disabled = true;
+  try{
+    await apiPost('/api/remote/sync-time', {});
+  }finally{
+    if(btn && S){
+      const lanOn = (hasCap('rndis') || (S.rndis && S.rndis.is_wifi_ip)) && S.rndis && S.rndis.online;
+      btn.disabled = !(lanOn || (S.epm && S.epm.connected));
+    }
+  }
+}
+
 async function remoteCmd(cmd){
   const j = await apiPost('/api/remote/cmd',{cmd});
   if(j && j.output !== undefined){
@@ -4441,6 +4458,22 @@ function renderState(s){
       ovUseWifi.textContent = `切到 wl0 (${wSt.ip})`;
     } else {
       ovUseWifi.style.display = 'none';
+    }
+  }
+  const btnSyncTime = document.getElementById('btn-sync-time');
+  const ts = s.time_sync || {};
+  const devOnline = !!(rndisOnline || s.epm.connected);
+  if(btnSyncTime){
+    btnSyncTime.disabled = !devOnline;
+    btnSyncTime.title = ts.synced_at ? `最近同步：${ts.synced_at}（点击立即重新同步）` : '将当前本机时间同步到通行证';
+  }
+  const ovTs = document.getElementById('ov-time-sync');
+  if(ovTs){
+    if(devOnline && ts.synced_at){
+      ovTs.style.display = 'block';
+      ovTs.textContent = '最近校时：' + ts.synced_at;
+    } else {
+      ovTs.style.display = 'none';
     }
   }
 

@@ -1,0 +1,103 @@
+name: 干员 / 角色素材投稿
+description: 面向不会 Git/PR 的社区用户，提交自定义电子通行证素材包收录至云端素材库（store-operators）
+title: "[干员投稿] "
+labels: ["operator-submission"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢向 **ArkEPass RTOS 云端素材库（`store-operators`）** 投稿！
+        不会使用 Git / Pull Request 也没关系，按下方表单填写信息并附上压缩包链接或直接拖入附件，维护者审核后将为您打包上架至桌面端与手机端「干员素材库」。
+
+        > **打包基本要求**：压缩包（`.zip`）根目录（或单一顶层文件夹内）须包含合法的 `epconfig.json` 与循环视频 `loop.mp4`（以及所需的静态图/入场动画等资源），且压缩包内不能包含 `..` 路径穿越或绝对路径。
+
+  - type: input
+    id: operator_name
+    attributes:
+      label: 干员 / 角色名称
+      description: 展示在工具箱与设备素材库卡片上的正式名称（可同时注明英文代号）
+      placeholder: 例如：阿米娅 / Amiya、荒芜拉普兰德
+    validations:
+      required: true
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: 一级作品分类
+      description: 请选择素材所属的一级作品分类，用于工具箱素材库顶部筛选栏归类
+      options:
+        - 明日方舟
+        - 蔚蓝档案
+        - 崩坏·星穹铁道
+        - 原神
+        - 鸣潮
+        - 绝区零
+        - 动漫与其他二游
+        - 其他与二创
+    validations:
+      required: true
+
+  - type: input
+    id: tags
+    attributes:
+      label: 细分阵营 / 职业 / 补充标签
+      description: 选填，使用英文逗号分隔（便于搜索与标签展示）
+      placeholder: 例如：罗德岛, 近卫, 精二, 入场动画
+    validations:
+      required: false
+
+  - type: dropdown
+    id: resolution
+    attributes:
+      label: 素材分辨率
+      description: 请选择素材包对应的目标屏幕分辨率
+      options:
+        - 360x640
+        - 720x1280
+        - 480x854
+        - 其他
+    validations:
+      required: true
+
+  - type: input
+    id: author
+    attributes:
+      label: 素材作者署名
+      description: 显示在素材卡片上的作者昵称或 GitHub ID
+      placeholder: 例如：@YourGitHubID 或 B站/社区昵称
+    validations:
+      required: true
+
+  - type: textarea
+    id: package_link
+    attributes:
+      label: 压缩包下载链接或附件说明
+      description: |
+        支持以下任一方式提供 `.zip` 素材包（包内须含 `epconfig.json` 与 `loop.mp4`，也可同时附上一张预览图 `preview.png` / `.jpg`）：
+        1. 直接将 `.zip` 与预览图拖拽到下方输入框上传为 GitHub 附件；
+        2. 粘贴 GitHub Release / 仓库直链；
+        3. 提供公开网盘下载链接（如有提取码请一并注明）。
+      placeholder: |
+        请将 pack.zip / preview.png 拖入此处，或粘贴公开下载链接（含提取码）：
+        - 下载链接：https://...
+        - 预览图：直接拖入图片即可
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 素材简介与补充说明
+      description: 选填，可介绍素材来源、适用版本（Flash / TF 卡建议）、是否含入场动画或特殊说明
+      placeholder: 例如：60fps 硬件解码优化版，含入场动画与精二立绘，建议 360x640 标准屏使用。
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: license_agreement
+    attributes:
+      label: 版权与社区收录授权声明
+      description: 请确认以下声明后提交投稿
+      options:
+        - label: 我确认本素材包为本人原创制作或已获得原作者明确分享授权，不包含侵权或违规内容，允许收录至 ArkEPass-RTOS 的 `store-operators` 分支供社区免费下载使用。
+          required: true

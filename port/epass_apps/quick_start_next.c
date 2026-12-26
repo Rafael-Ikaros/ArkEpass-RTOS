@@ -40,6 +40,7 @@ extern prts_t g_prts;
 extern bool hal_freertos_stop_requested(void);
 
 #define QS_PAGE_COUNT 7
+#define QS_DOWNLOAD_URL "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases"
 
 /* Sable Ops Next palette */
 #define QS_BG_MAIN      0x0B1018U
@@ -446,9 +447,43 @@ static void render_page(qs_ctx_t *ctx)
         ctx->usb_status_lbl = add_lbl(ctx->usb_status_pill, "正在检测 USB 状态...", qs_font_body(14), QS_TEXT_PRI, cw - 28 * sc);
 
         lv_obj_t *c1 = make_card(ctx->body, cw, 14, 12, QS_ACCENT_DIM, QS_ACCENT);
-        add_lbl(c1, "方式一：ePass 网页管理器（推荐）", qs_font_title(15), QS_ACCENT, cw - 28 * sc);
-        add_lbl(c1, "1. 进入「设置 > USB 模式」选择 EPASS\n2. Type-C 线连接电脑，打开 Chrome / Edge\n3. 访问 epm.iccmc.cc 点击连接设备\n4. 拖入干员压缩包，传完自动热加载生效",
-                qs_font_body(13), 0xE2E8F0U, cw - 28 * sc);
+        add_lbl(c1, "方式一：EP设备管理器（推荐）", qs_font_title(15), QS_ACCENT, cw - 28 * sc);
+        {
+            const int qr_sz = 92 * sc;
+            const int qr_pad = 5 * sc;
+            const int qr_box_sz = qr_sz + qr_pad * 2;
+            const int col_gap = 10 * sc;
+            int left_w = (cw - 28 * sc) - qr_box_sz - col_gap;
+            if (left_w < 120 * sc) left_w = 120 * sc;
+
+            lv_obj_t *row = lv_obj_create(c1);
+            lv_obj_remove_style_all(row);
+            lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+            lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+            lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+            lv_obj_set_style_pad_column(row, col_gap, 0);
+            lv_obj_set_scrollable(row, false);
+
+            add_lbl(row,
+                    "扫码下载桌面工具箱或 Android App。USB 选 EPASS 即插即用，支持云端干员/应用商店、自动校时与 OTA（兼容 epm）。",
+                    qs_font_body(13), 0xE2E8F0U, left_w);
+
+            lv_obj_t *qr_box = lv_obj_create(row);
+            lv_obj_remove_style_all(qr_box);
+            lv_obj_set_size(qr_box, qr_box_sz, qr_box_sz);
+            lv_obj_set_style_bg_color(qr_box, lv_color_white(), 0);
+            lv_obj_set_style_bg_opa(qr_box, LV_OPA_COVER, 0);
+            lv_obj_set_style_radius(qr_box, 6 * sc, 0);
+            lv_obj_set_style_pad_all(qr_box, qr_pad, 0);
+            lv_obj_set_scrollable(qr_box, false);
+
+            lv_obj_t *qr = lv_qrcode_create(qr_box);
+            lv_qrcode_set_size(qr, qr_sz);
+            lv_qrcode_set_dark_color(qr, lv_color_black());
+            lv_qrcode_set_light_color(qr, lv_color_white());
+            lv_qrcode_update(qr, QS_DOWNLOAD_URL, (uint32_t)strlen(QS_DOWNLOAD_URL));
+            lv_obj_center(qr);
+        }
 
         lv_obj_t *c2 = make_card(ctx->body, cw, 14, 12, QS_BG_CARD, QS_BORDER);
         add_lbl(c2, "方式二：MTP 媒体传输 / 兼容说明", qs_font_title(15), QS_AMBER, cw - 28 * sc);

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 干员素材库（store-operators）投稿规范与文档
+    url: https://github.com/Rafael-Ikaros/ArkEpass-RTOS/tree/store-operators
+    about: 查看目录结构、meta.json / epconfig.json 规范、普通 PR 与高清大包双轨外链提交流程
+  - name: ArkEPass RTOS 正式版下载（GitHub Releases）
+    url: https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases
+    about: 下载最新 Windows 桌面工具箱、Android 配套 App 与标准版 / 大屏精简版固件包

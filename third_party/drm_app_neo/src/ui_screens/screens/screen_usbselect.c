@@ -13,8 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define EPASS_EPM_URL "https://epm.iccmc.cc"
-#define EPASS_WEB_URL "http://192.168.7.1"
+#define EPASS_DOWNLOAD_URL "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases"
 
 static const struct {
     uint32_t choice;
@@ -56,9 +55,9 @@ static void show_brief(uint32_t choice)
     if (!self.brief_body) return;
     switch (choice) {
     case UIX_USB_CHOICE_EPASS:
-        title = "ePass 设备管理";
-        body = "通过 WebUSB 连接官方管理页面：\nhttps://epm.iccmc.cc\n可管理干员、文件与终端。";
-        qr_url = EPASS_EPM_URL;
+        title = "ePass 管理 (推荐)";
+        body = "扫码下载桌面工具箱或手机 App，支持干员/应用商店、文件管理、自动校时与免拆机 OTA（兼容 epm 协议）。";
+        qr_url = EPASS_DOWNLOAD_URL;
         break;
     case UIX_USB_CHOICE_MTP:
         title = "文件 / MTP";
@@ -70,8 +69,8 @@ static void show_brief(uint32_t choice)
         break;
     case UIX_USB_CHOICE_RNDIS:
         title = "Web 网卡 (RNDIS)";
-        body = "启用 USB 网卡后，在电脑浏览器访问：\nhttp://192.168.7.1\n可截屏、对时与管理干员。";
-        qr_url = EPASS_WEB_URL;
+        body = "模拟 USB 虚拟网卡（DHCP 自动分配 IP），支持电脑副屏投屏、性能监控、局域网 OTA 与设备 Web 控制台。";
+        qr_url = NULL;
         break;
     case UIX_USB_CHOICE_CHARGE_ONLY:
         title = "仅充电";
@@ -213,7 +212,7 @@ lv_obj_t *screen_usbselect_create(void)
     lv_qrcode_set_size(qr, S(116));
     lv_qrcode_set_dark_color(qr, lv_color_black());
     lv_qrcode_set_light_color(qr, lv_color_white());
-    lv_qrcode_update(qr, EPASS_EPM_URL, (uint32_t)strlen(EPASS_EPM_URL));
+    lv_qrcode_update(qr, EPASS_DOWNLOAD_URL, (uint32_t)strlen(EPASS_DOWNLOAD_URL));
     lv_obj_center(qr);
     lv_obj_set_hidden(self.qr_box, true);
 

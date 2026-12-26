@@ -76,7 +76,7 @@ static const char *const notes[] = {
 #ifdef EPASS_RADIO
     "关闭 Wi-Fi、蓝牙和擦身通信，关机后也不广播。", "试连并保存 Wi-Fi，或临时创建热点。",
 #endif
-    "选择 USB 模式（MTP / Web管理 / 串口 / 仅充电）。",
+    "选择 USB 模式（ePass 管理 / MTP / 串口 / Web 网卡 / 仅充电）。",
     "打开统一维护工具：硬件与屏幕版本切换、存储总览、TF 格式化与恢复出厂。",
     "打开 FreeRTOS 命令行维护终端。",
     "立即同步存储并安全重启设备。"

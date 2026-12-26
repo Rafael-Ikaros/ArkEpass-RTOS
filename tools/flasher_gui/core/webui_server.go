@@ -157,6 +157,12 @@ type AppState struct {
 	remoteApps    []string
 	remoteBootApp string
 
+	// Automatic & manual device clock synchronization
+	lastTimeSyncKey     string
+	lastTimeSyncAt      time.Time
+	lastTimeSyncDisplay string
+	timeSyncInFlight    bool
+
 	// Multi-device EPM enumeration cache
 	epmDevices        []EPMDeviceEntry
 	epmModelCache     map[string]string
@@ -654,6 +660,9 @@ func (a *AppState) SelectEPMDevice(targetID string) (activeID string, dev *EPMDe
 	a.httpOTA = OTAStatusInfo{}
 	a.remoteApps = nil
 	a.remoteBootApp = ""
+	a.lastTimeSyncKey = ""
+	a.lastTimeSyncAt = time.Time{}
+	a.lastTimeSyncDisplay = ""
 	a.mu.Unlock()
 
 	if prevIP != "" && prevIP != DefaultDeviceIP {
@@ -715,6 +724,7 @@ func (a *AppState) SelectEPMDevice(targetID string) (activeID string, dev *EPMDe
 	}
 	if dev != nil && dev.Connected {
 		a.appendLog(fmt.Sprintf("[EPM] 已切换至目标设备: %s (%s)", activeID, dev.Model))
+		a.maybeAutoSyncDeviceTime(epmTimeSyncKey(dev, activeID))
 	} else if probeErr != nil {
 		a.appendLog(fmt.Sprintf("[EPM] 切换目标设备 (%s) 探测失败: %v", id, probeErr))
 	}
@@ -766,6 +776,7 @@ func (a *AppState) probeEpmAsync(verbose bool) {
 				a.refreshWifiStatusAsync(false)
 			}
 			a.refreshDeviceMetaAsync()
+			a.maybeAutoSyncDeviceTime(epmTimeSyncKey(dev, ""))
 		}
 		a.refreshEPMDevices()
 	}()
@@ -1460,6 +1471,9 @@ func (a *AppState) tryDiscoverAndSwitchDevice(failedIP string) (newIP, model str
 		a.appendLog(fmt.Sprintf("[RNDIS] 自动发现设备 IP: %s (%s)，已自动切换目标地址", cand, m))
 		a.refreshWifiStatusAsync(false)
 		a.refreshDeviceMetaAsync()
+		if _, curEpm, _, _, _ := a.appStore.Snapshot(); !curEpm.Connected {
+			a.maybeAutoSyncDeviceTime("http:" + cand)
+		}
 		return cand, m, candidates, true
 	}
 	return "", "", candidates, false
@@ -1557,6 +1571,9 @@ func (a *AppState) probeDeviceSync(verbose bool, allowFallback bool) (online boo
 	}
 	if verbose || !wasOnline || metaEmpty {
 		a.refreshDeviceMetaAsync()
+	}
+	if _, curEpm, _, _, _ := a.appStore.Snapshot(); !curEpm.Connected {
+		a.maybeAutoSyncDeviceTime("http:" + ip)
 	}
 	return true, ip, m, false
 }
@@ -1819,6 +1836,178 @@ func (a *AppState) execRemoteCommandTimeout(cmd string, timeout time.Duration) (
 		return "", "", fmt.Errorf("未检测到 USB EPM 设备（如需无线遥控请先设置设备 Wi-Fi 局域网 IP：%v）", err)
 	}
 	return "", "", fmt.Errorf("未检测到 %s (%s) 或 USB EPM 设备（%v）", via, ip, err)
+}
+
+const autoTimeSyncInterval = 10 * time.Minute
+
+// formatTimeSetCommand builds the firmware CLI command (`time set <unix_epoch_sec> <tz_offset_hours>`)
+// and human-readable timestamp display for the given instant.
+func formatTimeSetCommand(now time.Time) (cmd string, tzHours int, display string) {
+	_, offSec := now.Zone()
+	if offSec >= 0 {
+		tzHours = (offSec + 1800) / 3600
+	} else {
+		tzHours = (offSec - 1800) / 3600
+	}
+	if tzHours < -12 {
+		tzHours = -12
+	} else if tzHours > 14 {
+		tzHours = 14
+	}
+	cmd = fmt.Sprintf("time set %d %d", now.Unix(), tzHours)
+	tzStr := fmt.Sprintf("UTC+%d", tzHours)
+	if tzHours < 0 {
+		tzStr = fmt.Sprintf("UTC%d", tzHours)
+	}
+	display = fmt.Sprintf("%s (%s)", now.Format("2006-01-02 15:04:05"), tzStr)
+	return cmd, tzHours, display
+}
+
+func epmTimeSyncKey(dev *EPMDeviceInfo, fallbackID string) string {
+	if dev != nil {
+		if s := strings.TrimSpace(dev.Serial); s != "" {
+			return "epm:" + s
+		}
+		if id := strings.TrimSpace(dev.DeviceID); id != "" {
+			return "epm:" + id
+		}
+	}
+	if fb := strings.TrimSpace(fallbackID); fb != "" {
+		return "epm:" + fb
+	}
+	if sel := strings.TrimSpace(GetSelectedEPMDeviceID()); sel != "" {
+		return "epm:" + sel
+	}
+	return "epm:default"
+}
+
+// syncDeviceTime synchronizes the host clock to the connected ArkEPass device via EPM CLI
+// (`time set <epoch> <tz_hours>`) or HTTP (`GET /api/time?epoch=...&tz=...`).
+func (a *AppState) syncDeviceTime(force bool) (string, error) {
+	return a.syncDeviceTimeWithKey(force, "", 0)
+}
+
+func (a *AppState) syncDeviceTimeWithKey(force bool, targetKey string, expectedGen uint64) (string, error) {
+	now := time.Now()
+	cmd, tzHours, display := formatTimeSetCommand(now)
+
+	_, epmDev, _, _, _ := a.appStore.Snapshot()
+	a.mu.Lock()
+	rndisOnline := a.rndis.Online
+	ip := a.targetIP
+	remoteHTTPBaseURLFn := a.remoteHTTPBaseURLFn
+	a.mu.Unlock()
+	if ip == "" {
+		ip = DefaultDeviceIP
+	}
+	caps := a.platformCapabilities()
+	skipHTTP := caps.Mobile && isUSBRNDISIP(ip) && remoteHTTPBaseURLFn == nil
+
+	var (
+		via    string
+		synced bool
+		err    error
+	)
+
+	// When only HTTP (RNDIS / Wi-Fi) is online, prefer the dedicated lightweight /api/time endpoint.
+	if !epmDev.Connected && rndisOnline && !skipHTTP {
+		cli := deviceHTTPClient(3500 * time.Millisecond)
+		baseURL := "http://" + ip
+		if remoteHTTPBaseURLFn != nil {
+			if custom := strings.TrimRight(strings.TrimSpace(remoteHTTPBaseURLFn(ip)), "/"); custom != "" {
+				baseURL = custom
+			}
+		}
+		u := fmt.Sprintf("%s/api/time?epoch=%d&tz=%d", baseURL, now.Unix(), tzHours)
+		if resp, herr := cli.Get(u); herr == nil {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK && !strings.Contains(string(body), `"ok":false`) {
+				via = "RNDIS"
+				if ip != DefaultDeviceIP {
+					via = "Wi-Fi"
+				}
+				synced = true
+			} else {
+				err = fmt.Errorf("HTTP /api/time 返回 %d", resp.StatusCode)
+			}
+		} else {
+			err = herr
+		}
+	}
+
+	if !synced {
+		var out string
+		out, via, err = a.execRemoteCommandTimeout(cmd, 3500*time.Millisecond)
+		if err == nil {
+			if strings.Contains(strings.ToLower(out), "unknown command") {
+				err = fmt.Errorf("当前设备固件暂不支持 time set 校时指令")
+			} else {
+				synced = true
+			}
+		}
+	}
+
+	if !synced {
+		return "", err
+	}
+
+	a.mu.Lock()
+	if !force && expectedGen != 0 && a.deviceSwitchGen != expectedGen {
+		a.mu.Unlock()
+		return display, nil
+	}
+	key := strings.TrimSpace(targetKey)
+	if key == "" {
+		if epmDev.Connected {
+			key = epmTimeSyncKey(&epmDev, "")
+		} else {
+			key = "http:" + ip
+		}
+	}
+	a.lastTimeSyncKey = key
+	a.lastTimeSyncAt = now
+	a.lastTimeSyncDisplay = display
+	a.mu.Unlock()
+
+	if force {
+		a.appendLog(fmt.Sprintf("[设备校时] 已同步设备时间: %s (%s)", display, via))
+	} else {
+		a.appendLog(fmt.Sprintf("[自动校时] 已同步设备时间: %s", display))
+	}
+	return display, nil
+}
+
+// maybeAutoSyncDeviceTime triggers a non-blocking automatic clock sync when a device first
+// connects or switches, throttled to at most once every 10 minutes per deviceKey.
+func (a *AppState) maybeAutoSyncDeviceTime(deviceKey string) {
+	key := strings.TrimSpace(deviceKey)
+	if key == "" {
+		return
+	}
+	a.mu.Lock()
+	if a.busy || a.timeSyncInFlight {
+		a.mu.Unlock()
+		return
+	}
+	if strings.EqualFold(a.lastTimeSyncKey, key) &&
+		!a.lastTimeSyncAt.IsZero() &&
+		time.Since(a.lastTimeSyncAt) < autoTimeSyncInterval {
+		a.mu.Unlock()
+		return
+	}
+	a.timeSyncInFlight = true
+	gen := a.deviceSwitchGen
+	a.mu.Unlock()
+
+	go func() {
+		defer func() {
+			a.mu.Lock()
+			a.timeSyncInFlight = false
+			a.mu.Unlock()
+		}()
+		_, _ = a.syncDeviceTimeWithKey(false, key, gen)
+	}()
 }
 
 type otaProgressReader struct {
@@ -2441,6 +2630,10 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 				"camera_host_stale": false,
 				"bridge":            map[string]any{},
 			},
+			"time_sync": map[string]any{
+				"synced_at": a.lastTimeSyncDisplay,
+				"device":    a.lastTimeSyncKey,
+			},
 			"logs": newLogs,
 		}
 		a.fillPlatformStateLocked(resp)
@@ -2855,6 +3048,19 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		}
 		a.appendLog(fmt.Sprintf("[遥控:%s] %s", via, req.Cmd))
 		writeJSON(w, map[string]any{"via": via, "output": out})
+	})
+
+	mux.HandleFunc("/api/remote/sync-time", func(w http.ResponseWriter, r *http.Request) {
+		display, err := a.syncDeviceTime(true)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{
+			"ok":        true,
+			"synced_at": display,
+			"message":   "已同步设备时间: " + display,
+		})
 	})
 
 	// Dynamic device target IP (RNDIS 192.168.7.1 or Wi-Fi wl0 LAN IP)
