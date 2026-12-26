@@ -15,6 +15,8 @@ import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.arkepass.arkepassmobile.BulkTransport
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.IOException
 
 /**
@@ -48,6 +50,9 @@ class UsbEpmManager(
     private var epIn: UsbEndpoint? = null
 
     @Volatile
+    private var selectedDeviceKey: String = ""
+
+    @Volatile
     private var permissionRequestedForDeviceId: Int = -1
 
     @Volatile
@@ -63,7 +68,10 @@ class UsbEpmManager(
                     permissionRequestedForDeviceId = -1
                     Log.i(TAG, "USB permission result: granted=$granted device=${device?.deviceName}")
                     if (granted && device != null && isArkEPassDevice(device)) {
-                        openDevice(device)
+                        val target = resolveTargetDevice()
+                        if (target == null || target.deviceId == device.deviceId) {
+                            openDevice(device)
+                        }
                     }
                     onStateChanged()
                 }
@@ -72,7 +80,12 @@ class UsbEpmManager(
                     val device = extractUsbDevice(intent)
                     if (device != null && isArkEPassDevice(device)) {
                         Log.i(TAG, "ArkEPass USB attached: ${device.deviceName}")
-                        attachOrRequestPermission(device)
+                        if (!isConnected()) {
+                            attachOrRequestPermission(device)
+                        } else {
+                            // Keep the currently active device uninterrupted; notify UI to refresh device list.
+                            onStateChanged()
+                        }
                     }
                 }
 
@@ -80,7 +93,14 @@ class UsbEpmManager(
                     val device = extractUsbDevice(intent)
                     if (device != null && isArkEPassDevice(device)) {
                         Log.i(TAG, "ArkEPass USB detached: ${device.deviceName}")
-                        close()
+                        val wasActive = synchronized(ioLock) { activeDevice?.deviceId == device.deviceId }
+                        if (wasActive) {
+                            close()
+                            if (matchesSelectedKey(device, selectedDeviceKey)) {
+                                selectedDeviceKey = ""
+                            }
+                            scanAndConnect(requestPermissionIfNeeded = false)
+                        }
                         onStateChanged()
                     }
                 }
@@ -164,8 +184,52 @@ class UsbEpmManager(
         return device.vendorId == EPASS_VID && device.productId == EPASS_PID
     }
 
+    private fun findAllArkEPassDevices(): List<UsbDevice> {
+        return usbManager.deviceList.values
+            .filter { isArkEPassDevice(it) }
+            .sortedBy { it.deviceName }
+    }
+
+    private fun safeSerialNumber(device: UsbDevice): String {
+        if (!usbManager.hasPermission(device)) return ""
+        return try {
+            device.serialNumber?.trim()?.uppercase().orEmpty()
+        } catch (_: SecurityException) {
+            ""
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    private fun deviceKey(device: UsbDevice): String {
+        val ser = safeSerialNumber(device)
+        return if (ser.isNotEmpty()) ser else device.deviceName
+    }
+
+    private fun matchesSelectedKey(device: UsbDevice, key: String): Boolean {
+        val k = key.trim()
+        if (k.isEmpty()) return false
+        val ser = safeSerialNumber(device)
+        return deviceKey(device).equals(k, ignoreCase = true) ||
+            (ser.isNotEmpty() && ser.equals(k, ignoreCase = true)) ||
+            device.deviceName.equals(k, ignoreCase = true) ||
+            device.deviceId.toString() == k
+    }
+
+    private fun resolveTargetDevice(): UsbDevice? {
+        val devices = findAllArkEPassDevices()
+        if (devices.isEmpty()) return null
+        val key = selectedDeviceKey.trim()
+        if (key.isNotEmpty()) {
+            devices.firstOrNull { matchesSelectedKey(it, key) }?.let { return it }
+            // Previously selected device is no longer connected -> auto-fallback
+            selectedDeviceKey = ""
+        }
+        return devices.firstOrNull { usbManager.hasPermission(it) } ?: devices.first()
+    }
+
     private fun findConnectedArkEPassDevice(): UsbDevice? {
-        return usbManager.deviceList.values.firstOrNull { isArkEPassDevice(it) }
+        return resolveTargetDevice()
     }
 
     private data class EpmEndpoints(
@@ -295,6 +359,66 @@ class UsbEpmManager(
 
     override fun close() = synchronized(ioLock) {
         closeLocked()
+    }
+
+    override fun listDevicesJSON(): String {
+        val devices = findAllArkEPassDevices()
+        val arr = JSONArray()
+        val curActiveId = synchronized(ioLock) { activeDevice?.deviceId ?: -1 }
+        val target = resolveTargetDevice()
+        for (dev in devices) {
+            val ser = safeSerialNumber(dev)
+            val id = if (ser.isNotEmpty()) ser else dev.deviceName
+            val prod = try {
+                dev.productName?.trim().orEmpty()
+            } catch (_: Throwable) {
+                ""
+            }
+            val label = when {
+                ser.isNotEmpty() -> ser
+                prod.isNotEmpty() -> "$prod (#${dev.deviceId})"
+                else -> "ArkEPass #${dev.deviceId}"
+            }
+            val isAct = if (curActiveId != -1) {
+                dev.deviceId == curActiveId
+            } else {
+                target != null && target.deviceId == dev.deviceId
+            }
+            val obj = JSONObject().apply {
+                put("id", id)
+                put("serial", ser)
+                put("path", dev.deviceName)
+                put("label", label)
+                if (prod.isNotEmpty()) put("model", prod)
+                put("active", isAct)
+            }
+            arr.put(obj)
+        }
+        return arr.toString()
+    }
+
+    override fun selectDevice(deviceID: String?): Boolean {
+        val key = deviceID?.trim().orEmpty()
+        val devices = findAllArkEPassDevices()
+        if (key.isEmpty()) {
+            synchronized(ioLock) {
+                selectedDeviceKey = ""
+            }
+            return true
+        }
+        val target = devices.firstOrNull { matchesSelectedKey(it, key) } ?: return false
+        synchronized(ioLock) {
+            selectedDeviceKey = deviceKey(target)
+            if (activeDevice?.deviceId != target.deviceId) {
+                closeLocked()
+            }
+        }
+        if (usbManager.hasPermission(target)) {
+            openDevice(target)
+        } else {
+            requestPermission(target)
+        }
+        return true
     }
 
     @Throws(Exception::class)

@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"io/fs"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 //go:embed bundled_apps/*/*
@@ -59,12 +61,34 @@ type EPMTransport interface {
 	Close() error
 }
 
+// EPMDeviceEntry describes one physically attached ArkEPass EPM USB device.
+type EPMDeviceEntry struct {
+	ID     string `json:"id"`
+	Serial string `json:"serial"`
+	Path   string `json:"path"`
+	Label  string `json:"label"`
+	Model  string `json:"model,omitempty"`
+	Active bool   `json:"active"`
+}
+
+// EPMDeviceEnumerator returns all currently attached EPM-capable devices.
+type EPMDeviceEnumerator func() []EPMDeviceEntry
+
+// EPMDeviceSelector switches the active EPM target device in the platform transport.
+type EPMDeviceSelector func(deviceID string) error
+
 // EPMTransportOpener opens a fresh EPMTransport session to a connected ArkEPass device.
 type EPMTransportOpener func() (EPMTransport, error)
 
 var (
-	epmTransportMu     sync.RWMutex
-	epmTransportOpener EPMTransportOpener
+	epmTransportMu      sync.RWMutex
+	epmTransportOpener  EPMTransportOpener
+	epmDeviceEnumerator EPMDeviceEnumerator
+	epmDeviceSelector   EPMDeviceSelector
+	epmSelectedDeviceID string
+	epmLastOpenedEntry  EPMDeviceEntry
+	epmHasLastOpened    bool
+	epmOpenerGen        atomic.Uint64
 )
 
 // SetEPMTransportOpener overrides the platform default EPM transport opener.
@@ -72,7 +96,230 @@ var (
 func SetEPMTransportOpener(fn EPMTransportOpener) {
 	epmTransportMu.Lock()
 	epmTransportOpener = fn
+	epmLastOpenedEntry = EPMDeviceEntry{}
+	epmHasLastOpened = false
 	epmTransportMu.Unlock()
+	epmOpenerGen.Add(1)
+}
+
+// hasCustomEPMTransportOpener reports whether a non-default opener (test mock or Android bridge) is registered.
+func hasCustomEPMTransportOpener() bool {
+	epmTransportMu.RLock()
+	custom := epmTransportOpener != nil
+	epmTransportMu.RUnlock()
+	return custom
+}
+
+// SetEPMDeviceEnumerator overrides the platform default EPM device enumerator.
+func SetEPMDeviceEnumerator(fn EPMDeviceEnumerator) {
+	epmTransportMu.Lock()
+	epmDeviceEnumerator = fn
+	epmTransportMu.Unlock()
+}
+
+// SetEPMDeviceSelector registers a platform hook invoked when the user selects a specific EPM device.
+func SetEPMDeviceSelector(fn EPMDeviceSelector) {
+	epmTransportMu.Lock()
+	epmDeviceSelector = fn
+	epmTransportMu.Unlock()
+}
+
+// ExtractEPMSerialFromPath extracts and normalizes the USB serial number from a
+// Windows SetupAPI device interface path such as:
+//   \\?\usb#vid_1d6b&pid_0203#ep-0203-44dc0dd1#{0d8e9a49-5db7-4d38-88a0-5a8c5a9a6401}
+// Returns "" for legacy Windows port-generated instance IDs containing '&'.
+func ExtractEPMSerialFromPath(devPath string) string {
+	parts := strings.Split(strings.TrimSpace(devPath), "#")
+	if len(parts) < 3 {
+		return ""
+	}
+	inst := strings.TrimSpace(parts[2])
+	if inst == "" || strings.Contains(inst, "&") {
+		return ""
+	}
+	return strings.ToUpper(inst)
+}
+
+// BuildEPMDeviceEntriesFromPaths converts raw SetupAPI device paths into
+// deduplicated, deterministically sorted EPMDeviceEntry items with normalized serials.
+func BuildEPMDeviceEntriesFromPaths(paths []string) []EPMDeviceEntry {
+	if len(paths) == 0 {
+		return nil
+	}
+	seenPath := make(map[string]struct{}, len(paths))
+	rawEntries := make([]EPMDeviceEntry, 0, len(paths))
+	serialCounts := make(map[string]int, len(paths))
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		lp := strings.ToLower(p)
+		if _, dup := seenPath[lp]; dup {
+			continue
+		}
+		seenPath[lp] = struct{}{}
+		serial := ExtractEPMSerialFromPath(p)
+		if serial != "" {
+			serialCounts[serial]++
+		}
+		label := serial
+		if label == "" {
+			parts := strings.Split(p, "#")
+			if len(parts) >= 3 && strings.TrimSpace(parts[2]) != "" {
+				label = "USB-" + strings.ToUpper(strings.TrimSpace(parts[2]))
+			} else {
+				label = "ArkEPass USB"
+			}
+		}
+		id := serial
+		if id == "" {
+			id = lp
+		}
+		rawEntries = append(rawEntries, EPMDeviceEntry{
+			ID:     id,
+			Serial: serial,
+			Path:   p,
+			Label:  label,
+		})
+	}
+	// If two interfaces share the same serial string, disambiguate ID using the lowercase path.
+	for i := range rawEntries {
+		if rawEntries[i].Serial != "" && serialCounts[rawEntries[i].Serial] > 1 {
+			rawEntries[i].ID = strings.ToLower(rawEntries[i].Path)
+		}
+	}
+	sort.Slice(rawEntries, func(i, j int) bool {
+		if rawEntries[i].Label != rawEntries[j].Label {
+			return rawEntries[i].Label < rawEntries[j].Label
+		}
+		return strings.ToLower(rawEntries[i].Path) < strings.ToLower(rawEntries[j].Path)
+	})
+	return rawEntries
+}
+
+func epmEntryMatchesSelection(e EPMDeviceEntry, selectedID string) bool {
+	sel := strings.TrimSpace(selectedID)
+	if sel == "" {
+		return false
+	}
+	return strings.EqualFold(e.ID, sel) ||
+		(e.Serial != "" && strings.EqualFold(e.Serial, sel)) ||
+		(e.Path != "" && strings.EqualFold(e.Path, sel))
+}
+
+// ResolveSelectedEPMDevice picks the matching entry for selectedID, falling back
+// to entries[0] if selectedID is empty or the previously selected device was unplugged.
+func ResolveSelectedEPMDevice(entries []EPMDeviceEntry, selectedID string) (EPMDeviceEntry, bool) {
+	if len(entries) == 0 {
+		return EPMDeviceEntry{}, false
+	}
+	if strings.TrimSpace(selectedID) != "" {
+		for _, e := range entries {
+			if epmEntryMatchesSelection(e, selectedID) {
+				return e, true
+			}
+		}
+	}
+	return entries[0], true
+}
+
+// OrderEPMDeviceEntries places the selected device first (if present), followed by
+// remaining entries as fallback candidates.
+func OrderEPMDeviceEntries(entries []EPMDeviceEntry, selectedID string) []EPMDeviceEntry {
+	if len(entries) <= 1 || strings.TrimSpace(selectedID) == "" {
+		out := make([]EPMDeviceEntry, len(entries))
+		copy(out, entries)
+		return out
+	}
+	out := make([]EPMDeviceEntry, 0, len(entries))
+	for _, e := range entries {
+		if epmEntryMatchesSelection(e, selectedID) {
+			out = append(out, e)
+		}
+	}
+	for _, e := range entries {
+		if !epmEntryMatchesSelection(e, selectedID) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// GetSelectedEPMDeviceID returns the currently selected EPM device identifier (or "" for auto).
+func GetSelectedEPMDeviceID() string {
+	epmTransportMu.RLock()
+	defer epmTransportMu.RUnlock()
+	return epmSelectedDeviceID
+}
+
+// SetSelectedEPMDeviceID selects a target EPM device by ID, serial, or interface path.
+// Passing "" restores automatic selection of the first available device.
+func SetSelectedEPMDeviceID(deviceID string) error {
+	id := strings.TrimSpace(deviceID)
+	epmTransportMu.Lock()
+	epmSelectedDeviceID = id
+	epmLastOpenedEntry = EPMDeviceEntry{}
+	epmHasLastOpened = false
+	selFn := epmDeviceSelector
+	epmTransportMu.Unlock()
+	epmOpenerGen.Add(1)
+	if selFn != nil {
+		return selFn(id)
+	}
+	return nil
+}
+
+func setLastOpenedEPMDevice(entry EPMDeviceEntry) {
+	epmTransportMu.Lock()
+	epmLastOpenedEntry = entry
+	epmHasLastOpened = entry.ID != "" || entry.Path != "" || entry.Serial != ""
+	if epmHasLastOpened && epmSelectedDeviceID != "" && !epmEntryMatchesSelection(entry, epmSelectedDeviceID) {
+		// Selected device was unplugged and we fell back to another attached device.
+		epmSelectedDeviceID = entry.ID
+	}
+	epmTransportMu.Unlock()
+}
+
+func getLastOpenedEPMDevice() (EPMDeviceEntry, bool) {
+	epmTransportMu.RLock()
+	defer epmTransportMu.RUnlock()
+	return epmLastOpenedEntry, epmHasLastOpened
+}
+
+// ListEPMDevices enumerates all currently attached ArkEPass EPM devices and marks the active entry.
+func ListEPMDevices() []EPMDeviceEntry {
+	epmTransportMu.RLock()
+	enumFn := epmDeviceEnumerator
+	selID := epmSelectedDeviceID
+	lastOpened := epmLastOpenedEntry
+	hasLast := epmHasLastOpened
+	epmTransportMu.RUnlock()
+
+	var entries []EPMDeviceEntry
+	if enumFn != nil {
+		entries = enumFn()
+	} else {
+		entries = defaultListEPMDevices()
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]EPMDeviceEntry, len(entries))
+	copy(out, entries)
+	activeKey := selID
+	if activeKey == "" && hasLast {
+		activeKey = lastOpened.ID
+	}
+	resolved, ok := ResolveSelectedEPMDevice(out, activeKey)
+	for i := range out {
+		if ok && epmEntryMatchesSelection(out[i], resolved.ID) {
+			out[i].Active = true
+		} else {
+			out[i].Active = false
+		}
+	}
+	return out
 }
 
 // ---------- EPM Binary Frame & KV Codec (100% compatible with usb_epm_responder.c) ----------
@@ -238,6 +485,14 @@ func (c *EPMClient) readExact(need int) ([]byte, error) {
 	return out, nil
 }
 
+type epmDeviceError struct {
+	msg string
+}
+
+func (e *epmDeviceError) Error() string {
+	return "设备返回错误: " + e.msg
+}
+
 func (c *EPMClient) roundtrip(msgType uint16, payload []byte) (uint16, []byte, error) {
 	reqID := c.reqSeq
 	c.reqSeq++
@@ -272,13 +527,15 @@ func (c *EPMClient) roundtrip(msgType uint16, payload []byte) (uint16, []byte, e
 		if msg == "" {
 			msg = "device error"
 		}
-		return rt, body, fmt.Errorf("设备返回错误: %s", msg)
+		return rt, body, &epmDeviceError{msg: msg}
 	}
 	return rt, body, nil
 }
 
 type EPMDeviceInfo struct {
 	Connected          bool
+	DeviceID           string
+	Serial             string
 	Model              string
 	Kernel             string
 	Platform           string
@@ -315,6 +572,7 @@ func (c *EPMClient) DevInfo() (*EPMDeviceInfo, error) {
 	}
 	info := &EPMDeviceInfo{
 		Connected:          true,
+		Serial:             strings.ToUpper(strings.TrimSpace(kv["serial"])),
 		Model:              kv["model"],
 		Kernel:             kv["kernel"],
 		Platform:           kv["platform"],
@@ -334,6 +592,218 @@ func (c *EPMClient) DevInfo() (*EPMDeviceInfo, error) {
 	info.SDTotalBytes, _ = strconv.ParseUint(kv["sd_total_bytes"], 10, 64)
 	info.SDFreeBytes, _ = strconv.ParseUint(kv["sd_free_bytes"], 10, 64)
 	return info, nil
+}
+
+// EPMFileEntry represents one directory or file entry returned by the device over EPM.
+type EPMFileEntry struct {
+	Name      string `json:"name"`
+	Path      string `json:"path"`
+	IsDir     bool   `json:"is_dir"`
+	Size      uint64 `json:"size"`
+	Protected bool   `json:"protected"`
+}
+
+// NormalizeEPMFilePath normalizes a user/UI path into:
+//   - drive:       "1:" (onboard SPI-NAND Flash) or "0:" (TF/SD card)
+//   - displayPath: canonical UI path like "1:/", "1:/assets", "0:/", "0:/apps"
+//   - epmRelPath:  firmware EPM responder relative path ("" for 1:/, "sd" for 0:/, "sd/assets" for 0:/assets)
+// Rejects path traversal (".."), NUL bytes, and unsupported drive prefixes.
+func NormalizeEPMFilePath(raw string) (drive, displayPath, epmRelPath string, err error) {
+	s := strings.TrimSpace(raw)
+	if strings.ContainsRune(s, 0) {
+		return "", "", "", fmt.Errorf("路径包含非法空字节")
+	}
+	s = strings.ReplaceAll(s, "\\", "/")
+
+	drive = "1:"
+	rest := s
+	switch {
+	case strings.HasPrefix(s, "1:"):
+		drive = "1:"
+		rest = strings.TrimPrefix(s, "1:")
+	case strings.HasPrefix(s, "0:"):
+		drive = "0:"
+		rest = strings.TrimPrefix(s, "0:")
+	case strings.Contains(s, ":"):
+		return "", "", "", fmt.Errorf("不支持的盘符路径: %s（仅支持 1:/ 板载 Flash 与 0:/ TF 卡）", raw)
+	}
+
+	rawParts := strings.Split(rest, "/")
+	parts := make([]string, 0, len(rawParts))
+	for _, seg := range rawParts {
+		seg = strings.TrimSpace(seg)
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			return "", "", "", fmt.Errorf("非法路径：不允许包含上级目录遍历 (..)")
+		}
+		if strings.Contains(seg, ":") {
+			return "", "", "", fmt.Errorf("路径段包含非法字符: %s", seg)
+		}
+		parts = append(parts, seg)
+	}
+
+	// Map EPM responder alias "sd[/...]" or "/mnt/epass-data[/...]" transparently
+	if drive == "1:" && len(parts) > 0 {
+		if strings.EqualFold(parts[0], "sd") {
+			drive = "0:"
+			parts = parts[1:]
+		} else if len(parts) >= 2 && strings.EqualFold(parts[0], "mnt") && strings.EqualFold(parts[1], "epass-data") {
+			parts = parts[2:]
+		}
+	}
+
+	sub := strings.Join(parts, "/")
+	if drive == "0:" {
+		if sub == "" {
+			return "0:", "0:/", "sd", nil
+		}
+		return "0:", "0:/" + sub, "sd/" + sub, nil
+	}
+	if sub == "" {
+		return "1:", "1:/", "", nil
+	}
+	return "1:", "1:/" + sub, sub, nil
+}
+
+// IsProtectedEPMPath returns true for storage roots and critical system config files
+// that must never be deleted or overwritten via the file manager.
+func IsProtectedEPMPath(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" || s == "/" || s == "." {
+		return true
+	}
+	_, displayPath, epmRel, err := NormalizeEPMFilePath(s)
+	if err != nil {
+		return true
+	}
+	if displayPath == "1:/" || displayPath == "0:/" || epmRel == "" || epmRel == "sd" {
+		return true
+	}
+	low := strings.ToLower(displayPath)
+	switch low {
+	case "1:/epass_cfg_a.bin", "1:/epass_cfg_b.bin",
+		"0:/epass_cfg_a.bin", "0:/epass_cfg_b.bin":
+		return true
+	}
+	return false
+}
+
+func (c *EPMClient) StatPath(relPath string) (size uint64, isDir bool, err error) {
+	if relPath == "" {
+		relPath = "."
+	}
+	_, body, err := c.roundtrip(epmMsgFileStat, epmEncodeKV([]epmKV{{Key: "path", Val: relPath}}))
+	if err != nil {
+		return 0, false, err
+	}
+	kv, err := epmDecodeKV(body)
+	if err != nil {
+		return 0, false, err
+	}
+	sz, _ := strconv.ParseUint(strings.TrimSpace(kv["size"]), 10, 64)
+	return sz, strings.EqualFold(strings.TrimSpace(kv["type"]), "dir"), nil
+}
+
+// ListEntries lists both subdirectories and files at rawPath (supporting 1:/, 0:/, and relative paths).
+func (c *EPMClient) ListEntries(rawPath string) ([]EPMFileEntry, error) {
+	drive, displayPath, epmRel, err := NormalizeEPMFilePath(rawPath)
+	if err != nil {
+		return nil, err
+	}
+	wirePath := epmRel
+	if wirePath == "" {
+		wirePath = "."
+	}
+	_, body, err := c.roundtrip(epmMsgFileList, epmEncodeKV([]epmKV{{Key: "path", Val: wirePath}}))
+	if err != nil {
+		return nil, err
+	}
+	kv, err := epmDecodeKV(body)
+	if err != nil {
+		return nil, err
+	}
+
+	joinDisplay := func(name string) string {
+		if strings.HasSuffix(displayPath, "/") {
+			return displayPath + name
+		}
+		return displayPath + "/" + name
+	}
+	joinRel := func(name string) string {
+		if epmRel == "" {
+			return name
+		}
+		return epmRel + "/" + name
+	}
+
+	var dirEntries []EPMFileEntry
+	seenDir := map[string]bool{}
+	for _, line := range strings.Split(kv["dirs"], "\n") {
+		name := strings.TrimSpace(line)
+		if name == "" || name == "." || name == ".." {
+			continue
+		}
+		// Hide the firmware's virtual root "sd" alias on 1:/ because the UI provides a dedicated 0:/ drive switch.
+		if drive == "1:" && epmRel == "" && strings.EqualFold(name, "sd") {
+			continue
+		}
+		low := strings.ToLower(name)
+		if seenDir[low] {
+			continue
+		}
+		seenDir[low] = true
+		p := joinDisplay(name)
+		dirEntries = append(dirEntries, EPMFileEntry{
+			Name:      name,
+			Path:      p,
+			IsDir:     true,
+			Protected: IsProtectedEPMPath(p),
+		})
+	}
+
+	var fileEntries []EPMFileEntry
+	seenFile := map[string]bool{}
+	for _, line := range strings.Split(kv["files"], "\n") {
+		name := strings.TrimSpace(line)
+		if name == "" || name == "." || name == ".." {
+			continue
+		}
+		low := strings.ToLower(name)
+		if seenFile[low] {
+			continue
+		}
+		seenFile[low] = true
+		p := joinDisplay(name)
+		fileEntries = append(fileEntries, EPMFileEntry{
+			Name:      name,
+			Path:      p,
+			IsDir:     false,
+			Protected: IsProtectedEPMPath(p),
+		})
+	}
+
+	// Fetch exact file sizes via FILE_STAT for reasonable directory sizes (non-fatal if unsupported).
+	if len(fileEntries) <= 64 {
+		for i := range fileEntries {
+			if sz, _, serr := c.StatPath(joinRel(fileEntries[i].Name)); serr == nil {
+				fileEntries[i].Size = sz
+			}
+		}
+	}
+
+	sort.Slice(dirEntries, func(i, j int) bool {
+		return strings.ToLower(dirEntries[i].Name) < strings.ToLower(dirEntries[j].Name)
+	})
+	sort.Slice(fileEntries, func(i, j int) bool {
+		return strings.ToLower(fileEntries[i].Name) < strings.ToLower(fileEntries[j].Name)
+	})
+
+	out := make([]EPMFileEntry, 0, len(dirEntries)+len(fileEntries))
+	out = append(out, dirEntries...)
+	out = append(out, fileEntries...)
+	return out, nil
 }
 
 func (c *EPMClient) ListDirs(path string) ([]string, error) {
@@ -377,6 +847,18 @@ func (c *EPMClient) DeletePath(path string) error {
 func (c *EPMClient) GetFile(relPath string) ([]byte, error) {
 	_, body, err := c.roundtrip(epmMsgFileGet, epmEncodeKV([]epmKV{
 		{Key: "path", Val: relPath},
+	}))
+	if err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+func (c *EPMClient) GetFileRange(relPath string, offset, length uint64) ([]byte, error) {
+	_, body, err := c.roundtrip(epmMsgFileGet, epmEncodeKV([]epmKV{
+		{Key: "path", Val: relPath},
+		{Key: "offset", Val: strconv.FormatUint(offset, 10)},
+		{Key: "length", Val: strconv.FormatUint(length, 10)},
 	}))
 	if err != nil {
 		return nil, err
@@ -629,6 +1111,16 @@ type AppStoreService struct {
 	toSD               bool
 	busy               bool
 	status             string
+
+	// Persistent reusable EPMClient (owned by ioMu) to eliminate per-click Open+Hello latency
+	client             *EPMClient
+	clientDevID        string
+	clientPath         string
+	ioClientGen        uint64
+	ioOpenerGen        uint64
+	clientGen          atomic.Uint64
+	manifestsLoaded    bool
+	lastAppDirKey      string
 }
 
 func NewAppStoreService() *AppStoreService {
@@ -782,96 +1274,381 @@ func (s *AppStoreService) SetTargetSD(toSD bool) {
 	s.mu.Unlock()
 }
 
+// CloseClient immediately closes any persistent EPM USB transport handle.
+func (s *AppStoreService) CloseClient() {
+	s.clientGen.Add(1)
+	s.ioMu.Lock()
+	s.closeClientLocked()
+	s.ioMu.Unlock()
+}
+
 // MarkDisconnected clears cached EPM device info when the device switches away from EPM mode
 // or falls back to another transport (e.g., RNDIS / Wi-Fi HTTP).
 func (s *AppStoreService) MarkDisconnected(reason string) {
+	s.clientGen.Add(1)
 	s.mu.Lock()
 	s.devInfo = EPMDeviceInfo{}
+	s.manifestsLoaded = false
+	s.lastAppDirKey = ""
 	if strings.TrimSpace(reason) != "" {
 		s.status = reason
 	}
 	s.mu.Unlock()
 }
 
-// ExecCommandTimeout executes a board CLI command over USB EPM with ioMu serialization and Hello handshake.
-func (s *AppStoreService) ExecCommandTimeout(cmd string, timeoutMs uint32) (string, error) {
+// closeClientLocked closes and discards the persistent EPMClient (caller must hold ioMu).
+func (s *AppStoreService) closeClientLocked() {
+	if s.client != nil {
+		s.client.Close()
+		s.client = nil
+	}
+	s.clientDevID = ""
+	s.clientPath = ""
+}
+
+// ensureClientLocked returns an open, Hello-verified EPMClient, reusing the existing handle
+// whenever the target device and opener generation have not changed (caller must hold ioMu).
+func (s *AppStoreService) ensureClientLocked() (c *EPMClient, reused bool, err error) {
+	wantDev := GetSelectedEPMDeviceID()
+	curGen := s.clientGen.Load()
+	curOpGen := epmOpenerGen.Load()
+	if s.client != nil {
+		sameGen := (s.ioClientGen == curGen && s.ioOpenerGen == curOpGen)
+		sameDev := (wantDev == "" || strings.EqualFold(wantDev, s.clientDevID))
+		if sameGen && sameDev {
+			return s.client, true, nil
+		}
+		s.closeClientLocked()
+	}
+
+	c, err = OpenEPMClient()
+	if err != nil {
+		return nil, false, err
+	}
+	if err := c.Hello(); err != nil {
+		c.Close()
+		return nil, false, err
+	}
+	devID := wantDev
+	devPath := ""
+	if opened, ok := getLastOpenedEPMDevice(); ok {
+		if opened.ID != "" {
+			devID = opened.ID
+		}
+		devPath = opened.Path
+	}
+	s.client = c
+	s.clientDevID = devID
+	s.clientPath = devPath
+	s.ioClientGen = curGen
+	s.ioOpenerGen = curOpGen
+	return c, false, nil
+}
+
+// acquireClientLocked returns a live, Hello-verified persistent EPMClient (caller must hold ioMu).
+// If a reused handle fails a lightweight Hello ping (e.g. cable replug), it closes the stale
+// handle first and reconnects once without ever opening two concurrent WinUSB handles.
+func (s *AppStoreService) acquireClientLocked() (*EPMClient, error) {
+	c, reused, err := s.ensureClientLocked()
+	if err != nil {
+		return nil, err
+	}
+	if reused {
+		if err := c.Hello(); err != nil {
+			s.closeClientLocked()
+			c, _, err = s.ensureClientLocked()
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return c, nil
+}
+
+// handleClientErrLocked discards the persistent handle only on transport-level errors,
+// preserving the healthy WinUSB connection for protocol-level device errors (*epmDeviceError).
+func (s *AppStoreService) handleClientErrLocked(err error) {
+	if err == nil {
+		return
+	}
+	var devErr *epmDeviceError
+	if errors.As(err, &devErr) {
+		return
+	}
+	s.closeClientLocked()
+}
+
+// Ping checks whether an EPM device is reachable through the single persistent handle.
+func (s *AppStoreService) Ping() error {
+	return s.withClient(func(c *EPMClient) error {
+		return c.Hello()
+	})
+}
+
+// ProbeInactiveDeviceModel safely probes a non-active secondary EPM device path for its
+// model string while holding ioMu so it can never open an already-active/selected WinUSB handle.
+func (s *AppStoreService) ProbeInactiveDeviceModel(entry EPMDeviceEntry) string {
+	if entry.Active || strings.TrimSpace(entry.Path) == "" {
+		return ""
+	}
 	s.ioMu.Lock()
 	defer s.ioMu.Unlock()
-	c, err := OpenEPMClient()
+
+	if sel := GetSelectedEPMDeviceID(); sel != "" && epmEntryMatchesSelection(entry, sel) {
+		return ""
+	}
+	if s.client != nil {
+		if s.clientDevID != "" && epmEntryMatchesSelection(entry, s.clientDevID) {
+			return ""
+		}
+		if s.clientPath != "" && strings.EqualFold(s.clientPath, entry.Path) {
+			return ""
+		}
+	}
+	if opened, ok := getLastOpenedEPMDevice(); ok {
+		if opened.Path != "" && strings.EqualFold(opened.Path, entry.Path) {
+			return ""
+		}
+		if opened.ID != "" && epmEntryMatchesSelection(entry, opened.ID) {
+			return ""
+		}
+	}
+	return probeEPMDeviceModelByPath(entry)
+}
+
+// withClient runs fn with a persistent EPMClient under ioMu, automatically reconnecting once
+// if a previously reused handle hits a USB transport error (e.g. USB sleep/replug).
+// Protocol-level device errors (*epmDeviceError, e.g. file not found) keep the healthy connection open.
+func (s *AppStoreService) withClient(fn func(c *EPMClient) error) error {
+	s.ioMu.Lock()
+	defer s.ioMu.Unlock()
+
+	c, reused, err := s.ensureClientLocked()
 	if err != nil {
-		return "", err
+		return err
 	}
-	defer c.Close()
-	if err := c.Hello(); err != nil {
-		return "", err
+	if err := fn(c); err != nil {
+		var devErr *epmDeviceError
+		if errors.As(err, &devErr) {
+			return err
+		}
+		s.closeClientLocked()
+		if !reused {
+			return err
+		}
+		c2, _, err2 := s.ensureClientLocked()
+		if err2 != nil {
+			return err
+		}
+		if err3 := fn(c2); err3 != nil {
+			if !errors.As(err3, &devErr) {
+				s.closeClientLocked()
+			}
+			return err3
+		}
 	}
-	return c.ExecCommandTimeout(cmd, timeoutMs)
+	return nil
+}
+
+// ExecCommandTimeout executes a board CLI command over the persistent USB EPM connection
+// without repeating OpenEPMClient + Hello on every remote control button click.
+func (s *AppStoreService) ExecCommandTimeout(cmd string, timeoutMs uint32) (string, error) {
+	var out string
+	err := s.withClient(func(c *EPMClient) error {
+		var cerr error
+		out, cerr = c.ExecCommandTimeout(cmd, timeoutMs)
+		return cerr
+	})
+	return out, err
 }
 
 func (s *AppStoreService) Probe() (*EPMDeviceInfo, error) {
-	s.ioMu.Lock()
-	defer s.ioMu.Unlock()
-	c, err := OpenEPMClient()
+	return s.probeInternal(false)
+}
+
+// ProbeFull forces a full refresh of all installed app manifests in addition to device metadata.
+func (s *AppStoreService) ProbeFull() (*EPMDeviceInfo, error) {
+	return s.probeInternal(true)
+}
+
+func (s *AppStoreService) probeInternal(forceManifests bool) (*EPMDeviceInfo, error) {
+	// If the currently cached persistent client's device disappeared from enumeration (unplugged),
+	// invalidate it so Probe falls back cleanly to any remaining attached device.
+	if entries := ListEPMDevices(); len(entries) > 0 {
+		s.ioMu.Lock()
+		if s.client != nil && s.clientDevID != "" {
+			found := false
+			for _, e := range entries {
+				if epmEntryMatchesSelection(e, s.clientDevID) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				s.closeClientLocked()
+			}
+		}
+		s.ioMu.Unlock()
+	}
+
+	var info *EPMDeviceInfo
+	var flashAppDirs, sdAppDirs []string
+
+	// Phase 1: Fast device info + directory list + OTA status under short ioMu hold
+	err := s.withClient(func(c *EPMClient) error {
+		var derr error
+		info, derr = c.DevInfo()
+		if derr != nil {
+			return derr
+		}
+		if dirs, err := c.ListDirs("apps"); err == nil {
+			flashAppDirs = dirs
+			for _, d := range dirs {
+				info.InstalledFlash[d] = true
+			}
+		}
+		if info.SDMounted {
+			if dirs, err := c.ListDirs("sd/apps"); err == nil {
+				sdAppDirs = dirs
+				for _, d := range dirs {
+					info.InstalledSD[d] = true
+				}
+			}
+		}
+		if dirs, err := c.ListDirs("assets"); err == nil {
+			for _, d := range dirs {
+				info.InstalledOpsFlash[d] = true
+			}
+		}
+		if info.SDMounted {
+			if dirs, err := c.ListDirs("sd/assets"); err == nil {
+				for _, d := range dirs {
+					info.InstalledOpsSD[d] = true
+				}
+			}
+		}
+		if otaRaw, err := c.ExecCommandTimeout("ota status", 4000); err == nil {
+			info.OTAStatus = ParseOTAStatusOutput(otaRaw)
+		}
+		return nil
+	})
 	if err != nil {
 		s.mu.Lock()
 		s.devInfo = EPMDeviceInfo{}
+		s.manifestsLoaded = false
+		s.lastAppDirKey = ""
 		s.status = "未检测到 ePass WebUSB 设备（请在通行证「设置 → USB」切至 ePass 设备管理）"
 		s.mu.Unlock()
 		return nil, err
 	}
-	defer c.Close()
 
-	if err := c.Hello(); err != nil {
-		return nil, err
+	if opened, ok := getLastOpenedEPMDevice(); ok {
+		if info.Serial == "" {
+			info.Serial = opened.Serial
+		}
+		if info.DeviceID == "" {
+			info.DeviceID = opened.ID
+		}
+	} else if entries := ListEPMDevices(); len(entries) > 0 {
+		if resolved, ok := ResolveSelectedEPMDevice(entries, GetSelectedEPMDeviceID()); ok {
+			if info.Serial == "" {
+				info.Serial = resolved.Serial
+			}
+			if info.DeviceID == "" {
+				info.DeviceID = resolved.ID
+			}
+		}
 	}
-	info, err := c.DevInfo()
-	if err != nil {
-		return nil, err
+	if info.DeviceID == "" && info.Serial != "" {
+		info.DeviceID = info.Serial
 	}
-	if dirs, err := c.ListDirs("apps"); err == nil {
-		for _, d := range dirs {
-			info.InstalledFlash[d] = true
-			if mb, err := c.GetFile("apps/" + d + "/manifest.json"); err == nil && len(mb) > 0 {
+
+	sort.Strings(flashAppDirs)
+	sort.Strings(sdAppDirs)
+	appDirKey := info.DeviceID + "|" + strings.Join(flashAppDirs, ",") + "|" + strings.Join(sdAppDirs, ",")
+
+	// Preserve cached manifests for unchanged slugs so regular 4s polls never spam GetFile(manifest.json)
+	s.mu.Lock()
+	prevFlashMeta := s.devInfo.InstalledFlashMeta
+	prevSDMeta := s.devInfo.InstalledSDMeta
+	needManifests := forceManifests || !s.manifestsLoaded || s.lastAppDirKey != appDirKey
+	for _, d := range flashAppDirs {
+		if m, ok := prevFlashMeta[d]; ok {
+			info.InstalledFlashMeta[d] = m
+		} else {
+			needManifests = true
+		}
+	}
+	for _, d := range sdAppDirs {
+		if m, ok := prevSDMeta[d]; ok {
+			info.InstalledSDMeta[d] = m
+		} else {
+			needManifests = true
+		}
+	}
+	s.devInfo = *info
+	if info.Serial != "" {
+		s.status = fmt.Sprintf("已识别 %s [%s] · %s（与 epm.iccmc.cc 同协议，可热装/热卸 .epapp）", info.Model, info.Serial, info.Kernel)
+	} else {
+		s.status = fmt.Sprintf("已识别 %s · %s（与 epm.iccmc.cc 同协议，可热装/热卸 .epapp）", info.Model, info.Kernel)
+	}
+	s.mu.Unlock()
+
+	// Phase 2: Fetch missing/changed app manifests one-by-one, releasing ioMu between reads
+	// so interactive remote commands (ExecCommandTimeout) can interleave with near-zero latency.
+	if needManifests {
+		for _, d := range flashAppDirs {
+			if !forceManifests {
+				if _, ok := info.InstalledFlashMeta[d]; ok {
+					continue
+				}
+			}
+			var mb []byte
+			if merr := s.withClient(func(c *EPMClient) error {
+				var gerr error
+				mb, gerr = c.GetFile("apps/" + d + "/manifest.json")
+				return gerr
+			}); merr == nil && len(mb) > 0 {
 				var man AppPkgManifest
 				if json.Unmarshal(mb, &man) == nil {
 					info.InstalledFlashMeta[d] = man
-				}
-			}
-		}
-	}
-	if info.SDMounted {
-		if dirs, err := c.ListDirs("sd/apps"); err == nil {
-			for _, d := range dirs {
-				info.InstalledSD[d] = true
-				if mb, err := c.GetFile("sd/apps/" + d + "/manifest.json"); err == nil && len(mb) > 0 {
-					var man AppPkgManifest
-					if json.Unmarshal(mb, &man) == nil {
-						info.InstalledSDMeta[d] = man
+					s.mu.Lock()
+					if s.devInfo.Connected && s.devInfo.InstalledFlashMeta != nil {
+						s.devInfo.InstalledFlashMeta[d] = man
 					}
+					s.mu.Unlock()
 				}
 			}
 		}
-	}
-	if dirs, err := c.ListDirs("assets"); err == nil {
-		for _, d := range dirs {
-			info.InstalledOpsFlash[d] = true
-		}
-	}
-	if info.SDMounted {
-		if dirs, err := c.ListDirs("sd/assets"); err == nil {
-			for _, d := range dirs {
-				info.InstalledOpsSD[d] = true
+		for _, d := range sdAppDirs {
+			if !forceManifests {
+				if _, ok := info.InstalledSDMeta[d]; ok {
+					continue
+				}
+			}
+			var mb []byte
+			if merr := s.withClient(func(c *EPMClient) error {
+				var gerr error
+				mb, gerr = c.GetFile("sd/apps/" + d + "/manifest.json")
+				return gerr
+			}); merr == nil && len(mb) > 0 {
+				var man AppPkgManifest
+				if json.Unmarshal(mb, &man) == nil {
+					info.InstalledSDMeta[d] = man
+					s.mu.Lock()
+					if s.devInfo.Connected && s.devInfo.InstalledSDMeta != nil {
+						s.devInfo.InstalledSDMeta[d] = man
+					}
+					s.mu.Unlock()
+				}
 			}
 		}
-	}
-	if otaRaw, err := c.ExecCommandTimeout("ota status", 4000); err == nil {
-		info.OTAStatus = ParseOTAStatusOutput(otaRaw)
+		s.mu.Lock()
+		s.manifestsLoaded = true
+		s.lastAppDirKey = appDirKey
+		s.mu.Unlock()
 	}
 
-	s.mu.Lock()
-	s.devInfo = *info
-	s.status = fmt.Sprintf("已识别 %s · %s（与 epm.iccmc.cc 同协议，可热装/热卸 .epapp）", info.Model, info.Kernel)
-	s.mu.Unlock()
 	return info, nil
 }
 
@@ -896,7 +1673,7 @@ func (s *AppStoreService) InstallSelected(onProgress func(int, string, string), 
 			s.mu.Lock()
 			s.busy = false
 			s.mu.Unlock()
-			_, _ = s.Probe()
+			_, _ = s.ProbeFull()
 			if onDone != nil {
 				onDone()
 			}
@@ -938,17 +1715,13 @@ func (s *AppStoreService) InstallSelected(onProgress func(int, string, string), 
 			}
 		}
 
-		c, err := OpenEPMClient()
+		s.ioMu.Lock()
+		defer s.ioMu.Unlock()
+
+		c, err := s.acquireClientLocked()
 		if err != nil {
 			if onProgress != nil {
 				onProgress(0, "连接 ePass WebUSB 失败", "[应用商店] "+err.Error())
-			}
-			return
-		}
-		defer c.Close()
-		if err := c.Hello(); err != nil {
-			if onProgress != nil {
-				onProgress(0, "EPM 握手失败", "[应用商店] "+err.Error())
 			}
 			return
 		}
@@ -967,12 +1740,14 @@ func (s *AppStoreService) InstallSelected(onProgress func(int, string, string), 
 					fmt.Sprintf("[应用商店] 热安装 %s (%d KB) -> %s", app.Manifest.Name, len(app.EpappBin)/1024, dir))
 			}
 			if err := c.Mkdir(dir); err != nil {
+				s.handleClientErrLocked(err)
 				if onProgress != nil {
 					onProgress(pctBase, "创建目录失败", "[应用商店] mkdir "+dir+" 失败: "+err.Error())
 				}
 				return
 			}
 			if err := c.PutFile(dir+"/manifest.json", app.ManifestJSON); err != nil {
+				s.handleClientErrLocked(err)
 				if onProgress != nil {
 					onProgress(pctBase, "写入 manifest 失败", "[应用商店] "+err.Error())
 				}
@@ -980,6 +1755,7 @@ func (s *AppStoreService) InstallSelected(onProgress func(int, string, string), 
 			}
 			if len(app.IconPNG) > 0 {
 				if err := c.PutFile(dir+"/icon.png", app.IconPNG); err != nil {
+					s.handleClientErrLocked(err)
 					if onProgress != nil {
 						onProgress(pctBase, "写入图标失败", "[应用商店] "+err.Error())
 					}
@@ -987,6 +1763,7 @@ func (s *AppStoreService) InstallSelected(onProgress func(int, string, string), 
 				}
 			}
 			if err := c.PutFile(dir+"/app.epapp", app.EpappBin); err != nil {
+				s.handleClientErrLocked(err)
 				if onProgress != nil {
 					onProgress(pctBase, "写入 .epapp 失败", "[应用商店] "+err.Error())
 				}
@@ -996,6 +1773,7 @@ func (s *AppStoreService) InstallSelected(onProgress func(int, string, string), 
 
 		out, err := c.ExecCommand("app reload")
 		if err != nil {
+			s.handleClientErrLocked(err)
 			if onProgress != nil {
 				onProgress(98, "已写入，热刷新提示", "[应用商店] app reload: "+err.Error())
 			}
@@ -1026,7 +1804,7 @@ func (s *AppStoreService) UninstallSelected(onProgress func(int, string, string)
 			s.mu.Lock()
 			s.busy = false
 			s.mu.Unlock()
-			_, _ = s.Probe()
+			_, _ = s.ProbeFull()
 			if onDone != nil {
 				onDone()
 			}
@@ -1038,26 +1816,35 @@ func (s *AppStoreService) UninstallSelected(onProgress func(int, string, string)
 			}
 			return
 		}
-		c, err := OpenEPMClient()
+
+		s.ioMu.Lock()
+		defer s.ioMu.Unlock()
+
+		c, err := s.acquireClientLocked()
 		if err != nil {
 			if onProgress != nil {
 				onProgress(0, "连接 ePass WebUSB 失败", "[应用商店] "+err.Error())
 			}
 			return
 		}
-		defer c.Close()
-		_ = c.Hello()
 
 		for idx, app := range todo {
 			pct := ((idx + 1) * 90) / len(todo)
-			_ = c.DeletePath("apps/" + app.Manifest.Slug)
-			_ = c.DeletePath("sd/apps/" + app.Manifest.Slug)
+			if err := c.DeletePath("apps/" + app.Manifest.Slug); err != nil {
+				s.handleClientErrLocked(err)
+			}
+			if err := c.DeletePath("sd/apps/" + app.Manifest.Slug); err != nil {
+				s.handleClientErrLocked(err)
+			}
 			if onProgress != nil {
 				onProgress(pct, fmt.Sprintf("已卸载 %s", app.Manifest.Name),
 					fmt.Sprintf("[应用商店] 已移除 %s", app.Manifest.Slug))
 			}
 		}
-		out, _ := c.ExecCommand("app reload")
+		out, rerr := c.ExecCommand("app reload")
+		if rerr != nil {
+			s.handleClientErrLocked(rerr)
+		}
 		if onProgress != nil {
 			onProgress(100, fmt.Sprintf("已卸载 %d 个应用并释放空间", len(todo)),
 				"[应用商店] 热刷新完成: "+strings.TrimSpace(out))
@@ -1068,16 +1855,11 @@ func (s *AppStoreService) UninstallSelected(onProgress func(int, string, string)
 // UploadBambuConfig pushes a local bambulab.txt directly to 1:/assets/bambulab.txt
 // over USB EPM so users can configure LAN/Cloud Bambu printers without MTP.
 func (s *AppStoreService) UploadBambuConfig(data []byte, onLog func(string)) error {
-	s.ioMu.Lock()
-	defer s.ioMu.Unlock()
-	c, err := OpenEPMClient()
+	err := s.withClient(func(c *EPMClient) error {
+		_ = c.Mkdir("assets")
+		return c.PutFile("assets/bambulab.txt", data)
+	})
 	if err != nil {
-		return err
-	}
-	defer c.Close()
-	_ = c.Hello()
-	_ = c.Mkdir("assets")
-	if err := c.PutFile("assets/bambulab.txt", data); err != nil {
 		return err
 	}
 	if onLog != nil {
@@ -1088,28 +1870,40 @@ func (s *AppStoreService) UploadBambuConfig(data []byte, onLog func(string)) err
 
 // ReadBambuConfig tries to read bambulab.txt from the connected device over EPM.
 func (s *AppStoreService) ReadBambuConfig() (ParsedBambuConfig, error) {
-	s.ioMu.Lock()
-	defer s.ioMu.Unlock()
-	c, err := OpenEPMClient()
-	if err != nil {
-		return ParsedBambuConfig{}, err
-	}
-	defer c.Close()
-	if err := c.Hello(); err != nil {
-		return ParsedBambuConfig{}, err
-	}
 	candidates := []string{
 		"assets/bambulab.txt",
 		"bambulab.txt",
 		"sd/assets/bambulab.txt",
 		"sd/bambulab.txt",
 	}
-	for _, p := range candidates {
-		if raw, err := c.GetFile(p); err == nil && len(raw) > 0 {
-			return ParseBambuConfigText(raw, p), nil
+	var (
+		cfg   ParsedBambuConfig
+		found bool
+	)
+	err := s.withClient(func(c *EPMClient) error {
+		for _, p := range candidates {
+			raw, gerr := c.GetFile(p)
+			if gerr == nil && len(raw) > 0 {
+				cfg = ParseBambuConfigText(raw, p)
+				found = true
+				return nil
+			}
+			if gerr != nil {
+				var devErr *epmDeviceError
+				if !errors.As(gerr, &devErr) {
+					return gerr
+				}
+			}
 		}
+		return nil
+	})
+	if err != nil {
+		return ParsedBambuConfig{}, err
 	}
-	return ParsedBambuConfig{}, fmt.Errorf("设备上未找到 bambulab.txt 配置文件")
+	if !found {
+		return ParsedBambuConfig{}, fmt.Errorf("设备上未找到 bambulab.txt 配置文件")
+	}
+	return cfg, nil
 }
 
 // UpdateOutdated installs only apps that are already installed on the target storage
@@ -1154,23 +1948,19 @@ func (s *AppStoreService) UpdateOutdated(onProgress func(int, string, string), o
 			s.mu.Lock()
 			s.busy = false
 			s.mu.Unlock()
-			_, _ = s.Probe()
+			_, _ = s.ProbeFull()
 			if onDone != nil {
 				onDone()
 			}
 		}()
 
-		c, err := OpenEPMClient()
+		s.ioMu.Lock()
+		defer s.ioMu.Unlock()
+
+		c, err := s.acquireClientLocked()
 		if err != nil {
 			if onProgress != nil {
 				onProgress(0, "连接 ePass WebUSB 失败", "[应用更新] "+err.Error())
-			}
-			return
-		}
-		defer c.Close()
-		if err := c.Hello(); err != nil {
-			if onProgress != nil {
-				onProgress(0, "EPM 握手失败", "[应用更新] "+err.Error())
 			}
 			return
 		}
@@ -1189,12 +1979,14 @@ func (s *AppStoreService) UpdateOutdated(onProgress func(int, string, string), o
 					fmt.Sprintf("[应用更新] 覆盖更新 %s (v%s, %d KB) -> %s", app.Manifest.Name, app.Manifest.Version, len(app.EpappBin)/1024, dir))
 			}
 			if err := c.Mkdir(dir); err != nil {
+				s.handleClientErrLocked(err)
 				if onProgress != nil {
 					onProgress(pctBase, "创建目录失败", "[应用更新] mkdir "+dir+" 失败: "+err.Error())
 				}
 				return
 			}
 			if err := c.PutFile(dir+"/manifest.json", app.ManifestJSON); err != nil {
+				s.handleClientErrLocked(err)
 				if onProgress != nil {
 					onProgress(pctBase, "写入 manifest 失败", "[应用更新] "+err.Error())
 				}
@@ -1202,6 +1994,7 @@ func (s *AppStoreService) UpdateOutdated(onProgress func(int, string, string), o
 			}
 			if len(app.IconPNG) > 0 {
 				if err := c.PutFile(dir+"/icon.png", app.IconPNG); err != nil {
+					s.handleClientErrLocked(err)
 					if onProgress != nil {
 						onProgress(pctBase, "写入图标失败", "[应用更新] "+err.Error())
 					}
@@ -1209,6 +2002,7 @@ func (s *AppStoreService) UpdateOutdated(onProgress func(int, string, string), o
 				}
 			}
 			if err := c.PutFile(dir+"/app.epapp", app.EpappBin); err != nil {
+				s.handleClientErrLocked(err)
 				if onProgress != nil {
 					onProgress(pctBase, "写入 .epapp 失败", "[应用更新] "+err.Error())
 				}
@@ -1218,6 +2012,7 @@ func (s *AppStoreService) UpdateOutdated(onProgress func(int, string, string), o
 
 		out, err := c.ExecCommand("app reload")
 		if err != nil {
+			s.handleClientErrLocked(err)
 			if onProgress != nil {
 				onProgress(98, "已更新，热刷新提示", "[应用更新] app reload: "+err.Error())
 			}
@@ -1249,18 +2044,9 @@ func (s *AppStoreService) StartOTAUpgrade(pkg *FirmwarePackage, autoReboot bool,
 			}
 		}
 		report(3, "正在通过 USB EPM 连接设备...", "[OTA 升级] 建立 EPM 会话...")
-		c, err := OpenEPMClient()
+		c, err := s.acquireClientLocked()
 		if err != nil {
 			report(0, "OTA 失败: "+err.Error(), "[OTA 升级] 连接 EPM 失败: "+err.Error())
-			if onDone != nil {
-				onDone(err)
-			}
-			return
-		}
-		defer c.Close()
-
-		if err := c.Hello(); err != nil {
-			report(0, "EPM 握手失败", "[OTA 升级] "+err.Error())
 			if onDone != nil {
 				onDone(err)
 			}
@@ -1284,6 +2070,7 @@ func (s *AppStoreService) StartOTAUpgrade(pkg *FirmwarePackage, autoReboot bool,
 					float64(done)/(1024*1024), float64(total)/(1024*1024)), "")
 			}
 		}); err != nil {
+			s.handleClientErrLocked(err)
 			report(0, "上传 OTA 固件包失败", "[OTA 升级] 上传失败: "+err.Error())
 			if onDone != nil {
 				onDone(err)
@@ -1295,6 +2082,7 @@ func (s *AppStoreService) StartOTAUpgrade(pkg *FirmwarePackage, autoReboot bool,
 			"[OTA 升级] 上传完成，执行板端 `ota flash 1:/"+remotePath+"`...")
 		out, err := c.ExecCommandTimeout("ota flash 1:/"+remotePath, 90000)
 		if err != nil {
+			s.handleClientErrLocked(err)
 			report(0, "板端 OTA 写入失败", "[OTA 升级] 执行失败: "+err.Error())
 			if onDone != nil {
 				onDone(err)
@@ -1315,6 +2103,7 @@ func (s *AppStoreService) StartOTAUpgrade(pkg *FirmwarePackage, autoReboot bool,
 		if autoReboot {
 			report(96, "OTA 校验通过！正在重启进入新系统槽位...", "[OTA 升级] 校验通过，发送 reboot 试启动新槽位。")
 			_, _ = c.ExecCommandTimeout("reboot", 3000)
+			s.closeClientLocked()
 			report(100, "OTA 升级完成！设备正在重启进入新版本（异常将自动回滚）", "[OTA 升级] 已重启设备。")
 		} else {
 			report(100, "OTA 写入并校验通过！重启设备即可进入新版本", "[OTA 升级] 写入完成，等待手动重启。")
@@ -1372,16 +2161,10 @@ func (s *AppStoreService) InstallOperatorZip(opID, opName, zipPath string, toSD 
 		report(5, fmt.Sprintf("正在连接 EPM 设备推送干员「%s」...", opName),
 			fmt.Sprintf("[干员推送] 准备推送 %s (%d 个文件, 目标=%s)", opName, len(entries), map[bool]string{true: "TF 卡", false: "板载 Flash"}[toSD]))
 
-		c, err := OpenEPMClient()
+		c, err := s.acquireClientLocked()
 		if err != nil {
 			finalErr = err
 			report(0, "连接 ePass WebUSB 失败", "[干员推送] "+err.Error())
-			return
-		}
-		defer c.Close()
-		if err := c.Hello(); err != nil {
-			finalErr = err
-			report(0, "EPM 握手失败", "[干员推送] "+err.Error())
 			return
 		}
 
@@ -1392,6 +2175,7 @@ func (s *AppStoreService) InstallOperatorZip(opID, opName, zipPath string, toSD 
 		opRoot := prefix + "/" + opID
 		_ = c.Mkdir(prefix)
 		if err := c.Mkdir(opRoot); err != nil {
+			s.handleClientErrLocked(err)
 			finalErr = err
 			report(0, "创建干员目录失败", "[干员推送] mkdir "+opRoot+" 失败: "+err.Error())
 			return
@@ -1414,6 +2198,7 @@ func (s *AppStoreService) InstallOperatorZip(opID, opName, zipPath string, toSD 
 			remoteDir := path.Dir(remoteFile)
 			if !madeDirs[remoteDir] {
 				if err := c.Mkdir(remoteDir); err != nil {
+					s.handleClientErrLocked(err)
 					finalErr = err
 					report(lastPct, "创建子目录失败", "[干员推送] mkdir "+remoteDir+" 失败: "+err.Error())
 					return
@@ -1434,6 +2219,7 @@ func (s *AppStoreService) InstallOperatorZip(opID, opName, zipPath string, toSD 
 						float64(cur)/(1024*1024), float64(totalBytes)/(1024*1024)), "")
 				}
 			}); err != nil {
+				s.handleClientErrLocked(err)
 				finalErr = err
 				report(0, "写入干员素材失败", "[干员推送] 写入 "+remoteFile+" 失败: "+err.Error())
 				return
@@ -1444,6 +2230,7 @@ func (s *AppStoreService) InstallOperatorZip(opID, opName, zipPath string, toSD 
 		report(95, "正在热刷新板端干员目录 (prts reload)...", "[干员推送] 文件传输完成，执行 prts reload...")
 		out, rerr := c.ExecCommandTimeout("prts reload", 8000)
 		if rerr != nil {
+			s.handleClientErrLocked(rerr)
 			report(99, fmt.Sprintf("已推送「%s」（刷新提示: %v）", opName, rerr),
 				"[干员推送] prts reload 返回异常: "+rerr.Error())
 		} else {
@@ -1485,7 +2272,7 @@ func (s *AppStoreService) UninstallOperator(opID, opName string, onProgress func
 		s.ioMu.Lock()
 		defer s.ioMu.Unlock()
 
-		c, err := OpenEPMClient()
+		c, err := s.acquireClientLocked()
 		if err != nil {
 			finalErr = err
 			if onProgress != nil {
@@ -1493,16 +2280,163 @@ func (s *AppStoreService) UninstallOperator(opID, opName string, onProgress func
 			}
 			return
 		}
-		defer c.Close()
-		_ = c.Hello()
 
-		_ = c.DeletePath("assets/" + opID)
-		_ = c.DeletePath("sd/assets/" + opID)
-		out, _ := c.ExecCommandTimeout("prts reload", 8000)
+		if derr := c.DeletePath("assets/" + opID); derr != nil {
+			s.handleClientErrLocked(derr)
+		}
+		if derr := c.DeletePath("sd/assets/" + opID); derr != nil {
+			s.handleClientErrLocked(derr)
+		}
+		out, rerr := c.ExecCommandTimeout("prts reload", 8000)
+		if rerr != nil {
+			s.handleClientErrLocked(rerr)
+		}
 		if onProgress != nil {
 			onProgress(100, fmt.Sprintf("已从设备卸载干员「%s」", opName),
 				fmt.Sprintf("[干员卸载] 已移除 %s，prts reload: %s", opID, strings.TrimSpace(out)))
 		}
 	}()
 	return nil
+}
+
+// ---------- Thread-safe EPM Device File Manager Operations ----------
+
+// ListFiles lists directories and files on the connected EPM device at rawPath (1:/ or 0:/).
+func (s *AppStoreService) ListFiles(rawPath string) (drive, displayPath string, sdMounted bool, entries []EPMFileEntry, err error) {
+	drive, displayPath, _, err = NormalizeEPMFilePath(rawPath)
+	if err != nil {
+		return "", "", false, nil, err
+	}
+
+	err = s.withClient(func(c *EPMClient) error {
+		if info, derr := c.DevInfo(); derr == nil && info != nil {
+			sdMounted = info.SDMounted
+			s.mu.Lock()
+			s.devInfo.SDMounted = info.SDMounted
+			s.devInfo.NANDFreeBytes = info.NANDFreeBytes
+			s.devInfo.NANDTotalBytes = info.NANDTotalBytes
+			s.devInfo.SDFreeBytes = info.SDFreeBytes
+			s.devInfo.SDTotalBytes = info.SDTotalBytes
+			s.mu.Unlock()
+		} else {
+			s.mu.Lock()
+			sdMounted = s.devInfo.SDMounted
+			s.mu.Unlock()
+		}
+		if drive == "0:" && !sdMounted {
+			return &epmDeviceError{msg: "未检测到已挂载的 TF 卡 (0:/)"}
+		}
+		var lerr error
+		entries, lerr = c.ListEntries(displayPath)
+		return lerr
+	})
+	return drive, displayPath, sdMounted, entries, err
+}
+
+// UploadFile uploads data into targetPath (e.g. "1:/assets/test.txt" or "0:/dispimg/a.png").
+func (s *AppStoreService) UploadFile(rawPath string, data []byte) (string, error) {
+	_, displayPath, epmRel, err := NormalizeEPMFilePath(rawPath)
+	if err != nil {
+		return "", err
+	}
+	if IsProtectedEPMPath(displayPath) {
+		return "", fmt.Errorf("受系统保护路径，禁止覆盖或写入: %s", displayPath)
+	}
+
+	err = s.withClient(func(c *EPMClient) error {
+		if dir := path.Dir(epmRel); dir != "" && dir != "." && dir != "sd" {
+			_ = c.Mkdir(dir)
+		}
+		return c.PutFile(epmRel, data)
+	})
+	if err != nil {
+		return "", err
+	}
+	return displayPath, nil
+}
+
+// DownloadFile downloads a file from the device over EPM (automatically chunking files > 4 MiB).
+func (s *AppStoreService) DownloadFile(rawPath string) (displayPath, fileName string, data []byte, err error) {
+	_, displayPath, epmRel, err := NormalizeEPMFilePath(rawPath)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if epmRel == "" || epmRel == "sd" {
+		return "", "", nil, fmt.Errorf("不能下载根目录: %s", displayPath)
+	}
+	fileName = path.Base(displayPath)
+
+	err = s.withClient(func(c *EPMClient) error {
+		const maxSingleGet = 4 * 1024 * 1024
+		if sz, isDir, serr := c.StatPath(epmRel); serr == nil {
+			if isDir {
+				return &epmDeviceError{msg: "不支持直接下载文件夹: " + displayPath}
+			}
+			if sz > maxSingleGet {
+				var out bytes.Buffer
+				const chunkSz = 2 * 1024 * 1024
+				for off := uint64(0); off < sz; off += chunkSz {
+					want := uint64(chunkSz)
+					if off+want > sz {
+						want = sz - off
+					}
+					part, gerr := c.GetFileRange(epmRel, off, want)
+					if gerr != nil {
+						return gerr
+					}
+					out.Write(part)
+					if uint64(len(part)) < want {
+						break
+					}
+				}
+				data = out.Bytes()
+				return nil
+			}
+		}
+		var gerr error
+		data, gerr = c.GetFile(epmRel)
+		return gerr
+	})
+	if err != nil {
+		return "", "", nil, err
+	}
+	return displayPath, fileName, data, nil
+}
+
+// Mkdir creates a directory (and missing parents) on the device over EPM.
+func (s *AppStoreService) Mkdir(rawPath string) (string, error) {
+	_, displayPath, epmRel, err := NormalizeEPMFilePath(rawPath)
+	if err != nil {
+		return "", err
+	}
+	if epmRel == "" || epmRel == "sd" {
+		return "", fmt.Errorf("根目录已存在，请输入要创建的子目录名")
+	}
+
+	err = s.withClient(func(c *EPMClient) error {
+		return c.Mkdir(epmRel)
+	})
+	if err != nil {
+		return "", err
+	}
+	return displayPath, nil
+}
+
+// DeletePath deletes a file or directory on the device, refusing storage roots and system config files.
+func (s *AppStoreService) DeletePath(rawPath string) (string, error) {
+	_, displayPath, epmRel, err := NormalizeEPMFilePath(rawPath)
+	if err != nil {
+		return "", err
+	}
+	if IsProtectedEPMPath(displayPath) {
+		return "", fmt.Errorf("受系统保护路径，禁止删除: %s", displayPath)
+	}
+
+	err = s.withClient(func(c *EPMClient) error {
+		return c.DeletePath(epmRel)
+	})
+	if err != nil {
+		return "", err
+	}
+	return displayPath, nil
 }

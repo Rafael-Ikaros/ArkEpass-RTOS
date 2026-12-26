@@ -16,13 +16,15 @@ import (
 )
 
 type fakeAndroidBulk struct {
-	mu           sync.Mutex
-	connected    bool
-	closed       bool
-	writeChunks  []int
-	lastTimeout  int
-	rxBuf        bytes.Buffer
-	txBuf        bytes.Buffer
+	mu          sync.Mutex
+	connected   bool
+	closed      bool
+	selectedID  string
+	devicesJSON string
+	writeChunks []int
+	lastTimeout int
+	rxBuf       bytes.Buffer
+	txBuf       bytes.Buffer
 }
 
 func (f *fakeAndroidBulk) IsConnected() bool {
@@ -44,6 +46,102 @@ func (f *fakeAndroidBulk) Close() {
 	defer f.mu.Unlock()
 	f.connected = false
 	f.closed = true
+}
+
+func (f *fakeAndroidBulk) ListDevicesJSON() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.devicesJSON != "" {
+		return f.devicesJSON
+	}
+	return `[{"id":"EP-0203-ANDROID1","serial":"EP-0203-ANDROID1","path":"/dev/bus/usb/001/002","label":"EP-0203-ANDROID1","active":true}]`
+}
+
+func (f *fakeAndroidBulk) SelectDevice(deviceID string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.selectedID = deviceID
+	return true
+}
+
+type fakeAndroidFEL struct {
+	mu        sync.Mutex
+	present   bool
+	connected bool
+	closed    bool
+	txBuf     bytes.Buffer
+}
+
+func (f *fakeAndroidFEL) HasDevice() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.present
+}
+
+func (f *fakeAndroidFEL) IsConnected() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.connected
+}
+
+func (f *fakeAndroidFEL) Open() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.present {
+		return false
+	}
+	f.connected = true
+	f.closed = false
+	return true
+}
+
+func (f *fakeAndroidFEL) Close() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.connected = false
+	f.closed = true
+}
+
+func (f *fakeAndroidFEL) WriteBulk(data []byte, timeoutMs int32) (int32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(data) == 36 && string(data[0:4]) == "AWUC" {
+		dir := binary.LittleEndian.Uint16(data[16:18])
+		reqLen := binary.LittleEndian.Uint32(data[8:12])
+		if dir == 0x0011 { // AW_USB_READ
+			if reqLen == 32 {
+				ver := make([]byte, 32)
+				copy(ver[0:8], "AWUSBFEX")
+				binary.LittleEndian.PutUint32(ver[8:12], 0x00166300)
+				f.txBuf.Write(ver)
+			} else if reqLen == 8 {
+				f.txBuf.Write(make([]byte, 8))
+			}
+			awus := make([]byte, 13)
+			copy(awus[0:4], "AWUS")
+			f.txBuf.Write(awus)
+		}
+	} else if len(data) == 16 {
+		awus := make([]byte, 13)
+		copy(awus[0:4], "AWUS")
+		f.txBuf.Write(awus)
+	}
+	return int32(len(data)), nil
+}
+
+func (f *fakeAndroidFEL) ReadBulk(maxLen int32, timeoutMs int32) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.txBuf.Len() == 0 {
+		return nil, errors.New("eof")
+	}
+	n := int(maxLen)
+	if f.txBuf.Len() < n {
+		n = f.txBuf.Len()
+	}
+	out := make([]byte, n)
+	_, _ = f.txBuf.Read(out)
+	return out, nil
 }
 
 func encodeTestEPMFrame(msgType uint16, reqID uint32, payload []byte) []byte {
@@ -212,22 +310,48 @@ func TestMobileServerAndBulkBridge(t *testing.T) {
 		t.Fatalf("unexpected DevInfo: %+v", info)
 	}
 
-	// Verify >16KB write is chunked into <=16384 byte USB URBs
-	hub := newAndroidTransportHub(fake)
+	// Verify multi-device listing and selection over Android BulkTransport bridge
+	fake.mu.Lock()
+	fake.devicesJSON = `[
+		{"id":"EP-0203-ANDROID1","serial":"EP-0203-ANDROID1","path":"/dev/bus/usb/001/002","label":"EP-0203-ANDROID1","active":true},
+		{"id":"EP-0203-ANDROID2","serial":"EP-0203-ANDROID2","path":"/dev/bus/usb/001/003","label":"EP-0203-ANDROID2","active":false}
+	]`
+	fake.mu.Unlock()
+	if listed := core.ListEPMDevices(); len(listed) != 2 {
+		t.Fatalf("expected 2 Android EPM devices from ListEPMDevices, got %d (%+v)", len(listed), listed)
+	}
+	selResp, err := http.Post(baseURL+"/api/device/select", "application/json", strings.NewReader(`{"id":"EP-0203-ANDROID2"}`))
+	if err != nil {
+		t.Fatalf("POST /api/device/select failed: %v", err)
+	}
+	var selRes map[string]any
+	_ = json.NewDecoder(selResp.Body).Decode(&selRes)
+	selResp.Body.Close()
+	if selRes["ok"] != true || selRes["selected_id"] != "EP-0203-ANDROID2" {
+		t.Fatalf("unexpected mobile /api/device/select response: %+v", selRes)
+	}
+	fake.mu.Lock()
+	gotSel := fake.selectedID
+	fake.mu.Unlock()
+	if gotSel != "EP-0203-ANDROID2" {
+		t.Fatalf("expected Android BulkTransport SelectDevice called with EP-0203-ANDROID2, got %q", gotSel)
+	}
+
+	// Verify >16KB write is chunked into <=16384 byte USB URBs using an isolated transport
+	// so background probes on srvHub cannot interleave frames into the chunk test buffer.
+	chunkFake := &fakeAndroidBulk{connected: true}
+	hub := newAndroidTransportHub(chunkFake)
 	sess, err := hub.openSession()
 	if err != nil {
 		t.Fatalf("openSession failed: %v", err)
 	}
 	bigPayload := make([]byte, 40000)
-	fake.mu.Lock()
-	fake.writeChunks = nil
-	fake.mu.Unlock()
 	if _, err := sess.Write(encodeTestEPMFrame(1, 99, bigPayload)); err != nil {
 		t.Fatalf("chunked Write failed: %v", err)
 	}
-	fake.mu.Lock()
-	chunks := append([]int(nil), fake.writeChunks...)
-	fake.mu.Unlock()
+	chunkFake.mu.Lock()
+	chunks := append([]int(nil), chunkFake.writeChunks...)
+	chunkFake.mu.Unlock()
 	if len(chunks) < 3 {
 		t.Fatalf("expected >=3 bulk chunks for 40KB payload, got %v", chunks)
 	}
@@ -238,6 +362,17 @@ func TestMobileServerAndBulkBridge(t *testing.T) {
 	}
 	_ = sess.Close()
 
+	// Verify Android USB OTG FEL bridge registration & VerifyDevice roundtrip
+	felFake := &fakeAndroidFEL{present: true}
+	SetFELTransport(felFake)
+	if !core.HasFELTransportOpener() {
+		t.Fatalf("expected core.HasFELTransportOpener() == true after SetFELTransport")
+	}
+	felSt := core.ProbeFELViaTransport()
+	if !felSt.Connected || felSt.ChipID != 0x00166300 {
+		t.Fatalf("unexpected ProbeFELViaTransport result: %+v", felSt)
+	}
+
 	TriggerProbe()
 	StopServer()
 	if IsRunning() {
@@ -245,5 +380,8 @@ func TestMobileServerAndBulkBridge(t *testing.T) {
 	}
 	if !fake.closed {
 		t.Fatalf("expected StopServer to close underlying BulkTransport")
+	}
+	if !felFake.closed {
+		t.Fatalf("expected StopServer to close underlying FELTransport")
 	}
 }

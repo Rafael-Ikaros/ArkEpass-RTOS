@@ -12,6 +12,7 @@
 # Preserve Kotlin/Java implementations & SAM lambdas of gomobile callback interfaces
 # (critical under R8 full mode so Go JNI callbacks find exact method signatures)
 -keep class * implements com.arkepass.arkepassmobile.BulkTransport { *; }
+-keep class * implements com.arkepass.arkepassmobile.FELTransport { *; }
 -keep class * implements com.arkepass.arkepassmobile.URLOpener { *; }
 -keep class * implements com.arkepass.arkepassmobile.APKInstaller { *; }
 
@@ -22,6 +23,7 @@
 
 # Preserve host bridge classes & inner/synthetic callback holders
 -keep class com.arkepass.companion.UsbEpmManager { *; }
+-keep class com.arkepass.companion.UsbFelManager { *; }
 -keep class com.arkepass.companion.GoBackendBridge { *; }
 -keep class com.arkepass.companion.GoBackendBridge$* { *; }
 

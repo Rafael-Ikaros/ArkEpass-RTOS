@@ -19,7 +19,11 @@ object GoBackendBridge {
     private const val TAG = "GoBackendBridge"
 
     @Throws(Exception::class)
-    fun start(context: Context, transport: UsbEpmManager): String {
+    fun start(
+        context: Context,
+        transport: UsbEpmManager,
+        felTransport: UsbFelManager? = null
+    ): String {
         val appCtx = context.applicationContext
         Arkepassmobile.setURLOpener(URLOpener { rawUrl ->
             if (rawUrl.isNullOrBlank()) return@URLOpener
@@ -75,6 +79,9 @@ object GoBackendBridge {
             appCtx.startActivity(installIntent)
         })
 
+        if (felTransport != null) {
+            Arkepassmobile.setFELTransport(felTransport)
+        }
         val dataDir = File(appCtx.filesDir, "arkepass_data").apply { mkdirs() }.absolutePath
         val url = Arkepassmobile.startServer(dataDir, transport)
         Log.i(TAG, "Embedded Go WebUI server started at $url")

@@ -21,7 +21,16 @@ const (
 	digcfDeviceInterface = 0x10
 	pipeTransferTimeout  = 0x03
 	epmFallbackVIDPID    = "vid_1d6b&pid_0203"
+	epmMTPVIDPID         = "vid_1d6b&pid_0101"
 )
+
+// MTPDeviceStatus describes whether an ArkEPass device is attached in USB MTP mode (VID=0x1D6B, PID=0x0101).
+type MTPDeviceStatus struct {
+	Connected bool   `json:"connected"`
+	Count     int    `json:"count"`
+	Name      string `json:"name"`
+	Serial    string `json:"serial"`
+}
 
 var (
 	// Exact ePass WebUSB WCID Interface GUID: {0D8E9A49-5DB7-4D38-88A0-5A8C5A9A6401}
@@ -86,6 +95,42 @@ func FindEPMDevicePathsWithDiag() ([]string, []string) {
 func FindEPMDevicePaths() []string {
 	paths, _ := FindEPMDevicePathsWithDiag()
 	return paths
+}
+
+// FindEPMDevicesWithDiag enumerates structured EPM devices with normalized serial numbers.
+func FindEPMDevicesWithDiag() ([]EPMDeviceEntry, []string) {
+	paths, diag := FindEPMDevicePathsWithDiag()
+	return BuildEPMDeviceEntriesFromPaths(paths), diag
+}
+
+func defaultListEPMDevices() []EPMDeviceEntry {
+	entries, _ := FindEPMDevicesWithDiag()
+	return entries
+}
+
+// FindMTPDevicePaths enumerates connected ArkEPass USB MTP interfaces (VID=0x1D6B, PID=0x0101)
+// using non-blocking SetupAPI discovery without opening device handles.
+func FindMTPDevicePaths() []string {
+	return findEPMDevicePathsByVIDPID(epmMTPVIDPID)
+}
+
+// ProbeMTPDevice performs a lightweight presence check for ArkEPass in USB MTP mode.
+func ProbeMTPDevice() MTPDeviceStatus {
+	paths := FindMTPDevicePaths()
+	if len(paths) == 0 {
+		return MTPDeviceStatus{}
+	}
+	ser := ExtractEPMSerialFromPath(paths[0])
+	name := "ArkEPass (USB MTP)"
+	if ser != "" {
+		name = "ArkEPass MTP · " + ser
+	}
+	return MTPDeviceStatus{
+		Connected: true,
+		Count:     len(paths),
+		Name:      name,
+		Serial:    ser,
+	}
 }
 
 func findEPMDevicePathsByGUID(ifaceGUID *guid) []string {
@@ -197,59 +242,110 @@ type winUSBEPMTransport struct {
 	usbHandle uintptr
 }
 
+func openWinUSBEPMByPath(p string) (EPMTransport, error) {
+	if err := modWinUSB.Load(); err != nil {
+		return nil, fmt.Errorf("winusb.dll 不可用: %w", err)
+	}
+	pUTF16, err := syscall.UTF16PtrFromString(p)
+	if err != nil {
+		return nil, fmt.Errorf("路径转换失败 (%s): %w", p, err)
+	}
+	const (
+		genericRead        = 0x80000000
+		genericWrite       = 0x40000000
+		fileShareRead      = 0x01
+		fileShareWrite     = 0x02
+		openExisting       = 3
+		fileFlagOverlapped = 0x40000000
+	)
+	h, err := syscall.CreateFile(
+		pUTF16,
+		genericRead|genericWrite,
+		fileShareRead|fileShareWrite,
+		nil,
+		openExisting,
+		fileFlagOverlapped,
+		0,
+	)
+	if err != nil || h == syscall.InvalidHandle {
+		return nil, fmt.Errorf("打开 WinUSB 设备失败 (%s): %w", p, err)
+	}
+	var uh uintptr
+	ok, _, e2 := procWinUsbInitialize.Call(uintptr(h), uintptr(unsafe.Pointer(&uh)))
+	if ok == 0 || uh == 0 {
+		_ = syscall.CloseHandle(h)
+		return nil, fmt.Errorf("WinUsb_Initialize 失败 (%s): %v", p, e2)
+	}
+	timeout := uint32(epmDefaultTimeoutMs)
+	procWinUsbSetPipePolicy.Call(uh, epmPipeOut, pipeTransferTimeout, 4, uintptr(unsafe.Pointer(&timeout)))
+	procWinUsbSetPipePolicy.Call(uh, epmPipeIn, pipeTransferTimeout, 4, uintptr(unsafe.Pointer(&timeout)))
+	procWinUsbFlushPipe.Call(uh, epmPipeIn)
+
+	return &winUSBEPMTransport{
+		devHandle: h,
+		usbHandle: uh,
+	}, nil
+}
+
+// probeEPMDeviceModelByPath performs a short-lived WinUSB Hello+DevInfo probe on a non-active
+// device path to populate its model label in multi-device switchers without disturbing the active handle.
+func probeEPMDeviceModelByPath(entry EPMDeviceEntry) string {
+	if entry.Active || strings.TrimSpace(entry.Path) == "" {
+		return ""
+	}
+	if sel := GetSelectedEPMDeviceID(); sel != "" && epmEntryMatchesSelection(entry, sel) {
+		return ""
+	}
+	if opened, ok := getLastOpenedEPMDevice(); ok {
+		if opened.Path != "" && strings.EqualFold(opened.Path, entry.Path) {
+			return ""
+		}
+		if opened.ID != "" && epmEntryMatchesSelection(entry, opened.ID) {
+			return ""
+		}
+	}
+	tr, err := openWinUSBEPMByPath(entry.Path)
+	if err != nil {
+		return ""
+	}
+	_ = tr.SetReadTimeout(800)
+	c := NewEPMClient(tr)
+	defer c.Close()
+	if err := c.Hello(); err != nil {
+		return ""
+	}
+	info, err := c.DevInfo()
+	if err != nil || info == nil {
+		return ""
+	}
+	return strings.TrimSpace(info.Model)
+}
+
 func defaultOpenEPMTransport() (EPMTransport, error) {
 	if err := modWinUSB.Load(); err != nil {
 		return nil, fmt.Errorf("winusb.dll 不可用: %w", err)
 	}
-	paths, diag := FindEPMDevicePathsWithDiag()
-	if len(paths) == 0 {
+	entries, diag := FindEPMDevicesWithDiag()
+	if len(entries) == 0 {
 		return nil, fmt.Errorf("未检测到 ePass 设备管理器 (WebUSB) 设备 [%s]", strings.Join(diag, "; "))
 	}
 
-	var lastErr error
-	for _, p := range paths {
-		pUTF16, err := syscall.UTF16PtrFromString(p)
-		if err != nil {
-			lastErr = fmt.Errorf("路径转换失败 (%s): %w", p, err)
-			continue
-		}
-		const (
-			genericRead        = 0x80000000
-			genericWrite       = 0x40000000
-			fileShareRead      = 0x01
-			fileShareWrite     = 0x02
-			openExisting       = 3
-			fileFlagOverlapped = 0x40000000
-		)
-		h, err := syscall.CreateFile(
-			pUTF16,
-			genericRead|genericWrite,
-			fileShareRead|fileShareWrite,
-			nil,
-			openExisting,
-			fileFlagOverlapped,
-			0,
-		)
-		if err != nil || h == syscall.InvalidHandle {
-			lastErr = fmt.Errorf("打开 WinUSB 设备失败 (%s): %w", p, err)
-			continue
-		}
-		var uh uintptr
-		ok, _, e2 := procWinUsbInitialize.Call(uintptr(h), uintptr(unsafe.Pointer(&uh)))
-		if ok == 0 || uh == 0 {
-			_ = syscall.CloseHandle(h)
-			lastErr = fmt.Errorf("WinUsb_Initialize 失败 (%s): %v", p, e2)
-			continue
-		}
-		timeout := uint32(epmDefaultTimeoutMs)
-		procWinUsbSetPipePolicy.Call(uh, epmPipeOut, pipeTransferTimeout, 4, uintptr(unsafe.Pointer(&timeout)))
-		procWinUsbSetPipePolicy.Call(uh, epmPipeIn, pipeTransferTimeout, 4, uintptr(unsafe.Pointer(&timeout)))
-		procWinUsbFlushPipe.Call(uh, epmPipeIn)
+	selID := GetSelectedEPMDeviceID()
+	candidates := OrderEPMDeviceEntries(entries, selID)
+	// If the explicitly selected device is still attached, never silently open a different unit on error.
+	if selID != "" && len(candidates) > 0 && epmEntryMatchesSelection(candidates[0], selID) {
+		candidates = candidates[:1]
+	}
 
-		return &winUSBEPMTransport{
-			devHandle: h,
-			usbHandle: uh,
-		}, nil
+	var lastErr error
+	for _, entry := range candidates {
+		tr, err := openWinUSBEPMByPath(entry.Path)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		setLastOpenedEPMDevice(entry)
+		return tr, nil
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("无法打开 ePass WebUSB 设备")

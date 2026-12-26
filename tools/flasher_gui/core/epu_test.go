@@ -195,9 +195,9 @@ func TestDefaultSwapBRForScreen(t *testing.T) {
 		scr  uint8
 		want bool
 	}{
-		{0, true},  // laowu
-		{1, true},  // hsd
-		{2, true},  // boe
+		{0, false}, // laowu
+		{1, false}, // hsd
+		{2, false}, // boe
 		{3, true},  // boe_035
 		{4, false}, // hsd_nv3052
 		{5, false}, // hg4274

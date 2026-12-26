@@ -3,9 +3,11 @@
 package core
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"runtime"
+	"time"
 )
 
 func readARPNeighborsPlatform() []arpNeighbor {
@@ -20,7 +22,9 @@ func openURLInDefaultBrowser(rawURL string) {
 	// On Android/mobile, AppStateOptions.OpenURL should be supplied by the host shell.
 }
 
-type platformState struct{}
+type platformState struct {
+	felStatus FELDeviceStatus
+}
 
 func (a *AppState) initPlatform() {}
 
@@ -39,7 +43,7 @@ func (a *AppState) platformCapabilities() AppCapabilities {
 		CLI:         !isMobile,
 		BambuCloud:  true,
 		BambuBridge: false,
-		FEL:         false,
+		FEL:         HasFELTransportOpener(),
 		ADB:         false,
 		SDWriter:    false,
 		BatchFlash:  false,
@@ -53,6 +57,31 @@ func (a *AppState) platformCapabilities() AppCapabilities {
 	}
 }
 
+func (a *AppState) refreshFelAsync(verbose bool) {
+	if !HasFELTransportOpener() {
+		return
+	}
+	go func() {
+		a.mu.Lock()
+		busy := a.busy
+		a.mu.Unlock()
+		if busy {
+			return
+		}
+		st := ProbeFELViaTransport()
+		a.mu.Lock()
+		a.felStatus = st
+		a.mu.Unlock()
+		if verbose {
+			if st.Connected {
+				a.appendLog(fmt.Sprintf("[OTG FEL] 已检测到全志 FEL 设备: %s (0x%08X)", st.SocName, st.ChipID))
+			} else if st.RawError != "" {
+				a.appendLog("[OTG FEL] " + st.RawError)
+			}
+		}
+	}()
+}
+
 func (a *AppState) onTargetIPChangedPlatform(ip string, changed bool) {}
 
 func (a *AppState) onBambuConfigSyncedPlatform(cfg ParsedBambuConfig) {}
@@ -61,9 +90,13 @@ func (a *AppState) onBambuDevicesRefreshedPlatform(devs []BambuDevice) {}
 
 func (a *AppState) onBambuBindPlatform(lanIP, camHost string, camPort int, cloudOnly bool) {}
 
-func (a *AppState) probeAllPlatform(verbose bool) {}
+func (a *AppState) probeAllPlatform(verbose bool) {
+	a.refreshFelAsync(verbose)
+}
 
-func (a *AppState) startPlatformMonitors(stopCh <-chan struct{}) {}
+func (a *AppState) startPlatformMonitors(stopCh <-chan struct{}) {
+	a.refreshFelAsync(false)
+}
 
 func (a *AppState) isBackgroundMonitorPaused() bool {
 	a.mu.Lock()
@@ -71,17 +104,29 @@ func (a *AppState) isBackgroundMonitorPaused() bool {
 	return a.busy
 }
 
-func (a *AppState) tickPlatformMonitors() {}
+func (a *AppState) tickPlatformMonitors() {
+	a.refreshFelAsync(false)
+}
 
 func (a *AppState) shutdownPlatform() {}
 
 func (a *AppState) fillPlatformStateLocked(resp map[string]any) {
-	resp["fel"] = map[string]any{
-		"connected":   false,
-		"soc":         "",
-		"raw_version": "",
-		"nand":        "",
-		"err":         "当前平台不支持 FEL 底层线刷",
+	if HasFELTransportOpener() {
+		resp["fel"] = map[string]any{
+			"connected":   a.felStatus.Connected,
+			"soc":         a.felStatus.SocName,
+			"raw_version": fmt.Sprintf("0x%08x", a.felStatus.ChipID),
+			"nand":        a.felStatus.NandInfo,
+			"err":         a.felStatus.RawError,
+		}
+	} else {
+		resp["fel"] = map[string]any{
+			"connected":   false,
+			"soc":         "",
+			"raw_version": "",
+			"nand":        "",
+			"err":         "当前平台不支持 FEL 底层线刷",
+		}
 	}
 	resp["adb"] = map[string]any{
 		"connected": false,
@@ -89,6 +134,12 @@ func (a *AppState) fillPlatformStateLocked(resp map[string]any) {
 		"banner":    "",
 		"err":       "",
 		"busy":      false,
+	}
+	resp["mtp"] = map[string]any{
+		"connected": false,
+		"count":     0,
+		"name":      "",
+		"serial":    "",
 	}
 	resp["batch"] = map[string]any{
 		"pre_board_rev": 3,
@@ -141,7 +192,128 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("/api/pkg/pick", unsupported("当前平台请通过文件上传选择固件包"))
 	mux.HandleFunc("/api/flash/pick-fw", unsupported("当前平台请通过文件上传选择固件"))
-	mux.HandleFunc("/api/flash/start", unsupported("当前平台不支持 FEL 底层线刷，请使用免拆机 A/B OTA"))
+	mux.HandleFunc("/api/fel/probe", func(w http.ResponseWriter, r *http.Request) {
+		if !HasFELTransportOpener() {
+			writeJSON(w, map[string]any{"error": "当前平台未注册 USB OTG FEL 驱动"})
+			return
+		}
+		a.refreshFelAsync(true)
+		writeJSON(w, map[string]any{"ok": true, "message": "正在探测 USB OTG FEL 设备..."})
+	})
+	mux.HandleFunc("/api/fel/reset", func(w http.ResponseWriter, r *http.Request) {
+		if !HasFELTransportOpener() {
+			writeJSON(w, map[string]any{"error": "当前平台未注册 USB OTG FEL 驱动"})
+			return
+		}
+		go func() {
+			if err := ResetViaFELTransport(); err != nil {
+				a.appendLog("[OTG FEL] 软件复位失败: " + err.Error())
+			} else {
+				a.appendLog("[OTG FEL] 已发送软件复位命令。")
+			}
+			time.Sleep(500 * time.Millisecond)
+			a.refreshFelAsync(false)
+		}()
+		writeJSON(w, map[string]any{"ok": true, "message": "已发送 FEL 软件复位命令"})
+	})
+	mux.HandleFunc("/api/flash/config", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			FactoryClean *bool  `json:"factory_clean"`
+			TurboRAM     *bool  `json:"turbo_ram"`
+			Preconfig    *bool  `json:"preconfig"`
+			BoardRev     *uint8 `json:"board_rev"`
+			ScreenType   *uint8 `json:"screen_type"`
+			SwapBR       *bool  `json:"swap_br"`
+			BootMode     *uint8 `json:"boot_mode"`
+		}
+		readJSON(r, &req)
+		a.mu.Lock()
+		if req.FactoryClean != nil {
+			a.factoryClean = *req.FactoryClean
+		}
+		if req.TurboRAM != nil {
+			a.turboRAM = *req.TurboRAM
+		}
+		if req.Preconfig != nil {
+			a.singlePreconfig = *req.Preconfig
+		}
+		screenChanged := false
+		if req.BoardRev != nil {
+			a.singleBoardRev = *req.BoardRev
+			if *req.BoardRev == 4 {
+				if a.singleScreen != 6 {
+					a.singleScreen = 6
+					screenChanged = true
+				}
+			} else if a.singleScreen == 6 {
+				a.singleScreen = 0
+				screenChanged = true
+			}
+		}
+		if req.ScreenType != nil {
+			targetScr := *req.ScreenType
+			if a.singleBoardRev == 4 {
+				targetScr = 6
+			}
+			if a.singleScreen != targetScr {
+				a.singleScreen = targetScr
+				screenChanged = true
+			}
+		}
+		if screenChanged {
+			a.singleSwapBR = DefaultSwapBRForScreen(a.singleScreen)
+		}
+		if req.SwapBR != nil {
+			a.singleSwapBR = *req.SwapBR
+		}
+		if req.BootMode != nil {
+			a.singleBootMode = *req.BootMode
+		}
+		a.mu.Unlock()
+		writeJSON(w, map[string]any{"ok": true})
+	})
+	mux.HandleFunc("/api/flash/start", func(w http.ResponseWriter, r *http.Request) {
+		if !HasFELTransportOpener() {
+			writeJSON(w, map[string]any{"error": "当前平台不支持 FEL 底层线刷，请使用免拆机 A/B OTA"})
+			return
+		}
+		a.mu.Lock()
+		if a.busy || a.fwPkg == nil {
+			a.mu.Unlock()
+			writeJSON(w, map[string]any{"error": "请先选择或下载 .epu 固件包，或等待当前任务结束"})
+			return
+		}
+		pkg := a.fwPkg
+		opts := FlashOptions{
+			TurboRAM:     true,
+			FactoryClean: a.factoryClean,
+			Preconfig:    a.singlePreconfig,
+			BoardRev:     a.singleBoardRev,
+			ScreenType:   a.singleScreen,
+			SwapBR:       a.singleSwapBR,
+			BootMode:     a.singleBootMode,
+			Brightness:   6,
+		}
+		a.busy = true
+		a.progressPct = 1
+		a.progressStage = "准备启动 USB OTG FEL 极速烧录..."
+		a.mu.Unlock()
+
+		go func() {
+			err := FlashSpinandViaFELTransport(pkg, opts, a.setProgress)
+			a.mu.Lock()
+			a.busy = false
+			a.mu.Unlock()
+			if err != nil {
+				a.setProgress(0, "USB OTG 烧录失败: "+err.Error(), "[OTG FEL 失败] "+err.Error())
+			}
+			time.Sleep(1200 * time.Millisecond)
+			a.refreshFelAsync(false)
+			a.probeEpmAsync(false)
+		}()
+		writeJSON(w, map[string]any{"ok": true, "message": "已启动 USB OTG FEL 极速线刷"})
+	})
+	mux.HandleFunc("/api/mtp/open-explorer", unsupported("当前平台不支持打开 Windows 文件资源管理器，请使用内置「设备文件」管理器"))
 	mux.HandleFunc("/api/update/self-update", func(w http.ResponseWriter, r *http.Request) {
 		if a.updater == nil {
 			writeJSON(w, map[string]any{"error": "更新服务未初始化"})

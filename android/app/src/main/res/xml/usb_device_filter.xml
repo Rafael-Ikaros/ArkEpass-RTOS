@@ -2,4 +2,6 @@
 <resources>
     <!-- ArkEPass F1C200s WebUSB / EPM Vendor Bulk interface (VID=0x1D6B / 7531, PID=0x0203 / 515) -->
     <usb-device vendor-id="7531" product-id="515" />
+    <!-- Allwinner BROM FEL USB OTG Flashing interface (VID=0x1F3A / 7994, PID=0xEFE8 / 61416) -->
+    <usb-device vendor-id="7994" product-id="61416" />
 </resources>

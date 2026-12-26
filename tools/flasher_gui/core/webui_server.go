@@ -157,6 +157,13 @@ type AppState struct {
 	remoteApps    []string
 	remoteBootApp string
 
+	// Multi-device EPM enumeration cache
+	epmDevices        []EPMDeviceEntry
+	epmModelCache     map[string]string
+	epmPreprobedPaths map[string]bool
+	epmPreprobing     bool
+	deviceSwitchGen   uint64
+
 	// Firmware & OTA bundle state
 	variants        []*FirmwareVariant
 	activeVariant   string
@@ -169,6 +176,7 @@ type AppState struct {
 	singlePreconfig bool
 	singleBoardRev  uint8
 	singleScreen    uint8
+	singleSwapBR    bool
 	singleBootMode  uint8
 
 	// SD image state
@@ -226,6 +234,7 @@ func newAppStateWithOptions(opts AppStateOptions) *AppState {
 		singlePreconfig: true,
 		singleBoardRev:  3, // v0.6
 		singleScreen:    0, // laowu
+		singleSwapBR:    DefaultSwapBRForScreen(0),
 		singleBootMode:  rfjBootQuickStart,
 		progressStage:   "就绪：等待开始操作",
 		bambuClient:     NewBambuCloudClient(),
@@ -494,27 +503,271 @@ func (a *AppState) autoDiscoverFiles() {
 	}
 }
 
+func (a *AppState) cacheEPMDeviceModelLocked(deviceID, serial, model string) {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return
+	}
+	if a.epmModelCache == nil {
+		a.epmModelCache = map[string]string{}
+	}
+	if id := strings.ToLower(strings.TrimSpace(deviceID)); id != "" {
+		a.epmModelCache[id] = model
+	}
+	if ser := strings.ToLower(strings.TrimSpace(serial)); ser != "" {
+		a.epmModelCache[ser] = model
+	}
+}
+
+func (a *AppState) lookupEPMDeviceModelLocked(e EPMDeviceEntry) string {
+	if a.epmModelCache == nil {
+		return ""
+	}
+	if id := strings.ToLower(strings.TrimSpace(e.ID)); id != "" {
+		if m := a.epmModelCache[id]; m != "" {
+			return m
+		}
+	}
+	if ser := strings.ToLower(strings.TrimSpace(e.Serial)); ser != "" {
+		if m := a.epmModelCache[ser]; m != "" {
+			return m
+		}
+	}
+	return ""
+}
+
+func (a *AppState) preprobeUnknownEPMModelsAsync(candidates []EPMDeviceEntry) {
+	if len(candidates) == 0 || hasCustomEPMTransportOpener() {
+		return
+	}
+	a.mu.Lock()
+	if a.epmPreprobing || a.busy {
+		a.mu.Unlock()
+		return
+	}
+	if a.epmPreprobedPaths == nil {
+		a.epmPreprobedPaths = map[string]bool{}
+	}
+	filtered := make([]EPMDeviceEntry, 0, len(candidates))
+	for _, entry := range candidates {
+		key := strings.ToLower(strings.TrimSpace(entry.Path))
+		if entry.Active || key == "" || a.epmPreprobedPaths[key] {
+			continue
+		}
+		a.epmPreprobedPaths[key] = true
+		filtered = append(filtered, entry)
+	}
+	if len(filtered) == 0 {
+		a.mu.Unlock()
+		return
+	}
+	a.epmPreprobing = true
+	a.mu.Unlock()
+
+	go func() {
+		defer func() {
+			a.mu.Lock()
+			a.epmPreprobing = false
+			a.mu.Unlock()
+		}()
+		updated := false
+		for _, entry := range filtered {
+			if model := a.appStore.ProbeInactiveDeviceModel(entry); model != "" {
+				a.mu.Lock()
+				a.cacheEPMDeviceModelLocked(entry.ID, entry.Serial, model)
+				updated = true
+				a.mu.Unlock()
+			}
+		}
+		if updated {
+			a.refreshEPMDevices()
+		}
+	}()
+}
+
+func (a *AppState) refreshEPMDevices() (devices []EPMDeviceEntry, changed bool) {
+	list := ListEPMDevices()
+	var unknown []EPMDeviceEntry
+	a.mu.Lock()
+	if a.epmModelCache == nil {
+		a.epmModelCache = map[string]string{}
+	}
+	for i := range list {
+		if list[i].Model == "" {
+			if m := a.lookupEPMDeviceModelLocked(list[i]); m != "" {
+				list[i].Model = m
+			} else if len(list) >= 2 && !list[i].Active && list[i].Path != "" {
+				unknown = append(unknown, list[i])
+			}
+		} else {
+			a.cacheEPMDeviceModelLocked(list[i].ID, list[i].Serial, list[i].Model)
+		}
+	}
+	if len(list) != len(a.epmDevices) {
+		changed = true
+	} else {
+		for i := range list {
+			if list[i].ID != a.epmDevices[i].ID ||
+				list[i].Active != a.epmDevices[i].Active ||
+				list[i].Model != a.epmDevices[i].Model {
+				changed = true
+				break
+			}
+		}
+	}
+	a.epmDevices = list
+	a.mu.Unlock()
+	if len(unknown) > 0 {
+		a.preprobeUnknownEPMModelsAsync(unknown)
+	}
+	return list, changed
+}
+
+// SelectEPMDevice atomically switches the active EPM target device, completely clears
+// stale HTTP/Wi-Fi/Bambu/metadata caches from the previous device, and synchronously
+// refreshes the newly selected device's core metadata before returning.
+func (a *AppState) SelectEPMDevice(targetID string) (activeID string, dev *EPMDeviceInfo, devices []EPMDeviceEntry, err error) {
+	id := strings.TrimSpace(targetID)
+	// Close any open persistent USB handle on the previous device first.
+	a.appStore.CloseClient()
+	if err = SetSelectedEPMDeviceID(id); err != nil {
+		return GetSelectedEPMDeviceID(), nil, ListEPMDevices(), err
+	}
+	a.appStore.MarkDisconnected("正在切换目标通行证设备...")
+
+	a.mu.Lock()
+	prevIP := a.targetIP
+	a.deviceSwitchGen++
+	gen := a.deviceSwitchGen
+	// Completely reset previous device's HTTP/Wi-Fi/RNDIS target state so a Wi-Fi IP
+	// (e.g. B0.1 192.168.0.98) never leaks into a newly selected Wi-Fi-less device.
+	a.targetIP = DefaultDeviceIP
+	a.rndis = rndisStatus{IP: DefaultDeviceIP, Online: false}
+	a.rndisFailStreak = 0
+	a.rndisSuppressUntil = time.Time{}
+	a.bambuDeviceCfg = ParsedBambuConfig{}
+	a.wifiStatus = WifiStatus{}
+	a.wifiAPs = nil
+	a.wifiLastErr = ""
+	a.wifiLastScan = ""
+	a.wifiProbeRaw = ""
+	a.httpOTA = OTAStatusInfo{}
+	a.remoteApps = nil
+	a.remoteBootApp = ""
+	a.mu.Unlock()
+
+	if prevIP != "" && prevIP != DefaultDeviceIP {
+		a.onTargetIPChangedPlatform(DefaultDeviceIP, true)
+		if a.biliTunnel != nil && a.biliTunnel.IsRunning() {
+			a.biliTunnel.Stop()
+			_ = a.biliTunnel.Start(fmt.Sprintf("%s:%d", DefaultDeviceIP, TunnelTCPPort), a.appendLog)
+		}
+	}
+
+	dev, probeErr := a.appStore.ProbeFull()
+	if probeErr == nil && dev != nil && dev.Connected {
+		a.mu.Lock()
+		if a.deviceSwitchGen == gen {
+			a.cacheEPMDeviceModelLocked(dev.DeviceID, dev.Serial, dev.Model)
+		}
+		a.mu.Unlock()
+
+		// Synchronously refresh lightweight metadata over EPM (1-5ms per CLI call)
+		// so the frontend receives complete, isolated state for the new device immediately.
+		if out, cerr := a.appStore.ExecCommandTimeout("app list", 1500); cerr == nil {
+			apps := ParseAppListOutput(out)
+			a.mu.Lock()
+			if a.deviceSwitchGen == gen {
+				a.remoteApps = apps
+			}
+			a.mu.Unlock()
+		}
+		if out, cerr := a.appStore.ExecCommandTimeout("bootapp", 1500); cerr == nil {
+			ba := ParseBootAppOutput(out)
+			a.mu.Lock()
+			if a.deviceSwitchGen == gen {
+				a.remoteBootApp = ba
+			}
+			a.mu.Unlock()
+		}
+		if out, cerr := a.appStore.ExecCommandTimeout("wifi status", 1500); cerr == nil {
+			if wst, perr := ParseWifiStatusOutput(out); perr == nil {
+				wst.UpdatedAt = time.Now().Format("15:04:05")
+				a.mu.Lock()
+				if a.deviceSwitchGen == gen {
+					a.wifiStatus = wst
+					a.wifiLastErr = ""
+				}
+				a.mu.Unlock()
+			}
+		}
+		_, _ = a.syncBambuFromDevice(false)
+	}
+
+	devices, _ = a.refreshEPMDevices()
+	activeID = GetSelectedEPMDeviceID()
+	if activeID == "" {
+		if dev != nil && dev.DeviceID != "" {
+			activeID = dev.DeviceID
+		} else if resolved, ok := ResolveSelectedEPMDevice(devices, ""); ok {
+			activeID = resolved.ID
+		}
+	}
+	if dev != nil && dev.Connected {
+		a.appendLog(fmt.Sprintf("[EPM] 已切换至目标设备: %s (%s)", activeID, dev.Model))
+	} else if probeErr != nil {
+		a.appendLog(fmt.Sprintf("[EPM] 切换目标设备 (%s) 探测失败: %v", id, probeErr))
+	}
+	return activeID, dev, devices, probeErr
+}
+
 func (a *AppState) probeEpmAsync(verbose bool) {
 	go func() {
-		dev, err := a.appStore.Probe()
+		a.mu.Lock()
+		gen := a.deviceSwitchGen
+		a.mu.Unlock()
+		a.refreshEPMDevices()
+		var (
+			dev *EPMDeviceInfo
+			err error
+		)
+		if verbose {
+			dev, err = a.appStore.ProbeFull()
+		} else {
+			dev, err = a.appStore.Probe()
+		}
 		if verbose {
 			if err != nil {
 				a.appendLog("[EPM] " + err.Error())
 			} else if dev != nil && dev.Connected {
-				a.appendLog(fmt.Sprintf("[EPM] 已连接: %s (%s) Flash可用 %.1f MB",
-					dev.Model, dev.Kernel, float64(dev.NANDFreeBytes)/(1024*1024)))
+				serTag := ""
+				if dev.Serial != "" {
+					serTag = " [" + dev.Serial + "]"
+				}
+				a.appendLog(fmt.Sprintf("[EPM] 已连接: %s%s (%s) Flash可用 %.1f MB",
+					dev.Model, serTag, dev.Kernel, float64(dev.NANDFreeBytes)/(1024*1024)))
 			}
 		}
 		if err == nil && dev != nil && dev.Connected {
 			a.mu.Lock()
+			if a.deviceSwitchGen != gen {
+				a.mu.Unlock()
+				return
+			}
+			a.cacheEPMDeviceModelLocked(dev.DeviceID, dev.Serial, dev.Model)
 			a.clearUSBRndisOnlineLocked(0)
 			needRead := !a.bambuDeviceCfg.Found
+			wifiEmpty := a.wifiStatus.UpdatedAt == ""
 			a.mu.Unlock()
 			if needRead {
 				_, _ = a.syncBambuFromDevice(false)
 			}
+			if verbose || wifiEmpty {
+				a.refreshWifiStatusAsync(false)
+			}
 			a.refreshDeviceMetaAsync()
 		}
+		a.refreshEPMDevices()
 	}()
 }
 
@@ -552,6 +805,36 @@ const usbRNDISSwitchSuppressWindow = 2 * time.Second
 
 func isUSBRNDISIP(ip string) bool {
 	return ip == "" || ip == DefaultDeviceIP
+}
+
+// isDirectRTSPSCapableDevice returns true for B0.1 and 64 MiB F1C200s devices
+// that support onboard Cedrus H.264 RTSPS (:322) decoding directly over Wi-Fi.
+func isDirectRTSPSCapableDevice(epmDev EPMDeviceInfo, rndis rndisStatus) bool {
+	var parts []string
+	if epmDev.Connected {
+		parts = append(parts, epmDev.Model, epmDev.Screen, epmDev.Display, epmDev.Platform, epmDev.Kernel)
+	}
+	if rndis.Online {
+		parts = append(parts, rndis.Model, rndis.Screen, rndis.Display, rndis.Kernel)
+	}
+	hay := strings.ToLower(strings.Join(parts, " "))
+	if hay == "" {
+		return false
+	}
+	for _, kw := range []string{"b0.1", "800x1280", "800×1280", "lcd10", "f1c200s", "64 mib"} {
+		if strings.Contains(hay, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *AppState) isDirectRTSPSCapableDevice() bool {
+	_, epmDev, _, _, _ := a.appStore.Snapshot()
+	a.mu.Lock()
+	rndis := a.rndis
+	a.mu.Unlock()
+	return isDirectRTSPSCapableDevice(epmDev, rndis)
 }
 
 // clearUSBRndisOnlineLocked clears stale USB RNDIS online state when the device
@@ -1208,6 +1491,7 @@ func (a *AppState) probeDeviceAsync(verbose bool, allowFallback bool) {
 func (a *AppState) probeDeviceSync(verbose bool, allowFallback bool) (online bool, ip string, model string, discovered bool) {
 	ip = a.getTargetIP()
 	a.mu.Lock()
+	gen := a.deviceSwitchGen
 	if a.isUSBRndisSuppressedLocked(ip) {
 		a.mu.Unlock()
 		return false, ip, "", false
@@ -1221,7 +1505,7 @@ func (a *AppState) probeDeviceSync(verbose bool, allowFallback bool) (online boo
 	m, ok := a.probeSingleDeviceIP(ip, 900*time.Millisecond)
 	if !ok {
 		a.mu.Lock()
-		sameTarget := a.targetIP == ip
+		sameTarget := a.targetIP == ip && a.deviceSwitchGen == gen
 		failStreak := 0
 		if sameTarget {
 			a.rndis.Online = false
@@ -1243,7 +1527,7 @@ func (a *AppState) probeDeviceSync(verbose bool, allowFallback bool) (online boo
 	}
 
 	a.mu.Lock()
-	if a.isUSBRndisSuppressedLocked(ip) {
+	if a.isUSBRndisSuppressedLocked(ip) || a.deviceSwitchGen != gen {
 		a.mu.Unlock()
 		return false, ip, "", false
 	}
@@ -1279,11 +1563,18 @@ func (a *AppState) probeDeviceSync(verbose bool, allowFallback bool) (online boo
 
 func (a *AppState) refreshDeviceMetaAsync() {
 	go func() {
+		a.mu.Lock()
+		gen := a.deviceSwitchGen
+		a.mu.Unlock()
 		infoOut, _, infoErr := a.execRemoteCommandTimeout("info", 3*time.Second)
 		syscfgOut, _, sysErr := a.execRemoteCommandTimeout("syscfg", 3*time.Second)
 		if infoErr == nil || sysErr == nil {
 			model, kernel, arch, screen, display := parseRemoteDeviceMeta(infoOut, syscfgOut)
 			a.mu.Lock()
+			if a.deviceSwitchGen != gen {
+				a.mu.Unlock()
+				return
+			}
 			if a.rndis.Online {
 				if model != "" {
 					a.rndis.Model = model
@@ -1307,21 +1598,27 @@ func (a *AppState) refreshDeviceMetaAsync() {
 			st := ParseOTAStatusOutput(out)
 			if st.Available {
 				a.mu.Lock()
-				a.httpOTA = st
+				if a.deviceSwitchGen == gen {
+					a.httpOTA = st
+				}
 				a.mu.Unlock()
 			}
 		}
 		if out, _, err := a.execRemoteCommandTimeout("app list", 3*time.Second); err == nil {
 			if apps := ParseAppListOutput(out); len(apps) > 0 {
 				a.mu.Lock()
-				a.remoteApps = apps
+				if a.deviceSwitchGen == gen {
+					a.remoteApps = apps
+				}
 				a.mu.Unlock()
 			}
 		}
 		if out, _, err := a.execRemoteCommandTimeout("bootapp", 3*time.Second); err == nil {
 			if ba := ParseBootAppOutput(out); ba != "" {
 				a.mu.Lock()
-				a.remoteBootApp = ba
+				if a.deviceSwitchGen == gen {
+					a.remoteBootApp = ba
+				}
 				a.mu.Unlock()
 			}
 		}
@@ -1335,6 +1632,9 @@ func (a *AppState) refreshWifiStatusAsync(verbose bool) {
 }
 
 func (a *AppState) fetchWifiStatus(verbose bool) (WifiStatus, error) {
+	a.mu.Lock()
+	gen := a.deviceSwitchGen
+	a.mu.Unlock()
 	out, via, err := a.execRemoteCommandTimeout("wifi status", 5*time.Second)
 	if err != nil {
 		if verbose {
@@ -1345,7 +1645,9 @@ func (a *AppState) fetchWifiStatus(verbose bool) (WifiStatus, error) {
 	st, perr := ParseWifiStatusOutput(out)
 	if perr != nil {
 		a.mu.Lock()
-		a.wifiLastErr = perr.Error()
+		if a.deviceSwitchGen == gen {
+			a.wifiLastErr = perr.Error()
+		}
 		a.mu.Unlock()
 		if verbose {
 			a.appendLog("[Wi-Fi] " + perr.Error())
@@ -1354,8 +1656,10 @@ func (a *AppState) fetchWifiStatus(verbose bool) (WifiStatus, error) {
 	}
 	st.UpdatedAt = time.Now().Format("15:04:05")
 	a.mu.Lock()
-	a.wifiStatus = st
-	a.wifiLastErr = ""
+	if a.deviceSwitchGen == gen {
+		a.wifiStatus = st
+		a.wifiLastErr = ""
+	}
 	a.mu.Unlock()
 	if verbose {
 		a.appendLog(fmt.Sprintf("[Wi-Fi:%s] state=%s hw=%v ssid=%s ip=%s rssi=%d", via, st.State, st.HWReady, st.SSID, st.IP, st.RSSI))
@@ -1440,8 +1744,15 @@ func (a *AppState) execRemoteCommandTimeout(cmd string, timeout time.Duration) (
 
 	_, epmDev, _, _, _ := a.appStore.Snapshot()
 	epmConnected := epmDev.Connected
+	caps := a.platformCapabilities()
+	// On mobile (Android/iOS), there is no USB RNDIS NIC at 192.168.7.1; skip hopeless
+	// 1.5s HTTP dials to DefaultDeviceIP while keeping explicit Wi-Fi LAN IP HTTP enabled.
+	skipHTTP := caps.Mobile && isUSBRNDISIP(ip) && remoteHTTPBaseURLFn == nil
 
 	tryHTTP := func() (string, string, error) {
+		if skipHTTP {
+			return "", "", fmt.Errorf("移动端未配置 Wi-Fi 局域网目标 IP")
+		}
 		cli := deviceHTTPClient(timeout)
 		baseURL := "http://" + ip
 		if remoteHTTPBaseURLFn != nil {
@@ -1475,7 +1786,7 @@ func (a *AppState) execRemoteCommandTimeout(cmd string, timeout time.Duration) (
 
 	// Only prefer HTTP first when RNDIS/Wi-Fi HTTP is confirmed online and EPM is not active.
 	// Otherwise try EPM first (fails in <2ms when unplugged), avoiding 5s~22s HTTP stalls on EPM devices.
-	if rndisOnline && !epmConnected {
+	if rndisOnline && !epmConnected && !skipHTTP {
 		if out, v, err := tryHTTP(); err == nil {
 			return out, v, nil
 		}
@@ -1498,9 +1809,14 @@ func (a *AppState) execRemoteCommandTimeout(cmd string, timeout time.Duration) (
 		a.mu.Unlock()
 		return out, v, nil
 	}
-	if outH, vH, errH := tryHTTP(); errH == nil {
-		a.appStore.MarkDisconnected("当前通过 " + vH + " 通信（ePass WebUSB 未连接）")
-		return outH, vH, nil
+	if !skipHTTP {
+		if outH, vH, errH := tryHTTP(); errH == nil {
+			a.appStore.MarkDisconnected("当前通过 " + vH + " 通信（ePass WebUSB 未连接）")
+			return outH, vH, nil
+		}
+	}
+	if skipHTTP {
+		return "", "", fmt.Errorf("未检测到 USB EPM 设备（如需无线遥控请先设置设备 Wi-Fi 局域网 IP：%v）", err)
 	}
 	return "", "", fmt.Errorf("未检测到 %s (%s) 或 USB EPM 设备（%v）", via, ip, err)
 }
@@ -1547,6 +1863,12 @@ func (a *AppState) startSmartOTAUpgrade(pkg *FirmwarePackage, autoReboot bool) {
 	}
 
 	ip := a.getTargetIP()
+	if a.platformCapabilities().Mobile && isUSBRNDISIP(ip) {
+		err := fmt.Errorf("未检测到 USB OTG (EPM) 设备，也未配置板载 Wi-Fi 局域网 IP")
+		a.setProgress(0, err.Error(), "[OTA 升级] "+err.Error())
+		finish(err)
+		return
+	}
 	via := "USB RNDIS"
 	if ip != DefaultDeviceIP {
 		via = "Wi-Fi 局域网"
@@ -1612,8 +1934,7 @@ func (a *AppState) startSmartOTAUpgrade(pkg *FirmwarePackage, autoReboot bool) {
 				epmReady := false
 				for i := 0; i < 20; i++ {
 					time.Sleep(500 * time.Millisecond)
-					if c, e := OpenEPMClient(); e == nil {
-						c.Close()
+					if a.appStore.Ping() == nil {
 						epmReady = true
 						break
 					}
@@ -1783,8 +2104,17 @@ func (a *AppState) startBackgroundMonitors(stopCh <-chan struct{}) {
 			case <-tick.C:
 				if !a.isBackgroundMonitorPaused() {
 					a.tickPlatformMonitors()
+					if _, changed := a.refreshEPMDevices(); changed {
+						a.probeEpmAsync(false)
+					}
 					if caps.RNDIS {
-						a.probeRndisAsync(false)
+						// When an EPM device is already active on default IP, do not run ARP fallback
+						// discovery that could hijack targetIP onto a different board's Wi-Fi IP.
+						_, curEpm, _, _, _ := a.appStore.Snapshot()
+						allowFallback := !curEpm.Connected
+						a.probeDeviceAsync(false, allowFallback)
+					} else if !isUSBRNDISIP(a.getTargetIP()) {
+						a.probeDeviceAsync(false, false)
 					}
 				}
 			}
@@ -2026,7 +2356,26 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 				"variants":       varOut,
 			},
 			"epm": map[string]any{
-				"connected":  epmDev.Connected,
+				"connected":   epmDev.Connected,
+				"device_id":   epmDev.DeviceID,
+				"serial":      epmDev.Serial,
+				"selected_id": func() string {
+					if sel := GetSelectedEPMDeviceID(); sel != "" {
+						return sel
+					}
+					if epmDev.DeviceID != "" {
+						return epmDev.DeviceID
+					}
+					if resolved, ok := ResolveSelectedEPMDevice(a.epmDevices, ""); ok {
+						return resolved.ID
+					}
+					return ""
+				}(),
+				"devices": func() []EPMDeviceEntry {
+					cp := make([]EPMDeviceEntry, len(a.epmDevices))
+					copy(cp, a.epmDevices)
+					return cp
+				}(),
 				"model":      epmDev.Model,
 				"kernel":     epmDev.Kernel,
 				"platform":   epmDev.Platform,
@@ -2071,7 +2420,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 				"preconfig":     a.singlePreconfig,
 				"board_rev":     a.singleBoardRev,
 				"screen_type":   a.singleScreen,
-				"swap_br":       DefaultSwapBRForScreen(a.singleScreen),
+				"swap_br":       a.singleSwapBR,
 				"boot_mode":     a.singleBootMode,
 			},
 			"sd": map[string]any{
@@ -2169,8 +2518,207 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 	mux.HandleFunc("/api/probe-all", func(w http.ResponseWriter, r *http.Request) {
 		a.probeAllPlatform(true)
 		a.probeEpmAsync(true)
-		a.probeRndisAsync(true)
+		if a.platformCapabilities().RNDIS {
+			a.probeRndisAsync(true)
+		} else if !isUSBRNDISIP(a.getTargetIP()) {
+			a.probeDeviceAsync(true, false)
+		}
 		writeJSON(w, map[string]any{"message": "正在探测连接中的设备接口..."})
+	})
+
+	// Switch active target EPM device when multiple ArkEPass units are attached simultaneously
+	mux.HandleFunc("/api/device/select", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     string `json:"id"`
+			Serial string `json:"serial"`
+			Path   string `json:"path"`
+		}
+		readJSON(r, &req)
+		target := strings.TrimSpace(req.ID)
+		if target == "" {
+			target = strings.TrimSpace(req.Serial)
+		}
+		if target == "" {
+			target = strings.TrimSpace(req.Path)
+		}
+		activeID, dev, devices, err := a.SelectEPMDevice(target)
+		if err != nil {
+			writeJSON(w, map[string]any{
+				"error":       err.Error(),
+				"selected_id": activeID,
+				"devices":     devices,
+			})
+			return
+		}
+		serial := activeID
+		model := ""
+		screen := ""
+		display := ""
+		if dev != nil {
+			if dev.Serial != "" {
+				serial = dev.Serial
+			}
+			model = dev.Model
+			screen = dev.Screen
+			display = dev.Display
+		}
+		msg := "已切换至自动选择设备"
+		if model != "" && serial != "" {
+			msg = fmt.Sprintf("已切换至 %s (%s)", model, serial)
+		} else if serial != "" {
+			msg = "已切换当前通行证：" + serial
+		}
+		writeJSON(w, map[string]any{
+			"ok":          true,
+			"selected_id": activeID,
+			"serial":      serial,
+			"model":       model,
+			"screen":      screen,
+			"display":     display,
+			"devices":     devices,
+			"message":     msg,
+		})
+	})
+
+	// EPM Device File Manager REST API (cross-platform: Windows WinUSB + Android USB OTG)
+	mux.HandleFunc("/api/files/list", func(w http.ResponseWriter, r *http.Request) {
+		rawPath := r.URL.Query().Get("path")
+		if strings.TrimSpace(rawPath) == "" {
+			rawPath = "1:/"
+		}
+		drive, dispPath, sdMounted, entries, err := a.appStore.ListFiles(rawPath)
+		if err != nil {
+			writeJSON(w, map[string]any{
+				"error":      err.Error(),
+				"drive":      drive,
+				"path":       dispPath,
+				"sd_mounted": sdMounted,
+				"entries":    []EPMFileEntry{},
+			})
+			return
+		}
+		if entries == nil {
+			entries = []EPMFileEntry{}
+		}
+		writeJSON(w, map[string]any{
+			"ok":         true,
+			"drive":      drive,
+			"path":       dispPath,
+			"sd_mounted": sdMounted,
+			"entries":    entries,
+		})
+	})
+
+	mux.HandleFunc("/api/files/mkdir", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Path string `json:"path"`
+			Dir  string `json:"dir"`
+			Name string `json:"name"`
+		}
+		readJSON(r, &req)
+		target := strings.TrimSpace(req.Path)
+		if target == "" && strings.TrimSpace(req.Name) != "" {
+			name := strings.TrimSpace(req.Name)
+			if strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
+				writeJSON(w, map[string]any{"error": "文件夹名称不能包含路径分隔符或 .."})
+				return
+			}
+			dir := strings.TrimSpace(req.Dir)
+			if dir == "" {
+				dir = "1:/"
+			}
+			if strings.HasSuffix(dir, "/") {
+				target = dir + name
+			} else {
+				target = dir + "/" + name
+			}
+		}
+		dispPath, err := a.appStore.Mkdir(target)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		a.appendLog("[设备文件] 新建文件夹: " + dispPath)
+		writeJSON(w, map[string]any{"ok": true, "path": dispPath, "message": "已创建文件夹: " + dispPath})
+	})
+
+	mux.HandleFunc("/api/files/delete", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Path string `json:"path"`
+		}
+		readJSON(r, &req)
+		dispPath, err := a.appStore.DeletePath(req.Path)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		a.appendLog("[设备文件] 已删除: " + dispPath)
+		writeJSON(w, map[string]any{"ok": true, "path": dispPath, "message": "已删除: " + dispPath})
+	})
+
+	mux.HandleFunc("/api/files/upload", func(w http.ResponseWriter, r *http.Request) {
+		const maxUploadBytes = 32 << 20
+		if err := r.ParseMultipartForm(maxUploadBytes); err != nil {
+			writeJSON(w, map[string]any{"error": "解析上传表单失败: " + err.Error()})
+			return
+		}
+		dir := strings.TrimSpace(r.FormValue("dir"))
+		if dir == "" {
+			dir = "1:/"
+		}
+		f, hdr, err := r.FormFile("file")
+		if err != nil {
+			writeJSON(w, map[string]any{"error": "缺少上传文件字段 file: " + err.Error()})
+			return
+		}
+		defer f.Close()
+		fileName := filepath.Base(strings.ReplaceAll(hdr.Filename, "\\", "/"))
+		if fileName == "" || fileName == "." || fileName == ".." || fileName == "/" {
+			writeJSON(w, map[string]any{"error": "无效的上传文件名"})
+			return
+		}
+		data, err := io.ReadAll(io.LimitReader(f, maxUploadBytes+1))
+		if err != nil {
+			writeJSON(w, map[string]any{"error": "读取上传文件失败: " + err.Error()})
+			return
+		}
+		if len(data) > maxUploadBytes {
+			writeJSON(w, map[string]any{"error": "单个上传文件超过 32 MB 限制"})
+			return
+		}
+		target := dir
+		if !strings.HasSuffix(target, "/") {
+			target += "/"
+		}
+		target += fileName
+		dispPath, err := a.appStore.UploadFile(target, data)
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		a.appendLog(fmt.Sprintf("[设备文件] 已上传: %s (%d B)", dispPath, len(data)))
+		writeJSON(w, map[string]any{
+			"ok":      true,
+			"path":    dispPath,
+			"size":    len(data),
+			"message": fmt.Sprintf("已上传 %s (%d B)", fileName, len(data)),
+		})
+	})
+
+	mux.HandleFunc("/api/files/download", func(w http.ResponseWriter, r *http.Request) {
+		rawPath := r.URL.Query().Get("path")
+		dispPath, fileName, data, err := a.appStore.DownloadFile(rawPath)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		safeName := strings.NewReplacer(`"`, "_", "\r", "", "\n", "").Replace(fileName)
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, safeName, url.PathEscape(fileName)))
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(data)
+		a.appendLog(fmt.Sprintf("[设备文件] 已下载: %s (%d B)", dispPath, len(data)))
 	})
 
 	// Cross-platform multipart upload endpoints (used by mobile WebView <input type="file"> & drag-drop)
@@ -2996,10 +3544,12 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			LANIP      string `json:"lan_ip"`
 			AccessCode string `json:"access_code"`
 			CloudOnly  bool   `json:"cloud_only"`
+			UseBridge  *bool  `json:"use_bridge"`
 			CameraHost string `json:"camera_host"`
 			CameraPort int    `json:"camera_port"`
 		}
 		readJSON(r, &req)
+		_, epmDev, _, _, _ := a.appStore.Snapshot()
 		a.mu.Lock()
 		sess := a.bambuSess
 		if req.Index < 0 || req.Index >= len(a.bambuDevices) {
@@ -3008,6 +3558,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			return
 		}
 		dev := a.bambuDevices[req.Index]
+		directCapable := isDirectRTSPSCapableDevice(epmDev, a.rndis)
 		a.mu.Unlock()
 		if strings.TrimSpace(req.AccessCode) != "" {
 			dev.AccessCode = strings.TrimSpace(req.AccessCode)
@@ -3015,6 +3566,17 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		lanIP := strings.TrimSpace(req.LANIP)
 		camHost := strings.TrimSpace(req.CameraHost)
 		camPort := req.CameraPort
+		// B0.1 / 64 MiB devices decode X2D/H2D/X1C RTSPS :322 directly over onboard Wi-Fi;
+		// leave camera_host empty unless the user explicitly opted into the PC bridge.
+		if req.UseBridge != nil {
+			if !*req.UseBridge {
+				camHost = ""
+				camPort = 0
+			}
+		} else if directCapable {
+			camHost = ""
+			camPort = 0
+		}
 		if camHost != "" && camPort <= 0 {
 			camPort = 6000
 		}

@@ -56,10 +56,11 @@ type FlashOptions struct {
 }
 
 // DefaultSwapBRForScreen returns the hardware-matched TCON0 swap_br setting for a panel.
-// hsd_nv3052 (4) and hg4274 (5) use swap_br=0; all other panels use swap_br=1.
+// laowu (0), hsd (1), boe (2), hsd_nv3052 (4), and hg4274 (5) use swap_br=0;
+// boe_035 (3) and lcd10 (6) use swap_br=1.
 func DefaultSwapBRForScreen(screen uint8) bool {
 	switch screen {
-	case 4, 5:
+	case 0, 1, 2, 4, 5:
 		return false
 	default:
 		return true

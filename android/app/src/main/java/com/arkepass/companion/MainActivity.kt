@@ -2,14 +2,19 @@ package com.arkepass.companion
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -26,6 +31,11 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLDecoder
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
@@ -38,8 +48,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var statusOverlay: TextView
     private lateinit var usbEpmManager: UsbEpmManager
+    private lateinit var usbFelManager: UsbFelManager
 
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val downloadExecutor = Executors.newSingleThreadExecutor()
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var lastBackPressMs: Long = 0L
 
@@ -88,10 +100,13 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        // Consume system bars & IME insets once here so WebView safe-area-inset-* stays 0
+        // Consume system bars, display cutouts (notch/punch-hole) & IME insets once here
+        // so WebView content is never obscured and safe-area-inset-* stays 0.
         ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, insets ->
             val bars = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime()
             )
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             WindowInsetsCompat.CONSUMED
@@ -173,6 +188,10 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+            setDownloadListener { url, _, contentDisposition, mimeType, _ ->
+                if (url.isNullOrBlank()) return@setDownloadListener
+                downloadToSystemDownloads(url, contentDisposition, mimeType)
+            }
         }
 
         statusOverlay = TextView(this).apply {
@@ -194,8 +213,13 @@ class MainActivity : AppCompatActivity() {
         usbEpmManager = UsbEpmManager(this) {
             GoBackendBridge.triggerProbe()
         }
+        usbFelManager = UsbFelManager(this) {
+            GoBackendBridge.triggerProbe()
+        }
         usbEpmManager.register()
+        usbFelManager.register()
         usbEpmManager.handleUsbIntent(intent)
+        usbFelManager.handleUsbIntent(intent)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -238,7 +262,7 @@ class MainActivity : AppCompatActivity() {
     private fun startGoBackendAndLoad() {
         ioExecutor.execute {
             try {
-                val url = GoBackendBridge.start(applicationContext, usbEpmManager)
+                val url = GoBackendBridge.start(applicationContext, usbEpmManager, usbFelManager)
                 runOnUiThread {
                     if (!isDestroyed && !isFinishing) {
                         webView.loadUrl(url)
@@ -255,15 +279,113 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun resolveDownloadFileName(url: String, contentDisposition: String?, mimeType: String?): String {
+        if (!contentDisposition.isNullOrBlank()) {
+            val utf8Match = Regex("filename\\*=UTF-8''([^;\\r\\n]+)", RegexOption.IGNORE_CASE)
+                .find(contentDisposition)
+            if (utf8Match != null) {
+                try {
+                    val decoded = URLDecoder.decode(utf8Match.groupValues[1].trim(), "UTF-8")
+                    if (decoded.isNotBlank()) return decoded
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        val queryPath = Uri.parse(url).getQueryParameter("path")
+        if (!queryPath.isNullOrBlank()) {
+            val base = queryPath.replace('\\', '/').substringAfterLast('/').trim()
+            if (base.isNotBlank()) return base
+        }
+        val guessed = URLUtil.guessFileName(url, contentDisposition, mimeType)
+        return guessed.ifBlank { "arkepass_download.bin" }
+    }
+
+    private fun downloadToSystemDownloads(url: String, contentDisposition: String?, mimeType: String?) {
+        val fileName = resolveDownloadFileName(url, contentDisposition, mimeType)
+        val safeMime = if (!mimeType.isNullOrBlank()) mimeType else "application/octet-stream"
+        runOnUiThread {
+            Toast.makeText(this, "正在下载: $fileName", Toast.LENGTH_SHORT).show()
+        }
+        downloadExecutor.execute {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 10000
+                    readTimeout = 30000
+                    instanceFollowRedirects = true
+                }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    throw IllegalStateException("HTTP $code")
+                }
+                val input = conn.inputStream
+                val savedDesc: String
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val resolver = applicationContext.contentResolver
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                        put(MediaStore.Downloads.MIME_TYPE, safeMime)
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: throw IllegalStateException("无法创建下载目录文件")
+                    try {
+                        resolver.openOutputStream(itemUri)?.use { out ->
+                            input.copyTo(out)
+                        } ?: throw IllegalStateException("无法写入下载文件")
+                        values.clear()
+                        values.put(MediaStore.Downloads.IS_PENDING, 0)
+                        resolver.update(itemUri, values, null, null)
+                    } catch (e: Throwable) {
+                        resolver.delete(itemUri, null, null)
+                        throw e
+                    }
+                    savedDesc = "Downloads/$fileName"
+                } else {
+                    @Suppress("DEPRECATION")
+                    val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                    dir.mkdirs()
+                    val outFile = File(dir, fileName)
+                    FileOutputStream(outFile).use { out ->
+                        input.copyTo(out)
+                    }
+                    savedDesc = outFile.absolutePath
+                }
+                Log.i(TAG, "Saved downloaded file to $savedDesc")
+                runOnUiThread {
+                    if (!isDestroyed && !isFinishing) {
+                        Toast.makeText(this, "已保存到下载目录: $fileName", Toast.LENGTH_LONG).show()
+                    }
+                }
+            } catch (e: Throwable) {
+                Log.w(TAG, "WebView download failed for $url", e)
+                runOnUiThread {
+                    if (!isDestroyed && !isFinishing) {
+                        Toast.makeText(
+                            this,
+                            "下载失败 ($fileName): ${e.message ?: e.javaClass.simpleName}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            } finally {
+                conn?.disconnect()
+            }
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         usbEpmManager.handleUsbIntent(intent)
+        usbFelManager.handleUsbIntent(intent)
     }
 
     override fun onResume() {
         super.onResume()
         usbEpmManager.scanAndConnect(requestPermissionIfNeeded = false)
+        usbFelManager.scanAndConnect(requestPermissionIfNeeded = false)
         if (GoBackendBridge.isRunning()) {
             GoBackendBridge.triggerProbe()
         }
@@ -273,12 +395,15 @@ class MainActivity : AppCompatActivity() {
         filePathCallback?.onReceiveValue(null)
         filePathCallback = null
         usbEpmManager.unregister()
+        usbFelManager.unregister()
         if (isFinishing) {
             usbEpmManager.close()
+            usbFelManager.close()
             GoBackendBridge.stop()
         }
         webView.destroy()
         ioExecutor.shutdownNow()
+        downloadExecutor.shutdownNow()
         super.onDestroy()
     }
 }

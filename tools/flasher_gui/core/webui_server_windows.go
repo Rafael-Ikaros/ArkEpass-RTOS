@@ -154,11 +154,13 @@ type platformState struct {
 
 	felStatus FelDeviceStatus
 	adbStatus ADBDeviceStatus
+	mtpStatus MTPDeviceStatus
 	adbBusy   bool
 
 	// Batch preconfig (standard pass boards only: v0.2..v0.6)
 	preBoardRev  uint8
 	preScreen    uint8
+	preSwapBR    bool
 	preBootMode  uint8
 	batchActive  bool
 	batchWaiting bool
@@ -179,6 +181,7 @@ func (a *AppState) initPlatform() {
 	a.bambuBridge = NewBambuLANBridge()
 	a.preBoardRev = 3 // v0.6
 	a.preScreen = 0   // laowu
+	a.preSwapBR = DefaultSwapBRForScreen(a.preScreen)
 	a.preBootMode = rfjBootQuickStart
 	a.batchStatus = "待机：选好出厂配置后点击「启动批量自动连刷」即可插机即刷"
 }
@@ -248,6 +251,22 @@ func (a *AppState) refreshAdbAsync(verbose bool) {
 	}()
 }
 
+func (a *AppState) refreshMtpAsync(verbose bool) {
+	go func() {
+		st := ProbeMTPDevice()
+		a.mu.Lock()
+		a.mtpStatus = st
+		a.mu.Unlock()
+		if verbose {
+			if st.Connected {
+				a.appendLog(fmt.Sprintf("[MTP] 检测到设备处于 USB MTP 模式: %s", st.Name))
+			} else {
+				a.appendLog("[MTP] 未检测到 USB MTP 设备")
+			}
+		}
+	}()
+}
+
 func (a *AppState) refreshFelAsync(verbose bool) {
 	go func() {
 		a.mu.Lock()
@@ -298,7 +317,7 @@ func (a *AppState) currentBatchOpts() FlashOptions {
 		Preconfig:    true,
 		BoardRev:     a.preBoardRev,
 		ScreenType:   a.preScreen,
-		SwapBR:       DefaultSwapBRForScreen(a.preScreen),
+		SwapBR:       a.preSwapBR,
 		BootMode:     a.preBootMode,
 		Brightness:   6,
 	}
@@ -438,17 +457,33 @@ func (a *AppState) onTargetIPChangedPlatform(ip string, changed bool) {
 }
 
 func (a *AppState) onBambuConfigSyncedPlatform(cfg ParsedBambuConfig) {
-	if cfg.IP != "" && !cfg.CloudOnly && a.bambuBridge != nil {
+	if a.bambuBridge == nil {
+		return
+	}
+	if cfg.IP != "" && !cfg.CloudOnly {
 		a.bambuBridge.SetDefaultPrinterIP(cfg.IP)
-		snap := a.bambuBridge.Snapshot(a.getTargetIP())
-		port := cfg.CameraPort
-		if port <= 0 {
-			port = 6000
-		}
-		if !snap.Running {
-			if serr := a.bambuBridge.Start(cfg.IP, port, false, a.appendLog); serr == nil {
-				a.appendLog(fmt.Sprintf("[拓竹局域网桥] 已根据设备配置自动启动 :%d → %s", port, cfg.IP))
+	}
+	directCapable := a.isDirectRTSPSCapableDevice()
+	snap := a.bambuBridge.Snapshot(a.getTargetIP())
+	// Never auto-start the PC :6000 camera bridge for direct-RTSPS devices (B0.1 / 64 MiB F1C200s)
+	// or when camera_host is empty; stop any redundant running bridge so it cannot contend for
+	// X2D/H2D/X1C :322 camera sessions. Users can still start the bridge manually for 32 MiB boards.
+	if directCapable || cfg.CameraHost == "" || cfg.CloudOnly || cfg.IP == "" {
+		if snap.Running {
+			a.bambuBridge.Stop(false, a.appendLog)
+			if directCapable {
+				a.appendLog("[拓竹局域网桥] 当前设备支持板端直连 RTSPS (:322)，已自动停止冗余的 PC 相机桥接")
 			}
+		}
+		return
+	}
+	port := cfg.CameraPort
+	if port <= 0 {
+		port = 6000
+	}
+	if !snap.Running {
+		if serr := a.bambuBridge.Start(cfg.IP, port, false, a.appendLog); serr == nil {
+			a.appendLog(fmt.Sprintf("[拓竹局域网桥] 已根据设备配置自动启动 :%d → %s", port, cfg.IP))
 		}
 	}
 }
@@ -460,10 +495,6 @@ func (a *AppState) onBambuDevicesRefreshedPlatform(devs []BambuDevice) {
 	for i := range devs {
 		if devs[i].LANIP != "" {
 			a.bambuBridge.SetDefaultPrinterIP(devs[i].LANIP)
-			snap := a.bambuBridge.Snapshot(a.getTargetIP())
-			if !snap.Running {
-				_ = a.bambuBridge.Start(devs[i].LANIP, 6000, false, a.appendLog)
-			}
 		}
 	}
 }
@@ -480,11 +511,13 @@ func (a *AppState) onBambuBindPlatform(lanIP, camHost string, camPort int, cloud
 func (a *AppState) probeAllPlatform(verbose bool) {
 	a.refreshFelAsync(verbose)
 	a.refreshAdbAsync(verbose)
+	a.refreshMtpAsync(verbose)
 }
 
 func (a *AppState) startPlatformMonitors(stopCh <-chan struct{}) {
 	a.refreshFelAsync(false)
 	a.refreshAdbAsync(false)
+	a.refreshMtpAsync(false)
 	a.refreshDisksAsync(false)
 	if a.castSvc != nil {
 		a.castSvc.RefreshSources()
@@ -494,7 +527,7 @@ func (a *AppState) startPlatformMonitors(stopCh <-chan struct{}) {
 	}
 	go func() {
 		time.Sleep(1200 * time.Millisecond)
-		if a.bambuBridge != nil {
+		if a.bambuBridge != nil && !a.isDirectRTSPSCapableDevice() {
 			if enabled, pip, port := a.bambuBridge.AutoStartConfig(); enabled && pip != "" {
 				_ = a.bambuBridge.Start(pip, port, false, a.appendLog)
 			}
@@ -511,6 +544,7 @@ func (a *AppState) isBackgroundMonitorPaused() bool {
 func (a *AppState) tickPlatformMonitors() {
 	a.refreshFelAsync(false)
 	a.refreshAdbAsync(false)
+	a.refreshMtpAsync(false)
 }
 
 func (a *AppState) shutdownPlatform() {
@@ -560,10 +594,16 @@ func (a *AppState) fillPlatformStateLocked(resp map[string]any) {
 		"err":       a.adbStatus.Error,
 		"busy":      a.adbBusy,
 	}
+	resp["mtp"] = map[string]any{
+		"connected": a.mtpStatus.Connected,
+		"count":     a.mtpStatus.Count,
+		"name":      a.mtpStatus.Name,
+		"serial":    a.mtpStatus.Serial,
+	}
 	resp["batch"] = map[string]any{
 		"pre_board_rev": a.preBoardRev,
 		"pre_screen":    a.preScreen,
-		"pre_swap_br":   DefaultSwapBRForScreen(a.preScreen),
+		"pre_swap_br":   a.preSwapBR,
 		"pre_boot_mode": a.preBootMode,
 		"active":        a.batchActive,
 		"ok":            a.batchOK,
@@ -733,6 +773,7 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 			Preconfig    *bool  `json:"preconfig"`
 			BoardRev     *uint8 `json:"board_rev"`
 			ScreenType   *uint8 `json:"screen_type"`
+			SwapBR       *bool  `json:"swap_br"`
 			BootMode     *uint8 `json:"boot_mode"`
 		}
 		readJSON(r, &req)
@@ -746,20 +787,34 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 		if req.Preconfig != nil {
 			a.singlePreconfig = *req.Preconfig
 		}
+		screenChanged := false
 		if req.BoardRev != nil {
 			a.singleBoardRev = *req.BoardRev
 			if *req.BoardRev == 4 {
-				a.singleScreen = 6 // B0.1 auto-pairs with LCD10
+				if a.singleScreen != 6 {
+					a.singleScreen = 6 // B0.1 auto-pairs with LCD10
+					screenChanged = true
+				}
 			} else if a.singleScreen == 6 {
 				a.singleScreen = 0
+				screenChanged = true
 			}
 		}
 		if req.ScreenType != nil {
+			targetScr := *req.ScreenType
 			if a.singleBoardRev == 4 {
-				a.singleScreen = 6
-			} else {
-				a.singleScreen = *req.ScreenType
+				targetScr = 6
 			}
+			if a.singleScreen != targetScr {
+				a.singleScreen = targetScr
+				screenChanged = true
+			}
+		}
+		if screenChanged {
+			a.singleSwapBR = DefaultSwapBRForScreen(a.singleScreen)
+		}
+		if req.SwapBR != nil {
+			a.singleSwapBR = *req.SwapBR
 		}
 		if req.BootMode != nil {
 			a.singleBootMode = *req.BootMode
@@ -781,7 +836,7 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 			Preconfig:    a.singlePreconfig,
 			BoardRev:     a.singleBoardRev,
 			ScreenType:   a.singleScreen,
-			SwapBR:       DefaultSwapBRForScreen(a.singleScreen),
+			SwapBR:       a.singleSwapBR,
 			BootMode:     a.singleBootMode,
 			Brightness:   6,
 		}
@@ -814,6 +869,7 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 		var req struct {
 			Rev      *uint8 `json:"pre_board_rev"`
 			Screen   *uint8 `json:"pre_screen"`
+			SwapBR   *bool  `json:"pre_swap_br"`
 			BootMode *uint8 `json:"pre_boot_mode"`
 		}
 		readJSON(r, &req)
@@ -822,7 +878,13 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 			a.preBoardRev = *req.Rev
 		}
 		if req.Screen != nil && *req.Screen <= 5 {
-			a.preScreen = *req.Screen
+			if a.preScreen != *req.Screen {
+				a.preScreen = *req.Screen
+				a.preSwapBR = DefaultSwapBRForScreen(a.preScreen)
+			}
+		}
+		if req.SwapBR != nil {
+			a.preSwapBR = *req.SwapBR
 		}
 		if req.BootMode != nil {
 			a.preBootMode = *req.BootMode
@@ -1127,6 +1189,11 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 			a.pcmonSvc.Start(func() {}, a.appendLog)
 			writeJSON(w, map[string]any{"message": "已启动电脑性能推送"})
 		}
+	})
+	mux.HandleFunc("/api/mtp/open-explorer", func(w http.ResponseWriter, r *http.Request) {
+		openURLInDefaultBrowser("shell:MyComputerFolder")
+		a.appendLog("[MTP] 已打开 Windows「此电脑」以便浏览 MTP 设备存储")
+		writeJSON(w, map[string]any{"ok": true, "message": "已打开「此电脑」，请双击 ArkEPass MTP 便携设备浏览文件"})
 	})
 	mux.HandleFunc("/api/tools/zadig", func(w http.ResponseWriter, r *http.Request) {
 		z := FindZadig()
