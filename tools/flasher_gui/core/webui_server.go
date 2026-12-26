@@ -1869,6 +1869,28 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		_, _ = w.Write(data)
 	})
 
+	mux.HandleFunc("/logo.png", func(w http.ResponseWriter, r *http.Request) {
+		data, err := webuiFS.ReadFile("webui/logo.png")
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "max-age=86400")
+		_, _ = w.Write(data)
+	})
+
+	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		data, err := webuiFS.ReadFile("webui/favicon.ico")
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/x-icon")
+		w.Header().Set("Cache-Control", "max-age=86400")
+		_, _ = w.Write(data)
+	})
+
 	// App Store icon endpoint (bundled/local first, then cloud icon proxy/cache)
 	mux.HandleFunc("/api/apps/icon/", func(w http.ResponseWriter, r *http.Request) {
 		slug := strings.TrimPrefix(r.URL.Path, "/api/apps/icon/")

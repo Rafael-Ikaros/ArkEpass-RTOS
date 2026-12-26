@@ -1,7 +1,9 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -267,10 +269,62 @@ func TestWebUIDiscoverButtonEmbedded(t *testing.T) {
 		`body.is-mobile .page-hdr{flex-direction:row;flex-wrap:wrap`,
 		`body.is-mobile .mob-span-2{grid-column:1 / -1}`,
 		`body.is-mobile #ops-faction-seg{flex-wrap:nowrap;overflow-x:auto`,
+		`id="nav-item-device"`,
+		`id="nav-item-content"`,
+		`id="nav-item-firmware"`,
+		`id="desk-subnav-device"`,
+		`id="desk-subnav-content"`,
+		`id="desk-subnav-firmware"`,
+		`id="page-themes"`,
+		`id="page-bootanim"`,
+		`function goDesktopGroup(group)`,
+		`function renderThemesGrid()`,
+		`function renderBootAnimGrid()`,
+		`async function previewBootSplashStyle(style)`,
+		`href="/favicon.ico"`,
+		`src="/logo.png"`,
 	} {
 		if !strings.Contains(html, needle) {
 			t.Errorf("embedded webui/index.html missing expected marker %q", needle)
 		}
+	}
+}
+
+func TestWebUIIconAssetsServed(t *testing.T) {
+	app := newAppState()
+	baseURL, srv, err := app.startHTTPServer()
+	if err != nil {
+		t.Fatalf("startHTTPServer failed: %v", err)
+	}
+	defer func() {
+		app.shutdown()
+		_ = srv.Close()
+	}()
+
+	resp, err := http.Get(baseURL + "/logo.png")
+	if err != nil {
+		t.Fatalf("GET /logo.png failed: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("GET /logo.png status=%d ct=%q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	if !bytes.HasPrefix(body, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}) {
+		t.Fatalf("/logo.png does not have PNG header (%d bytes)", len(body))
+	}
+
+	resp, err = http.Get(baseURL + "/favicon.ico")
+	if err != nil {
+		t.Fatalf("GET /favicon.ico failed: %v", err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/x-icon" {
+		t.Fatalf("GET /favicon.ico status=%d ct=%q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	if !bytes.HasPrefix(body, []byte{0x00, 0x00, 0x01, 0x00}) {
+		t.Fatalf("/favicon.ico does not have ICO header (%d bytes)", len(body))
 	}
 }
 

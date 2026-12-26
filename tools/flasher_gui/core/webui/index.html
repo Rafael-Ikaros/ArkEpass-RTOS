@@ -4,6 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ArkEPass 统一桌面工具箱</title>
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="icon" type="image/png" href="/logo.png">
 <style>
 :root{
   --bg:#0b0f17;
@@ -55,7 +57,8 @@ button.sm{padding:5px 10px;font-size:12px}
 /* Top bar */
 .topbar{display:flex;align-items:center;justify-content:space-between;padding:0 16px;background:var(--panel);border-bottom:1px solid var(--border);gap:12px}
 .brand{display:flex;align-items:center;gap:10px}
-.brand-mark{width:28px;height:28px;border-radius:7px;background:linear-gradient(135deg,#0ea5e9,#2563eb);display:grid;place-items:center;font-weight:800;font-size:13px;color:#fff;box-shadow:0 0 14px rgba(14,165,233,.35)}
+.brand-mark{width:30px;height:30px;border-radius:8px;background:linear-gradient(145deg,rgba(248,250,252,.14),rgba(56,189,248,.10));border:1px solid rgba(148,163,184,.22);display:grid;place-items:center;overflow:hidden;padding:2px;box-shadow:0 0 14px rgba(56,189,248,.22)}
+.brand-mark img{width:100%;height:100%;object-fit:contain;display:block;filter:drop-shadow(0 1px 3px rgba(0,0,0,.35))}
 .brand-title{font-weight:700;font-size:14.5px;letter-spacing:.3px}
 .brand-ver{font-size:11px;color:var(--accent);background:var(--accent-bg);border:1px solid rgba(56,189,248,.28);padding:1px 7px;border-radius:99px;font-family:var(--mono)}
 .dev-pills{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -117,6 +120,53 @@ button.sm{padding:5px 10px;font-size:12px}
 .subtabs{display:inline-flex;background:#0e1524;border:1px solid var(--border);border-radius:8px;padding:3px;gap:3px}
 .subtab{padding:6px 14px;border-radius:6px;border:none;background:transparent;color:var(--muted);font-size:12.5px}
 .subtab.active{background:var(--accent-bg);color:#e0f2fe;border:1px solid rgba(56,189,248,.3)}
+
+/* Desktop grouped sub-navigation bar */
+.desk-subnav-wrap{
+  display:none;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  max-width:1180px;margin:0 auto 14px;padding:6px 8px;
+  background:#0e1524;border:1px solid var(--border);border-radius:10px;
+}
+.desk-subnav-wrap.show{display:flex}
+.desk-subnav-tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.desk-subnav-btn{
+  padding:6px 13px;border-radius:7px;border:1px solid transparent;
+  background:transparent;color:var(--muted);font-size:12.5px;font-weight:600;
+  display:inline-flex;align-items:center;gap:6px;cursor:pointer;transition:all .14s;
+}
+.desk-subnav-btn:hover{background:rgba(148,163,184,.08);color:var(--text);border-color:transparent}
+.desk-subnav-btn.active{background:var(--accent-bg);border-color:rgba(56,189,248,.36);color:#e0f2fe}
+.dsub-badge{
+  font-size:10px;font-family:var(--mono);font-weight:700;
+  padding:1px 6px;border-radius:99px;background:rgba(56,189,248,.22);color:#7dd3fc;display:none;
+}
+.dsub-badge.warn{background:var(--amber-bg);color:#fcd34d}
+.dsub-badge.ok{background:var(--green-bg);color:#86efac}
+.dsub-badge.show{display:inline-block}
+.desk-subnav-hint{font-size:11.5px;color:var(--dim);padding-right:6px}
+
+/* Boot animation built-in style preview cards */
+.bootanim-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.bootanim-card{
+  background:#0f172a;border:1px solid var(--border);border-radius:10px;
+  padding:13px 14px;display:flex;flex-direction:column;gap:10px;transition:all .15s;
+}
+.bootanim-card:hover{border-color:rgba(56,189,248,.38)}
+.bootanim-card.active-style{border-color:rgba(34,197,94,.52);background:linear-gradient(150deg,rgba(34,197,94,.08),#0f172a)}
+.bootanim-preview{
+  height:118px;border-radius:8px;border:1px solid var(--border);overflow:hidden;
+  display:flex;flex-direction:column;justify-content:center;align-items:center;padding:12px;
+  position:relative;
+}
+.bootanim-preview.clean{background:radial-gradient(circle at 50% 42%,#152542,#070b14 75%)}
+.bootanim-preview.bios{
+  background:#060a12;align-items:flex-start;justify-content:flex-start;
+  font-family:var(--mono);font-size:11px;line-height:1.45;color:#7dd3fc;
+}
+.bootanim-bios-bar{
+  width:100%;height:5px;border-radius:99px;background:#1e293b;overflow:hidden;margin-top:auto;
+}
+.bootanim-bios-bar>i{display:block;width:74%;height:100%;background:linear-gradient(90deg,#0ea5e9,#22c55e)}
 
 /* Segmented pills */
 .seg{display:flex;gap:6px;flex-wrap:wrap}
@@ -296,12 +346,13 @@ details.adv-fold[open] summary{margin-bottom:8px;color:var(--text)}
   padding:22px 18px 18px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;
 }
 .about-logo{
-  width:72px;height:72px;border-radius:20px;
-  background:linear-gradient(135deg,#0ea5e9,#2563eb);
+  width:78px;height:78px;border-radius:20px;padding:6px;
+  background:linear-gradient(145deg,rgba(248,250,252,.16),rgba(56,189,248,.10));
+  border:1px solid rgba(148,163,184,.26);
   display:grid;place-items:center;
-  box-shadow:0 10px 28px rgba(14,165,233,.32), inset 0 1px 0 rgba(255,255,255,.25);
+  box-shadow:0 12px 30px rgba(14,165,233,.24), inset 0 1px 0 rgba(255,255,255,.18);
 }
-.about-logo svg{width:42px;height:42px;color:#fff}
+.about-logo img{width:100%;height:100%;object-fit:contain;display:block;filter:drop-shadow(0 3px 8px rgba(0,0,0,.4))}
 .about-name{font-size:19px;font-weight:800;letter-spacing:.4px}
 .about-desc{font-size:12.5px;color:var(--muted);max-width:440px;line-height:1.55}
 .about-ver-row{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap}
@@ -381,8 +432,7 @@ body.is-mobile #ops-faction-seg{flex-wrap:nowrap;overflow-x:auto;-webkit-overflo
 body.is-mobile #ops-faction-seg::-webkit-scrollbar{display:none}
 body.is-mobile #ops-faction-seg button{flex-shrink:0}
 body.is-mobile .about-hero{padding:16px 14px 14px;gap:8px}
-body.is-mobile .about-logo{width:60px;height:60px;border-radius:16px}
-body.is-mobile .about-logo svg{width:34px;height:34px}
+body.is-mobile .about-logo{width:64px;height:64px;border-radius:16px;padding:5px}
 body.is-mobile #btn-about-self-upd{flex:1 1 100% !important}
 body.is-mobile input:not([type="checkbox"]):not([type="radio"]),
 body.is-mobile select,
@@ -397,17 +447,23 @@ body.is-mobile #ops-search{max-width:none !important;width:100%}
 body.is-mobile #bambu-region-field{max-width:none !important}
 body.is-mobile #fw-variant-seg{max-width:none !important;width:100%}
 body.is-mobile #toast{left:12px;right:12px;bottom:calc(72px + env(safe-area-inset-bottom,0px));text-align:center}
-body.is-mobile .mob-dev-seg-wrap.show,
-body.is-mobile .mob-res-seg-wrap.show{
+body.is-mobile .mob-dev-seg-wrap.show{
   display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;
   max-width:1180px;margin:0 auto 10px;padding:4px;
   background:#0e1524;border:1px solid var(--border);border-radius:10px;
 }
+body.is-mobile .mob-res-seg-wrap.show{
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;
+  max-width:1180px;margin:0 auto 10px;padding:4px;
+  background:#0e1524;border:1px solid var(--border);border-radius:10px;
+}
+body.is-mobile .desk-subnav-wrap{display:none !important}
+body.is-mobile .bootanim-grid{grid-template-columns:1fr}
 body.is-mobile .mob-dev-seg-wrap button,
 body.is-mobile .mob-res-seg-wrap button{
   min-height:36px;border-radius:7px;border:1px solid transparent;
-  background:transparent;color:var(--muted);font-size:13px;font-weight:700;
-  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  background:transparent;color:var(--muted);font-size:12.5px;font-weight:700;padding:4px 4px;
+  display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:0;
 }
 body.is-mobile .mob-dev-seg-wrap button.active,
 body.is-mobile .mob-res-seg-wrap button.active{
@@ -483,6 +539,8 @@ body.is-mobile .mobile-nav{
 
   .workspace{grid-template-columns:1fr}
   .sidebar{display:none}
+  .desk-subnav-wrap{display:none !important}
+  .bootanim-grid{grid-template-columns:1fr}
   .main{padding:10px 12px calc(82px + env(safe-area-inset-bottom,0px));overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;scrollbar-width:none}
   .main::-webkit-scrollbar{display:none}
   .page{gap:10px;min-width:0}
@@ -568,10 +626,10 @@ body.is-mobile .mobile-nav{
   <header class="topbar">
     <div class="brand">
       <div class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>
+        <img src="/logo.png" alt="ArkEPass">
       </div>
       <div style="min-width:0">
-        <div class="brand-title"><span id="brand-title-txt">ArkEPass 统一桌面工具箱</span> <span class="brand-ver" id="brand-ver">v1.3.0</span></div>
+        <div class="brand-title"><span id="brand-title-txt">ArkEPass 统一桌面工具箱</span> <span class="brand-ver" id="brand-ver">v1.3.1</span></div>
       </div>
     </div>
     <div class="dev-pills">
@@ -593,48 +651,31 @@ body.is-mobile .mobile-nav{
 
   <!-- WORKSPACE -->
   <div class="workspace">
-    <!-- SIDEBAR -->
+    <!-- SIDEBAR (Streamlined 4 primary modules + About) -->
     <aside class="sidebar">
-      <div class="nav-item active" data-page="overview" onclick="go('overview')">
+      <div class="nav-item active" data-group="device" id="nav-item-device" onclick="goDesktopGroup('device')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-        <span>设备总览与遥控</span>
+        <span>设备与连接</span>
       </div>
-      <div class="nav-item" data-page="wifi" onclick="go('wifi')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
-        <span>Wi-Fi 无线配网</span>
+      <div class="nav-item" data-group="content" id="nav-item-content" onclick="goDesktopGroup('content')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+        <span>内容与素材中心</span>
+        <span class="nav-badge badge info" id="nav-content-badge"></span>
       </div>
-      <div class="nav-item" data-page="flash" id="nav-item-flash" onclick="go('flash')">
+      <div class="nav-item" data-group="firmware" id="nav-item-firmware" onclick="goDesktopGroup('firmware')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-        <span id="nav-flash-label">固件烧录中心</span>
+        <span id="nav-flash-label">固件与升级中心</span>
         <span class="nav-badge badge warn" id="nav-flash-badge"></span>
       </div>
-      <div class="nav-item" data-page="apps" onclick="go('apps')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
-        <span>应用商店与拓竹</span>
-        <span class="nav-badge badge info" id="nav-apps-badge"></span>
-      </div>
-      <div class="nav-item" data-page="operators" onclick="go('operators')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-        <span>干员素材库</span>
-        <span class="nav-badge badge info" id="nav-ops-badge"></span>
-      </div>
-      <div class="nav-item" data-page="companion" id="nav-item-companion" onclick="go('companion')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-        <span>投屏与性能监控</span>
-      </div>
-      <div class="nav-item" data-page="update" id="nav-item-update" onclick="go('update')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        <span>软件与固件更新</span>
-        <span class="nav-badge badge warn" id="nav-update-badge"></span>
+      <div class="nav-item" data-group="tools" data-page="tools" id="nav-item-tools" onclick="go('tools')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+        <span id="nav-tools-label">维护与高级工具</span>
       </div>
       <div class="nav-sep"></div>
-      <div class="nav-item" data-page="tools" id="nav-item-tools" onclick="go('tools')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
-        <span id="nav-tools-label">驱动与高级工具</span>
-      </div>
-      <div class="nav-item" data-page="about" id="nav-item-about" onclick="go('about')">
+      <div class="nav-item" data-group="about" data-page="about" id="nav-item-about" onclick="go('about')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
         <span>关于</span>
+        <span class="nav-badge badge warn" id="nav-about-badge"></span>
       </div>
 
       <div class="sidebar-foot">
@@ -660,16 +701,46 @@ body.is-mobile .mobile-nav{
         </div>
       </div>
 
+      <!-- DESKTOP GROUPED SUB-NAVIGATION BARS -->
+      <div class="desk-subnav-wrap show" id="desk-subnav-device">
+        <div class="desk-subnav-tabs">
+          <button class="desk-subnav-btn active" data-page="overview" onclick="go('overview')">设备总览与遥控</button>
+          <button class="desk-subnav-btn" data-page="wifi" onclick="go('wifi')">Wi-Fi 无线配网</button>
+          <button class="desk-subnav-btn" id="dsub-companion" data-page="companion" onclick="go('companion')">投屏与性能监控</button>
+        </div>
+        <span class="desk-subnav-hint">设备与连接</span>
+      </div>
+
+      <div class="desk-subnav-wrap" id="desk-subnav-content">
+        <div class="desk-subnav-tabs">
+          <button class="desk-subnav-btn" data-page="operators" onclick="go('operators')"><span>干员素材库</span><span class="dsub-badge" id="dsub-ops-badge"></span></button>
+          <button class="desk-subnav-btn" data-page="themes" onclick="go('themes')"><span>主题素材库</span><span class="dsub-badge" id="dsub-themes-badge"></span></button>
+          <button class="desk-subnav-btn" data-page="bootanim" onclick="go('bootanim')"><span>开机动画库</span><span class="dsub-badge" id="dsub-bootanim-badge"></span></button>
+          <button class="desk-subnav-btn" data-page="apps" onclick="go('apps')"><span>应用商店与拓竹</span><span class="dsub-badge" id="dsub-apps-badge"></span></button>
+        </div>
+        <span class="desk-subnav-hint">内容与素材中心</span>
+      </div>
+
+      <div class="desk-subnav-wrap" id="desk-subnav-firmware">
+        <div class="desk-subnav-tabs">
+          <button class="desk-subnav-btn" data-page="flash" onclick="go('flash')"><span id="dsub-flash-label">固件烧录与 OTA</span><span class="dsub-badge warn" id="dsub-flash-badge"></span></button>
+          <button class="desk-subnav-btn" id="dsub-update" data-page="update" onclick="go('update')"><span>软件更新与缓存</span><span class="dsub-badge warn" id="dsub-update-badge"></span></button>
+        </div>
+        <span class="desk-subnav-hint">固件与升级中心</span>
+      </div>
+
       <!-- MOBILE DEVICE TAB SUB-SWITCHER (Device Control | Wi-Fi Provisioning) -->
       <div class="mob-dev-seg-wrap" id="mob-dev-seg-wrap">
         <button id="mob-seg-device" class="active" onclick="go('overview')">设备状态与控制</button>
         <button id="mob-seg-wifi" onclick="go('wifi')">Wi-Fi 无线配网</button>
       </div>
 
-      <!-- MOBILE RESOURCES TAB SUB-SWITCHER (Operators Library | App Store) -->
+      <!-- MOBILE RESOURCES TAB SUB-SWITCHER (Operators | Themes | BootAnim | Apps) -->
       <div class="mob-res-seg-wrap" id="mob-res-seg-wrap">
-        <button id="mob-seg-ops" class="active" onclick="go('operators')"><span>干员素材库</span><span class="mob-seg-badge" id="mob-seg-ops-badge"></span></button>
-        <button id="mob-seg-apps" onclick="go('apps')"><span>应用商店</span><span class="mob-seg-badge" id="mob-seg-apps-badge"></span></button>
+        <button id="mob-seg-ops" class="active" onclick="go('operators')"><span>干员</span><span class="mob-seg-badge" id="mob-seg-ops-badge"></span></button>
+        <button id="mob-seg-themes" onclick="go('themes')"><span>主题</span><span class="mob-seg-badge" id="mob-seg-themes-badge"></span></button>
+        <button id="mob-seg-bootanim" onclick="go('bootanim')"><span>开机动画</span><span class="mob-seg-badge" id="mob-seg-bootanim-badge"></span></button>
+        <button id="mob-seg-apps" onclick="go('apps')"><span>应用</span><span class="mob-seg-badge" id="mob-seg-apps-badge"></span></button>
       </div>
 
       <!-- PAGE 1: OVERVIEW & VIRTUAL REMOTE -->
@@ -1334,6 +1405,176 @@ body.is-mobile .mobile-nav{
         </div>
       </section>
 
+      <!-- PAGE 3.6: THEME ASSET LIBRARY (#18) -->
+      <section class="page" id="page-themes">
+        <div class="page-hdr">
+          <div>
+            <h1>主题素材库</h1>
+            <p>浏览并推送通行证主题/界面皮肤素材包到板载 Flash 或 TF 卡，同时支持快捷进入 MTP 传素材与设备显示状态查询</p>
+          </div>
+          <div class="row">
+            <button class="sm amber mob-hide" id="btn-themes-to-epm" style="display:none" onclick="remoteCmd('usb mode epm')">一键切到 EPM 模式</button>
+            <button class="sm mob-hide" onclick="remoteCmd('usb mode mtp')">切到 MTP 传素材</button>
+            <button class="sm mob-hide" onclick="openStoreBranch('operators')">查看素材仓库</button>
+            <button class="sm primary" id="btn-themes-sync" onclick="refreshCloudStore('operators')">同步素材库</button>
+          </div>
+        </div>
+
+        <div class="prog-wrap" id="themes-dl-box" style="display:none">
+          <div class="row spread">
+            <span id="themes-dl-stage" style="font-weight:600;font-size:12.5px">正在下载主题素材包...</span>
+            <span id="themes-dl-pct" style="font-family:var(--mono);color:var(--accent)">0%</span>
+          </div>
+          <div class="prog-bar"><div class="prog-fill" id="themes-dl-bar"></div></div>
+        </div>
+
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">
+              <span>云端主题与皮肤包</span>
+              <span class="badge info" id="themes-branch-badge">未同步</span>
+              <span class="badge mob-hide" id="themes-epm-badge">未连接</span>
+            </div>
+            <div class="row">
+              <div class="seg">
+                <button id="themes-dst-flash" class="active" onclick="setOpsTargetSD(false)">推到 Flash</button>
+                <button id="themes-dst-sd" onclick="setOpsTargetSD(true)">推到 TF 卡</button>
+              </div>
+              <button class="sm mob-hide" onclick="apiPost('/api/epm/probe',{})">探测设备</button>
+            </div>
+          </div>
+
+          <div class="store-bar">
+            <div class="row" style="flex:1;min-width:0;width:100%">
+              <input id="themes-search" placeholder="搜索主题名称、风格、作者或标签..." style="max-width:320px" oninput="renderThemesGrid()">
+              <button class="sm" onclick="go('operators')">浏览全部干员素材</button>
+            </div>
+            <div class="card-sub mob-hide">自动筛选含 <code style="font-family:var(--mono)">theme / 主题 / skin</code> 分类或标签的素材包</div>
+          </div>
+
+          <div class="kv" id="themes-err-box" style="display:none;border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.08);color:#fde68a"></div>
+
+          <div class="op-grid" id="themes-grid"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">板端素材与主题快捷控制</div>
+            <span class="badge">经 RNDIS / Wi-Fi / EPM</span>
+          </div>
+          <div class="row">
+            <button class="sm" onclick="remoteCmd('catalog')">查看板端素材目录</button>
+            <button class="sm" onclick="remoteCmd('catalog save')">重建目录缓存</button>
+            <button class="sm" onclick="remoteCmd('disp stat')">查看屏幕/显示参数</button>
+            <button class="sm" onclick="remoteCmd('ui scr set')">打开设备系统设置</button>
+            <button class="sm primary" onclick="remoteCmd('usb mode mtp')">切换 USB MTP 手动拷贝</button>
+          </div>
+          <div class="card-sub">自定义主题包放入云端 <code style="font-family:var(--mono)">store-operators</code> 支线并添加 <code style="font-family:var(--mono)">"tags": ["theme"]</code> 或 <code style="font-family:var(--mono)">"faction": "主题"</code> 后会自动归类到此页，也可切至 MTP 直接拷贝至设备素材目录。</div>
+        </div>
+      </section>
+
+      <!-- PAGE 3.7: BOOT ANIMATION & SPLASH LIBRARY (#18) -->
+      <section class="page" id="page-bootanim">
+        <div class="page-hdr">
+          <div>
+            <h1>开机动画库</h1>
+            <p>一键切换并实机免重启预览板端开机动画风格（简洁 Logo / srgnboot BIOS 自检），同步管理云端开机动画素材包</p>
+          </div>
+          <div class="row">
+            <button class="sm" onclick="readBootSplashStyle(false)">读取当前开机风格</button>
+            <button class="sm mob-hide" onclick="openStoreBranch('operators')">查看素材仓库</button>
+            <button class="sm primary" id="btn-bootanim-sync" onclick="refreshCloudStore('operators')">同步素材库</button>
+          </div>
+        </div>
+
+        <!-- Built-in Firmware Boot Splash Switcher & Live Preview -->
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">
+              <span>内置开机动画风格（支持免重启实机预览）</span>
+              <span class="badge info" id="bootanim-style-badge">未读取</span>
+            </div>
+            <div class="row">
+              <button class="sm" onclick="readBootSplashStyle(false)">刷新状态</button>
+            </div>
+          </div>
+
+          <div class="bootanim-grid">
+            <div class="bootanim-card" id="bootanim-card-0">
+              <div class="bootanim-preview clean">
+                <div style="font-family:var(--mono);font-size:17px;font-weight:800;letter-spacing:2px;color:#e0f2fe">ARKEPASS</div>
+                <div style="font-size:11px;color:#7dd3fc;margin-top:4px;letter-spacing:1px">CLEAN LOGO · ALPHA FADE</div>
+              </div>
+              <div class="row spread">
+                <div style="font-weight:700;font-size:13.5px">简洁 Logo 启动</div>
+                <span class="badge" id="bootanim-badge-0">splash 0</span>
+              </div>
+              <div class="card-sub">开机居中显示品牌 Logo 并配合 18 帧硬件 Alpha 淡出直接进入主界面，视觉清爽无自检刷屏。</div>
+              <div class="row" style="margin-top:auto">
+                <button class="sm primary" style="flex:1" onclick="setBootSplashStyle(0)">设为默认开机风格</button>
+                <button class="sm" onclick="previewBootSplashStyle(0)">实机即时预览</button>
+              </div>
+            </div>
+
+            <div class="bootanim-card" id="bootanim-card-1">
+              <div class="bootanim-preview bios">
+                <div style="color:#38bdf8;font-weight:700">srgnboot // ARKEPASS RTOS BIOS</div>
+                <div style="color:#94a3b8;margin-top:3px">[OK] Display &amp; DEBE Ready</div>
+                <div style="color:#94a3b8">[OK] Media &amp; Assets · LVGL &amp; PRTS</div>
+                <div style="color:#86efac">[OK] Video Ready → Booting...</div>
+                <div class="bootanim-bios-bar"><i></i></div>
+              </div>
+              <div class="row spread">
+                <div style="font-weight:700;font-size:13.5px">srgnboot BIOS 自检动画</div>
+                <span class="badge" id="bootanim-badge-1">splash 1</span>
+              </div>
+              <div class="card-sub">极客终端自检风格：分 4 阶段实时呈现显示、媒体、LVGL 与视频管线加载进度并丝滑淡出。</div>
+              <div class="row" style="margin-top:auto">
+                <button class="sm primary" style="flex:1" onclick="setBootSplashStyle(1)">设为默认开机风格</button>
+                <button class="sm" onclick="previewBootSplashStyle(1)">实机即时预览</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="prog-wrap" id="bootanim-dl-box" style="display:none">
+          <div class="row spread">
+            <span id="bootanim-dl-stage" style="font-weight:600;font-size:12.5px">正在下载开机动画素材...</span>
+            <span id="bootanim-dl-pct" style="font-family:var(--mono);color:var(--accent)">0%</span>
+          </div>
+          <div class="prog-bar"><div class="prog-fill" id="bootanim-dl-bar"></div></div>
+        </div>
+
+        <!-- Cloud Boot Animation Packs -->
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">
+              <span>云端开机动画素材包</span>
+              <span class="badge info" id="bootanim-branch-badge">未同步</span>
+              <span class="badge mob-hide" id="bootanim-epm-badge">未连接</span>
+            </div>
+            <div class="row">
+              <div class="seg">
+                <button id="bootanim-dst-flash" class="active" onclick="setOpsTargetSD(false)">推到 Flash</button>
+                <button id="bootanim-dst-sd" onclick="setOpsTargetSD(true)">推到 TF 卡</button>
+              </div>
+              <button class="sm mob-hide" onclick="apiPost('/api/epm/probe',{})">探测设备</button>
+            </div>
+          </div>
+
+          <div class="store-bar">
+            <div class="row" style="flex:1;min-width:0;width:100%">
+              <input id="bootanim-search" placeholder="搜索开机动画名称、代号、作者或标签..." style="max-width:320px" oninput="renderBootAnimGrid()">
+            </div>
+            <div class="card-sub mob-hide">自动筛选含 <code style="font-family:var(--mono)">bootanim / splash / 开机动画</code> 分类或标签的素材包</div>
+          </div>
+
+          <div class="kv" id="bootanim-err-box" style="display:none;border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.08);color:#fde68a"></div>
+
+          <div class="op-grid" id="bootanim-grid"></div>
+        </div>
+      </section>
+
       <!-- PAGE 4: CAST, VDD, PCMON & TUNNEL -->
       <section class="page" id="page-companion">
         <div class="page-hdr">
@@ -1632,11 +1873,11 @@ body.is-mobile .mobile-nav{
       <section class="page" id="page-about">
         <div class="about-hero">
           <div class="about-logo" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2.5"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>
+            <img src="/logo.png" alt="EP设备管理器">
           </div>
           <div class="about-name">EP设备管理器</div>
           <div class="about-ver-row">
-            <span class="badge info" id="about-ver-badge" style="font-family:var(--mono)">v1.3.0</span>
+            <span class="badge info" id="about-ver-badge" style="font-family:var(--mono)">v1.3.1</span>
             <span class="badge" id="about-commit-txt" style="font-family:var(--mono);display:none"></span>
           </div>
           <div class="about-desc">面向 ArkEPass 电子通行证与拓展屏设备的跨平台工具，支持设备控制、Wi-Fi 配网、干员素材推送、应用管理与免拆机固件 OTA 升级。</div>
@@ -1791,6 +2032,27 @@ let CAPS = PREVIEW_MOBILE ? {...MOBILE_PREVIEW_CAPS} : {...DEFAULT_CAPS};
 let currentPage = 'overview';
 let lastMobileDevPage = 'overview';
 let lastMobileResPage = 'operators';
+const DESKTOP_GROUPS = {
+  device:   ['overview', 'wifi', 'companion'],
+  content:  ['operators', 'themes', 'bootanim', 'apps'],
+  firmware: ['flash', 'update'],
+  tools:    ['tools'],
+  about:    ['about']
+};
+const PAGE_TO_GROUP = {
+  overview: 'device', wifi: 'device', companion: 'device',
+  operators: 'content', themes: 'content', bootanim: 'content', apps: 'content',
+  flash: 'firmware', update: 'firmware',
+  tools: 'tools',
+  about: 'about'
+};
+const lastDesktopGroupPage = {
+  device: 'overview',
+  content: 'operators',
+  firmware: 'flash',
+  tools: 'tools',
+  about: 'about'
+};
 let navHistory = [];
 let lastBackExitTs = 0;
 let logSeq = 0;
@@ -1799,6 +2061,7 @@ let previewRot = 0;
 let autoSnapTimer = null;
 let selectedPrinterIdx = 0;
 let selectedWifiBSSID = '';
+let currentBootSplashStyle = null;
 
 function getCapabilities(s){
   const base = (s && s.capabilities) ? {...DEFAULT_CAPS, ...s.capabilities} : {...DEFAULT_CAPS};
@@ -1833,9 +2096,9 @@ function applyCapabilitiesUI(caps){
 
   const hasCompanion = !!(CAPS.cast || CAPS.pcmon);
   const hasTools = !!(CAPS.cli || CAPS.fel || CAPS.vdd);
-  setCapHidden('nav-item-companion', !hasCompanion);
+  setCapHidden('dsub-companion', !hasCompanion);
   setCapHidden('nav-item-tools', !hasTools);
-  setCapHidden('nav-item-update', isMob);
+  setCapHidden('dsub-update', isMob);
 
   // Overview / Wi-Fi / Apps portable copy
   const ovTitle = document.getElementById('ov-page-title');
@@ -1870,7 +2133,9 @@ function applyCapabilitiesUI(caps){
   setCapHidden('batch-collapse', !CAPS.batch_flash);
 
   const navFlashLbl = document.getElementById('nav-flash-label');
-  if(navFlashLbl) navFlashLbl.textContent = isOtaOnly ? 'OTA 升级' : '固件烧录中心';
+  if(navFlashLbl) navFlashLbl.textContent = isOtaOnly ? 'OTA 升级' : '固件与升级中心';
+  const dsubFlashLbl = document.getElementById('dsub-flash-label');
+  if(dsubFlashLbl) dsubFlashLbl.textContent = isOtaOnly ? 'OTA 升级' : '固件烧录与 OTA';
   const mnavFlashLbl = document.getElementById('mnav-flash-label');
   if(mnavFlashLbl) mnavFlashLbl.textContent = isOtaOnly ? '升级' : '烧录';
   const fTitle = document.getElementById('flash-page-title');
@@ -1910,7 +2175,7 @@ function applyCapabilitiesUI(caps){
   const tGrid = document.getElementById('tools-grid');
   if(tGrid) tGrid.classList.toggle('tools-single', hideDrivers);
   const tNavLbl = document.getElementById('nav-tools-label');
-  if(tNavLbl) tNavLbl.textContent = hideDrivers ? 'CLI 调试终端' : '驱动与高级工具';
+  if(tNavLbl) tNavLbl.textContent = hideDrivers ? 'CLI 调试终端' : '维护与高级工具';
   const tTitle = document.getElementById('tools-page-title');
   if(tTitle) tTitle.textContent = hideDrivers ? '设备 CLI 调试终端' : '驱动修复与高级调试工具';
   const tSub = document.getElementById('tools-page-sub');
@@ -1934,8 +2199,32 @@ function applyCapabilitiesUI(caps){
      (currentPage === 'update' && isMob)){
     go(currentPage === 'update' && isMob ? 'about' : 'overview');
   } else {
+    syncDesktopSubNavs();
     syncMobileSubNavs();
   }
+}
+
+function goDesktopGroup(group){
+  const pages = DESKTOP_GROUPS[group];
+  if(!pages || !pages.length) return;
+  let target = lastDesktopGroupPage[group] || pages[0];
+  if(target === 'companion' && !hasCap('cast') && !hasCap('pcmon')) target = 'overview';
+  if(target === 'update' && hasCap('mobile')) target = 'flash';
+  go(target);
+}
+
+function syncDesktopSubNavs(){
+  const grp = PAGE_TO_GROUP[currentPage] || 'device';
+  document.querySelectorAll('.sidebar .nav-item[data-group]').forEach(n=>{
+    n.classList.toggle('active', n.dataset.group === grp);
+  });
+  ['device', 'content', 'firmware'].forEach(g=>{
+    const wrap = document.getElementById('desk-subnav-' + g);
+    if(wrap) wrap.classList.toggle('show', grp === g);
+  });
+  document.querySelectorAll('.desk-subnav-btn[data-page]').forEach(btn=>{
+    btn.classList.toggle('active', btn.dataset.page === currentPage);
+  });
 }
 
 function toggleMobFold(id, forceOpen){
@@ -1955,9 +2244,11 @@ function syncMobileSubNavs(){
   document.getElementById('mob-seg-wifi')?.classList.toggle('active', currentPage === 'wifi');
 
   const resWrap = document.getElementById('mob-res-seg-wrap');
-  const inResGroup = (currentPage === 'operators' || currentPage === 'apps');
+  const inResGroup = (currentPage === 'operators' || currentPage === 'themes' || currentPage === 'bootanim' || currentPage === 'apps');
   if(resWrap) resWrap.classList.toggle('show', inResGroup);
   document.getElementById('mob-seg-ops')?.classList.toggle('active', currentPage === 'operators');
+  document.getElementById('mob-seg-themes')?.classList.toggle('active', currentPage === 'themes');
+  document.getElementById('mob-seg-bootanim')?.classList.toggle('active', currentPage === 'bootanim');
   document.getElementById('mob-seg-apps')?.classList.toggle('active', currentPage === 'apps');
 }
 
@@ -1972,7 +2263,7 @@ function goMobileDeviceTab(){
 }
 
 function goMobileResourceTab(){
-  if(currentPage === 'operators' || currentPage === 'apps'){
+  if(currentPage === 'operators' || currentPage === 'themes' || currentPage === 'bootanim' || currentPage === 'apps'){
     return;
   }
   go(lastMobileResPage || 'operators');
@@ -2232,12 +2523,14 @@ function go(page, opts){
     }
   }
   currentPage = page;
+  const grp = PAGE_TO_GROUP[page];
+  if(grp) lastDesktopGroupPage[grp] = page;
   if(page === 'overview' || page === 'wifi') lastMobileDevPage = page;
-  if(page === 'operators' || page === 'apps') lastMobileResPage = page;
-  document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active', n.dataset.page===page));
+  if(page === 'operators' || page === 'themes' || page === 'bootanim' || page === 'apps') lastMobileResPage = page;
+  syncDesktopSubNavs();
   let mnavActive = page;
   if(page === 'wifi') mnavActive = 'overview';
-  else if(page === 'operators' || page === 'apps') mnavActive = 'resources';
+  else if(page === 'operators' || page === 'themes' || page === 'bootanim' || page === 'apps') mnavActive = 'resources';
   document.querySelectorAll('.mnav-item[data-page]').forEach(n=>n.classList.toggle('active', n.dataset.page===mnavActive));
   document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active', p.id==='page-'+page));
   syncMobileSubNavs();
@@ -2249,7 +2542,10 @@ function go(page, opts){
     else apiPost('/api/epm/probe',{quiet:true});
     if(hasCap('mobile') && S && S.update && !S.update.manifest_ready && !S.update.checking) checkUpdates();
   }
-  if(page==='apps' || page==='operators') apiPost('/api/epm/probe',{quiet:true});
+  if(page==='apps' || page==='operators' || page==='themes' || page==='bootanim') apiPost('/api/epm/probe',{quiet:true});
+  if(page==='bootanim' && currentBootSplashStyle === null && S && ((hasCap('rndis') && S.rndis && S.rndis.online) || (S.epm && S.epm.connected))){
+    readBootSplashStyle(true);
+  }
   if(page==='companion' && hasCap('cast')) apiPost('/api/cast/refresh',{quiet:true});
   if(page==='wifi') apiPost('/api/wifi/status',{quiet:true});
   if((page==='update' || page==='about') && S && S.update && !S.update.manifest_ready && !S.update.checking) checkUpdates();
@@ -2366,8 +2662,10 @@ function setAppsFilter(f){
 }
 function setOpsTargetSD(toSD){
   opsToSD = !!toSD;
-  document.getElementById('ops-dst-flash')?.classList.toggle('active', !opsToSD);
-  document.getElementById('ops-dst-sd')?.classList.toggle('active', opsToSD);
+  ['ops', 'themes', 'bootanim'].forEach(prefix=>{
+    document.getElementById(prefix + '-dst-flash')?.classList.toggle('active', !opsToSD);
+    document.getElementById(prefix + '-dst-sd')?.classList.toggle('active', opsToSD);
+  });
 }
 function setOpsFaction(f){
   opsFaction = f || '';
@@ -2527,6 +2825,177 @@ function renderOperatorsGrid(){
       </div>`;
     grid.appendChild(card);
   });
+}
+
+function isThemeAsset(op){
+  const hay = [op.faction, op.id, op.code_name, ...(op.tags || [])].join(' ');
+  return /theme|主题|skin|皮肤|overlay|界面套图/i.test(hay);
+}
+
+function isBootAnimAsset(op){
+  const hay = [op.faction, op.id, op.code_name, ...(op.tags || [])].join(' ');
+  return /bootanim|boot_anim|splash|开机|启动动画|过场/i.test(hay);
+}
+
+function buildAssetPackCard(op, dlBusy, epmBusy, defaultDesc){
+  const card = document.createElement('div');
+  const installed = !!(op.installed_flash || op.installed_sd);
+  card.className = 'op-card' + (installed ? ' installed' : '');
+  const idEsc = escHtml(op.id);
+  const nameEsc = escHtml(op.name || op.id);
+  const phText = escHtml(op.code_name || op.name || op.id);
+  const leftBadge = op.faction ? `<span class="badge info">${escHtml(op.faction)}</span>` : '<span></span>';
+  let rightBadge = op.cached ? '<span class="badge ok">已缓存</span>' : '<span class="badge">云端</span>';
+  if(op.installed_flash && op.installed_sd) rightBadge = '<span class="badge ok">已装 Flash+TF</span>';
+  else if(op.installed_sd) rightBadge = '<span class="badge ok">已装 TF 卡</span>';
+  else if(op.installed_flash) rightBadge = '<span class="badge ok">已装 Flash</span>';
+  const tags = [];
+  if(op.resolution) tags.push(op.resolution);
+  if(op.version) tags.push('v' + op.version);
+  if(op.file_count) tags.push(op.file_count + ' 文件');
+  (op.tags || []).slice(0, 3).forEach(t=>tags.push(t));
+  const coverHtml = op.has_preview
+    ? `<img src="/api/store/operators/preview/${idEsc}" alt="${nameEsc}" onerror="this.style.display='none';this.nextElementSibling.style.display='block'"><div class="op-cover-ph" style="display:none">${phText}</div>`
+    : `<div class="op-cover-ph">${phText}</div>`;
+  const metaLine = [op.author ? '作者: ' + op.author : '', op.size ? fmtSize(op.size) : ''].filter(Boolean).join(' · ');
+  const dis = (dlBusy || epmBusy) ? 'disabled' : '';
+  card.innerHTML = `
+    <div class="op-cover">
+      ${coverHtml}
+      <div class="op-cover-badges">${leftBadge}${rightBadge}</div>
+    </div>
+    <div class="op-body">
+      <div class="op-title"><span>${nameEsc}</span><span style="font-family:var(--mono);font-size:11px;color:var(--dim)">${escHtml(op.code_name || op.id)}</span></div>
+      <div class="op-sub">${escHtml(op.desc || defaultDesc)}</div>
+      <div class="op-tags">${tags.map(t=>`<span class="op-tag">${escHtml(t)}</span>`).join('')}</div>
+      <div class="op-foot">
+        <div class="card-sub" style="font-family:var(--mono)">${escHtml(metaLine || op.id)}</div>
+        <div class="row">
+          <button class="sm primary" style="flex:1" ${dis} onclick="installCloudOp('${idEsc}')">${op.cached ? '推送到设备' : '下载并推送'}</button>
+          ${!op.cached ? `<button class="sm" ${dis} onclick="downloadCloudOp('${idEsc}')">仅缓存</button>` : ''}
+          ${installed ? `<button class="sm danger" ${dis} onclick="uninstallCloudOp('${idEsc}','${nameEsc}')">卸载</button>` : ''}
+        </div>
+      </div>
+    </div>`;
+  return card;
+}
+
+function renderThemesGrid(){
+  const grid = document.getElementById('themes-grid');
+  if(!grid) return;
+  const st = lastStoreState || {};
+  const allOps = st.operators || [];
+  const themes = allOps.filter(isThemeAsset);
+  const q = (document.getElementById('themes-search')?.value || '').trim().toLowerCase();
+  const dlBusy = !!st.downloading;
+  const epmBusy = !!(S && S.busy);
+  const filtered = themes.filter(op=>{
+    if(!q) return true;
+    const hay = [op.id, op.name, op.code_name, op.faction, op.author, op.desc, ...(op.tags||[])].join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+  grid.innerHTML = '';
+  if(!allOps.length){
+    grid.innerHTML = `<div class="card-sub" style="grid-column:1 / -1;padding:14px 4px;line-height:1.7;text-align:center">暂无云端主题素材，点击右上角「同步素材库」拉取 <code style="font-family:var(--mono)">store-operators</code> 支线索引。</div>`;
+    return;
+  }
+  if(!themes.length){
+    grid.innerHTML = `<div class="card-sub" style="grid-column:1 / -1;padding:14px 4px;line-height:1.7;text-align:center">当前云端索引包含 ${allOps.length} 个干员素材，暂未标记独立主题包（<code style="font-family:var(--mono)">tags: ["theme"]</code>）。可前往「干员素材库」浏览全部素材，或切至 MTP 模式手动导入。</div>`;
+    return;
+  }
+  if(!filtered.length){
+    grid.innerHTML = '<div class="card-sub" style="grid-column:1 / -1;padding:12px 4px;text-align:center">没有匹配的主题素材，请调整搜索关键词。</div>';
+    return;
+  }
+  filtered.forEach(op=>grid.appendChild(buildAssetPackCard(op, dlBusy, epmBusy, 'ArkEPass 通行证主题与界面皮肤素材包')));
+}
+
+function renderBootAnimGrid(){
+  const grid = document.getElementById('bootanim-grid');
+  if(!grid) return;
+  const st = lastStoreState || {};
+  const allOps = st.operators || [];
+  const anims = allOps.filter(isBootAnimAsset);
+  const q = (document.getElementById('bootanim-search')?.value || '').trim().toLowerCase();
+  const dlBusy = !!st.downloading;
+  const epmBusy = !!(S && S.busy);
+  const filtered = anims.filter(op=>{
+    if(!q) return true;
+    const hay = [op.id, op.name, op.code_name, op.faction, op.author, op.desc, ...(op.tags||[])].join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+  grid.innerHTML = '';
+  if(!allOps.length){
+    grid.innerHTML = `<div class="card-sub" style="grid-column:1 / -1;padding:14px 4px;line-height:1.7;text-align:center">上方内置开机风格可直接切换与预览；如需云端自定义开机动画包，点击右上角「同步素材库」拉取。</div>`;
+    return;
+  }
+  if(!anims.length){
+    grid.innerHTML = `<div class="card-sub" style="grid-column:1 / -1;padding:14px 4px;line-height:1.7;text-align:center">当前云端仓库暂未发布独立开机动画包（支持 <code style="font-family:var(--mono)">tags: ["bootanim"]</code> 或 <code style="font-family:var(--mono)">"splash"</code> 自动识别）。上方两种内置开机风格已可立即切换与实机预览。</div>`;
+    return;
+  }
+  if(!filtered.length){
+    grid.innerHTML = '<div class="card-sub" style="grid-column:1 / -1;padding:12px 4px;text-align:center">没有匹配的开机动画素材，请调整搜索关键词。</div>';
+    return;
+  }
+  filtered.forEach(op=>grid.appendChild(buildAssetPackCard(op, dlBusy, epmBusy, 'ArkEPass 自定义开机动画 / Splash 素材包')));
+}
+
+function applyBootSplashStyleUI(style){
+  const st = (style === 0 || style === 1) ? style : null;
+  currentBootSplashStyle = st;
+  const badge = document.getElementById('bootanim-style-badge');
+  if(badge){
+    if(st === 0){ badge.className = 'badge ok'; badge.textContent = '当前默认: 简洁 Logo (0)'; }
+    else if(st === 1){ badge.className = 'badge ok'; badge.textContent = '当前默认: srgnboot BIOS (1)'; }
+    else { badge.className = 'badge info'; badge.textContent = '未读取'; }
+  }
+  [0, 1].forEach(i=>{
+    document.getElementById('bootanim-card-' + i)?.classList.toggle('active-style', st === i);
+    const b = document.getElementById('bootanim-badge-' + i);
+    if(b){
+      b.className = 'badge ' + (st === i ? 'ok' : '');
+      b.textContent = st === i ? `当前默认 · splash ${i}` : `splash ${i}`;
+    }
+  });
+}
+
+async function readBootSplashStyle(quiet){
+  const j = await apiPost('/api/remote/cmd', {cmd: 'splash'});
+  if(!j || j.error){
+    if(!quiet) toast('读取开机风格失败：请确认设备已通过 RNDIS / Wi-Fi / EPM 连接');
+    return;
+  }
+  const txt = (j.output || '').trim();
+  const m = txt.match(/boot_style\s*=\s*([01])/i);
+  if(m){
+    const st = parseInt(m[1], 10);
+    applyBootSplashStyleUI(st);
+    if(!quiet) toast(`当前板端开机风格：${st === 1 ? 'srgnboot BIOS 自检 (1)' : '简洁 Logo (0)'}`);
+  } else if(!quiet && txt){
+    toast(txt.split('\n')[0]);
+  }
+}
+
+async function setBootSplashStyle(style){
+  const label = style === 1 ? 'srgnboot BIOS 自检动画' : '简洁 Logo 启动';
+  const j = await remoteCmd('splash ' + style);
+  if(!j || j.error) return;
+  const txt = (j.output || '').trim();
+  if(/set to\s+[01]/i.test(txt) || /rc=0/i.test(txt)){
+    applyBootSplashStyleUI(style);
+    toast('已设为默认开机风格：' + label);
+  } else if(txt){
+    toast(txt.split('\n')[0]);
+  }
+}
+
+async function previewBootSplashStyle(style){
+  const label = style === 1 ? 'srgnboot BIOS 自检动画' : '简洁 Logo 启动';
+  toast('正在设备屏幕上实时预览：' + label + '...');
+  const j = await remoteCmd('splash preview ' + style);
+  if(!j || j.error) return;
+  const txt = (j.output || '').trim();
+  if(/done/i.test(txt)) toast('预览播放完成：' + label);
 }
 
 function toggleBatchPanel(forceOpen){
@@ -3046,8 +3515,10 @@ function renderState(s){
   document.getElementById('pill-fel-txt').textContent = s.fel.connected ? ('FEL: '+(s.fel.soc||'已连接')) : 'FEL 未连接';
 
   const navBadge = document.getElementById('nav-flash-badge');
+  const dsubFlashB = document.getElementById('dsub-flash-badge');
   const mnavFlashB = document.getElementById('mnav-flash-badge');
   const devFwUpd0 = !!(s.update && s.update.device_firmware && s.update.device_firmware.update_available);
+  const tbUpd0 = !!(s.update && s.update.toolbox_update_available);
   if(navBadge){
     if(hasCap('adb') && adb.connected){
       navBadge.className = 'nav-badge badge warn show';
@@ -3055,11 +3526,25 @@ function renderState(s){
     } else if(hasCap('fel') && s.fel.connected){
       navBadge.className = 'nav-badge badge ok show';
       navBadge.textContent = 'FEL';
+    } else if(tbUpd0){
+      navBadge.className = 'nav-badge badge warn show';
+      navBadge.textContent = 'NEW';
     } else if(devFwUpd0){
       navBadge.className = 'nav-badge badge warn show';
       navBadge.textContent = 'OTA';
     } else {
       navBadge.className = 'nav-badge';
+    }
+  }
+  if(dsubFlashB){
+    if(hasCap('adb') && adb.connected){
+      dsubFlashB.className = 'dsub-badge warn show'; dsubFlashB.textContent = 'ADB';
+    } else if(hasCap('fel') && s.fel.connected){
+      dsubFlashB.className = 'dsub-badge ok show'; dsubFlashB.textContent = 'FEL';
+    } else if(devFwUpd0){
+      dsubFlashB.className = 'dsub-badge warn show'; dsubFlashB.textContent = 'OTA';
+    } else {
+      dsubFlashB.className = 'dsub-badge'; dsubFlashB.textContent = '';
     }
   }
   if(mnavFlashB){
@@ -3498,21 +3983,52 @@ function renderState(s){
   if(s.store){
     const st = s.store;
     lastStoreState = st;
-    const navAppsB = document.getElementById('nav-apps-badge');
-    if(navAppsB){
-      if(outCnt > 0){ navAppsB.className = 'nav-badge badge warn show'; navAppsB.textContent = outCnt + ' 更新'; }
-      else if(st.apps_total > 0){ navAppsB.className = 'nav-badge badge info show'; navAppsB.textContent = '+' + st.apps_total; }
-      else { navAppsB.classList.remove('show'); }
+    const allOpsArr = st.operators || [];
+    const themeCount = allOpsArr.filter(isThemeAsset).length;
+    const bootAnimCount = allOpsArr.filter(isBootAnimAsset).length;
+    const totalContentCnt = (st.ops_total || 0) + (st.apps_total || 0);
+
+    const navContentB = document.getElementById('nav-content-badge');
+    if(navContentB){
+      if(outCnt > 0){ navContentB.className = 'nav-badge badge warn show'; navContentB.textContent = outCnt + ' 更新'; }
+      else if(totalContentCnt > 0){ navContentB.className = 'nav-badge badge info show'; navContentB.textContent = String(totalContentCnt); }
+      else { navContentB.classList.remove('show'); navContentB.textContent = ''; }
     }
-    const navOpsB = document.getElementById('nav-ops-badge');
-    if(navOpsB){
-      navOpsB.classList.toggle('show', st.ops_total > 0);
-      navOpsB.textContent = st.ops_total > 0 ? String(st.ops_total) : '';
+    const dsubOpsB = document.getElementById('dsub-ops-badge');
+    if(dsubOpsB){
+      dsubOpsB.className = 'dsub-badge' + (st.ops_total > 0 ? ' show' : '');
+      dsubOpsB.textContent = st.ops_total > 0 ? String(st.ops_total) : '';
+    }
+    const dsubThemesB = document.getElementById('dsub-themes-badge');
+    if(dsubThemesB){
+      dsubThemesB.className = 'dsub-badge' + (themeCount > 0 ? ' show' : '');
+      dsubThemesB.textContent = themeCount > 0 ? String(themeCount) : '';
+    }
+    const dsubBootB = document.getElementById('dsub-bootanim-badge');
+    if(dsubBootB){
+      dsubBootB.className = 'dsub-badge' + (bootAnimCount > 0 ? ' show' : '');
+      dsubBootB.textContent = bootAnimCount > 0 ? String(bootAnimCount) : '';
+    }
+    const dsubAppsB = document.getElementById('dsub-apps-badge');
+    if(dsubAppsB){
+      if(outCnt > 0){ dsubAppsB.className = 'dsub-badge warn show'; dsubAppsB.textContent = outCnt + ' 更新'; }
+      else if(st.apps_total > 0){ dsubAppsB.className = 'dsub-badge show'; dsubAppsB.textContent = '+' + st.apps_total; }
+      else { dsubAppsB.className = 'dsub-badge'; dsubAppsB.textContent = ''; }
     }
     const segOpsB = document.getElementById('mob-seg-ops-badge');
     if(segOpsB){
       segOpsB.className = 'mob-seg-badge' + (st.ops_total > 0 ? ' show' : '');
       segOpsB.textContent = st.ops_total > 0 ? String(st.ops_total) : '';
+    }
+    const segThemesB = document.getElementById('mob-seg-themes-badge');
+    if(segThemesB){
+      segThemesB.className = 'mob-seg-badge' + (themeCount > 0 ? ' show' : '');
+      segThemesB.textContent = themeCount > 0 ? String(themeCount) : '';
+    }
+    const segBootB = document.getElementById('mob-seg-bootanim-badge');
+    if(segBootB){
+      segBootB.className = 'mob-seg-badge' + (bootAnimCount > 0 ? ' show' : '');
+      segBootB.textContent = bootAnimCount > 0 ? String(bootAnimCount) : '';
     }
     const segAppsB = document.getElementById('mob-seg-apps-badge');
     if(segAppsB){
@@ -3523,9 +4039,9 @@ function renderState(s){
     const mnavResB = document.getElementById('mnav-res-badge');
     if(mnavResB){
       if(outCnt > 0){ mnavResB.className = 'mnav-badge warn show'; mnavResB.textContent = String(outCnt); }
-      else if((st.ops_total || 0) + (st.apps_total || 0) > 0){
+      else if(totalContentCnt > 0){
         mnavResB.className = 'mnav-badge show';
-        mnavResB.textContent = String((st.ops_total || 0) + (st.apps_total || 0));
+        mnavResB.textContent = String(totalContentCnt);
       } else {
         mnavResB.className = 'mnav-badge';
         mnavResB.textContent = '';
@@ -3617,6 +4133,51 @@ function renderState(s){
     if(opsGrid && opsGrid.dataset.key !== opsKey){
       opsGrid.dataset.key = opsKey;
       renderOperatorsGrid();
+    }
+
+    // Themes & Boot Animation pages sync UI (#18)
+    const btnThemesEpm = document.getElementById('btn-themes-to-epm');
+    if(btnThemesEpm) btnThemesEpm.style.display = (!s.epm.connected && s.rndis.online) ? 'inline-flex' : 'none';
+    ['themes', 'bootanim'].forEach(prefix=>{
+      const cnt = prefix === 'themes' ? themeCount : bootAnimCount;
+      const epmB = document.getElementById(prefix + '-epm-badge');
+      if(epmB){
+        epmB.className = 'badge ' + (s.epm.connected ? 'ok' : '');
+        epmB.textContent = s.epm.connected ? `EPM: ${s.epm.model}${s.epm.sd_mounted ? ' · TF 就绪' : ''}` : '未连接 EPM';
+      }
+      const brB = document.getElementById(prefix + '-branch-badge');
+      if(brB){
+        if(st.refreshing_ops){ brB.className = 'badge info'; brB.textContent = '同步中...'; }
+        else if(st.ops_branch_ready){ brB.className = 'badge ok'; brB.textContent = `已同步 ${cnt} 项`; }
+        else if(st.ops_error){ brB.className = 'badge warn'; brB.textContent = '支线未就绪'; }
+        else { brB.className = 'badge'; brB.textContent = '未同步'; }
+      }
+      const btnSync = document.getElementById('btn-' + prefix + '-sync');
+      if(btnSync) btnSync.disabled = !!st.refreshing_ops;
+      const errB = document.getElementById(prefix + '-err-box');
+      if(errB){
+        errB.style.display = st.ops_error ? 'block' : 'none';
+        if(st.ops_error) errB.textContent = st.ops_error;
+      }
+      const dlBox = document.getElementById(prefix + '-dl-box');
+      if(dlBox){
+        dlBox.style.display = isOpDl ? 'flex' : 'none';
+        if(isOpDl){
+          document.getElementById(prefix + '-dl-stage').textContent = st.download_stage || '正在下载素材...';
+          document.getElementById(prefix + '-dl-pct').textContent = (st.download_pct || 0) + '%';
+          document.getElementById(prefix + '-dl-bar').style.width = (st.download_pct || 0) + '%';
+        }
+      }
+    });
+    const themesGrid = document.getElementById('themes-grid');
+    if(themesGrid && themesGrid.dataset.key !== opsKey){
+      themesGrid.dataset.key = opsKey;
+      renderThemesGrid();
+    }
+    const bootAnimGrid = document.getElementById('bootanim-grid');
+    if(bootAnimGrid && bootAnimGrid.dataset.key !== opsKey){
+      bootAnimGrid.dataset.key = opsKey;
+      renderBootAnimGrid();
     }
 
     // Update Center overview counters
@@ -3789,13 +4350,24 @@ function renderState(s){
         pUpd.style.display = 'none';
       }
     }
-    const navUpd = document.getElementById('nav-update-badge');
-    if(navUpd){
+    const dsubUpd = document.getElementById('dsub-update-badge');
+    if(dsubUpd){
       if(tbAvail || devAvail){
-        navUpd.classList.add('show');
-        navUpd.textContent = tbAvail ? 'NEW' : 'OTA';
+        dsubUpd.className = 'dsub-badge warn show';
+        dsubUpd.textContent = tbAvail ? 'NEW' : 'OTA';
       } else {
-        navUpd.classList.remove('show');
+        dsubUpd.className = 'dsub-badge warn';
+        dsubUpd.textContent = '';
+      }
+    }
+    const navAboutB = document.getElementById('nav-about-badge');
+    if(navAboutB){
+      if(aboutAvail){
+        navAboutB.className = 'nav-badge badge warn show';
+        navAboutB.textContent = 'NEW';
+      } else {
+        navAboutB.className = 'nav-badge badge warn';
+        navAboutB.textContent = '';
       }
     }
     const mnavAboutB = document.getElementById('mnav-about-badge');
@@ -3908,7 +4480,7 @@ function renderState(s){
 
     // About page version & update status sync (Android uses android_latest; desktop uses toolbox_latest)
     const abVer = document.getElementById('about-ver-badge');
-    if(abVer) abVer.textContent = u.app_version || s.app_version || 'v1.3.0';
+    if(abVer) abVer.textContent = u.app_version || s.app_version || 'v1.3.1';
     const abCommit = document.getElementById('about-commit-txt');
     if(abCommit){
       if(u.app_commit){ abCommit.style.display = 'inline-block'; abCommit.textContent = u.app_commit; }
@@ -4206,10 +4778,14 @@ applyCapabilitiesUI(CAPS);
 
 const initTab = URL_PARAMS.get('tab');
 if(initTab === 'sd'){ go('flash'); if(hasCap('sd_writer')) setFlashTab('sd'); }
+else if(initTab === 'device'){ goDesktopGroup('device'); }
 else if(initTab === 'wifi'){ go('wifi'); }
-else if(initTab === 'flash' || initTab === 'ota'){ go('flash'); }
+else if(initTab === 'firmware' || initTab === 'flash' || initTab === 'ota'){ go('flash'); }
+else if(initTab === 'content'){ goDesktopGroup('content'); }
 else if(initTab === 'apps'){ go('apps'); }
 else if(initTab === 'operators'){ go('operators'); }
+else if(initTab === 'themes'){ go('themes'); }
+else if(initTab === 'bootanim' || initTab === 'splash'){ go('bootanim'); }
 else if(initTab === 'resources'){ go('resources'); }
 else if(initTab === 'about'){ go('about'); }
 else if(initTab === 'companion' || initTab === 'cast'){ go('companion'); }
