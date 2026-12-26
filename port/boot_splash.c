@@ -24,6 +24,10 @@ extern const uint8_t blob_boot_logo_zlib_end[];
 #define SPLASH_FONT_W              8
 #define SPLASH_FONT_H              16
 #define SPLASH_TEXT_BOTTOM_MARGIN  80
+#define SPLASH_BIOS_BAR_BOTTOM_OFF 62
+#define SPLASH_BIOS_BAND_PAD_TOP   30
+#define SPLASH_BIOS_BAND_TOP_OFF   (SPLASH_BIOS_BAR_BOTTOM_OFF + SPLASH_BIOS_BAND_PAD_TOP)
+#define SPLASH_BIOS_TEXT_GAP       12
 #define SPLASH_TEXT_COLOR_565      ((uint16_t)(((180U >> 3) << 11) | ((180U >> 2) << 5) | (180U >> 3)))
 #define SPLASH_MAX_USER_FILE_BYTES (8U * 1024U * 1024U)
 #define SPLASH_STATIC_HOLD_MS      1200U
@@ -351,6 +355,28 @@ static void fill_rect_565(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
     }
 }
 
+int boot_splash_logo_text_y(uint32_t fb_w, uint32_t fb_h, uint8_t boot_style)
+{
+    int sc = splash_scale(fb_w, fb_h);
+    int text_h = SPLASH_FONT_H * sc;
+    int y;
+    if (boot_style == 1U) {
+        /* Place splash.txt centered above the BIOS bottom chrome band so
+         * subsequent boot_splash_update_progress() redraws never overwrite it. */
+        int band_top = (int)fb_h - SPLASH_BIOS_BAND_TOP_OFF * sc;
+        y = band_top - text_h - SPLASH_BIOS_TEXT_GAP * sc;
+    } else {
+        y = (int)fb_h - SPLASH_TEXT_BOTTOM_MARGIN * sc;
+    }
+    if (y + text_h > (int)fb_h) {
+        y = (int)fb_h - text_h;
+    }
+    if (y < 0) {
+        y = 0;
+    }
+    return y;
+}
+
 /* Style 2: srgnboot-inspired BIOS text header + 4-stage Rhodes Cyan progress bar */
 void boot_splash_draw_bios_chrome(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
                                   uint32_t stage, uint32_t max_stage,
@@ -380,11 +406,11 @@ void boot_splash_draw_bios_chrome(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
     draw_text_left(fb, fb_w, fb_h, pad, 64 * sc, "SPI-NAND 50MHz Dual-RX | FreeRTOS 11.3", col_dim);
 
     /* Bottom 4-stage progress bar & status caption */
-    int bar_y = (int)fb_h - 62 * sc;
+    int bar_y = (int)fb_h - SPLASH_BIOS_BAR_BOTTOM_OFF * sc;
     int bar_x = 32 * sc;
     int bar_w = (int)fb_w - 64 * sc;
     int bar_h = 10 * sc;
-    int band_top = bar_y - 30 * sc;
+    int band_top = bar_y - SPLASH_BIOS_BAND_PAD_TOP * sc;
     fill_rect_565(fb, fb_w, fb_h, 0, band_top, (int)fb_w, (int)fb_h - band_top, col_black);
 
     /* Outer border */
@@ -480,10 +506,18 @@ static void read_overlay_text(char *out, size_t out_sz)
     if (!data) {
         return;
     }
+    size_t start = 0;
+    if (len >= 3U && data[0] == 0xEFU && data[1] == 0xBBU && data[2] == 0xBFU) {
+        start = 3U;
+    }
     size_t n = 0;
-    while (n < len && n + 1U < out_sz && data[n] != '\r' && data[n] != '\n') {
-        out[n] = (char)data[n];
+    while (start + n < len && n + 1U < out_sz &&
+           data[start + n] != '\r' && data[start + n] != '\n') {
+        out[n] = (char)data[start + n];
         n++;
+    }
+    while (n > 0U && (out[n - 1U] == ' ' || out[n - 1U] == '\t')) {
+        n--;
     }
     out[n] = '\0';
     free(data);
@@ -510,7 +544,21 @@ static void sleep_ms_rtos(uint32_t ms)
     }
 }
 
-bool boot_splash_show_logo(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h)
+static void format_bios_hw_line(char *out, size_t sz)
+{
+    const plat_soc_info_t *soc = plat_soc_get_info();
+    const char *soc_short = (soc && soc->soc_id == EPASS_SOC_SUNIV_F1C100S) ? "F1C100s" : "F1C200s";
+    unsigned dram_mb = (soc && soc->dram_mib >= 32U) ? (unsigned)soc->dram_mib : 64U;
+    uint32_t mhz = bsp_ccu_get_cpu_hz() / 1000000UL;
+    const spinand_info_t *ni = bsp_spinand_get_info();
+    uint32_t up_ms = (uint32_t)(bsp_timer_get_us64() / 1000ULL);
+    snprintf(out, sz, "%s %luMHz | %uMB | %s | +%lums",
+             soc_short, (unsigned long)mhz, dram_mb,
+             ni ? ni->name : "NAND", (unsigned long)up_ms);
+}
+
+static bool show_logo_internal(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h,
+                               uint8_t boot_style, uint32_t bios_stage, const char *status_text)
 {
     if (!rgb565_fb || fb_w == 0U || fb_h == 0U) {
         return false;
@@ -531,50 +579,56 @@ bool boot_splash_show_logo(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h)
         return false;
     }
 
+    char overlay_text[128];
+    read_overlay_text(overlay_text, sizeof(overlay_text));
+    int text_y = boot_splash_logo_text_y(fb_w, fb_h, boot_style);
+
     size_t fb_bytes = (size_t)fb_w * (size_t)fb_h * sizeof(uint16_t);
-    uint16_t *stage = (uint16_t *)calloc(1, fb_bytes);
-    if (stage) {
-        boot_splash_blit_rgb565_centered(stage, fb_w, fb_h,
-                                         (const uint16_t *)(raw + hdr.data_offset),
-                                         hdr.width, hdr.height);
-        present_frame(rgb565_fb, stage, fb_bytes);
-        free(stage);
-    } else {
+    uint16_t *stage_fb = (uint16_t *)calloc(1, fb_bytes);
+    uint16_t *target = stage_fb ? stage_fb : rgb565_fb;
+    if (!stage_fb) {
         memset(rgb565_fb, 0, fb_bytes);
-        boot_splash_blit_rgb565_centered(rgb565_fb, fb_w, fb_h,
-                                         (const uint16_t *)(raw + hdr.data_offset),
-                                         hdr.width, hdr.height);
+    }
+
+    boot_splash_blit_rgb565_centered(target, fb_w, fb_h,
+                                     (const uint16_t *)(raw + hdr.data_offset),
+                                     hdr.width, hdr.height);
+    if (overlay_text[0]) {
+        boot_splash_draw_text_centered(target, fb_w, fb_h, text_y,
+                                       overlay_text, SPLASH_TEXT_COLOR_565);
+    }
+    if (boot_style == 1U) {
+        char hw[64];
+        format_bios_hw_line(hw, sizeof(hw));
+        boot_splash_draw_bios_chrome(target, fb_w, fb_h, bios_stage, 4U, hw, status_text);
+    }
+
+    if (stage_fb) {
+        present_frame(rgb565_fb, stage_fb, fb_bytes);
+        free(stage_fb);
     }
     free(raw);
-    printf("[splash] Boot logo displayed (%ux%u)\n", hdr.width, hdr.height);
+
+    if (boot_style == 1U) {
+        printf("[splash] Boot logo displayed (%ux%u, style=1 BIOS stage=%lu '%s', text='%s' y=%d)\n",
+               hdr.width, hdr.height, (unsigned long)bios_stage,
+               status_text ? status_text : "", overlay_text, text_y);
+    } else {
+        printf("[splash] Boot logo displayed (%ux%u, text='%s' y=%d)\n",
+               hdr.width, hdr.height, overlay_text, text_y);
+    }
     return true;
 }
 
-static void format_bios_hw_line(char *out, size_t sz)
+bool boot_splash_show_logo(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h)
 {
-    const plat_soc_info_t *soc = plat_soc_get_info();
-    const char *soc_short = (soc && soc->soc_id == EPASS_SOC_SUNIV_F1C100S) ? "F1C100s" : "F1C200s";
-    unsigned dram_mb = (soc && soc->dram_mib >= 32U) ? (unsigned)soc->dram_mib : 64U;
-    uint32_t mhz = bsp_ccu_get_cpu_hz() / 1000000UL;
-    const spinand_info_t *ni = bsp_spinand_get_info();
-    uint32_t up_ms = (uint32_t)(bsp_timer_get_us64() / 1000ULL);
-    snprintf(out, sz, "%s %luMHz | %uMB | %s | +%lums",
-             soc_short, (unsigned long)mhz, dram_mb,
-             ni ? ni->name : "NAND", (unsigned long)up_ms);
+    return show_logo_internal(rgb565_fb, fb_w, fb_h, 0U, 0U, NULL);
 }
 
 bool boot_splash_show_logo_styled(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h,
                                   uint8_t boot_style, uint32_t stage, const char *status_text)
 {
-    bool ok = boot_splash_show_logo(rgb565_fb, fb_w, fb_h);
-    if (boot_style == 1U) {
-        char hw[64];
-        format_bios_hw_line(hw, sizeof(hw));
-        boot_splash_draw_bios_chrome(rgb565_fb, fb_w, fb_h, stage, 4U, hw, status_text);
-        printf("[splash] Style 1 (srgnboot BIOS) stage=%lu '%s'\n",
-               (unsigned long)stage, status_text ? status_text : "");
-    }
-    return ok;
+    return show_logo_internal(rgb565_fb, fb_w, fb_h, boot_style, stage, status_text);
 }
 
 void boot_splash_update_progress(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h,
@@ -615,7 +669,7 @@ static bool play_espl_buffer(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h,
         return false;
     }
 
-    int text_y = (int)fb_h - SPLASH_TEXT_BOTTOM_MARGIN * splash_scale(fb_w, fb_h);
+    int text_y = boot_splash_logo_text_y(fb_w, fb_h, 0U);
     uint32_t loops = 1U;
     if (hdr.is_animated) {
         loops = (hdr.frame_count >= 40U) ? 1U : (default_loops ? default_loops : 1U);
@@ -675,7 +729,7 @@ static bool try_play_user_gif(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h,
         return false;
     }
 
-    int text_y = (int)fb_h - SPLASH_TEXT_BOTTOM_MARGIN;
+    int text_y = boot_splash_logo_text_y(fb_w, fb_h, 0U);
     int max_f = (nframes > 100) ? 100 : nframes;
     uint32_t loops = (max_f >= 40) ? 1U : (default_loops ? default_loops : 1U);
     printf("[splash] Playing %s (GIF %dx%d frames=%d loops=%lu)\n",
@@ -729,7 +783,7 @@ static bool try_play_user_static_img(uint16_t *rgb565_fb, uint32_t fb_w, uint32_
         stbi_image_free(rgba);
         return false;
     }
-    int text_y = (int)fb_h - SPLASH_TEXT_BOTTOM_MARGIN;
+    int text_y = boot_splash_logo_text_y(fb_w, fb_h, 0U);
     blit_rgba_centered(stage, fb_w, fb_h, rgba, (uint32_t)w, (uint32_t)h);
     if (overlay_text && overlay_text[0]) {
         boot_splash_draw_text_centered(stage, fb_w, fb_h, text_y,

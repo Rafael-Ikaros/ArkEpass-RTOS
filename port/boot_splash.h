@@ -20,6 +20,7 @@ void boot_splash_blit_rgb565_centered(uint16_t *fb, uint32_t fb_w, uint32_t fb_h
                                       const uint16_t *img, uint32_t img_w, uint32_t img_h);
 void boot_splash_draw_text_centered(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
                                     int cy, const char *text, uint16_t color565);
+int  boot_splash_logo_text_y(uint32_t fb_w, uint32_t fb_h, uint8_t boot_style);
 void boot_splash_draw_bios_chrome(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
                                   uint32_t stage, uint32_t max_stage,
                                   const char *hw_line, const char *status_text);

@@ -78,10 +78,51 @@ static void test_blit_and_text_render(void)
     assert(abs(left_margin - right_margin) <= 2);
 }
 
+static void test_logo_text_y_and_bios_non_overlap(void)
+{
+    /* 360x640 (scale=1): Clean at y=560, BIOS above band_top=548 at y=520 */
+    int clean_y = boot_splash_logo_text_y(360, 640, 0);
+    int bios_y = boot_splash_logo_text_y(360, 640, 1);
+    assert(clean_y == 560);
+    assert(bios_y == 520);
+    assert(bios_y + 16 < 640 - 92); /* strictly above BIOS bottom band_top */
+
+    /* 800x1280 (scale=2): Clean at y=1120, BIOS above band_top=1096 at y=1040 */
+    assert(boot_splash_logo_text_y(800, 1280, 0) == 1120);
+    assert(boot_splash_logo_text_y(800, 1280, 1) == 1040);
+
+    /* Render splash.txt + BIOS chrome on 360x640, then simulate progress update;
+     * verify splash.txt pixels survive untouched above the progress bar band. */
+    static uint16_t fb[360 * 640];
+    memset(fb, 0, sizeof(fb));
+    const uint16_t txt_col = 0xB596U;
+    boot_splash_draw_text_centered(fb, 360, 640, bios_y, "Power By Ikaros Momo", txt_col);
+
+    int lit_before = 0;
+    for (int y = bios_y; y < bios_y + 16; y++) {
+        for (int x = 0; x < 360; x++) {
+            if (fb[y * 360 + x] == txt_col) lit_before++;
+        }
+    }
+    assert(lit_before > 100);
+
+    boot_splash_draw_bios_chrome(fb, 360, 640, 1, 4, "F1C200s 600MHz", "Display & DEBE Ready");
+    boot_splash_draw_bios_chrome(fb, 360, 640, 4, 4, "F1C200s 600MHz", "Video Ready");
+
+    int lit_after = 0;
+    for (int y = bios_y; y < bios_y + 16; y++) {
+        for (int x = 0; x < 360; x++) {
+            if (fb[y * 360 + x] == txt_col) lit_after++;
+        }
+    }
+    assert(lit_after == lit_before);
+}
+
 int main(void)
 {
     test_parse_espl_and_static();
     test_blit_and_text_render();
+    test_logo_text_y_and_bios_non_overlap();
     printf("test_boot_splash: ALL PASSED\n");
     return 0;
 }
