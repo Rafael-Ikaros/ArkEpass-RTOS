@@ -1,93 +1,65 @@
-# 第三方 `.epapp` 动态应用开发、编译与发布指南
+# 第三方 `.epapp` 应用开发指南
 
-ArkEPass RTOS 标准完整版将所有可选应用解耦为独立的可重定位 ARM926 原生包（`.epapp`），存放在板载 Flash `1:/apps/<slug>/` 或 TF 卡 `0:/apps/<slug>/`（容量上限 `EPASS_APP_MAX_DYNAMIC = 32`）。
+ArkEPass RTOS 标准完整版将全部可选应用解耦为独立可重定位的 ARM926 原生包（`.epapp`），存放在 `1:/apps/<slug>/` 或 `0:/apps/<slug>/`（最多同时支持 **32** 个动态应用）。
 
----
-
-## 一、`.epapp` 运行原理与文件格式
-
-### 1. 二进制封装结构（`port/epass_apps/epapp_loader.h`）
-
-```text
-偏移 [0 .. 63]   epapp_hdr_t (64 字节，小端序)
-  ├── [0..3]     magic     = 0x50415045 ("EPAP" LE)
-  ├── [4..5]     version   = 1
-  ├── [6..7]     abi_ver   = 1
-  ├── [8..11]    flags     = bit0: EPAPP_FLAG_ARGV (入口签名 int main(int argc, char **argv))
-  ├── [12..15]   elf_size  = 负载 ET_REL 字节长度
-  ├── [16..19]   elf_crc32 = 负载 IEEE CRC32
-  ├── [20..43]   entry_sym = 入口符号名（最多 23 ASCII 字符 + '\0'）
-  └── [44..63]   slug      = 应用标识（最多 19 ASCII 字符 + '\0'）
-偏移 [64 .. end] ARM32 ELF32 ET_REL 目标文件（arm-none-eabi-ld -r 生成，经 strip --strip-debug）
-```
-
-### 2. 运行时重定位与内存回收（`port/epass_apps/epapp_loader.c`）
-
-1. 应用加载器从 FatFs 读取 `app.epapp`（单包上限 `2 MiB`），校验魔数、ABI 版本与 IEEE CRC32。
-2. 在普通可缓存 SDRAM 堆中一次性分配所有 `SHF_ALLOC` 段（含 `.text`、`.rodata`、`.data`、`.bss`）及跳转跳板区，解析 ARM32 重定位（`R_ARM_ABS32`、`R_ARM_REL32`、`R_ARM_PC24`、`R_ARM_CALL`、`R_ARM_JUMP24`、`R_ARM_TARGET1`、`R_ARM_V4BX`、`R_ARM_PREL31`）。
-3. 外部符号通过二分查找匹配固件导出表 `g_epapp_symtab`（当前共 345 个符号）；当分支跳转距离超过 ARM ±32 MiB 范围时自动生成 8 字节 `ldr pc, [pc, #-4]` veneer 跳板。
-4. 执行 `arm926_dcache_clean_all()` 与 `arm926_icache_invalidate_all()` 后原生全速运行；退出时 `epapp_unload()` 100% 释放模块内存。
+- 快速跳至：[1. 运行原理](#1-epapp-如何运行) · [2. 选择开发框架](#2-选择开发框架) · [3. 编译与打包](#3-编译与打包) · [4. 真机推送与调试](#4-真机推送与调试) · [5. 上架商店清单](#5-上架-store-apps-检查清单)
 
 ---
 
-## 二、开发环境与 `manifest.json` 规范
+## 1. `.epapp` 如何运行
 
-### 1. 工具链依赖（Ubuntu 24.04 / WSL2）
+`.epapp` 是一个轻量的二进制封装，由 **64 字节 `EPAP` 头部 + 可重定位 ARM32 目标文件（`ET_REL`）** 组成：
 
+- **校验与加载**：启动时由 `port/epass_apps/epapp_loader.c` 读入内存（单包上限 `2 MiB`），核对 `EPAP` v1 / ABI v1 魔数与整包 IEEE CRC32。
+- **动态重定位**：按节对齐分配普通 SDRAM 堆空间，解析 ARM32 重定位项并二分查表绑定固件导出符号（`g_epapp_symtab`，共 **345** 个符号）；跨度超过 ±32 MiB 时自动生成 8 字节 `ldr pc, [pc, #-4]` veneer 跳板。
+- **零残留退出**：清刷 D-Cache / I-Cache 后以原生 600 MHz 速度运行，应用退出时 `epapp_unload()` 100% 释放模块内存。
+
+---
+
+## 2. 选择开发框架
+
+### 路线 A：`epass_game` 60 FPS 像素帧缓冲框架（游戏 / 图形演示）
+- **适用场景**：小游戏、像素动画、3D 软渲染演示（参考仓库内 `flappy_bird`、`game_2048`、`snake`、`tetris`、`epniccc`）。
+- **核心优势**：
+  - 在可缓存 SDRAM 上分配双缓冲（默认 RGB565，可选 ARGB8888），**零占用 `bsp_dma_pool`**，退出应用无需重载背景干员视频；
+  - 统一 `360×640` 逻辑坐标自动适配任意屏幕，`game_platform_present()` 自动刷 Cache 并内置 DEBE 末行防白线处理；
+  - 四键自动映射：`KEY1=UP`、`KEY2=DOWN`、`KEY3=OK`、`KEY4=BACK`，内置软件连发与边沿防丢。
+
+### 路线 B：LVGL 9.6 + HAL 界面框架（工具 / 网络 / 媒体）
+- **适用场景**：列表、卡片、图表、二维码、网络监控或视频工具（参考 `image_viewer`、`ebook_reader`、`pc_monitor`、`bilibili`、`bambu_panel`）。
+- **核心优势**：
+  - 直接复用主系统运行中的 LVGL 9.6 环境与 `font_get()` 中文字体/图标字体；
+  - 使用 `hal_input_init()` / `hal_input_next_event()` 接收四键输入，并可通过 `net_tcp_*` / `net_tunnel_*` 联网。
+
+> [!IMPORTANT]
+> 使用 LVGL 路线时**严禁再次调用 `lv_init()`**！主循环必须检查 `hal_freertos_stop_requested()`，退出前清理自己创建的 LVGL 定时器、子对象与堆内存。
+
+---
+
+## 3. 编译与打包
+
+### 工具链准备（Ubuntu 24.04 / WSL2）
 ```bash
 sudo apt-get update
-sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi \
-                        cmake ninja-build python3
+sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi \
+  libnewlib-arm-none-eabi cmake ninja-build python3
 ```
 
-### 2. `manifest.json` 字段说明（由 `tools/mk_epapp.py` 自动生成）
+### `manifest.json` 核心字段（`tools/mk_epapp.py` 自动生成）
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `slug` | `string` | 唯一目录标识（仅限 `[A-Za-z0-9_-]`，≤ 19 字符） |
-| `name` | `string` | 设备应用列表与云端商店显示名称 |
-| `desc` | `string` | 一句话功能简介 |
-| `version` | `string` | 语义化版本号（如 `"1.3.1"`） |
-| `entry` | `string` | 入口函数符号名（如 `"app_mygame_main"`） |
-| `needs_file` | `bool` | `true` 表示由文件管理器带文件路径启动（`EPAPP_FLAG_ARGV`） |
-| `needs_dma` | `bool` | `true` 表示启动前暂停后台 PRTS 播放并释放背景视频/overlay DMA 池（需使用 Cedrus VE 或大块 DMA 时必填） |
-| `exts` | `string[]` | 关联文件扩展名数组（如 `[".mp4"]`），空数组表示无文件关联 |
-| `default_file` | `string` | 无文件参数启动时的默认打开路径 |
-| `size` | `int` | `app.epapp` 总字节大小（64 字节头 + ELF 体积） |
-| `crc32` | `string` | 负载 IEEE CRC32 十六进制字符串（如 `"0x12345678"`） |
+| `slug` / `entry` | `string` | 目录名（≤ 19 字符）与入口符号名 |
+| `name` / `desc` / `version` | `string` | 商店展示名、简介与版本号 |
+| `needs_file` | `bool` | 是否接收文件管理器传入路径 |
+| `needs_dma` | `bool` | 使用 Cedrus VE / DMA 池时须为 `true` |
+| `exts` / `default_file` | `array` / `string` | 关联后缀名与默认打开文件 |
+| `size` / `crc32` | `int` / `string` | `app.epapp` 大小与负载 CRC32 |
 
----
+<details>
+<summary>构建方式 A：集成进主仓库 <code>CMakeLists.txt</code>（点击展开）</summary>
 
-## 三、两大官方开发范式
-
-### 范式 A：`epass_game` 60 FPS 像素帧缓冲框架（游戏 / 图形演示推荐）
-
-- 头文件：`third_party/epass-applications/applications/common/epass_game/include/epass_game.h`
-- FreeRTOS 实现：`port/epass_apps/game_platform_rtos.c` + `game_draw.c`
-- **特性**：
-  - 默认 `GAME_PIXEL_FORMAT_RGB565`（也支持 `game_platform_init_ex(..., GAME_PIXEL_FORMAT_ARGB8888)`），在 SDRAM 堆上分配 2 块 64 字节对齐双缓冲，**不占用 `bsp_dma_pool`**，退出应用无需重载背景 PRTS 视频；
-  - `game_platform_present()` 自动刷清 D-Cache、在 ARGB8888 模式下自动钉黑 DEBE 末行角落像素规避白线，并通过 DEBE Layer 2 VSync 翻转；
-  - 统一逻辑坐标系 `360×640`（`game_draw_rect` / `game_draw_text` / `game_draw_number` 自动适配任意屏幕）；
-  - 统一四键映射：`KEY1=GAME_KEY_UP`、`KEY2=GAME_KEY_DOWN`、`KEY3=GAME_KEY_OK`、`KEY4=GAME_KEY_BACK`，支持软件连发与同 tick 按放边沿保护。
-- **仓库范例**：`flappy_bird`、`game_2048`、`snake`、`tetris`、`epniccc`。
-
-### 范式 B：LVGL 9.6 + HAL 界面框架（工具 / 媒体 / 网络应用推荐）
-
-- 头文件：`lvgl.h`、`hal_input.h`、`ui/font_registry.h`
-- **特性**：
-  - 直接在 `ui_task_entry` 现有的 LVGL 9.6 环境中绘制到 `lv_screen_active()`，**严禁再次调用 `lv_init()`**；
-  - 通过 `font_get(FONT_BODY | FONT_TITLE | FONT_DISPLAY | FONT_ICON, base_px)` 复用系统已加载的中文字体与图标字体；
-  - 使用 `hal_input_init()` / `hal_input_next_event()` / `hal_input_destroy()` 读取四键事件，主循环每帧调用 `lv_timer_handler()` 与 `vTaskDelay(pdMS_TO_TICKS(16))` 并轮询 `hal_freertos_stop_requested()`；
-  - 若使用 Wi-Fi / RNDIS 网络与 TLS，可调用已导出的 `net_tcp_*` / `net_tunnel_*`，并将 `mbedtls_rtos` 静态合并进模块（`EXTRA_LIBS`）。
-- **仓库范例**：`image_viewer`、`ebook_reader`、`video_player`、`pc_monitor`、`usb_cast`、`bilibili`、`bambu_panel`。
-
----
-
-## 四、两种编译打包路线
-
-### 路线 1：集成进主仓库 `CMakeLists.txt`（推荐）
-
-在 `CMakeLists.txt` 的 `else()`（非 Lite 分支）中新增一个 `OBJECT` 目标并调用 `epass_pack_epapp`：
+在 `CMakeLists.txt` 非 Lite 分支新增 `OBJECT` 目标并调用 `epass_pack_epapp`：
 
 ```cmake
 add_library(epass_app_my_demo_obj OBJECT
@@ -107,53 +79,60 @@ epass_pack_epapp("my_demo" epass_app_my_demo_obj "app_my_demo_main"
     "" "" FALSE "" FALSE)
 ```
 
-执行 `cmake --build build-arm -j` 后，产物自动输出至 `build-arm/images/apps/my_demo/{app.epapp, manifest.json, icon.png}`。
+执行 `cmake --build build-arm -j` 后产物输出至 `build-arm/images/apps/my_demo/`。
 
-### 路线 2：独立 Out-of-Tree 编译打包（不修改主仓库）
+</details>
+
+<details>
+<summary>构建方式 B：独立 Out-of-Tree 编译打包（点击展开）</summary>
 
 ```bash
-# 1. 编译可重定位目标文件（务必启用 -mlong-calls -fno-common -mcpu=arm926ej-s -marm -mfloat-abi=soft）
+# 1. 编译 ARM926 可重定位目标文件
 arm-none-eabi-gcc -mcpu=arm926ej-s -marm -mfloat-abi=soft -mno-unaligned-access \
   -Os -mlong-calls -fno-common -ffunction-sections -fdata-sections -std=gnu11 \
   -DEPASS_PLATFORM_F1C=1 -Dmain=app_my_demo_main \
   -Ithird_party/epass-applications/applications/common/epass_game/include \
-  -Ithird_party/epass-applications/hal/include \
-  -Iport/compat_inc \
+  -Ithird_party/epass-applications/hal/include -Iport/compat_inc \
   -c my_demo.c -o my_demo.o
 
-# 2. 合并多个 .o 为单个 ET_REL 并剥离调试段
+# 2. 合并为单个 ET_REL 并剥离调试段
 arm-none-eabi-ld -r -o my_demo.rel.elf my_demo.o
 arm-none-eabi-strip --strip-debug my_demo.rel.elf
 
-# 3. 检查未定义符号是否全部在 build-arm/generated/epapp_symtab.c 中导出
+# 3. 核查外部未定义符号是否全部在固件导出表中
 arm-none-eabi-nm -u my_demo.rel.elf
 
-# 4. 封装为 app.epapp + manifest.json + icon.png
+# 4. 打包 app.epapp + manifest.json + icon.png
 python3 tools/mk_epapp.py \
-  --elf my_demo.rel.elf \
-  --slug my_demo \
-  --name "我的示例" \
-  --desc "独立编译的 .epapp 演示应用" \
-  --version "1.0.0" \
-  --entry app_my_demo_main \
-  --icon icon.png \
-  --out-dir out/my_demo
+  --elf my_demo.rel.elf --slug my_demo --name "我的示例" \
+  --desc "独立编译的 .epapp 演示" --version "1.0.0" \
+  --entry app_my_demo_main --icon icon.png --out-dir out/my_demo
 ```
+
+</details>
 
 ---
 
-## 五、真机推送测试与上架 `store-apps`
+## 4. 真机推送与调试
 
-1. **推送到设备**：使用 Windows / Linux 工具箱、Android 端或 WebUSB 在线管理页，将 `app.epapp`、`manifest.json`、`icon.png` 上传至 `1:/apps/<slug>/`（或 TF 卡 `0:/apps/<slug>/`）。
-2. **热扫描生效**：在客户端 CLI 终端或串口执行：
+1. 用桌面端、Android 端或 WebUSB 网页端将 `app.epapp`、`manifest.json`、`icon.png` 上传到 `1:/apps/<slug>/`（或 `0:/apps/<slug>/`）。
+2. 在客户端 CLI 终端或串口执行热扫描与运行：
    ```text
    app reload
    app list
    app run <slug>
    ```
-   串口/终端日志将打印 `[epapp] running ... (mem=... B, relocs=..., veneers=...)` 与退出码 `[epapp] unloaded ... (rc=0)`。
-3. **提交至 `store-apps` 分支检查清单**：
-   - 仅保留 3 个文件：`apps/<slug>/app.epapp`、`apps/<slug>/manifest.json`、`apps/<slug>/icon.png`；
-   - `arm-none-eabi-nm -u` 全部外部符号均存在于固件正式版 `epapp_symtab.c`；
-   - 本地校验通过：`python3 tools/gen_store_index.py --kind apps --root <store-apps-dir> --check`；
-   - 向 `store-apps` 分支提 PR（不要手动修改 `index.json`）。
+3. 观察日志 `[epapp] running ...` 与 `[epapp] unloaded ... (rc=0)`，确认退出后流畅回到主画面且无内存泄漏。
+
+---
+
+## 5. 上架 `store-apps` 检查清单
+
+- 目录 `apps/<slug>/` 内仅包含 `app.epapp`、`manifest.json`、`icon.png` 三个文件；
+- `arm-none-eabi-nm -u` 全部外部符号均存在于最新固件 `epapp_symtab.c`；
+- 本地运行 `python3 tools/gen_store_index.py --kind apps --root <store-apps-dir> --check` 零错误通过；
+- 向 `store-apps` 分支发起 PR（无需手动编辑 `index.json`）。
+
+---
+
+**下一步阅读**：[AI 编程助手 SDK 指南 →](SDK-AI-Development-Guide.md) · [系统架构文档 →](Developer-Architecture.md)

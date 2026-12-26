@@ -1,12 +1,15 @@
-# ArkEPass `.epapp` SDK AI 编程助手开发指南
+# AI 编程助手 `.epapp` SDK 开发指南
 
-本文档专为 **Claude / Gemini / Cursor / Codex** 等 AI 编程助手与使用 AI 开发 `.epapp` 应用的开发者设计。所有符号与函数签名均直接核自当前固件导出表 `build-arm/generated/epapp_symtab.c`（**共 345 个导出符号**）。
+本文档专为 **Claude / Gemini / Cursor / Codex** 等 AI 编程助手设计。所有 API 签名与导出符号均直接核自当前固件导出表 `build-arm/generated/epapp_symtab.c`（**精确 345 个导出符号**）。
+
+- 快速跳至：[1. 一键复制 System Context](#1-一键复制给-ai-的-system-context) · [2. 硬性红线](#2-硬性架构红线) · [3. 345 导出符号速查](#3-345-个真实导出符号速查) · [4. 可编译单文件模板](#4-两套实测可编译单文件模板) · [5. 编译校验与交付自检](#5-一键编译符号校验与交付清单)
 
 ---
 
-## 一、一键复制给 AI 的 System Context
+## 1. 一键复制给 AI 的 System Context
 
-将下方代码块直接粘贴到你的 AI 对话系统提示词或首条消息中，即可让 AI 生成可在真机一次编译运行的 `.epapp` 应用：
+> [!TIP]
+> 直接复制下方代码块发给任意 AI 编程助手，再补充你想做的功能（例如“帮我写一个贪吃蛇风格节奏小游戏”或“写一个番茄钟工具”），即可生成一次通过 ARM926 交叉编译的 `.epapp` 源码。
 
 ```text
 你正在为 ArkEPass RTOS（全志 F1C100s / F1C200s, ARM926EJ-S ARMv5TEJ 软浮点, FreeRTOS 11.3.3, LVGL 9.6）编写可重定位原生应用模块（.epapp, ELF32 ET_REL）。
@@ -26,22 +29,23 @@
 
 ---
 
-## 二、硬性架构与约束红线
+## 2. 硬性架构红线
 
-| 类别 | 红线要求 | 违反后果 |
-| --- | --- | --- |
-| **CPU 与 ABI** | ARM926EJ-S（ARMv5TEJ），软浮点 `-mfloat-abi=soft`，禁止非对齐访问 `-mno-unaligned-access`，必须带 `-mlong-calls -fno-common` | 触发 Data Abort 或 `SHN_COMMON` / 分支越界加载失败 |
-| **LVGL 生命周期** | **严禁调用 `lv_init()`**；退出前必须 `lv_timer_delete()` 并释放全部 `malloc`/`calloc` | 破坏主系统 UI 堆或退出后崩溃 |
-| **系统强退响应** | 主循环必须轮询 `hal_freertos_stop_requested()`（`game_run()` 已自动轮询） | 无法响应工具箱 `app stop` / `app switch` 切应用 |
-| **内存与静态区** | F1C100s 总可用 RAM 仅 18 MiB（F1C200s 36 MiB），`app.epapp` 单文件限制 `≤ 2 MiB`，避免定义超大未初始化全局数组 | 加载期 OOM（`epapp_run_file` 返回 `-4`） |
-| **DMA 池协作** | 使用 `bsp_dma_pool_alloc` 或 Cedrus VE 必须在 `manifest.json` 置 `"needs_dma": true` | 与后台 PRTS 视频争抢 DEFE / DMA 池 |
-| **符号白名单** | 只能引用下表已导出的 345 个符号，或把纯 C 辅助代码编译进本模块 `.rel.elf` | `epapp_load_mem` 返回 `unresolved symbol` 拒绝启动 |
+> [!WARNING]
+> 违反以下任一红线会导致模块被加载器拒绝启动（`unresolved symbol`）或在板端触发内存异常。
+
+- **CPU 与编译标志**：ARM926EJ-S（ARMv5TEJ 软浮点），必须带 `-mcpu=arm926ej-s -marm -mfloat-abi=soft -mno-unaligned-access -mlong-calls -fno-common`。
+- **禁止二次初始化 LVGL**：严禁调用 `lv_init()`；退出前必须 `lv_timer_delete()` 并释放全部 `malloc` / `calloc`。
+- **必须响应系统强退**：主循环必须轮询 `hal_freertos_stop_requested()`（使用 `game_run()` 时已内置）。
+- **内存与包体预算**：F1C100s 总 RAM 18 MiB（F1C200s 36 MiB），`app.epapp` 单包限制 `≤ 2 MiB`，禁止定义超大静态全局数组。
+- **DMA 协作**：调用 `bsp_dma_pool_alloc` 或 Cedrus VE 必须在 `manifest.json` 置 `"needs_dma": true`。
+- **符号白名单**：仅限使用下节列出的 345 个固件导出符号；如需 `libm` 三角函数请自实现查表，如需 HTTPS/TLS 须在 `ld -r` 阶段静态合并 `libmbedtls_rtos.a`。
 
 ---
 
-## 三、固件真实导出符号速查表（基于 `epapp_symtab.c`，345 项）
+## 3. 345 个真实导出符号速查
 
-### 1. `epass_game` 完整 SDK（全部 23 个 API，零 DMA 占用）
+### `epass_game` 完整 SDK（全部 23 个 API，零 DMA 占用）
 
 ```c
 #include "epass_game.h"
@@ -76,27 +80,73 @@ int      game_logical_x(const game_framebuffer_t *fb, int x);
 int      game_logical_y(const game_framebuffer_t *fb, int y);
 ```
 
-### 2. 其他已导出核心符号分类速览
+### 其余 8 类固件导出符号（按需展开复制）
 
-| 分组 | 已导出可用符号 |
-| --- | --- |
-| **C 标准库与内存** | `malloc`, `calloc`, `realloc`, `free`, `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`, `strcmp`, `strncmp`, `strcasecmp`, `strncasecmp`, `strcpy`, `strncpy`, `strchr`, `strrchr`, `strstr`, `strcspn`, `strdup`, `snprintf`, `vsnprintf`, `printf`, `puts`, `fprintf`, `fputs`, `atoi`, `strtol`, `strtoul`, `strtoull`, `strtod`, `qsort`, `rand`, `srand`, `time`, `usleep`, `getpid`, `getenv`, `signal` 及 ARM `__aeabi_*` 软浮点/整除辅助 |
-| **FreeRTOS 与同步** | `vTaskDelay`, `xTaskCreate`, `vTaskDelete`, `vPortEnterCritical`, `vPortExitCritical`, `xQueueCreateMutex`, `xQueueGenericSend`, `xQueueSemaphoreTake`, `vQueueDelete` |
-| **HAL 输入与主循环** | `hal_input_init`, `hal_input_next_event`, `hal_input_destroy`, `hal_run`, `hal_idle`, `hal_freertos_stop_requested` |
-| **显示与横竖屏控制** | `bsp_timer_get_us64`, `bsp_disp_get_safe_size`, `bsp_disp_get_safe_offset_x`, `bsp_disp_get_yflip`, `bsp_disp_wait_vsync`, `bsp_disp_get_vsync_count`, `bsp_disp_layer_enable`, `bsp_disp_video_enable`, `bsp_disp_video_set_fb`, `ui_host_bind_ui_layer`, `ui_host_is_landscape`, `ui_host_is_rgb565`, `ui_host_set_landscape`, `ui_host_set_landscape_top_overlay`, `ui_host_set_landscape_ui_strip`, `ui_host_set_portrait_video_cutout`, `bsp_lradc_read_raw` |
-| **LVGL 9.6 核心与字体** | `font_get`, `lv_screen_active`, `lv_layer_top`, `lv_timer_handler`, `lv_tick_get`, `lv_timer_create`, `lv_timer_delete`, `lv_timer_get_user_data`, `lv_obj_create`, `lv_obj_delete`, `lv_obj_clean`, `lv_obj_remove_style_all`, `lv_obj_set_pos`, `lv_obj_set_size`, `lv_obj_set_width`, `lv_obj_set_height`, `lv_obj_align`, `lv_obj_center`, `lv_obj_set_hidden`, `lv_obj_set_scrollable`, `lv_obj_set_clickable`, `lv_obj_set_flex_flow`, `lv_obj_set_flex_align`, `lv_obj_set_style_*`, `lv_label_*`, `lv_bar_*`, `lv_slider_*`, `lv_chart_*`, `lv_image_*`, `lv_gif_*`, `lv_qrcode_*`, `lv_roller_*`, `lv_msgbox_*`, `lv_list_*`, `lv_style_*`, `lv_color_hex`, `lv_color_black`, `lv_color_white`, `lv_pct` |
-| **文件系统（FatFs + POSIX）** | `f_open`, `f_read`, `f_write`, `f_close`, `f_mkdir`, `f_unlink`, `f_getfree`, `fopen`, `fread`, `fseek`, `ftell`, `fgets`, `fflush`, `fclose`, `opendir`, `readdir`, `closedir`, `mkdir`, `unlink`, `rename`, `access`, `realpath`, `vfs_get_syscfg`, `syscfg_has_wifi` |
-| **JSON 与图像解码** | `cJSON_Parse`, `cJSON_Delete`, `cJSON_GetObjectItemCaseSensitive`, `cJSON_GetArraySize`, `cJSON_GetArrayItem`, `cJSON_IsString`, `cJSON_IsNumber`, `cJSON_IsObject`, `cJSON_IsArray`, `cJSON_IsTrue`, `stbi_load_from_memory`, `stbi_image_free`, `stbi_zlib_decode_malloc_guesssize_headerflag` |
-| **Cedrus VE / H.264 / DMA** | `bsp_dma_pool_alloc`, `bsp_dma_pool_free`, `bsp_dma_pool_used`, `bsp_dma_pool_total`, `bsp_cedrus_session_open`, `bsp_cedrus_session_close`, `bsp_cedrus_h264_decode_slice`, `bsp_cedrus_h264_set_secondary_out`, `bsp_cedrus_sdrot`, `bsp_cedrus_sdrot_ex`, `bsp_cedrus_st12_layout`, `nalu_next_annexb`, `h264_parser_*`, `h264_dpb_*`, `vp_mp_*` |
-| **网络与 USB 临时 RNDIS** | `net_service_get_status`, `net_service_wifi_get_ip`, `net_service_set_pcmon_cb`, `net_tcp_connect[_ch]`, `net_tcp_send[_ch]`, `net_tcp_recv[_ch]`, `net_tcp_rx_avail_ch`, `net_tcp_close[_ch]`, `net_tunnel_acquire[_ch]`, `net_tunnel_has_peer`, `net_cast_*`, `usb_service_enter_temp_rndis`, `usb_service_restore_temp_mode`, `usb_service_get_mode`, `usb_service_is_configured`, `usb_service_mode_name` |
+<details>
+<summary>C 标准库、内存管理与 ARM 软浮点辅助</summary>
 
-> **关于 TLS / mbedTLS 与 `libm`**：基础固件未将 `mbedtls_*` 或 `sinf`/`cosf` 加入全局导出表；若应用需要 HTTPS/TLS，应在 `arm-none-eabi-ld -r` 阶段静态合并 `libmbedtls_rtos.a`（参考主仓 `bilibili` 与 `bambu_panel`）。
+`malloc`, `calloc`, `realloc`, `free`, `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`, `strcmp`, `strncmp`, `strcasecmp`, `strncasecmp`, `strcpy`, `strncpy`, `strchr`, `strrchr`, `strstr`, `strcspn`, `strdup`, `snprintf`, `vsnprintf`, `printf`, `puts`, `fprintf`, `fputs`, `atoi`, `strtol`, `strtoul`, `strtoull`, `strtod`, `qsort`, `rand`, `srand`, `time`, `usleep`, `getpid`, `getenv`, `signal`, `_ctype_`, `_impure_ptr`, `__aeabi_*`, `__atomic_exchange_4`, `__atomic_fetch_add_4`, `__bswapsi2`, `__sync_synchronize`
+
+</details>
+
+<details>
+<summary>FreeRTOS 任务与同步原语</summary>
+
+`vTaskDelay`, `xTaskCreate`, `vTaskDelete`, `vPortEnterCritical`, `vPortExitCritical`, `xQueueCreateMutex`, `xQueueGenericSend`, `xQueueSemaphoreTake`, `vQueueDelete`
+
+</details>
+
+<details>
+<summary>HAL 按键输入与通用主循环</summary>
+
+`hal_input_init`, `hal_input_next_event`, `hal_input_destroy`, `hal_run`, `hal_idle`, `hal_freertos_stop_requested`
+
+</details>
+
+<details>
+<summary>计时、显示图层与横竖屏控制</summary>
+
+`bsp_timer_get_us64`, `bsp_disp_get_safe_size`, `bsp_disp_get_safe_offset_x`, `bsp_disp_get_yflip`, `bsp_disp_wait_vsync`, `bsp_disp_get_vsync_count`, `bsp_disp_layer_enable`, `bsp_disp_video_enable`, `bsp_disp_video_set_fb`, `bsp_lradc_read_raw`, `ui_host_bind_ui_layer`, `ui_host_is_landscape`, `ui_host_is_rgb565`, `ui_host_set_landscape`, `ui_host_set_landscape_top_overlay`, `ui_host_set_landscape_ui_strip`, `ui_host_set_portrait_video_cutout`
+
+</details>
+
+<details>
+<summary>LVGL 9.6 核心控件、样式与系统字体</summary>
+
+`font_get`, `lv_screen_active`, `lv_layer_top`, `lv_timer_handler`, `lv_tick_get`, `lv_timer_create`, `lv_timer_delete`, `lv_timer_get_user_data`, `lv_obj_create`, `lv_obj_delete`, `lv_obj_clean`, `lv_obj_remove_style_all`, `lv_obj_set_pos`, `lv_obj_set_size`, `lv_obj_set_width`, `lv_obj_set_height`, `lv_obj_align`, `lv_obj_center`, `lv_obj_set_hidden`, `lv_obj_set_scrollable`, `lv_obj_set_clickable`, `lv_obj_set_flex_flow`, `lv_obj_set_flex_align`, `lv_obj_set_style_*`, `lv_label_*`, `lv_bar_*`, `lv_slider_*`, `lv_chart_*`, `lv_image_*`, `lv_gif_*`, `lv_qrcode_*`, `lv_roller_*`, `lv_msgbox_*`, `lv_list_*`, `lv_style_*`, `lv_color_hex`, `lv_color_black`, `lv_color_white`, `lv_pct`, `lv_font_get_default`, `lv_font_get_glyph_dsc`, `lv_freetype_font_create`, `lv_freetype_font_delete`
+
+</details>
+
+<details>
+<summary>文件系统（FatFs + POSIX 桥接）与系统配置</summary>
+
+`f_open`, `f_read`, `f_write`, `f_close`, `f_mkdir`, `f_unlink`, `f_getfree`, `ff_oem2uni`, `fopen`, `fread`, `fseek`, `ftell`, `fgets`, `fflush`, `fclose`, `opendir`, `readdir`, `closedir`, `mkdir`, `unlink`, `rename`, `access`, `realpath`, `vfs_get_syscfg`, `syscfg_has_wifi`
+
+</details>
+
+<details>
+<summary>cJSON、图像解码与 Cedrus VE / H.264 / DMA</summary>
+
+- **JSON 与图像**：`cJSON_Parse`, `cJSON_Delete`, `cJSON_GetObjectItemCaseSensitive`, `cJSON_GetArraySize`, `cJSON_GetArrayItem`, `cJSON_IsString`, `cJSON_IsNumber`, `cJSON_IsObject`, `cJSON_IsArray`, `cJSON_IsTrue`, `stbi_load_from_memory`, `stbi_image_free`, `stbi_zlib_decode_malloc_guesssize_headerflag`
+- **硬解与 DMA**：`bsp_dma_pool_alloc`, `bsp_dma_pool_free`, `bsp_dma_pool_used`, `bsp_dma_pool_total`, `bsp_cedrus_session_open`, `bsp_cedrus_session_close`, `bsp_cedrus_h264_decode_slice`, `bsp_cedrus_h264_set_secondary_out`, `bsp_cedrus_sdrot`, `bsp_cedrus_sdrot_ex`, `bsp_cedrus_st12_layout`, `nalu_next_annexb`, `h264_parser_*`, `h264_dpb_*`, `vp_mp_*`
+
+</details>
+
+<details>
+<summary>TCP 网络、反向隧道、投屏与临时 RNDIS</summary>
+
+`net_service_get_status`, `net_service_wifi_get_ip`, `net_service_set_pcmon_cb`, `net_tcp_connect`, `net_tcp_connect_ch`, `net_tcp_send`, `net_tcp_send_ch`, `net_tcp_recv`, `net_tcp_recv_ch`, `net_tcp_rx_avail_ch`, `net_tcp_close`, `net_tcp_close_ch`, `net_tunnel_acquire`, `net_tunnel_acquire_ch`, `net_tunnel_has_peer`, `net_cast_start`, `net_cast_stop`, `net_cast_is_connected`, `net_cast_recv`, `net_cast_send_ctrl`, `usb_service_enter_temp_rndis`, `usb_service_restore_temp_mode`, `usb_service_get_mode`, `usb_service_is_configured`, `usb_service_mode_name`
+
+</details>
 
 ---
 
-## 四、两份可直接编译的单文件最小参考模板
+## 4. 两套实测可编译单文件模板
 
-### 模板 1：`epass_game` 60 FPS 像素小游戏模板（`demo_game.c`）
+以下两套模板均经 `arm-none-eabi-gcc -Wall -Wextra` 与 345 导出符号表实测 **0 错误、0 警告、0 未解析符号**。
+
+<details>
+<summary>模板 1：<code>epass_game</code> 60 FPS 像素小游戏模板（<code>demo_game.c</code>，点击展开）</summary>
 
 ```c
 #include "epass_game.h"
@@ -167,7 +217,10 @@ int main(void)
 }
 ```
 
-### 模板 2：LVGL 9.6 界面工具应用模板（`demo_tool.c`）
+</details>
+
+<details>
+<summary>模板 2：LVGL 9.6 界面工具应用模板（<code>demo_tool.c</code>，点击展开）</summary>
 
 ```c
 #include <stdbool.h>
@@ -242,12 +295,14 @@ int main(void)
 }
 ```
 
+</details>
+
 ---
 
-## 五、一键编译、符号校验与 AI 交付自检清单
+## 5. 一键编译、符号校验与交付清单
 
 ```bash
-# 编译 + 重定位打包（以模板 1 为例）
+# 1. 编译并生成可重定位 ELF（以模板 1 为例）
 arm-none-eabi-gcc -mcpu=arm926ej-s -marm -mfloat-abi=soft -mno-unaligned-access \
   -Os -mlong-calls -fno-common -ffunction-sections -fdata-sections -std=gnu11 \
   -DEPASS_PLATFORM_F1C=1 -Dmain=app_demo_game_main \
@@ -257,27 +312,31 @@ arm-none-eabi-gcc -mcpu=arm926ej-s -marm -mfloat-abi=soft -mno-unaligned-access 
 arm-none-eabi-ld -r -o demo_game.rel.elf demo_game.o
 arm-none-eabi-strip --strip-debug demo_game.rel.elf
 
-# 自动核对：确认所有未定义外部符号都在固件导出表中（输出为空即 100% 兼容）
+# 2. 自动核对外部符号（全部命中 345 导出表即 100% 兼容）
 python3 -c '
 import re, subprocess
-symtab = set(re.findall(r"\"([^\"]+)\"", open("build-arm/generated/epapp_symtab.c").read()))
+sym = set(re.findall(r"\{\s*\"([^\"]+)\",", open("build-arm/generated/epapp_symtab.c").read()))
 out = subprocess.check_output(["arm-none-eabi-nm", "-u", "demo_game.rel.elf"], text=True)
-missing = [l.split()[1] for l in out.splitlines() if len(l.split()) >= 2 and l.split()[1] not in symtab]
-assert not missing, f"Unresolved symbols: {missing}"
+miss = [l.split()[1] for l in out.splitlines() if len(l.split()) >= 2 and l.split()[1] not in sym]
+assert not miss, f"Unresolved symbols: {miss}"
 print("SYMBOL_CHECK_OK: 0 unresolved symbols")
 '
 
-# 打包为可安装目录 out/demo_game/{app.epapp, manifest.json, icon.png}
+# 3. 封装为 app.epapp + manifest.json + icon.png
 python3 tools/mk_epapp.py \
   --elf demo_game.rel.elf --slug demo_game --name "示例游戏" \
   --desc "AI 生成的 60 FPS 像素演示" --version "1.0.0" \
   --entry app_demo_game_main --icon assets/icons/pc_monitor.png --out-dir out/demo_game
 ```
 
-### AI 交付前 6 项自检清单
-1. `arm-none-eabi-nm -u` 对比 `build-arm/generated/epapp_symtab.c` **0 未解析符号**。
-2. 入口函数名严格匹配 `manifest.json` 的 `entry` 字段，且 `slug` ≤ 19 字节。
-3. 全程未调用 `lv_init()`，且退出前清理了所有 `malloc` 内存、LVGL 定时器和屏幕对象。
+### AI 交付前 6 项自检
+1. `arm-none-eabi-nm -u` 对比 `epapp_symtab.c` **0 未解析符号**。
+2. 入口符号名与 `manifest.json` 的 `entry` 一致，`slug` ≤ 19 字节。
+3. 全程未调用 `lv_init()`，退出前清理所有堆内存、LVGL 定时器与屏幕子对象。
 4. 主循环正确处理 `KEY4` 退出与 `hal_freertos_stop_requested()` 系统强退。
-5. `app.epapp` 体积远小于 2 MiB，且若使用了 Cedrus VE / DMA 池已正确设置 `--needs-dma`。
-6. 在真机推送到 `1:/apps/<slug>/` 并运行 `app reload` + `app run <slug>` 后，进入与退出均能无缝返回主画面无花屏或内存泄漏。
+5. `app.epapp` 远小于 `2 MiB`，使用 Cedrus VE / DMA 池时已加 `--needs-dma`。
+6. 真机上传至 `1:/apps/<slug>/` 执行 `app reload` + `app run <slug>` 后进退正常、无花屏或泄漏。
+
+---
+
+**下一步阅读**：[第三方应用开发 →](Third-Party-App-Guide.md) · [系统架构文档 →](Developer-Architecture.md)

@@ -62,6 +62,53 @@ jobs:
             cp -f "$src" "$tmp_wiki/$(basename "$src")"
           done
 
+          # Rewrite intra-wiki relative links: ](PageName.md[#anchor]) -> ](PageName[#anchor])
+          # Preserves external http(s) URLs, fenced code blocks, and inline code spans.
+          python3 - "$tmp_wiki" <<'PY'
+          import pathlib, re, sys
+
+          wiki_dir = pathlib.Path(sys.argv[1])
+          pages = {p.stem for p in wiki_dir.glob("*.md")}
+          link_re = re.compile(r"\]\((?:\./)?([A-Za-z0-9._-]+)\.md((?:#[^)\s]+)?)?\)")
+          inline_code_re = re.compile(r"(`[^`]*`)")
+          fence_re = re.compile(r"^\s*(```|~~~)")
+
+          def rewrite_segment(seg: str) -> str:
+              def repl(m: re.Match) -> str:
+                  stem = m.group(1)
+                  anchor = m.group(2) or ""
+                  if stem in pages:
+                      return f"]({stem}{anchor})"
+                  return m.group(0)
+              return link_re.sub(repl, seg)
+
+          for md_path in sorted(wiki_dir.glob("*.md")):
+              out_lines = []
+              in_fence = False
+              fence_marker = ""
+              for line in md_path.read_text(encoding="utf-8").splitlines(keepends=True):
+                  fm = fence_re.match(line)
+                  if fm:
+                      marker = fm.group(1)
+                      if not in_fence:
+                          in_fence = True
+                          fence_marker = marker
+                      elif marker == fence_marker:
+                          in_fence = False
+                          fence_marker = ""
+                      out_lines.append(line)
+                      continue
+                  if in_fence:
+                      out_lines.append(line)
+                      continue
+                  parts = inline_code_re.split(line)
+                  for i in range(0, len(parts), 2):
+                      parts[i] = rewrite_segment(parts[i])
+                  out_lines.append("".join(parts))
+              md_path.write_text("".join(out_lines), encoding="utf-8")
+          print(f"Rewrote intra-wiki links across {len(pages)} page(s): {sorted(pages)}")
+          PY
+
           git -C "$tmp_wiki" config user.name "github-actions[bot]"
           git -C "$tmp_wiki" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git -C "$tmp_wiki" add -A
