@@ -1,0 +1,76 @@
+name: Sync docs/wiki to GitHub Wiki
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/wiki/**"
+      - ".github/workflows/sync-wiki.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-wiki
+  cancel-in-progress: false
+
+jobs:
+  sync-wiki:
+    name: Mirror docs/wiki/*.md to GitHub Wiki
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Clone and sync GitHub Wiki repository
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tmp_wiki="$(mktemp -d)"
+          trap 'rm -rf "$tmp_wiki"' EXIT
+
+          WIKI_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git"
+          if ! git clone --depth 1 "${WIKI_URL}" "$tmp_wiki" 2>"$tmp_wiki.err"; then
+            echo "::notice::GitHub Wiki repository is not initialized yet. Please open the repository Wiki tab on GitHub and click 'Create the first page' once, then re-run this workflow."
+            cat "$tmp_wiki.err" || true
+            rm -f "$tmp_wiki.err"
+            exit 0
+          fi
+          rm -f "$tmp_wiki.err"
+
+          shopt -s nullglob
+          md_files=(docs/wiki/*.md)
+          if [[ "${#md_files[@]}" -eq 0 ]]; then
+            echo "No Markdown files found under docs/wiki/; skipping."
+            exit 0
+          fi
+
+          # Remove stale mirrored Markdown files deleted from docs/wiki/
+          for existing in "$tmp_wiki"/*.md; do
+            base="$(basename "$existing")"
+            if [[ ! -f "docs/wiki/${base}" ]]; then
+              rm -f "$existing"
+            fi
+          done
+
+          for src in "${md_files[@]}"; do
+            cp -f "$src" "$tmp_wiki/$(basename "$src")"
+          done
+
+          git -C "$tmp_wiki" config user.name "github-actions[bot]"
+          git -C "$tmp_wiki" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$tmp_wiki" add -A
+          if git -C "$tmp_wiki" diff --cached --quiet; then
+            echo "GitHub Wiki is already up to date with docs/wiki/; skipping push."
+            exit 0
+          fi
+
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          git -C "$tmp_wiki" commit -m "docs(wiki): sync ${#md_files[@]} pages from docs/wiki (${SHORT_SHA})"
+          git -C "$tmp_wiki" push origin HEAD
+          echo "Synced ${#md_files[@]} Markdown page(s) to GitHub Wiki."
