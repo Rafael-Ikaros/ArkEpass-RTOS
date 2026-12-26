@@ -3,7 +3,7 @@
   "kind": "apps",
   "branch": "store-apps",
   "repo": "Rafael-Ikaros/ArkEpass-RTOS",
-  "generated_at": "2026-12-26T18:34:58Z",
+  "generated_at": "2026-12-26T19:13:10Z",
   "total": 7,
   "apps": [
     {
@@ -103,11 +103,11 @@
         ".gif"
       ],
       "default_file": "/root/res/fallback/pr_glitch.jpg",
-      "size": 12436,
-      "crc32": "0xeaef999c",
-      "sha256": "f4fcbc45f83ad615281aa4db67733837513823dfce10e564474c57b84eb8524b",
+      "size": 12448,
+      "crc32": "0x3a13c53b",
+      "sha256": "0f153959429e584fe63d3b8ed628acf39145a3290ac9a7fc86934a20eb31c868",
       "manifest_path": "apps/image_viewer/manifest.json",
-      "manifest_sha256": "3010f2fb73b69ddbf8f70e55f400f25a9041b57f6694ccc4600909f532ee0165",
+      "manifest_sha256": "6ac5241d574dab0973ced38006eeba615e78e36febdc09afda91c60f50f00b56",
       "icon_path": "apps/image_viewer/icon.png",
       "icon_sha256": "4a63b3e515c4407580475288256312370aa4df11a36b6af5ce56336638f3c54f",
       "epapp_path": "apps/image_viewer/app.epapp",
