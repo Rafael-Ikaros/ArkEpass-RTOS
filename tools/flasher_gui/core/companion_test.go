@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -293,28 +294,93 @@ func TestEPMFrameAndKVCodec(t *testing.T) {
 	}
 }
 
-func TestLoadAppCatalogEmbedded(t *testing.T) {
-	cat := LoadAppCatalog()
-	if len(cat) != 7 {
-		t.Fatalf("expected 7 bundled .epapp apps, got %d", len(cat))
+func TestLoadAppCatalogCloudAndCache(t *testing.T) {
+	// 1. With no embedded apps and an empty cache directory, catalog returns cleanly empty.
+	emptyCache := t.TempDir()
+	if cat := loadAppCatalogWithCache(emptyCache); len(cat) != 0 {
+		t.Fatalf("expected empty catalog with no embedded apps and empty cache, got %d entries", len(cat))
 	}
-	wantSlugs := []string{"bilibili", "usb_cast", "pc_monitor", "bambu_panel", "video_player", "image_viewer", "ebook_reader"}
-	for i, want := range wantSlugs {
+
+	// 2. AppStoreService.MergeCloudApps populates cloud catalog entries with Selected == false.
+	svc := NewAppStoreService()
+	svc.SetCloudAppDownloader(emptyCache, nil)
+	svc.MergeCloudApps(&CloudAppIndex{
+		Schema: 1,
+		Kind:   "apps",
+		Branch: "store-apps",
+		Repo:   "Rafael-Ikaros/ArkEpass-RTOS",
+		Total:  2,
+		Apps: []CloudAppItem{
+			{
+				Slug:    "bambu_panel",
+				Name:    "拓竹副屏",
+				Desc:    "Bambu Lab 副屏监控",
+				Version: "1.3.1",
+				Size:    408492,
+				CRC32:   "0x127c9138",
+			},
+			{
+				Slug:    "bilibili",
+				Name:    "bilibili",
+				Desc:    "B站客户端",
+				Version: "1.2.0",
+				Size:    256000,
+				CRC32:   "0xdeadbeef",
+			},
+		},
+	})
+	cat, _, _, _, _ := svc.Snapshot()
+	if len(cat) != 2 {
+		t.Fatalf("expected 2 merged cloud apps, got %d", len(cat))
+	}
+	wantOrder := []string{"bilibili", "bambu_panel"}
+	for i, want := range wantOrder {
 		e := cat[i]
 		if e.Manifest.Slug != want {
-			t.Fatalf("catalog[%d] slug=%q want %q", i, e.Manifest.Slug, want)
+			t.Fatalf("merged catalog[%d] slug=%q want %q", i, e.Manifest.Slug, want)
 		}
 		if e.Selected {
-			t.Fatalf("catalog[%d] (%s) should default to unselected", i, e.Manifest.Slug)
+			t.Fatalf("merged catalog[%d] (%s) should default to Selected == false", i, e.Manifest.Slug)
 		}
-		if len(e.EpappBin) < 64 || string(e.EpappBin[0:4]) != "EPAP" {
-			t.Fatalf("%s invalid .epapp magic/len (%d B)", want, len(e.EpappBin))
+		if e.Source != "cloud" || e.Cached {
+			t.Fatalf("expected cloud uncached entry for %s, got source=%q cached=%v", want, e.Source, e.Cached)
 		}
-		if len(e.IconPNG) < 16 || e.IconPNG[0] != 0x89 || string(e.IconPNG[1:4]) != "PNG" {
-			t.Fatalf("%s invalid icon.png", want)
-		}
-		t.Logf("bundled app[%d]: %-12s (%s) epapp=%d B icon=%d B",
-			i, e.Manifest.Slug, e.Manifest.Name, len(e.EpappBin), len(e.IconPNG))
+	}
+
+	// 3. Cached app directory with valid EPAP header + icon.png loads cleanly via loadAppCatalogWithCache.
+	cacheRoot := t.TempDir()
+	appDir := filepath.Join(cacheRoot, "bambu_panel")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatalf("mkdir cache app dir failed: %v", err)
+	}
+	epapp := make([]byte, 80)
+	copy(epapp[0:4], "EPAP")
+	binary.LittleEndian.PutUint32(epapp[12:16], 16)
+	pngHdr := []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 'I', 'H', 'D', 'R'}
+	manifestJSON := []byte(`{"slug":"bambu_panel","name":"拓竹副屏","version":"1.3.1","crc32":"0x127c9138"}`)
+	if err := os.WriteFile(filepath.Join(appDir, "app.epapp"), epapp, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, "icon.png"), pngHdr, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, "manifest.json"), manifestJSON, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cachedCat := loadAppCatalogWithCache(cacheRoot)
+	if len(cachedCat) != 1 {
+		t.Fatalf("expected 1 cached app, got %d", len(cachedCat))
+	}
+	e := cachedCat[0]
+	if e.Manifest.Slug != "bambu_panel" || e.Source != "cloud_cached" || !e.Cached || e.Selected {
+		t.Fatalf("unexpected cached app entry: slug=%q source=%q cached=%v selected=%v", e.Manifest.Slug, e.Source, e.Cached, e.Selected)
+	}
+	if len(e.EpappBin) != len(epapp) || string(e.EpappBin[0:4]) != "EPAP" {
+		t.Fatalf("invalid cached .epapp magic/len (%d B)", len(e.EpappBin))
+	}
+	if len(e.IconPNG) < 16 || e.IconPNG[0] != 0x89 || string(e.IconPNG[1:4]) != "PNG" {
+		t.Fatalf("invalid cached icon.png (%d B)", len(e.IconPNG))
 	}
 }
 

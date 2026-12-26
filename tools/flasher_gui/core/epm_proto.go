@@ -2,13 +2,11 @@ package core
 
 import (
 	"bytes"
-	"embed"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/crc32"
-	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -18,9 +16,6 @@ import (
 	"sync"
 	"sync/atomic"
 )
-
-//go:embed bundled_apps/*/*
-var embeddedAppsFS embed.FS
 
 // Cross-platform Pure-Go Zero-CGO ePass Device Manager (epm.iccmc.cc) Protocol Client.
 // Speaks the exact ArkEPass WebUSB/EPASS Bulk protocol (VID=0x1D6B, PID=0x0203,
@@ -1028,41 +1023,7 @@ func LoadAppCatalog() []AppCatalogEntry {
 func loadAppCatalogWithCache(cloudCacheRoot string) []AppCatalogEntry {
 	bySlug := map[string]AppCatalogEntry{}
 
-	// 1. Load embedded official optional .epapp packages
-	entries, err := fs.ReadDir(embeddedAppsFS, "bundled_apps")
-	if err == nil {
-		for _, de := range entries {
-			if !de.IsDir() {
-				continue
-			}
-			slug := de.Name()
-			mBytes, err1 := embeddedAppsFS.ReadFile("bundled_apps/" + slug + "/manifest.json")
-			iBytes, err2 := embeddedAppsFS.ReadFile("bundled_apps/" + slug + "/icon.png")
-			bBytes, err3 := embeddedAppsFS.ReadFile("bundled_apps/" + slug + "/app.epapp")
-			if err1 != nil || err2 != nil || err3 != nil {
-				continue
-			}
-			var man AppPkgManifest
-			if json.Unmarshal(mBytes, &man) != nil {
-				continue
-			}
-			if man.Slug == "" {
-				man.Slug = slug
-			}
-			man.Size = len(bBytes)
-			bySlug[man.Slug] = AppCatalogEntry{
-				Manifest:     man,
-				ManifestJSON: mBytes,
-				IconPNG:      iBytes,
-				EpappBin:     bBytes,
-				Selected:     false,
-				Source:       "builtin",
-				Cached:       true,
-			}
-		}
-	}
-
-	// 2. Load cached cloud apps from <cacheRoot>/<slug>/
+	// 1. Load locally cached cloud apps from <cacheRoot>/<slug>/ (downloaded from store-apps branch)
 	if cloudCacheRoot != "" {
 		if cEntries, err := os.ReadDir(cloudCacheRoot); err == nil {
 			for _, de := range cEntries {
@@ -1071,19 +1032,13 @@ func loadAppCatalogWithCache(cloudCacheRoot string) []AppCatalogEntry {
 				}
 				dir := filepath.Join(cloudCacheRoot, de.Name())
 				if entry, ok := loadAppFromDir(dir, de.Name(), "cloud_cached", false); ok {
-					// If builtin already exists, only override if cached cloud version is strictly newer
-					if existing, exists := bySlug[entry.Manifest.Slug]; !exists || IsNewerVersion(existing.Manifest.Version, entry.Manifest.Version) {
-						if exists {
-							entry.Selected = existing.Selected
-						}
-						bySlug[entry.Manifest.Slug] = entry
-					}
+					bySlug[entry.Manifest.Slug] = entry
 				}
 			}
 		}
 	}
 
-	// 3. Also load/override any custom external apps/<slug>/ next to ArkEPass-Flasher executable
+	// 2. Load/override any offline external apps/<slug>/ placed next to ArkEPass-Flasher executable
 	extRoot := filepath.Join(exeDir(), "apps")
 	if extEntries, err := os.ReadDir(extRoot); err == nil {
 		for _, de := range extEntries {

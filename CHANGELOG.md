@@ -5,6 +5,8 @@
 ## [1.3.1] - 2026-12-27
 
 ### 新增特性
+- **主线与云端应用商店彻底解耦（`store-apps` 独立分支）**：
+  - 将 7 款官方动态 `.epapp` 应用（`bambu_panel`、`bilibili`、`ebook_reader`、`image_viewer`、`pc_monitor`、`usb_cast`、`video_player`）的预编译二进制包从 `main` 分支 `bundled_apps/` 整体迁移至 `store-apps` 独立云端分支并生成统一 `index.json`（保留 `port/epass_apps/` C 源码与固件编译），Windows 与 Android 客户端自动按需拉取/缓存安装并同步瘦身约 `0.90 MB`；同步修复 `tools/gen_store_index.py` 按 `EPAP` 容器头部校验 ELF 载荷 CRC32。
 - **多通行证 EPM 并行识别、安全切换与设备文件管理器（桌面端 + Android 端）**：
   - 支持同时接入多台 ArkEPass 设备（基于 SPI-NAND UID 唯一序列号区分），自动异步预探测各在线设备型号，切换目标设备时完整重置 Wi-Fi/截图/应用/文件上下文并加切换世代防串台锁；Windows 端所有 WinUSB EPM 通道收敛至单一持久连接句柄，根治并发 `Access is denied.` 错误。
   - 新增跨平台「设备文件管理器」（浏览板载 Flash `1:/` 与 TF 卡 `0:/` 目录、快捷跳转干员/应用/日志/开机动画/主题目录、上传/下载/新建目录与受保护删除），并新增 Windows MTP 模式（`PID 0x0101`）自动识别。

@@ -22,6 +22,7 @@ import json
 import os
 import posixpath
 import re
+import struct
 import sys
 import zipfile
 import zlib
@@ -53,6 +54,24 @@ def crc32_file(path: Path) -> str:
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
             crc = zlib.crc32(chunk, crc)
     return f"0x{crc & 0xFFFFFFFF:08x}"
+
+
+def epapp_crc32(path: Path) -> str:
+    """Return IEEE CRC32 of the ELF payload for mk_epapp.py EPAP containers, else whole-file CRC32."""
+    raw = path.read_bytes()
+    if len(raw) >= 64 and raw[:4] == b"EPAP":
+        _magic, _ver, _abi, _flags, elf_len, hdr_crc = struct.unpack_from("<IHHIII", raw, 0)
+        if 64 + elf_len != len(raw):
+            raise ValueError(
+                f"{path.name}: corrupt EPAP container (64 + elf_len {elf_len} != file size {len(raw)})"
+            )
+        payload_crc = zlib.crc32(raw[64 : 64 + elf_len]) & 0xFFFFFFFF
+        if payload_crc != hdr_crc:
+            raise ValueError(
+                f"{path.name}: EPAP payload CRC32 0x{payload_crc:08x} != header crc32 0x{hdr_crc:08x}"
+            )
+        return f"0x{hdr_crc:08x}"
+    return crc32_file(path)
 
 
 def _clean_str_list(raw: Any) -> list[str]:
@@ -188,7 +207,11 @@ def build_apps_index(root: Path, repo: str, branch: str) -> tuple[dict[str, Any]
                     errors.append(f"apps/{slug}/app.epapp: file is empty")
                     continue
                 epapp_sha = sha256_file(epapp_file)
-                computed_crc = crc32_file(epapp_file)
+                try:
+                    computed_crc = epapp_crc32(epapp_file)
+                except ValueError as exc:
+                    errors.append(f"apps/{slug}/app.epapp: {exc}")
+                    continue
                 if epapp_crc and epapp_crc.lower() != computed_crc.lower():
                     errors.append(
                         f"apps/{slug}/manifest.json: crc32 {epapp_crc} != actual {computed_crc}"

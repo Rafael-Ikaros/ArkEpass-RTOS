@@ -908,7 +908,22 @@ func TestExclusiveWinUSBHandleSingleOpenAcrossAllOperations(t *testing.T) {
 	})
 	defer SetEPMTransportOpener(nil)
 
+	cacheDir := t.TempDir()
+	bambuDir := filepath.Join(cacheDir, "bambu_panel")
+	if err := os.MkdirAll(bambuDir, 0o755); err != nil {
+		t.Fatalf("mkdir temp app cache failed: %v", err)
+	}
+	fakeEpapp := make([]byte, 80)
+	copy(fakeEpapp[0:4], "EPAP")
+	if err := os.WriteFile(filepath.Join(bambuDir, "app.epapp"), fakeEpapp, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bambuDir, "manifest.json"), []byte(`{"slug":"bambu_panel","name":"拓竹副屏","version":"1.3.1"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	svc := NewAppStoreService()
+	svc.SetCloudAppDownloader(cacheDir, nil)
 	defer svc.CloseClient()
 
 	// 1. ProbeFull opens the single persistent WinUSB handle
