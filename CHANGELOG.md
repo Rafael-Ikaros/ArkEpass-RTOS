@@ -2,16 +2,36 @@
 
 本项目遵循语义化版本号规则，从 **`1.0.0`** 起依次递增发布。GitHub Actions 会自动识别本文件顶部最新版本号与对应日志内容并发布正式版 GitHub Release。
 
-## [1.3.1] - 2026-12-26
+## [1.3.1] - 2026-12-27
+
+### 新增特性
+- **多通行证 EPM 并行识别、安全切换与设备文件管理器（桌面端 + Android 端）**：
+  - 支持同时接入多台 ArkEPass 设备（基于 SPI-NAND UID 唯一序列号区分），自动异步预探测各在线设备型号，切换目标设备时完整重置 Wi-Fi/截图/应用/文件上下文并加切换世代防串台锁；Windows 端所有 WinUSB EPM 通道收敛至单一持久连接句柄，根治并发 `Access is denied.` 错误。
+  - 新增跨平台「设备文件管理器」（浏览板载 Flash `1:/` 与 TF 卡 `0:/` 目录、快捷跳转干员/应用/日志/开机动画/主题目录、上传/下载/新建目录与受保护删除），并新增 Windows MTP 模式（`PID 0x0101`）自动识别。
+  - 桌面端与移动端同步优化导航结构：将「软件与固件更新」整合迁入「驱动工具与更新」分页。
+- **移动端长连接提速、Wi-Fi 无线遥控与 Android OTG 免电脑 FEL 刷机**：
+  - EPM 改为可复用持久长连接并拆分为非阻塞双阶段探测，手机端自动跳过无效 `192.168.7.1` 探针并打通局域网 Wi-Fi 遥控与 OTA，大幅降低操控卡顿。
+  - 新增纯 Go AWUSBFEX FEL 协议引擎、基于 `spl/spl_dram.c` 编译的 F1C100s/F1C200s DDR1 初始化桩与 Android OTG `UsbFelManager`（`0x1F3A:0xEFE8`），支持无电脑环境下手机直接 FEL 刷机。
+- **板端内核内存日志 `dmesg` 与扩展诊断命令**：
+  - 将板载 `UART0` 日志环扩大至 `8 KiB` 并新增 `dmesg [bytes]` CLI 命令，无需外接硬件串口即可经 USB EPM 直接查看完整 `[wifi]`/`[xr819]`/`[sdio]`/`[bambu]` 运行日志；`wifi status` 与 `bambu stat` 补充链路丢包、重连原因与断流耗时统计。
 
 ### 修复与优化
+- **B0.1 10 寸价签拓竹副屏（`bambu_panel`）1080p RTSPS 稳定性与 XR819 Wi-Fi 深度修复**：
+  - 彻底关闭桌面工具箱对 B0.1 / 64 MiB 直连设备的 `:6000` 自动拉桥，避免 PC 代理与板端争抢打印机 `:322` 视频流；B0.1 在 `AUTO` 模式下强制直连 `rtsps://<printer_ip>:322` 并忽略残留 `camera_host:6000`。
+  - 补齐上游 `xradio` 驱动关联阶段必配的 3 项 WSM MIB（`SET_ASSOCIATION_MODE (0x1010)`、`BEACON_WAKEUP_PERIOD (0x1007)`、`DOT11_SLOT_TIME = 9 μs` 短时隙与 `wsm_reset` 后重设发射功率），根治开机前 2 分钟反复 `BSS lost` 与 AP `deauth (reason=6)` 断连；`hif_reg_read32/write32` 新增 3 次 SDIO CRC 重试，`xr819_bh_task` 漏沿兜底轮询降至 `5 ms`，TX 策略补全 `54M→1M` 平滑速率阶梯并将 `shortRetryCount/longRetryCount` 调至 `15/12`；增强 `BSS_LOST` 实时流量防误杀与连续失败后的 XR819 自动硬复位自愈。
+  - 64 MiB Lite 构建下将 `NETC_RX_RING_SIZE` 扩至 `128 KiB`、`PBUF_POOL_SIZE/MEMP_NUM_PBUF` 扩至 `96`、`TCP_WND` 扩至 `32*TCP_MSS`，并将 `lwip_net` 优先级提升至 `5`（高于视频解码任务）；修复 B0.1 开机误落入云端模式（等待 Wi-Fi 就绪后再计 `lan_fails`）、RTCP/OPTIONS 掩盖视频断流超时、横屏任务名重叠与状态文字残影问题。
+  - 新增 B0.1 旧配置 `usb_mode=2 -> 5` 一次性自动迁移，所有新旧板默认开机即启用 WinUSB EPM；在 `EPASS_BIGSCREEN_LITE` 下接入电源调频忙态检测。
+- **固件核心交互、OTA 启动流与屏幕/电量修复**：
+  - 将 A/B OTA 试用槽自动确认移至后台 `heartbeat_task`，解决开机自启 `bambu_panel` 等前景应用时永远无法自动确认新槽位的问题；OTA 与 FEL 刷机重启统一跳过 Bootloader 按键误触发，直入系统。
+  - 修复通用固件短按电源键误触发返回键的问题（增加 LRADC 交叉防护并移除 `KEY0->KEY4` 映射），仅保留长按弹出关机/重启选项；修复「重跑首次引导」逻辑，改为保留 `hw_configured=1` 并直入「快速上手」。
+  - `CMakeLists.txt` 按变体与 `EPASS_VERSION_STR` 自动同步 `EPASS_FW_TAG`（`ArkEPass-RTOS-v1.3.1` / `ArkEPass-Lite-v1.3.1`）；按各屏驱设备树修正默认 `swap_br=0` 避免红蓝反色；新增电池 ADC 饱和/过压滤除（`>4600 mV` 或 `raw>=4090` 判为无电池）；修复 Bootloader 360×640 界面底栏裁切可读性与 FEL 烧录画面闪烁。
 - **开机画面文字显示修复与三端应用图标统一**：
   - 修复默认静态开机 LOGO 未渲染底部 `splash.txt` 文字的问题：`boot_splash_show_logo` / `boot_splash_show_logo_styled` 改为在离屏缓冲中一次性合成 LOGO、`splash.txt`（默认回退内置文字，兼容 UTF-8 BOM 与尾部空白）及 BIOS 顶底栏后等 VSync 提交，消除首帧闪烁；BIOS 样式下自动将文字置于进度条区域上方（360×640 为 `Y=520`，800×1280 为 `Y=1040`），确保后续进度更新不擦除文字；同步修复大屏模式下自定义 GIF / 静态图底部文字漏乘缩放系数的问题。
   - 统一 Windows 桌面端（`.ico` + Win32 `.syso` 资源 ID `2`）、WebUI（`/logo.png`、`/favicon.ico`）与 Android 端（`ic_launcher` / `ic_launcher_round` 及自适应前景背景）三端品牌图标与资源，新增零依赖 Go 图标生成脚本 `tools/gen_app_icons.go`。
 - **桌面与移动端「EP设备管理器」连接路由、自动发现与响应式打磨**：
   - 新增 RNDIS / 局域网设备 ARP 与网卡自动发现，自动绕过本机代理 TUN/虚拟网卡直连设备 IP；Windows 端新增 WinUSB VID/PID 回退探测、远程设备屏幕/主板元数据解析，并默认开启单机烧录硬件预配置。
   - 优化 `execRemoteCommandTimeout()` 遥控通道路由（仅在 HTTP 已在线且 EPM 未连时优先 HTTP，并将建连超时收敛至 1.5 秒），新增 2 秒 USB RNDIS 切换抑制窗口与旧通道对称清零机制（保持 Wi-Fi LAN 目标不受 USB 切换影响），修复 USB 模式切换时的状态回写竞态与 EPM 在线时被失效 HTTP 阻塞的问题。
-  - 重构移动端 WebUI 响应式布局（窄屏操作栏与阵营筛选横向滚动），并新增安全 Markdown 更新日志渲染器。
+  - 修复 Android 端刘海屏（`displayCutout`）适配、底栏防挤压变形与升级页顶部按钮排布，完善窄屏响应式布局及安全 Markdown 更新日志渲染器。
 - **SPI-NAND 唯一 USB 序列号、引导体验与板端交互加固**：
   - 在 `bsp_spinand` 初始化阶段读取 SPI-NAND OTP Page 0x00 的 16 字节工厂唯一 UID（含反码校验与 `REG_CONFIG` 恢复），按 `SPI-NAND UID → SD 卡 CID → 非 suniv SoC SID` 优先级生成 `EP-0203-<HEX>` 唯一 USB 序列号，避免 F1C100s/F1C200s 多机序列号冲突，并在 CLI `nand` / `usb` 命令中输出。
   - 跳过 FEL 烧录完成重启后的 Bootloader 热键误触发，默认 USB 模式调整为 WinUSB EPM 并暴露 USB 2.0 BOS 描述符；修复 `HG4274` 屏幕驱动显示，补充 SPI-NAND 坏块统计上报。
