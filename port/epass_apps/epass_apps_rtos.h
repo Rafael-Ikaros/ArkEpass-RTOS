@@ -24,7 +24,7 @@
 #else
 #define EPASS_APP_BUILTIN_COUNT   2
 #endif
-#define EPASS_APP_MAX_DYNAMIC     16
+#define EPASS_APP_MAX_DYNAMIC     32
 #define EPASS_APP_FIRSTBOOT_HW    100 /* Internal first-boot HW/screen wizard */
 
 typedef int epass_app_id_t;

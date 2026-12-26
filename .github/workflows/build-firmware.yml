@@ -348,8 +348,8 @@ jobs:
           done
 
           echo "Synced ${SYNCED} built .epapp package(s) into store-apps staging dir."
-          if [[ "${SYNCED}" -lt 7 ]]; then
-            echo "::error::Expected at least 7 built .epapp packages in build-arm/images/apps/, got ${SYNCED}"
+          if [[ "${SYNCED}" -lt 12 ]]; then
+            echo "::error::Expected at least 12 built .epapp packages in build-arm/images/apps/, got ${SYNCED}"
             exit 1
           fi
 

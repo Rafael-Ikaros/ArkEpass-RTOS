@@ -63,6 +63,25 @@ int main(void)
     epass_apps_clear_dynamic();
     assert(epass_apps_native_count() == 2);
 
+    /* Capacity check: EPASS_APP_MAX_DYNAMIC >= 32 and 12+ dynamic apps register cleanly */
+    assert(EPASS_APP_MAX_DYNAMIC >= 32);
+    for (int i = 0; i < 16; i++) {
+        char slug[32], json[160], path[96], icon[96];
+        snprintf(slug, sizeof(slug), "dyn_game_%02d", i);
+        snprintf(json, sizeof(json),
+                 "{\"slug\":\"%s\",\"name\":\"Game %02d\",\"version\":\"1.3.1\",\"needs_file\":false}",
+                 slug, i);
+        snprintf(path, sizeof(path), "1:/apps/%s/app.epapp", slug);
+        snprintf(icon, sizeof(icon), "A:/mnt/epass-data/apps/%s/icon.png", slug);
+        assert(epass_apps_register_dynamic_json(slug, json, path, icon, false));
+        assert(epass_apps_find_by_slug(slug) == 2 + i);
+    }
+    assert(epass_apps_native_count() == 2 + 16);
+    assert(epass_apps_get_meta(2 + 15, &m) && m.is_dynamic && strcmp(m.slug, "dyn_game_15") == 0);
+
+    epass_apps_clear_dynamic();
+    assert(epass_apps_native_count() == 2);
+
     printf("ALL DECOUPLED DYNAMIC APP REGISTRY & EXTENSION TESTS PASSED\n");
     return 0;
 }

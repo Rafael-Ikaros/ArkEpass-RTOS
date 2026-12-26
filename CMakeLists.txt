@@ -405,6 +405,7 @@ set(EPASS_APPS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/epass-applications")
 set(EPASS_APPS_COMMON_INC
     ${EPASS_APPS_DIR}
     ${EPASS_APPS_DIR}/hal/include
+    ${EPASS_APPS_DIR}/applications/common/epass_game/include
     ${CMAKE_CURRENT_SOURCE_DIR}/port/compat_inc
     ${CMAKE_CURRENT_SOURCE_DIR}/port/epass_apps
     ${CMAKE_CURRENT_SOURCE_DIR}/port
@@ -447,6 +448,12 @@ else()
     add_library(epass_apps_platform STATIC
         port/epass_apps/hal_freertos.c
         port/epass_apps/vp_mediaplayer_rtos.c
+        port/epass_apps/game_platform_rtos.c
+        ${EPASS_APPS_DIR}/applications/common/epass_game/src/game_draw.c
+    )
+    set_source_files_properties(
+        ${EPASS_APPS_DIR}/applications/common/epass_game/src/game_draw.c
+        PROPERTIES COMPILE_DEFINITIONS game_monotonic_ms=epass_game_draw_monotonic_ms_unused
     )
 endif()
 target_compile_definitions(epass_apps_platform PRIVATE ${EPASS_APPS_COMMON_DEFS})
@@ -639,6 +646,87 @@ target_compile_definitions(epass_app_bambu_panel_obj PRIVATE
 target_compile_options(epass_app_bambu_panel_obj PRIVATE ${EPASS_DYN_APP_OPTS} -include ${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h)
 target_link_libraries(epass_app_bambu_panel_obj PRIVATE lvgl)
 
+add_library(epass_app_flappy_bird_obj OBJECT
+    ${EPASS_APPS_DIR}/applications/flappy_bird/main.c
+)
+target_include_directories(epass_app_flappy_bird_obj PRIVATE
+    ${EPASS_APPS_DIR}/applications/flappy_bird
+    ${EPASS_APPS_COMMON_INC}
+)
+target_compile_definitions(epass_app_flappy_bird_obj PRIVATE
+    ${EPASS_APPS_COMMON_DEFS}
+    EPASS_PLATFORM_F1C=1
+    main=app_flappy_bird_main
+)
+target_compile_options(epass_app_flappy_bird_obj PRIVATE ${EPASS_DYN_APP_OPTS})
+
+add_library(epass_app_game_2048_obj OBJECT
+    ${EPASS_APPS_DIR}/applications/game_2048/src/main.c
+    ${EPASS_APPS_DIR}/applications/game_2048/src/logic.c
+)
+target_include_directories(epass_app_game_2048_obj PRIVATE
+    ${EPASS_APPS_DIR}/applications/game_2048/src
+    ${EPASS_APPS_COMMON_INC}
+)
+target_compile_definitions(epass_app_game_2048_obj PRIVATE
+    ${EPASS_APPS_COMMON_DEFS}
+    EPASS_PLATFORM_F1C=1
+    main=app_game_2048_main
+)
+target_compile_options(epass_app_game_2048_obj PRIVATE ${EPASS_DYN_APP_OPTS})
+
+add_library(epass_app_snake_obj OBJECT
+    ${EPASS_APPS_DIR}/applications/snake/src/main.c
+    ${EPASS_APPS_DIR}/applications/snake/src/logic.c
+)
+target_include_directories(epass_app_snake_obj PRIVATE
+    ${EPASS_APPS_DIR}/applications/snake/src
+    ${EPASS_APPS_COMMON_INC}
+)
+target_compile_definitions(epass_app_snake_obj PRIVATE
+    ${EPASS_APPS_COMMON_DEFS}
+    EPASS_PLATFORM_F1C=1
+    main=app_snake_main
+)
+target_compile_options(epass_app_snake_obj PRIVATE ${EPASS_DYN_APP_OPTS})
+
+add_library(epass_app_tetris_obj OBJECT
+    ${EPASS_APPS_DIR}/applications/tetris/src/main.c
+    ${EPASS_APPS_DIR}/applications/tetris/src/logic.c
+)
+target_include_directories(epass_app_tetris_obj PRIVATE
+    ${EPASS_APPS_DIR}/applications/tetris/src
+    ${EPASS_APPS_COMMON_INC}
+)
+target_compile_definitions(epass_app_tetris_obj PRIVATE
+    ${EPASS_APPS_COMMON_DEFS}
+    EPASS_PLATFORM_F1C=1
+    main=app_tetris_main
+)
+target_compile_options(epass_app_tetris_obj PRIVATE ${EPASS_DYN_APP_OPTS})
+
+add_library(epass_app_epniccc_obj OBJECT
+    ${EPASS_APPS_DIR}/applications/epniccc/main.c
+    ${EPASS_APPS_DIR}/applications/epniccc/niccc.c
+    port/epass_apps/epniccc_scene_embed.S
+)
+target_include_directories(epass_app_epniccc_obj PRIVATE
+    ${EPASS_APPS_DIR}/applications/epniccc
+    ${EPASS_APPS_COMMON_INC}
+)
+target_compile_definitions(epass_app_epniccc_obj PRIVATE
+    ${EPASS_APPS_COMMON_DEFS}
+    EPASS_PLATFORM_F1C=1
+    main=app_epniccc_main
+)
+target_compile_options(epass_app_epniccc_obj PRIVATE
+    $<$<COMPILE_LANGUAGE:C>:${EPASS_DYN_APP_OPTS}>
+    $<$<COMPILE_LANGUAGE:ASM>:-Wa,-I${CMAKE_CURRENT_SOURCE_DIR}>
+)
+set_source_files_properties(port/epass_apps/epniccc_scene_embed.S PROPERTIES
+    OBJECT_DEPENDS "${EPASS_APPS_DIR}/applications/epniccc/scene1.bin"
+)
+
 function(epass_pack_epapp SLUG OBJ_TARGET ENTRY NAME DESC ICON EXTS DEF_FILE ARGV_FLAG EXTRA_LIBS NEEDS_DMA_FLAG)
     set(REL_ELF "${CMAKE_CURRENT_BINARY_DIR}/generated/${SLUG}.rel.elf")
     set(OUT_DIR "${EPAPP_OUT_ROOT}/${SLUG}")
@@ -702,6 +790,21 @@ epass_pack_epapp("bilibili" epass_app_bilibili_obj "app_bilibili_main"
 epass_pack_epapp("bambu_panel" epass_app_bambu_panel_obj "app_bambu_panel_main"
     "拓竹副屏" "Bambu Lab 打印机实时状态/相机监控，支持竖屏面板与横屏悬浮窗"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/bambu_panel.png" "" "" FALSE "$<TARGET_FILE:mbedtls_rtos>" TRUE)
+epass_pack_epapp("flappy_bird" epass_app_flappy_bird_obj "app_flappy_bird_main"
+    "Flappy Bird" "使用 360x640 逻辑坐标、自动适配屏幕的经典像素小鸟游戏"
+    "${EPASS_APPS_DIR}/applications/flappy_bird/icon.png" "" "" FALSE "" FALSE)
+epass_pack_epapp("game_2048" epass_app_game_2048_obj "app_game_2048_main"
+    "2048" "适配四键操作的经典 2048 数字合并益智游戏"
+    "${EPASS_APPS_DIR}/applications/game_2048/icon.png" "" "" FALSE "" FALSE)
+epass_pack_epapp("snake" epass_app_snake_obj "app_snake_main"
+    "贪吃蛇" "四键控制的经典贪吃蛇游戏，随分数逐步加速"
+    "${EPASS_APPS_DIR}/applications/snake/icon.png" "" "" FALSE "" FALSE)
+epass_pack_epapp("tetris" epass_app_tetris_obj "app_tetris_main"
+    "俄罗斯方块" "经典俄罗斯方块，支持左右移动、旋转、长按软降、消行与计分"
+    "${EPASS_APPS_DIR}/applications/tetris/icon.png" "" "" FALSE "" FALSE)
+epass_pack_epapp("epniccc" epass_app_epniccc_obj "app_epniccc_main"
+    "EP-NICCC" "Atari ST ST-NICCC 2000 经典 3D 多边形流式动画演示"
+    "${EPASS_APPS_DIR}/applications/epniccc/icon.png" "" "" FALSE "" FALSE)
 
 set(EPAPP_SYMTAB_C "${CMAKE_CURRENT_BINARY_DIR}/generated/epapp_symtab.c")
 add_custom_command(
