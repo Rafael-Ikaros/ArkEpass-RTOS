@@ -229,9 +229,13 @@ typedef struct {
 
     bool middle_cb_called;
     unsigned foreground_generation;
+    uint32_t generation;
+    prts_timer_handle_t timer_handle;
     oltr_callback_t* callback;
 
 } swipe_worker_data_t;
+
+static atomic_uint s_swipe_generation = 0;
 
 typedef enum{
     SWIPE_DRAW_CONTENT,
@@ -241,12 +245,20 @@ typedef enum{
 
 
 static void swipe_cleanup(swipe_worker_data_t* data){
-    prts_timer_cancel(data->overlay->overlay_timer_handle);
+    prts_timer_handle_t old_handle = data->timer_handle;
+    if (old_handle) {
+        prts_timer_cancel(old_handle);
+        data->timer_handle = 0;
+    }
+    if (data->generation == atomic_load(&s_swipe_generation) &&
+        data->overlay->overlay_timer_handle == old_handle) {
+        data->overlay->overlay_timer_handle = 0;
+    }
     free(data->bezeir_values);
     data->bezeir_values = NULL;
-    data->overlay->overlay_timer_handle = 0;
     release_callback(data->callback);
     data->callback = NULL;
+    free(data);
     return;
 }
 
@@ -254,14 +266,27 @@ static void swipe_cleanup(swipe_worker_data_t* data){
 // 双缓冲的建议按照状态机+绘制的方法来写。
 // 先计算这次要画哪些东西，然后绘制，最后交换buffer。
 static void swipe_worker(void *userdata,int skipped_frames){
+    (void)skipped_frames;
     swipe_worker_data_t* data = (swipe_worker_data_t*)userdata;
-    if(!data->callback) return;
+    if(!data || !data->callback) return;
     // log_trace("swipe_worker: skipped_frames=%d,curr_frame=%d,total_frames=%d", skipped_frames, data->curr_frame, data->total_frames);
     
-    // 是否要求我们退出
-    if(data->overlay->request_abort){
+    // 是否要求我们退出或已被新一轮过渡取代
+    bool superseded = (data->generation != atomic_load(&s_swipe_generation));
+    if(data->overlay->request_abort || superseded){
+        if(!superseded){
+            bool visible = !data->overlay->ui_owned &&
+                           data->foreground_generation == data->overlay->foreground_generation;
+            if(visible){
+                drm_warpper_set_layer_coord(data->overlay->drm_warpper, DRM_WARPPER_LAYER_OVERLAY, 0, OVERLAY_HEIGHT);
+            }
+            /* Notify end_cb with is_last=false only on real request_abort so PRTS never stays stuck */
+            if(data->callback->end_cb){
+                data->callback->end_cb(data->callback->end_cb_userdata, false);
+            }
+        }
+        log_debug("swipe worker: aborted (req=%d, superseded=%d)", (int)data->overlay->request_abort, superseded ? 1 : 0);
         swipe_cleanup(data);
-        log_debug("swipe worker: request abort");
         return;
     }
     
@@ -317,9 +342,9 @@ static void swipe_worker(void *userdata,int skipped_frames){
     }
 
 
-    int draw_image_start_x;
-    int draw_image_end_x;
-    int draw_image_w;
+    int draw_image_start_x = 0;
+    int draw_image_end_x = 0;
+    int draw_image_w = 0;
 
     if(draw_state == SWIPE_DRAW_CONTENT){
         if(draw_start_x < data->image_start_x){
@@ -433,22 +458,31 @@ void overlay_transition_swipe(overlay_t* overlay,oltr_callback_t* callback,oltr_
     drm_warpper_set_layer_alpha(overlay->drm_warpper, DRM_WARPPER_LAYER_OVERLAY, 255);
     drm_warpper_set_layer_coord(overlay->drm_warpper, DRM_WARPPER_LAYER_OVERLAY, 0, 0);
 
-    static swipe_worker_data_t swipe_worker_data;
-    swipe_worker_data.overlay = overlay;
-    swipe_worker_data.curr_frame = 0;
-    swipe_worker_data.frames_per_stage = params->duration / OVERLAY_ANIMATION_STEP_TIME;
-    swipe_worker_data.total_frames = 3 * swipe_worker_data.frames_per_stage;
-    swipe_worker_data.foreground_generation = overlay->foreground_generation;
-    swipe_worker_data.middle_cb_called = false;
-    swipe_worker_data.callback = callback;
-    swipe_worker_data.params = params;
-    swipe_worker_data.image_start_x = UI_WIDTH / 2 - params->image_w / 2;
-    swipe_worker_data.image_end_x = UI_WIDTH / 2 + params->image_w / 2;
-    swipe_worker_data.image_start_y = UI_HEIGHT / 2 - params->image_h / 2;
+    swipe_worker_data_t *sw = calloc(1, sizeof(*sw));
+    if(sw == NULL){
+        log_error("malloc failed for swipe_worker_data");
+        pthread_mutex_unlock(&overlay->foreground_lock);
+        schedule_transition_callbacks(callback, middle, end);
+        return;
+    }
+    uint32_t gen = (uint32_t)(atomic_fetch_add(&s_swipe_generation, 1) + 1U);
+    sw->overlay = overlay;
+    sw->curr_frame = 0;
+    sw->frames_per_stage = params->duration / OVERLAY_ANIMATION_STEP_TIME;
+    sw->total_frames = 3 * sw->frames_per_stage;
+    sw->foreground_generation = overlay->foreground_generation;
+    sw->generation = gen;
+    sw->middle_cb_called = false;
+    sw->callback = callback;
+    sw->params = params;
+    sw->image_start_x = UI_WIDTH / 2 - params->image_w / 2;
+    sw->image_end_x = UI_WIDTH / 2 + params->image_w / 2;
+    sw->image_start_y = UI_HEIGHT / 2 - params->image_h / 2;
 
-    swipe_worker_data.bezeir_values = malloc(swipe_worker_data.frames_per_stage * sizeof(int));
-    if(swipe_worker_data.bezeir_values == NULL){
+    sw->bezeir_values = malloc(sw->frames_per_stage * sizeof(int));
+    if(sw->bezeir_values == NULL){
         log_error("malloc failed??");
+        free(sw);
         pthread_mutex_unlock(&overlay->foreground_lock);
         schedule_transition_callbacks(callback, middle, end);
         return;
@@ -460,13 +494,13 @@ void overlay_transition_swipe(overlay_t* overlay,oltr_callback_t* callback,oltr_
     int32_t cty2 = LV_BEZIER_VAL_FLOAT(1);
 
 
-    for(int i = 0; i < swipe_worker_data.frames_per_stage; i++){
-        uint32_t t = lv_map(i, 0, swipe_worker_data.frames_per_stage, 0, LV_BEZIER_VAL_MAX);
+    for(int i = 0; i < sw->frames_per_stage; i++){
+        uint32_t t = lv_map(i, 0, sw->frames_per_stage, 0, LV_BEZIER_VAL_MAX);
         int32_t step = lv_cubic_bezier(t, ctlx1, ctly1, ctx2, cty2);
         int32_t new_value;
         new_value = step * UI_WIDTH;
         new_value = new_value >> LV_BEZIER_VAL_SHIFT;
-        swipe_worker_data.bezeir_values[i] = new_value;
+        sw->bezeir_values[i] = new_value;
     }
 
     overlay->request_abort = 0;
@@ -478,16 +512,18 @@ void overlay_transition_swipe(overlay_t* overlay,oltr_callback_t* callback,oltr_
     // 不在定时器回调用is_last处理资源回收的原因是，worker和定时器回调是两个线程
     // 如果worker在运行的时候你free了它的内存，就会直接UAF。
     int rc = prts_timer_create(
-        &overlay->overlay_timer_handle,
+        &sw->timer_handle,
         params->duration,
         OVERLAY_ANIMATION_STEP_TIME,
         -1,
         swipe_timer_cb,
-        &swipe_worker_data
+        sw
     );
     if(rc){
-        free(swipe_worker_data.bezeir_values);
-        swipe_worker_data.callback = NULL;
+        free(sw->bezeir_values);
+        free(sw);
+    } else {
+        overlay->overlay_timer_handle = sw->timer_handle;
     }
     pthread_mutex_unlock(&overlay->foreground_lock);
     if(rc) schedule_transition_callbacks(callback, middle, end);

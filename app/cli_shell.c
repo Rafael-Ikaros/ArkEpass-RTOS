@@ -781,11 +781,9 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                 if (strcmp(argv[3], "laowu") == 0) c->screen_type = EPASS_SCREEN_LAOWU;
                 else if (strcmp(argv[3], "hsd") == 0) c->screen_type = EPASS_SCREEN_HSD;
                 else if (strcmp(argv[3], "boe") == 0) c->screen_type = EPASS_SCREEN_BOE;
-                else if (strcmp(argv[3], "boe_035") == 0) c->screen_type = EPASS_SCREEN_BOE_035;
-                else if (strcmp(argv[3], "hsd_nv3052") == 0) c->screen_type = EPASS_SCREEN_HSD_NV3052;
                 else if (strcmp(argv[3], "hg4274") == 0 || strcmp(argv[3], "hg4274_fix") == 0) c->screen_type = EPASS_SCREEN_HG4274;
                 else if (strcmp(argv[3], "lcd10") == 0 || strcmp(argv[3], "ssd2828") == 0) c->screen_type = EPASS_SCREEN_LCD10_SSD2828;
-                else c->screen_type = (uint32_t)strtoul(argv[3], NULL, 10);
+                else c->screen_type = syscfg_sanitize_screen((uint32_t)strtoul(argv[3], NULL, 10));
                 c->swap_br = syscfg_default_swap_br(c->screen_type);
             } else if (strcmp(argv[2], "rev") == 0) {
                 if (strcmp(argv[3], "b0.1") == 0 || strcmp(argv[3], "B0.1") == 0) c->board_rev = EPASS_BOARD_REV_B0_1;
@@ -842,12 +840,6 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                 swap = (syscfg_default_swap_br(scr) != 0U);
             } else if (argc >= 3 && strcmp(argv[2], "laowu") == 0) {
                 scr = EPASS_SCREEN_LAOWU;
-                swap = (syscfg_default_swap_br(scr) != 0U);
-            } else if (argc >= 3 && strcmp(argv[2], "boe_035") == 0) {
-                scr = EPASS_SCREEN_BOE_035;
-                swap = (syscfg_default_swap_br(scr) != 0U);
-            } else if (argc >= 3 && strcmp(argv[2], "hsd_nv3052") == 0) {
-                scr = EPASS_SCREEN_HSD_NV3052;
                 swap = (syscfg_default_swap_br(scr) != 0U);
             } else if (argc >= 3 && (strcmp(argv[2], "hg4274") == 0 || strcmp(argv[2], "hg4274_fix") == 0)) {
                 scr = EPASS_SCREEN_HG4274;
@@ -1883,8 +1875,6 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             if (strcmp(argv[2], "laowu") == 0) s = EPASS_SCREEN_LAOWU;
             else if (strcmp(argv[2], "hsd") == 0) s = EPASS_SCREEN_HSD;
             else if (strcmp(argv[2], "boe") == 0) s = EPASS_SCREEN_BOE;
-            else if (strcmp(argv[2], "boe_035") == 0) s = EPASS_SCREEN_BOE_035;
-            else if (strcmp(argv[2], "hsd_nv3052") == 0) s = EPASS_SCREEN_HSD_NV3052;
             else if (strcmp(argv[2], "hg4274") == 0) s = EPASS_SCREEN_HG4274;
             else if (strcmp(argv[2], "lcd10") == 0 || strcmp(argv[2], "ssd2828") == 0) s = EPASS_SCREEN_LCD10_SSD2828;
             if (s >= 0 && firstboot_wizard_is_active()) {

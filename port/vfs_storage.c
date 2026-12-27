@@ -429,7 +429,6 @@ int vfs_storage_mount_sd(void)
         (void)f_mkdir("0:/assets");
         (void)f_mkdir("0:/apps");
         (void)f_mkdir("0:/dispimg");
-        (void)f_mkdir("0:/import-log");
         (void)f_mkdir("0:/log");
         (void)f_mkdir("0:/boot-animation");
         (void)f_mkdir("0:/themes");
@@ -481,7 +480,6 @@ static void vfs_nand_ensure_dirs(void)
     (void)f_mkdir("1:/assets");
     (void)f_mkdir("1:/apps");
     (void)f_mkdir("1:/dispimg");
-    (void)f_mkdir("1:/import-log");
     (void)f_mkdir("1:/log");
     (void)f_mkdir("1:/boot-animation");
     (void)f_mkdir("1:/themes");

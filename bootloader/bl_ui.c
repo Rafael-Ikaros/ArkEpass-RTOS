@@ -214,9 +214,6 @@ static inline uint16_t blend_rgb565(uint16_t fg, uint16_t bg, uint8_t a4)
 
 static const bl_font_t *pick_font(int scale)
 {
-    if (s_fb_scale >= 2) {
-        return (scale >= 2) ? &g_bl_font_title_2x : &g_bl_font_body_2x;
-    }
     return (scale >= 2) ? &g_bl_font_title : &g_bl_font_body;
 }
 
@@ -224,8 +221,9 @@ static void draw_glyph(const bl_font_t *f, const bl_glyph_t *g, int x, int y,
                        uint16_t fg, uint16_t bg, bool opaque)
 {
     if (!s_fb || !g) return;
+    const int sc = (s_fb_scale >= 2) ? s_fb_scale : 1;
     if (opaque && g->adv > 0U) {
-        bl_ui_fill_rect(x, y, (int)g->adv, (int)f->line_h, bg);
+        bl_ui_fill_rect(x, y, (int)g->adv * sc, (int)f->line_h * sc, bg);
     }
     if (g->w == 0U || g->h == 0U) return;
 
@@ -233,8 +231,8 @@ static void draw_glyph(const bl_font_t *f, const bl_glyph_t *g, int x, int y,
     const uint8_t *end = f->bitmap + f->bitmap_len;
     int gw = (int)g->w;
     int total = gw * (int)g->h;
-    int gx0 = x + (int)g->xoff;
-    int gy0 = y + (int)g->yoff;
+    int gx0 = x + (int)g->xoff * sc;
+    int gy0 = y + (int)g->yoff * sc;
     int idx = 0;
 
     while (idx < total && p < end) {
@@ -259,11 +257,25 @@ static void draw_glyph(const bl_font_t *f, const bl_glyph_t *g, int x, int y,
             int ry = idx / gw;
             int rx = idx - ry * gw;
             idx++;
-            int py = gy0 + ry;
-            int px = gx0 + rx;
-            if ((unsigned)px < (unsigned)s_fb_w && (unsigned)py < (unsigned)s_fb_h) {
-                uint16_t *dst = &s_fb[py * s_fb_w + px];
-                *dst = blend_rgb565(fg, opaque ? bg : *dst, a4);
+            int py0 = gy0 + ry * sc;
+            int px0 = gx0 + rx * sc;
+            if (sc == 1) {
+                if ((unsigned)px0 < (unsigned)s_fb_w && (unsigned)py0 < (unsigned)s_fb_h) {
+                    uint16_t *dst = &s_fb[py0 * s_fb_w + px0];
+                    *dst = blend_rgb565(fg, opaque ? bg : *dst, a4);
+                }
+            } else {
+                for (int dy = 0; dy < sc; dy++) {
+                    int py = py0 + dy;
+                    if ((unsigned)py >= (unsigned)s_fb_h) continue;
+                    uint16_t *row = &s_fb[py * s_fb_w];
+                    for (int dx = 0; dx < sc; dx++) {
+                        int px = px0 + dx;
+                        if ((unsigned)px < (unsigned)s_fb_w) {
+                            row[px] = blend_rgb565(fg, opaque ? bg : row[px], a4);
+                        }
+                    }
+                }
             }
         }
     }
@@ -273,6 +285,7 @@ int bl_ui_measure_text(const char *s, int scale)
 {
     if (!s) return 0;
     const bl_font_t *f = pick_font(scale);
+    const int sc = (s_fb_scale >= 2) ? s_fb_scale : 1;
     int w = 0;
     int max_w = 0;
     while (*s) {
@@ -284,19 +297,20 @@ int bl_ui_measure_text(const char *s, int scale)
         }
         const bl_glyph_t *g = find_glyph(f, cp);
         if (!g) g = find_glyph(f, '?');
-        w += g ? (int)g->adv : (int)(f->px_size / 2U);
+        w += (g ? (int)g->adv : (int)(f->px_size / 2U)) * sc;
     }
     return (w > max_w) ? w : max_w;
 }
 
 static int measure_line_w(const bl_font_t *f, const char *s)
 {
+    const int sc = (s_fb_scale >= 2) ? s_fb_scale : 1;
     int w = 0;
     while (*s && *s != '\n') {
         uint32_t cp = utf8_next(&s);
         const bl_glyph_t *g = find_glyph(f, cp);
         if (!g) g = find_glyph(f, '?');
-        w += g ? (int)g->adv : (int)(f->px_size / 2U);
+        w += (g ? (int)g->adv : (int)(f->px_size / 2U)) * sc;
     }
     return w;
 }
@@ -305,6 +319,7 @@ static void draw_text_impl(int x, int y, int max_w, const char *s, uint16_t fg, 
 {
     if (!s || !s_fb) return;
     const bl_font_t *f = pick_font(scale);
+    const int sc = (s_fb_scale >= 2) ? s_fb_scale : 1;
     int limit_w = (max_w > 0) ? max_w : (s_fb_w - x);
     if (limit_w <= 0) return;
     if (x + limit_w > s_fb_w) {
@@ -326,13 +341,13 @@ static void draw_text_impl(int x, int y, int max_w, const char *s, uint16_t fg, 
         uint32_t cp = utf8_next(&s);
         if (cp == '\n') {
             cx = x;
-            cy += (int)f->line_h;
+            cy += (int)f->line_h * sc;
             line_start = true;
             continue;
         }
         const bl_glyph_t *g = find_glyph(f, cp);
         if (!g) g = find_glyph(f, '?');
-        int adv = g ? (int)g->adv : (int)(f->px_size / 2U);
+        int adv = (g ? (int)g->adv : (int)(f->px_size / 2U)) * sc;
         if (clip_line && (cx + adv > limit_x - dots_w)) {
             if (cx + dots_w <= limit_x) {
                 const char *dp = "...";
@@ -341,7 +356,7 @@ static void draw_text_impl(int x, int y, int max_w, const char *s, uint16_t fg, 
                     const bl_glyph_t *dg = find_glyph(f, dcp);
                     if (dg) {
                         draw_glyph(f, dg, cx, cy, fg, bg, opaque);
-                        cx += (int)dg->adv;
+                        cx += (int)dg->adv * sc;
                     }
                 }
             }
@@ -409,7 +424,7 @@ void bl_ui_draw_footer(const char *hint)
     const int border_h = sc;
     const int top_y = s_fb_h - bar_h;
     const bl_font_t *f = pick_font(1);
-    int line_h = f ? (int)f->line_h : (18 * sc);
+    int line_h = f ? ((int)f->line_h * sc) : (18 * sc);
     int text_y = top_y + border_h + ((bar_h - border_h) - line_h) / 2;
     if (text_y < top_y + border_h + sc) {
         text_y = top_y + border_h + sc;

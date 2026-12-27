@@ -153,40 +153,36 @@ static const lv_font_t *sm_fbody(int sz)
 
 static const char *screen_label_pretty(uint32_t scr)
 {
-    switch (scr) {
-    case EPASS_SCREEN_LAOWU:      return "laowu (ST7701)";
-    case EPASS_SCREEN_HSD:        return "hsd (ST7701)";
-    case EPASS_SCREEN_BOE:        return "boe (ST7701)";
-    case EPASS_SCREEN_BOE_035:    return "boe_035 (720p)";
-    case EPASS_SCREEN_HSD_NV3052: return "hsd_nv3052 (720p)";
+    switch (syscfg_sanitize_screen(scr)) {
+    case EPASS_SCREEN_LAOWU:         return "laowu (ST7701)";
+    case EPASS_SCREEN_HSD:           return "hsd (ST7701)";
+    case EPASS_SCREEN_BOE:           return "boe (ST7701)";
     case EPASS_SCREEN_HG4274:        return "hg4274 (G6 倒装)";
     case EPASS_SCREEN_LCD10_SSD2828: return "lcd10 (B0.1 10\" 800x1280)";
-    default:                         return "unknown";
+    default:                         return "laowu (ST7701)";
     }
 }
 
 static const char *rev_hw_note(uint32_t rev)
 {
     switch (rev) {
-    case EPASS_BOARD_REV_0_2: return "Rev 0.2: 屏 CS=PE3 · 早期分压按键";
-    case EPASS_BOARD_REV_0_3: return "Rev 0.3: 屏 CS=PE3 · 早期分压按键";
-    case EPASS_BOARD_REV_0_5: return "Rev 0.5: 屏 CS=PE11 · 5键 LRADC";
-    case EPASS_BOARD_REV_0_6:  return "Rev 0.6: 屏 CS=PE11 · 5键 LRADC · PE2断电";
-    case EPASS_BOARD_REV_B0_1: return "B0.1 保资10寸价签: SSD2828 · PA1电量 · 无按键(RNDIS遥控)";
+    case EPASS_BOARD_REV_0_2:  return "Rev 0.2: 早期通行证主板";
+    case EPASS_BOARD_REV_0_3:  return "Rev 0.3: 早期通行证主板";
+    case EPASS_BOARD_REV_0_5:  return "Rev 0.5: 标准 5 键通行证主板";
+    case EPASS_BOARD_REV_0_6:  return "Rev 0.6: 标准 5 键通行证主板";
+    case EPASS_BOARD_REV_B0_1: return "B0.1 保资 10 寸价签: 800x1280 大屏";
     default:                   return "未知主板版本";
     }
 }
 
 static const char *screen_hw_note(uint32_t scr)
 {
-    switch (scr) {
-    case EPASS_SCREEN_LAOWU:      return "laowu: 384x640 ST7701 · 24MHz (v0.6 常用)";
-    case EPASS_SCREEN_HSD:        return "hsd: 384x640 ST7701 · 24MHz";
-    case EPASS_SCREEN_BOE:        return "boe: 384x640 ST7701 · 24MHz";
-    case EPASS_SCREEN_BOE_035:    return "boe_035: 720x1280 高分屏 · 60MHz";
-    case EPASS_SCREEN_HSD_NV3052: return "hsd_nv3052: 720x1280 高分屏 · 40MHz";
-    case EPASS_SCREEN_HG4274:        return "hg4274 G6: 360x640 · 21MHz · 倒装翻转+G6 Gamma";
-    case EPASS_SCREEN_LCD10_SSD2828: return "lcd10: 800x1280 SSD2828 MIPI桥 · 76MHz · PD19 DE";
+    switch (syscfg_sanitize_screen(scr)) {
+    case EPASS_SCREEN_LAOWU:         return "laowu: 360x640 老五屏 (自动匹配色序)";
+    case EPASS_SCREEN_HSD:           return "hsd: 360x640 瀚宇彩晶屏 (自动匹配色序)";
+    case EPASS_SCREEN_BOE:           return "boe: 360x640 京东方屏 (自动匹配色序)";
+    case EPASS_SCREEN_HG4274:        return "hg4274: 360x640 G6 倒装屏 (自动匹配色序)";
+    case EPASS_SCREEN_LCD10_SSD2828: return "lcd10: B0.1 10 寸 800x1280 大屏 (自动匹配色序)";
     default:                         return "未知屏幕驱动";
     }
 }

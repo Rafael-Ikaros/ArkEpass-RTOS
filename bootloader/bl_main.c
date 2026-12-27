@@ -832,7 +832,6 @@ static int bl_execute_ramflash_job(const epass_ramflash_job_t *job)
                     (void)f_mkdir("1:/assets");
                     (void)f_mkdir("1:/apps");
                     (void)f_mkdir("1:/dispimg");
-                    (void)f_mkdir("1:/import-log");
                     (void)f_mkdir("1:/log");
                     (void)f_mkdir("1:/boot-animation");
                     (void)f_mkdir("1:/themes");
@@ -1037,7 +1036,7 @@ static int       s_maint_focus = 0;
 static char      s_status_line[128] = "就绪：开机按住按键或执行 reboot bl 进入";
 
 #define MAIN_ITEMS  7
-#define MAINT_ITEMS 7
+#define MAINT_ITEMS 6
 
 static void bl_persist_syscfg(void)
 {
@@ -1160,18 +1159,16 @@ static void render_maint(void)
     bl_ui_clear(BL_COL_BG);
     bl_ui_draw_header("维护与显示工具", "工具");
 
-    char r0[80], r1[80], r2[80];
+    char r0[80], r1[80];
     snprintf(r0, sizeof(r0), "1. 主板版本: %s（实时保存）", syscfg_board_rev_name(s_cfg.board_rev));
     snprintf(r1, sizeof(r1), "2. 屏幕驱动: %s（实时保存）", syscfg_screen_name(s_cfg.screen_type));
-    snprintf(r2, sizeof(r2), "3. 红蓝反转: %s（实时保存）", s_cfg.swap_br ? "开启" : "关闭");
     const char *items[MAINT_ITEMS] = {
         r0,
         r1,
-        r2,
-        "4. 重置首次开机硬件与新手向导",
-        "5. 清空数据分区（擦除 Block 136 起）",
-        "6. 重启设备",
-        "7. 立即关机 (PE2)",
+        "3. 重置首次开机硬件与新手向导",
+        "4. 清空数据分区（擦除 Block 136 起）",
+        "5. 重启设备",
+        "6. 立即关机",
     };
 
     int y = 62 * sc;
@@ -1301,25 +1298,37 @@ static void handle_key(bl_key_t k)
             render_main();
         } else if (k == BL_KEY_OK) {
             if (s_maint_focus == 0) {
-                s_cfg.board_rev = (s_cfg.board_rev + 1U) % 5U;
+                s_cfg.board_rev = (s_cfg.board_rev + 1U) % 4U;
                 bl_persist_syscfg();
                 bl_ui_reinit_display(s_cfg.board_rev, s_cfg.screen_type, s_cfg.swap_br != 0U);
                 snprintf(s_status_line, sizeof(s_status_line), "已切换主板版本 -> %s（已保存）", syscfg_board_rev_name(s_cfg.board_rev));
                 render_maint();
             } else if (s_maint_focus == 1) {
-                s_cfg.screen_type = (s_cfg.screen_type + 1U) % 7U;
+#ifdef EPASS_BIGSCREEN_LITE
+                s_cfg.screen_type = EPASS_SCREEN_LCD10_SSD2828;
+#else
+                static const uint32_t k_bl_screens[4] = {
+                    EPASS_SCREEN_LAOWU,
+                    EPASS_SCREEN_HSD,
+                    EPASS_SCREEN_BOE,
+                    EPASS_SCREEN_HG4274,
+                };
+                uint32_t next_s = EPASS_SCREEN_LAOWU;
+                uint32_t cur_s = syscfg_sanitize_screen(s_cfg.screen_type);
+                for (size_t si = 0; si < 4U; si++) {
+                    if (k_bl_screens[si] == cur_s) {
+                        next_s = k_bl_screens[(si + 1U) % 4U];
+                        break;
+                    }
+                }
+                s_cfg.screen_type = next_s;
+#endif
                 s_cfg.swap_br = syscfg_default_swap_br(s_cfg.screen_type);
                 bl_persist_syscfg();
                 bl_ui_reinit_display(s_cfg.board_rev, s_cfg.screen_type, s_cfg.swap_br != 0U);
                 snprintf(s_status_line, sizeof(s_status_line), "已切换屏驱 -> %s（已保存）", syscfg_screen_name(s_cfg.screen_type));
                 render_maint();
             } else if (s_maint_focus == 2) {
-                s_cfg.swap_br = s_cfg.swap_br ? 0U : 1U;
-                bl_persist_syscfg();
-                bl_ui_set_swap_br(s_cfg.swap_br != 0U);
-                snprintf(s_status_line, sizeof(s_status_line), "红蓝通道反转 -> %s（已保存）", s_cfg.swap_br ? "开启" : "关闭");
-                render_maint();
-            } else if (s_maint_focus == 3) {
                 if (s_cfg.board_rev != EPASS_BOARD_REV_B0_1) {
                     s_cfg.hw_configured = 0U;
                 }
@@ -1331,7 +1340,7 @@ static void handle_key(bl_key_t k)
                              ? "已重置新手教程与默认应用，下次开机生效"
                              : "已重置首次引导与默认应用，下次开机生效");
                 render_maint();
-            } else if (s_maint_focus == 4) {
+            } else if (s_maint_focus == 3) {
                 const spinand_info_t *ni = bsp_spinand_get_info();
                 uint32_t total = (ni && ni->num_blocks > EPASS_NAND_DATA_START_BLOCK)
                                      ? (ni->num_blocks - EPASS_NAND_DATA_START_BLOCK)
@@ -1350,9 +1359,9 @@ static void handle_key(bl_key_t k)
                 snprintf(s_status_line, sizeof(s_status_line), "已清空 %d 个数据块，正在重启...", ok);
                 vTaskDelay(pdMS_TO_TICKS(500));
                 bsp_wdt_reboot_now();
-            } else if (s_maint_focus == 5) {
+            } else if (s_maint_focus == 4) {
                 bsp_wdt_reboot_now();
-            } else if (s_maint_focus == 6) {
+            } else if (s_maint_focus == 5) {
                 bl_poweroff_now();
             }
         }
@@ -1423,7 +1432,7 @@ static void process_cli_line(char *line)
         printf("Bootloader commands:\n"
                "  status | boot <a|b|sd> | usb | flash <path> [a|b|bl]\n"
                "  fel | key <up|down|ok|back> | board <v0.2|v0.3|v0.5|v0.6>\n"
-               "  screen <laowu|hsd|boe|boe_035|hsd_nv3052|hg4274> | swap <0|1>\n"
+               "  screen <laowu|hsd|boe|hg4274|lcd10> | swap <0|1>\n"
                "  reset-hw | wipe-data | reboot | poweroff\n");
     } else if (strcmp(argv[0], "status") == 0) {
         const plat_soc_info_t *soc = plat_soc_get_info();

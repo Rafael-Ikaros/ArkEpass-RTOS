@@ -135,6 +135,7 @@ size_t operator_catalog_build_json(char *buf, size_t cap)
 {
     if (!buf || cap < 32U) return 0U;
     size_t pos = 0;
+    pthread_mutex_lock(&g_prts.catalog_lock);
     pos += (size_t)snprintf(buf + pos, cap - pos,
                             "{\"current\":%d,\"count\":%d,\"operators\":[",
                             g_prts.operator_index, g_prts.operator_count);
@@ -142,7 +143,7 @@ size_t operator_catalog_build_json(char *buf, size_t cap)
     for (int i = 0; i < g_prts.operator_count && pos + 160U < cap; i++) {
         const prts_operator_entry_t *op = g_prts.operators[i];
         if (!op) continue;
-        char ename[96], edesc[128], rawdir[128], edir[128];
+        char ename[96], edesc[128], rawdir[256], edir[320];
         extract_parent_dir(op->loop_video.path[0] ? op->loop_video.path : op->icon_path,
                            rawdir, sizeof(rawdir));
         operator_catalog_escape_json(op->operator_name, ename, sizeof(ename));
@@ -155,6 +156,7 @@ size_t operator_catalog_build_json(char *buf, size_t cap)
                                 "\"source\":\"%s\",\"dir\":\"%s\"}",
                                 (i > 0) ? "," : "", i, ename, edesc, src, edir);
     }
+    pthread_mutex_unlock(&g_prts.catalog_lock);
     if (pos + 4U < cap) {
         pos += (size_t)snprintf(buf + pos, cap - pos, "]}\n");
     }
@@ -193,9 +195,10 @@ static void fatfs_rm_rf(const char *path, int depth)
         return;
     }
     FILINFO fno;
-    char child[256];
+    char child[384];
     while (f_readdir(&dir, &fno) == FR_OK && fno.fname[0] != '\0') {
-        snprintf(child, sizeof(child), "%s/%s", path, fno.fname);
+        int n = snprintf(child, sizeof(child), "%s/%s", path, fno.fname);
+        if (n < 0 || (size_t)n >= sizeof(child)) continue;
         if (fno.fattrib & AM_DIR) {
             fatfs_rm_rf(child, depth + 1);
         } else {

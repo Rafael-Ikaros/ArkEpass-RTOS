@@ -49,21 +49,22 @@ type FlashOptions struct {
 	FactoryClean bool
 	Preconfig    bool
 	BoardRev     uint8 // 0=v0.2, 1=v0.3, 2=v0.5, 3=v0.6, 4=B0.1
-	ScreenType   uint8 // 0=laowu, 1=hsd, 2=boe, 3=boe_035, 4=hsd_nv3052, 5=hg4274, 6=lcd10
+	ScreenType   uint8 // 0=laowu, 1=hsd, 2=boe, 5=hg4274, 6=lcd10
 	SwapBR       bool
 	BootMode     uint8 // 0=hw_wizard, 1=quick_start, 2=main_screen
 	Brightness   uint8 // 1..9
 }
 
 // DefaultSwapBRForScreen returns the hardware-matched TCON0 swap_br setting for a panel.
-// laowu (0), hsd (1), boe (2), hsd_nv3052 (4), and hg4274 (5) use swap_br=0;
-// boe_035 (3) and lcd10 (6) use swap_br=1.
+// laowu (0) and lcd10 (6) use swap_br=1; hsd (1), boe (2), and hg4274 (5) use swap_br=0.
 func DefaultSwapBRForScreen(screen uint8) bool {
 	switch screen {
-	case 0, 1, 2, 4, 5:
+	case 0, 6:
+		return true
+	case 1, 2, 5:
 		return false
 	default:
-		return true
+		return false
 	}
 }
 

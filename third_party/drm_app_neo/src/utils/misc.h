@@ -41,4 +41,8 @@ void parse_log_file(FILE* parse_log_f,const char *path, const char *message, par
 // 用户拿到的日志里常常只有一句"解析失败"，看不出是文件名写错还是 JSON 少了括号。
 // cfg_name 可为 NULL(只列目录)。配置原文超过 PARSE_LOG_DUMP_MAX 截断。
 #define PARSE_LOG_DUMP_MAX 4096
+#define PRTS_ASSET_LOG_MAX_BYTES (64U * 1024U)
 void parse_log_dump_context(FILE* parse_log_f, const char *dirpath, const char *cfg_name);
+FILE *asset_log_open_append(const char *primary_path, const char *fallback_path);
+void asset_log_append_event(const char *primary_path, const char *fallback_path,
+                            const char *tag, const char *target, const char *reason);

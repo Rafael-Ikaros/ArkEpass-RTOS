@@ -248,11 +248,11 @@ static void test_syscfg_ab_recovery(void)
     assert(syscfg_load(&be, &cfg) == 1); /* defaults */
     assert(cfg.onboarding_done == 0U);
     assert(strcmp(syscfg_screen_name(EPASS_SCREEN_HG4274), "hg4274") == 0);
-    assert(syscfg_default_swap_br(EPASS_SCREEN_LAOWU) == 0U);
+    assert(syscfg_sanitize_screen(3U) == EPASS_SCREEN_BOE);
+    assert(syscfg_sanitize_screen(4U) == EPASS_SCREEN_HSD);
+    assert(syscfg_default_swap_br(EPASS_SCREEN_LAOWU) == 1U);
     assert(syscfg_default_swap_br(EPASS_SCREEN_HSD) == 0U);
     assert(syscfg_default_swap_br(EPASS_SCREEN_BOE) == 0U);
-    assert(syscfg_default_swap_br(EPASS_SCREEN_BOE_035) == 1U);
-    assert(syscfg_default_swap_br(EPASS_SCREEN_HSD_NV3052) == 0U);
     assert(syscfg_default_swap_br(EPASS_SCREEN_HG4274) == 0U);
     assert(syscfg_default_swap_br(EPASS_SCREEN_LCD10_SSD2828) == 1U);
     cfg.brightness = 42;

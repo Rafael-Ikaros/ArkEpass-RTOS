@@ -210,14 +210,11 @@ static void test_epfw_and_epu_soc_isolation(void)
     bad.nand_format_blocked = true;
     assert(!bootctrl_trial_health_ready(&bad));
 
+    /* Video decoding failures or 0 presented frames must NOT block OTA confirmation */
     bad = th;
     bad.video_fatal_error = true;
-    assert(!bootctrl_trial_health_ready(&bad));
-
-    bad = th;
-    bad.video_presented_frames = 2U;
-    assert(!bootctrl_trial_health_ready(&bad));
-    bad.video_paused_or_app_active = true;
+    bad.video_presented_frames = 0U;
+    bad.video_paused_or_app_active = false;
     assert(bootctrl_trial_health_ready(&bad));
 }
 

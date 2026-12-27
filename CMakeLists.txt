@@ -1266,7 +1266,9 @@ target_link_options(epass-bootloader.elf PRIVATE
 add_custom_command(TARGET epass-bootloader.elf POST_BUILD
     COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:epass-bootloader.elf> ${CMAKE_CURRENT_BINARY_DIR}/epass-bootloader.bin
     COMMAND ${CMAKE_SIZE} $<TARGET_FILE:epass-bootloader.elf>
-    COMMENT "Generating epass-bootloader.bin"
+    COMMAND python3 -c "import os,sys; p=sys.argv[1]; sz=os.path.getsize(p); lim=393216; print(f'[bl-size] {p}: {sz} / {lim} B'); sys.exit(0 if sz <= lim else f'ERROR: {p} ({sz} B) exceeds EPASS_BL_MAX_SIZE ({lim} B)!')" ${CMAKE_CURRENT_BINARY_DIR}/epass-bootloader.bin
+    VERBATIM
+    COMMENT "Generating and size-checking epass-bootloader.bin (< 384 KiB)"
 )
 
 add_custom_target(epass_images ALL

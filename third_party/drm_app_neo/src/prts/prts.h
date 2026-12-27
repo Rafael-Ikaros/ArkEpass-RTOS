@@ -21,7 +21,7 @@ typedef enum {
 } display_type_t;
 
 typedef struct {
-    char path[128];
+    char path[256];
 
     // only valid in intro:
     bool enabled;
@@ -39,7 +39,7 @@ typedef struct {
     char operator_name[40];
     uuid_t uuid;
     char description[256];
-    char icon_path[128];
+    char icon_path[256];
     display_type_t disp_type;
     prts_source_t source;
 #if PRTS_INDEXED

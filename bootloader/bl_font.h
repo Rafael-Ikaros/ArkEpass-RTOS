@@ -25,5 +25,3 @@ typedef struct {
 
 extern const bl_font_t g_bl_font_body;
 extern const bl_font_t g_bl_font_title;
-extern const bl_font_t g_bl_font_body_2x;
-extern const bl_font_t g_bl_font_title_2x;

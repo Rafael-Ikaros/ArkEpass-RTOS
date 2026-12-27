@@ -195,6 +195,12 @@ static void poll_timer_cb(lv_timer_t *t)
             displayimg_backend_request_refresh();
             break;
         case SVC_CMD_REBUILD_OPLIST:
+#ifndef EPASS_BIGSCREEN_LITE
+            {
+                extern bool operator_catalog_save_cache(void);
+                (void)operator_catalog_save_cache();
+            }
+#endif
             screens_rebuild(SCREEN_OPLIST);
             break;
         }

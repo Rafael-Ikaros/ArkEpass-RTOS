@@ -305,9 +305,7 @@ bool bootctrl_trial_health_ready(const bootctrl_trial_health_t *h)
     if (h->uptime_ms < 5000U) return false;
     if (!h->display_handoff_ready) return false;
     if (!h->storage_mounted || h->nand_format_blocked) return false;
-    if (h->video_fatal_error) return false;
-    if (!h->video_paused_or_app_active && h->video_presented_frames < 3U) {
-        return false;
-    }
+    /* Decoupled from user video asset decoding: corrupted operator assets must not
+     * block OTA confirmation or trigger silent rollback to an older firmware slot. */
     return true;
 }

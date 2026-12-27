@@ -23,8 +23,7 @@ typedef enum {
     EPASS_SCREEN_LAOWU         = 0,
     EPASS_SCREEN_HSD           = 1,
     EPASS_SCREEN_BOE           = 2,
-    EPASS_SCREEN_BOE_035       = 3,
-    EPASS_SCREEN_HSD_NV3052    = 4,
+    /* Legacy 3 (boe_035) -> EPASS_SCREEN_BOE, 4 (hsd_nv3052) -> EPASS_SCREEN_HSD */
     EPASS_SCREEN_HG4274        = 5,
     EPASS_SCREEN_LCD10_SSD2828 = 6, /* 10" 800x1280 MIPI via SSD2828 bridge (B0.1) */
 } epass_screen_type_t;
@@ -90,6 +89,7 @@ void syscfg_clear_wifi(syscfg_data_t *cfg);
 bool syscfg_has_wifi(const syscfg_data_t *cfg);
 const char *syscfg_board_rev_name(uint32_t rev);
 const char *syscfg_screen_name(uint32_t screen);
+uint32_t    syscfg_sanitize_screen(uint32_t screen);
 uint32_t    syscfg_default_swap_br(uint32_t screen);
 const char *syscfg_boot_app_name(uint8_t boot_app);
 bool syscfg_parse_boot_app(const char *str, uint8_t *out_boot_app);

@@ -375,3 +375,40 @@ void parse_log_dump_context(FILE* parse_log_f, const char *dirpath, const char *
     fprintf(parse_log_f, "  ---- 现场结束 ----\n\n");
     fflush(parse_log_f);
 }
+
+static FILE *asset_log_open_one(const char *path)
+{
+    if (!path || !path[0]) return NULL;
+    struct stat st;
+    if (stat(path, &st) == 0 && (size_t)st.st_size >= PRTS_ASSET_LOG_MAX_BYTES) {
+        FILE *tf = fopen(path, "w");
+        if (!tf) return NULL;
+        fprintf(tf, "[rotate] asset.log exceeded %u KiB, truncated\n",
+                (unsigned)(PRTS_ASSET_LOG_MAX_BYTES / 1024U));
+        fflush(tf);
+        return tf;
+    }
+    return fopen(path, "a");
+}
+
+FILE *asset_log_open_append(const char *primary_path, const char *fallback_path)
+{
+    FILE *f = asset_log_open_one(primary_path);
+    if (!f && fallback_path && fallback_path[0]) {
+        f = asset_log_open_one(fallback_path);
+    }
+    return f;
+}
+
+void asset_log_append_event(const char *primary_path, const char *fallback_path,
+                            const char *tag, const char *target, const char *reason)
+{
+    FILE *f = asset_log_open_append(primary_path, fallback_path);
+    if (!f) return;
+    fprintf(f, "[%s] %s: %s\n",
+            tag ? tag : "ASSET",
+            target ? target : "(unknown)",
+            reason ? reason : "");
+    fflush(f);
+    fclose(f);
+}

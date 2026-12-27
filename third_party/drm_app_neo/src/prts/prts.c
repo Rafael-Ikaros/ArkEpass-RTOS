@@ -59,7 +59,9 @@ inline static bool should_switch_by_interval(prts_t* prts){
         return false;
     }
     else{
-        return get_now_us() - prts->last_switch_time > interval_us;
+        uint64_t now_mono = get_mono_us();
+        if (now_mono < prts->last_switch_time) return false;
+        return (now_mono - prts->last_switch_time) > interval_us;
     }
 }
 
@@ -91,6 +93,31 @@ inline static int get_switch_target_index(prts_t* prts){
 
 extern mediaplayer_t g_mediaplayer;
 
+static const char *prts_play_error_str(int err)
+{
+    switch (err) {
+    case MP_PLAY_UNSUPPORTED: return "视频编码/格式不支持 (MP_PLAY_UNSUPPORTED)";
+    case MP_PLAY_LIMIT:       return "视频分辨率或码率超限 (MP_PLAY_LIMIT)";
+    case MP_PLAY_UNAVAILABLE: return "Cedrus 硬件解码器不可用/故障 (MP_PLAY_UNAVAILABLE)";
+    case MP_PLAY_SOURCE_LOST: return "存储片源丢失 (MP_PLAY_SOURCE_LOST)";
+    case MP_PLAY_BUSY:        return "解码器忙 (MP_PLAY_BUSY)";
+    default:                  return "视频打开或解码失败";
+    }
+}
+
+static void prts_log_runtime_asset_error(const char *tag, const char *op_name,
+                                         const char *video_path, int err)
+{
+    char target[160];
+    char reason[256];
+    snprintf(target, sizeof(target), "%s (%s)",
+             (op_name && op_name[0]) ? op_name : "(unknown)",
+             (video_path && video_path[0]) ? video_path : "(no video)");
+    snprintf(reason, sizeof(reason), "%s [rc=%d]", prts_play_error_str(err), err);
+    asset_log_append_event(PRTS_OPERATOR_PARSE_LOG, PRTS_OPERATOR_PARSE_LOG_SD,
+                           tag, target, reason);
+}
+
 static int play_operator_video(prts_operator_entry_t *entry, const prts_video_t *video)
 {
     int rc = mediaplayer_play_video(&g_mediaplayer, video->path, true);
@@ -100,6 +127,7 @@ static int play_operator_video(prts_operator_entry_t *entry, const prts_video_t 
     rc = mediaplayer_play_video(&g_mediaplayer, video->path, true);
     if (!rc) return 0;
     log_error("play_video failed after retry: %s (%d)", video->path, rc);
+    prts_log_runtime_asset_error("VIDEO_FAIL", entry ? entry->operator_name : "", video->path, rc);
     entry->video_error = rc;
     return rc;
 }
@@ -172,6 +200,11 @@ static void schedule_video_and_transitions_end_cb(void* userdata,bool is_last){
 
     prts_state_t curr_state = prts->state;
 
+    if (!is_last) {
+        log_debug("schedule_video_and_transitions_end_cb: transition aborted -> IDLE");
+        finish_transition(prts, PRTS_STATE_IDLE, 0);
+        return;
+    }
 
     if(target_operator->video_error){
         finish_transition(prts, PRTS_STATE_IDLE, 0);
@@ -277,7 +310,7 @@ static void switch_operator_secound_stage(void* userdata,bool is_last){
                         ? VDEC_CAPTURE_NV12_BUDGET_OVERLAY_D1S : 0;
     atomic_store(&g_mediaplayer.capture_nv12_budget, budget);
     pthread_mutex_lock(&prts->catalog_lock);
-    prts->last_switch_time = get_now_us();
+    prts->last_switch_time = get_mono_us();
     prts->operator_index = target_operator->index;
     pthread_mutex_unlock(&prts->catalog_lock);
 
@@ -339,7 +372,7 @@ static bool switch_operator(prts_t* prts,int target_index){
             return false;
         }
         video_started_us = get_mono_us();
-        prts->last_switch_time = get_now_us();
+        prts->last_switch_time = video_started_us;
         prts->operator_index = target_index;
         prts->has_switched = true;
     } else {
@@ -529,6 +562,9 @@ static void remove_rejected_operator(prts_t *prts, int index)
 {
     prts_operator_entry_t *entry = prts->operators[index];
     log_warn("prts: skipping operator %s (%d)", entry->operator_name, entry->video_error);
+    prts_log_runtime_asset_error("OP_EVICTED", entry->operator_name,
+                                 entry->loop_video.path[0] ? entry->loop_video.path : entry->intro_video.path,
+                                 entry->video_error);
     ui_warning_operator_skipped(entry->operator_name, entry->video_error);
     if (prts->operator_index == index) {
         overlay_abort(prts->overlay);
@@ -564,7 +600,7 @@ typedef struct {
     prts_operator_entry_t *playing;
 } startup_selection_t;
 
-static void start_first_match(prts_t *prts, prts_operator_entry_t *entry, void *userdata){
+static void __attribute__((unused)) start_first_match(prts_t *prts, prts_operator_entry_t *entry, void *userdata){
     startup_selection_t *selection = userdata;
     if(selection->playing || selection->failed_preference ||
        (selection->ordered && !uuid_compare(&selection->first_uuid, &entry->uuid)))
@@ -644,67 +680,124 @@ static void prts_reload_assets(prts_t* prts,bool is_first_load) {
     }
 #endif
 
-    atomic_store(&prts->is_auto_switch_blocked,1);
-    pthread_mutex_lock(&prts->catalog_lock);
+    atomic_store(&prts->is_auto_switch_blocked, 1);
 
-    atomic_store(&prts->startup_no_assets_warning_pending, false);
-    bool had_operator = prts->operator_index >= 0 && prts->operator_index < prts->operator_count;
-    if(!is_first_load && had_operator){
-        operator_uuid_before = prts->operators[prts->operator_index]->uuid;
-        // entry 即将释放/重建，先停掉可能还持着旧 opinfo_params 指针的 overlay worker，
-        // 否则下面的 free 就是 UAF
-        overlay_abort(prts->overlay);
+    /* Phase 1: Scan into a temporary catalog OUTSIDE catalog_lock so UI / EPM readers
+     * never see an empty array or blue fallback flash mid-reload. */
+    prts_t *scan_ctx = calloc(1, sizeof(*scan_ctx));
+    if (!scan_ctx) {
+        atomic_store(&prts->is_auto_switch_blocked, 0);
+        return;
     }
 
-    prts->parse_log_f = fopen(PRTS_OPERATOR_PARSE_LOG, "w");
-    if(prts->parse_log_f == NULL){
+    scan_ctx->parse_log_f = asset_log_open_append(PRTS_OPERATOR_PARSE_LOG, PRTS_OPERATOR_PARSE_LOG_SD);
+    if (scan_ctx->parse_log_f == NULL) {
         log_error("failed to open parse log file: %s", PRTS_OPERATOR_PARSE_LOG);
     }
-
-    // 释放旧 entry 的堆资源（opinfo 元素列表与其中已加载的图片）
-    free_catalog_entries(prts);
-    prts->operator_count = 0;
-    prts->operator_index = -1;
-    prts->using_fallback = false;
 
     FILE *order = fopen(PRTS_ORDER_FILE, "r");
     startup_selection_t selection = {0};
     selection.ordered = is_first_load && read_order_uuid(order, &selection.first_uuid);
-    /* Complete the full directory scan BEFORE starting video playback so NAND/FatFs/DMA
-     * are never contended during startup catalog discovery. */
     prts_operator_found_cb found = NULL;
+
+#if !defined(EPASS_HOST_TEST) && !defined(EPASS_PC_TARGET)
+    /* If initial boot SD mount failed, retry mounting SD once during reload before scanning SD */
+    {
+        extern bool vfs_storage_is_sd_mounted(void);
+        extern int  vfs_storage_mount_sd(void);
+        if (!is_first_load && !vfs_storage_is_sd_mounted()) {
+            (void)vfs_storage_mount_sd();
+        }
+    }
+#endif
+
 #if PRTS_INDEXED
-    int errcnt = index ? prts_operators_from_index(prts, index, found, &selection) : 0;
+    int errcnt = index ? prts_operators_from_index(scan_ctx, index, found, &selection) : 0;
     cJSON_Delete(index);
 #else
-    int errcnt = prts_operator_scan_assets(prts, PRTS_ASSET_DIR, PRTS_SOURCE_NAND, found, &selection);
+    int errcnt = prts_operator_scan_assets(scan_ctx, PRTS_ASSET_DIR, PRTS_SOURCE_NAND, found, &selection);
 
     // SD 热插拔:不依赖启动快照 use_sd,无条件也扫 SD 素材目录。
     // 目录打不开(SD 未插/已拔)时 prts_operator_scan_assets 返回 0,是安全的空操作。
     log_info("==> PRTS will scan SD assets directory: %s", PRTS_ASSET_DIR_SD);
-    errcnt += prts_operator_scan_assets(prts, PRTS_ASSET_DIR_SD, PRTS_SOURCE_SD, found, &selection);
+    errcnt += prts_operator_scan_assets(scan_ctx, PRTS_ASSET_DIR_SD, PRTS_SOURCE_SD, found, &selection);
 #endif
 
-    if(is_first_load){
-        log_info("startup catalog scanned: %d valid manifests, %d errors", prts->operator_count, errcnt);
+    if (is_first_load) {
+        log_info("startup catalog scanned: %d valid manifests, %d errors", scan_ctx->operator_count, errcnt);
 #ifndef EPASS_PC_TARGET
         int fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC | O_NONBLOCK);
-        if(fd >= 0){
+        if (fd >= 0) {
             char marker[96];
             int len = snprintf(marker, sizeof(marker), "<7>epass_app_timing: catalog scanned valid=%d errors=%d\n",
-                               prts->operator_count, errcnt);
-            if(len > 0 && (size_t)len < sizeof(marker)) (void)write(fd, marker, (size_t)len);
+                               scan_ctx->operator_count, errcnt);
+            if (len > 0 && (size_t)len < sizeof(marker)) (void)write(fd, marker, (size_t)len);
             close(fd);
         }
 #endif
     }
-    if(errcnt != 0){
+    if (errcnt != 0) {
         log_warn("failed to load assets, error count: %d", errcnt);
     }
 
-    if(prts->operator_count) prts_order_apply(prts, order);
-    else if(order) fclose(order);
-    if(is_first_load){
+    if (scan_ctx->parse_log_f) {
+        fclose(scan_ctx->parse_log_f);
+        scan_ctx->parse_log_f = NULL;
+    }
+
+    bool usb_active = false;
+#if !defined(EPASS_HOST_TEST) && !defined(EPASS_PC_TARGET)
+    {
+        extern bool usb_service_is_transfer_active(void);
+        usb_active = usb_service_is_transfer_active();
+    }
+#endif
+
+    /* Never wipe a live catalog into blue fallback while a USB transfer is still mid-flight */
+    if (!is_first_load && scan_ctx->operator_count == 0 && usb_active) {
+        if (order) fclose(order);
+        free_catalog_entries(scan_ctx);
+        free(scan_ctx);
+        atomic_store(&prts->is_auto_switch_blocked, 0);
+        log_warn("prts_reload_assets: 0 operators while USB transfer active, keeping current catalog");
+        return;
+    }
+
+    /* Phase 2: Atomically swap scanned catalog into prts under catalog_lock */
+    pthread_mutex_lock(&prts->catalog_lock);
+
+    atomic_store(&prts->startup_no_assets_warning_pending, false);
+    bool had_operator = prts->operator_index >= 0 && prts->operator_index < prts->operator_count;
+    if (!is_first_load && had_operator) {
+        operator_uuid_before = prts->operators[prts->operator_index]->uuid;
+        overlay_abort(prts->overlay);
+    }
+
+    /* Move old entries out so we replace atomically */
+    prts_operator_entry_t *old_ops[PRTS_OPERATORS_MAX];
+    int old_count = prts->operator_count;
+    for (int i = 0; i < old_count; i++) {
+        old_ops[i] = prts->operators[i];
+        prts->operators[i] = NULL;
+    }
+
+    int new_count = scan_ctx->operator_count;
+    for (int i = 0; i < new_count; i++) {
+        prts->operators[i] = scan_ctx->operators[i];
+        scan_ctx->operators[i] = NULL;
+    }
+    prts->operator_count = new_count;
+    prts->operator_index = -1;
+    prts->using_fallback = false;
+    free(scan_ctx);
+
+    for (int i = 0; i < old_count; i++) {
+        if (old_ops[i]) free_operator(old_ops[i]);
+    }
+
+    if (prts->operator_count) prts_order_apply(prts, order);
+    else if (order) fclose(order);
+    if (is_first_load) {
         if (selection.playing) prts->operator_index = selection.playing->index;
         for (int i = 0; i < prts->operator_count;) {
             prts_operator_entry_t *entry = prts->operators[i];
@@ -715,19 +808,19 @@ static void prts_reload_assets(prts_t* prts,bool is_first_load) {
                 i++;
             }
         }
-        if(!selection.playing && prts->operator_count > 0){
+        if (!selection.playing && prts->operator_count > 0) {
             if (!switch_to_playable(prts, 0, true, selection.failed_preference) && prts->operator_count > 0) {
                 usleep(100000);
                 switch_to_playable(prts, 0, true, NULL);
             }
         }
     }
-    if(!prts->operator_count){
+    if (!prts->operator_count) {
         log_warn("no playable operator, using fallback");
         free_catalog_entries(prts);
         prts->operator_count = 0;
         prts->operator_index = -1;
-        if(load_fallback(prts) && is_first_load){
+        if (load_fallback(prts) && is_first_load) {
             bool intro = prts->operators[0]->intro_video.enabled && !g_settings.ctrl_word.no_intro_block;
             atomic_store(&prts->startup_no_assets_warning_pending, intro);
             warn_no_assets = !switch_to_playable(prts, 0, true, NULL) || !intro;
@@ -735,8 +828,6 @@ static void prts_reload_assets(prts_t* prts,bool is_first_load) {
             warn_no_assets = true;
         }
     }
-    if(prts->parse_log_f) fclose(prts->parse_log_f);
-    prts->parse_log_f = NULL;
 
 #ifndef APP_RELEASE
     for(int i = 0; i < prts->operator_count; i++){
@@ -786,15 +877,22 @@ static void prts_reload_assets(prts_t* prts,bool is_first_load) {
 
 static void record_decode_error(prts_t *prts, const char *path, int error)
 {
-    if (*path && video_rejected(error)) {
+    const char *matched_name = "";
+    if (path && *path) {
         for (int i = 0; i < prts->operator_count; i++) {
             prts_operator_entry_t *entry = prts->operators[i];
             if (!strcmp(entry->loop_video.path, path) || !strcmp(entry->intro_video.path, path)) {
-                entry->video_error = error;
-                return;
+                matched_name = entry->operator_name;
+                if (video_rejected(error)) {
+                    prts_log_runtime_asset_error("DECODE_ERR", matched_name, path, error);
+                    entry->video_error = error;
+                    return;
+                }
+                break;
             }
         }
     }
+    prts_log_runtime_asset_error("DECODE_ERR", matched_name, path ? path : "", error);
     ui_warning_playback(error);
 }
 
@@ -961,6 +1059,13 @@ void prts_hold_playback(prts_t* prts)
     atomic_store(&prts->reload_suppressed, 1);
     atomic_store(&prts->reload_requested, false);
     atomic_store(&prts->suspended, 1);
+    if (prts->overlay) {
+        overlay_abort(prts->overlay);
+    }
+    pthread_mutex_lock(&prts->tick_lock);
+    prts->stage_deadline_us = 0;
+    prts->state = PRTS_STATE_IDLE;
+    pthread_mutex_unlock(&prts->tick_lock);
     mediaplayer_hold(&g_mediaplayer);
 }
 

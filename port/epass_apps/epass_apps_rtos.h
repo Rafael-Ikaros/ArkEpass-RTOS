@@ -7,9 +7,9 @@
 /*
  * Built-in core apps vs. Dynamically Installed ".epapp" native packages.
  *
- * Base firmware keeps ONLY the 2 essential system apps built-in:
- *   0: quick_start        (快速上手)
- *   1: system_maintenance (系统维护)
+ * Base firmware keeps 3 essential system apps built-in:
+ *   Standard: quick_start (快速上手), system_maintenance (系统维护), fido_key (安全密钥)
+ *   Lite:     bambu_panel (拓竹副屏), usb_cast (电脑投屏), system_maintenance (系统维护)
  *
  * All optional apps (bilibili, usb_cast, pc_monitor, video_player,
  * image_viewer, ebook_reader, and future community apps) live as relocatable

@@ -80,7 +80,7 @@ def main() -> None:
         if lines:
             txt_line = lines[0].strip()
     if not txt_line:
-        txt_line = "Power By Ikaros Momo"
+        txt_line = "Power By Ikaros"
     txt_escaped = txt_line.replace("\\", "\\\\").replace('"', '\\"')
 
     logo_out = out_dir / "boot_logo.zlib"

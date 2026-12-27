@@ -174,7 +174,7 @@ void ui_backend_init(void *prts, void *apps)
 }
 
 #ifndef EPASS_VERSION_STR
-#define EPASS_VERSION_STR "1.3.1"
+#define EPASS_VERSION_STR "1.4.1"
 #endif
 
 const char *ui_backend_version(void)
@@ -772,7 +772,10 @@ int ui_backend_oplist_count(void)
     return 0;
 #else
     prts_t *prts = s_prts ? s_prts : &g_prts;
-    return prts->operator_count;
+    pthread_mutex_lock(&prts->catalog_lock);
+    int cnt = prts->operator_count;
+    pthread_mutex_unlock(&prts->catalog_lock);
+    return cnt;
 #endif
 }
 
@@ -783,9 +786,13 @@ bool ui_backend_oplist_get(int idx, ui_op_entry_t *out)
     return false;
 #else
     prts_t *prts = s_prts ? s_prts : &g_prts;
-    if (!out || idx < 0 || idx >= prts->operator_count) return false;
+    if (!out || idx < 0) return false;
+    pthread_mutex_lock(&prts->catalog_lock);
+    if (idx >= prts->operator_count || !prts->operators[idx]) {
+        pthread_mutex_unlock(&prts->catalog_lock);
+        return false;
+    }
     const prts_operator_entry_t *op = prts->operators[idx];
-    if (!op) return false;
     memset(out, 0, sizeof(*out));
     snprintf(out->name, sizeof(out->name), "%s", op->operator_name);
     snprintf(out->desc, sizeof(out->desc), "%s", op->description);
@@ -802,6 +809,7 @@ bool ui_backend_oplist_get(int idx, ui_op_entry_t *out)
     }
     out->deletable = !prts->using_fallback;
     out->uuid = op->uuid;
+    pthread_mutex_unlock(&prts->catalog_lock);
     return true;
 #endif
 }
@@ -812,7 +820,10 @@ int ui_backend_oplist_current(void)
     return 0;
 #else
     prts_t *prts = s_prts ? s_prts : &g_prts;
-    return prts->operator_index;
+    pthread_mutex_lock(&prts->catalog_lock);
+    int cur = prts->operator_index;
+    pthread_mutex_unlock(&prts->catalog_lock);
+    return cur;
 #endif
 }
 

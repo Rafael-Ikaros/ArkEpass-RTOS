@@ -885,12 +885,42 @@ int prts_operator_try_load(prts_t *prts, prts_operator_entry_t *entry, char *pat
                            prts_source_t source, int index)
 {
     char file[512];
-    if (!asset_path(file, sizeof(file), path, PRTS_ASSET_CONFIG_FILENAME)) return -1;
-    size_t length;
+    if (!asset_path(file, sizeof(file), path, PRTS_ASSET_CONFIG_FILENAME)) {
+        parse_log_file(prts->parse_log_f, path, "epconfig.json 路径超长或非法", PARSE_LOG_ERROR);
+        return -1;
+    }
+    size_t length = 0;
     char *bytes = read_file_all(file, &length);
-    cJSON *json = bytes ? cJSON_ParseWithLength(bytes, length) : NULL;
+    if (!bytes) {
+        parse_log_file(prts->parse_log_f, path, "缺少 epconfig.json 或文件为空/无法读取", PARSE_LOG_ERROR);
+        parse_log_dump_context(prts->parse_log_f, path, PRTS_ASSET_CONFIG_FILENAME);
+        return -1;
+    }
+    cJSON *json = cJSON_ParseWithLength(bytes, length);
+    if (!json) {
+        const char *ep = cJSON_GetErrorPtr();
+        char emsg[160];
+        if (ep && ep >= bytes && ep <= bytes + length) {
+            size_t off = (size_t)(ep - bytes);
+            char near_buf[32];
+            size_t n = 0;
+            while (n + 1U < sizeof(near_buf) && ep[n] != '\0' && ep[n] != '\r' && ep[n] != '\n') {
+                near_buf[n] = ep[n];
+                n++;
+            }
+            near_buf[n] = '\0';
+            snprintf(emsg, sizeof(emsg), "epconfig.json 语法错误 (offset=%lu, near='%.24s')",
+                     (unsigned long)off, near_buf);
+        } else {
+            snprintf(emsg, sizeof(emsg), "epconfig.json JSON 语法解析失败");
+        }
+        parse_log_file(prts->parse_log_f, path, emsg, PARSE_LOG_ERROR);
+        free(bytes);
+        parse_log_dump_context(prts->parse_log_f, path, PRTS_ASSET_CONFIG_FILENAME);
+        return -1;
+    }
     free(bytes);
-    int ret = json ? operator_from_config(prts, entry, path, source, index, json) : -1;
+    int ret = operator_from_config(prts, entry, path, source, index, json);
     cJSON_Delete(json);
     if (ret) parse_log_dump_context(prts->parse_log_f, path, PRTS_ASSET_CONFIG_FILENAME);
     return ret;
@@ -899,10 +929,10 @@ int prts_operator_try_load(prts_t *prts, prts_operator_entry_t *entry, char *pat
 int prts_operator_scan_assets(prts_t *prts, char *dirpath, prts_source_t source,
                               prts_operator_found_cb found, void *userdata){
     int error_cnt = 0;
-    char path[128];
+    char path[256];
     DIR *dir = opendir(dirpath);
-    if (!dir && source == PRTS_SOURCE_NAND) {
-        /* Retry once on transient FatFs lock/sync contention on NAND */
+    if (!dir) {
+        /* Retry once on transient FatFs lock/sync or SD card wake contention (both NAND and SD) */
         usleep(50000);
         dir = opendir(dirpath);
     }
@@ -916,9 +946,22 @@ int prts_operator_scan_assets(prts_t *prts, char *dirpath, prts_source_t source,
         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
             continue;
         }
-        char sub[256];
-        join_path(sub, sizeof(sub), dirpath, entry->d_name);
-        if(!path_is_dir(sub)){
+        size_t base_len = strlen(dirpath);
+        int plen;
+        if (base_len > 0 && dirpath[base_len - 1] == '/') {
+            plen = snprintf(path, sizeof(path), "%s%s", dirpath, entry->d_name);
+        } else {
+            plen = snprintf(path, sizeof(path), "%s/%s", dirpath, entry->d_name);
+        }
+        if (plen < 0 || (size_t)plen >= sizeof(path)) {
+            char lmsg[160];
+            snprintf(lmsg, sizeof(lmsg), "素材目录路径超长 (>=%u 字节)，已跳过: %.64s",
+                     (unsigned)sizeof(path), entry->d_name);
+            parse_log_file(prts->parse_log_f, dirpath, lmsg, PARSE_LOG_ERROR);
+            error_cnt++;
+            continue;
+        }
+        if(!path_is_dir(path)){
             continue;
         }
         if (prts->operator_count >= PRTS_OPERATORS_MAX) {
@@ -932,7 +975,6 @@ int prts_operator_scan_assets(prts_t *prts, char *dirpath, prts_source_t source,
             break;
         }
 
-        join_path(path, sizeof(path), dirpath, entry->d_name);
         if (prts_operator_try_load(prts, candidate, path, source, prts->operator_count) == 0) {
             prts->operators[prts->operator_count] = candidate;
             prts->operator_count++;

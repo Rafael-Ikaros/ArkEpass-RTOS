@@ -158,16 +158,31 @@ int syscfg_load(const syscfg_backend_t *be, syscfg_data_t *out_cfg)
 
     if (valid_a && valid_b) {
         *out_cfg = ((int32_t)(slot_a.seq - slot_b.seq) >= 0) ? slot_a : slot_b;
+        uint32_t clean_scr = syscfg_sanitize_screen(out_cfg->screen_type);
+        if (clean_scr != out_cfg->screen_type) {
+            out_cfg->screen_type = clean_scr;
+            out_cfg->swap_br = syscfg_default_swap_br(clean_scr);
+        }
         syscfg_stamp_wifi_ext(out_cfg);
         return 0;
     }
     if (valid_a) {
         *out_cfg = slot_a;
+        uint32_t clean_scr = syscfg_sanitize_screen(out_cfg->screen_type);
+        if (clean_scr != out_cfg->screen_type) {
+            out_cfg->screen_type = clean_scr;
+            out_cfg->swap_br = syscfg_default_swap_br(clean_scr);
+        }
         syscfg_stamp_wifi_ext(out_cfg);
         return 0;
     }
     if (valid_b) {
         *out_cfg = slot_b;
+        uint32_t clean_scr = syscfg_sanitize_screen(out_cfg->screen_type);
+        if (clean_scr != out_cfg->screen_type) {
+            out_cfg->screen_type = clean_scr;
+            out_cfg->swap_br = syscfg_default_swap_br(clean_scr);
+        }
         syscfg_stamp_wifi_ext(out_cfg);
         return 0;
     }
@@ -183,6 +198,7 @@ int syscfg_save(const syscfg_backend_t *be, syscfg_data_t *cfg)
     if (!be || !be->write_slot || !cfg) {
         return -1;
     }
+    cfg->screen_type = syscfg_sanitize_screen(cfg->screen_type);
     cfg->magic = SYSCFG_MAGIC;
     cfg->version = SYSCFG_VERSION;
     cfg->seq++;
@@ -204,33 +220,47 @@ const char *syscfg_board_rev_name(uint32_t rev)
     }
 }
 
-const char *syscfg_screen_name(uint32_t screen)
-{
-    switch (screen) {
-    case EPASS_SCREEN_LAOWU:      return "laowu";
-    case EPASS_SCREEN_HSD:        return "hsd";
-    case EPASS_SCREEN_BOE:        return "boe";
-    case EPASS_SCREEN_BOE_035:    return "boe_035";
-    case EPASS_SCREEN_HSD_NV3052: return "hsd_nv3052";
-    case EPASS_SCREEN_HG4274:        return "hg4274";
-    case EPASS_SCREEN_LCD10_SSD2828: return "lcd10";
-    default:                         return "unknown";
-    }
-}
-
-uint32_t syscfg_default_swap_br(uint32_t screen)
+uint32_t syscfg_sanitize_screen(uint32_t screen)
 {
     switch (screen) {
     case EPASS_SCREEN_LAOWU:
     case EPASS_SCREEN_HSD:
     case EPASS_SCREEN_BOE:
-    case EPASS_SCREEN_HSD_NV3052:
     case EPASS_SCREEN_HG4274:
-        return 0U;
-    case EPASS_SCREEN_BOE_035:
     case EPASS_SCREEN_LCD10_SSD2828:
+        return screen;
+    case 3U: /* Legacy EPASS_SCREEN_BOE_035 -> BOE */
+        return EPASS_SCREEN_BOE;
+    case 4U: /* Legacy EPASS_SCREEN_HSD_NV3052 -> HSD */
+        return EPASS_SCREEN_HSD;
     default:
+        return EPASS_SCREEN_LAOWU;
+    }
+}
+
+const char *syscfg_screen_name(uint32_t screen)
+{
+    switch (syscfg_sanitize_screen(screen)) {
+    case EPASS_SCREEN_LAOWU:         return "laowu";
+    case EPASS_SCREEN_HSD:           return "hsd";
+    case EPASS_SCREEN_BOE:           return "boe";
+    case EPASS_SCREEN_HG4274:        return "hg4274";
+    case EPASS_SCREEN_LCD10_SSD2828: return "lcd10";
+    default:                         return "laowu";
+    }
+}
+
+uint32_t syscfg_default_swap_br(uint32_t screen)
+{
+    switch (syscfg_sanitize_screen(screen)) {
+    case EPASS_SCREEN_LAOWU:
+    case EPASS_SCREEN_LCD10_SSD2828:
         return 1U;
+    case EPASS_SCREEN_HSD:
+    case EPASS_SCREEN_BOE:
+    case EPASS_SCREEN_HG4274:
+    default:
+        return 0U;
     }
 }
 

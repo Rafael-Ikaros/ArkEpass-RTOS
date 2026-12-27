@@ -1,9 +1,9 @@
 /*
  * ArkEPass App Registry, Dynamic ".epapp" Package Scanner & Foreground Runner
  *
- * Built-in core (2 apps):
- *   - quick_start        (快速上手)
- *   - system_maintenance (系统维护)
+ * Built-in core (3 apps):
+ *   Standard: quick_start (快速上手), system_maintenance (系统维护), fido_key (安全密钥)
+ *   Lite:     bambu_panel (拓竹副屏), usb_cast (电脑投屏), system_maintenance (系统维护)
  *
  * Dynamically installed optional native apps (".epapp" under 1:/apps/ or 0:/apps/):
  *   - bilibili, usb_cast, pc_monitor, video_player, image_viewer, ebook_reader, ...
@@ -470,6 +470,17 @@ bool epass_apps_poll_and_run_pending(void)
     bsp_disp_commit();
 
 #ifndef EPASS_BIGSCREEN_LITE
+    /* If PRTS is mid-transition when launching any foreground app, abort the overlay
+     * and reset PRTS back to IDLE so returning to playback never triggers PRTS_CONFLICT. */
+    if (g_prts.state != PRTS_STATE_IDLE) {
+        if (g_prts.overlay) {
+            overlay_abort(g_prts.overlay);
+        }
+        pthread_mutex_lock(&g_prts.tick_lock);
+        g_prts.stage_deadline_us = 0;
+        g_prts.state = PRTS_STATE_IDLE;
+        pthread_mutex_unlock(&g_prts.tick_lock);
+    }
     bool stopped_bg_mp = false;
     if (is_dyn && dyn->needs_dma) {
         /* Suspend PRTS auto-switch & hold mediaplayer BEFORE releasing DMA so
@@ -534,6 +545,13 @@ bool epass_apps_poll_and_run_pending(void)
 #ifndef EPASS_BIGSCREEN_LITE
     if (stopped_bg_mp) {
         ui_host_restore_bg_dma();
+        if (g_prts.overlay) {
+            overlay_abort(g_prts.overlay);
+        }
+        pthread_mutex_lock(&g_prts.tick_lock);
+        g_prts.stage_deadline_us = 0;
+        g_prts.state = PRTS_STATE_IDLE;
+        pthread_mutex_unlock(&g_prts.tick_lock);
         atomic_store(&g_prts.suspended, 0);
         atomic_store(&g_prts.reload_suppressed, 0);
         mediaplayer_release(&g_mediaplayer);

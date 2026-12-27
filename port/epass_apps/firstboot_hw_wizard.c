@@ -49,7 +49,7 @@ extern void quick_start_set_first_boot_mode(bool is_first_boot);
 #define FB_TEXT_PRI     0xF1F5F9U
 #define FB_TEXT_SEC     0x94A3B8U
 
-#define FB_ROW_COUNT    5
+#define FB_ROW_COUNT    4
 
 typedef struct {
     bool     running;
@@ -62,7 +62,7 @@ typedef struct {
     bool     preview_applied;
 
     lv_obj_t *rows[FB_ROW_COUNT];
-    lv_obj_t *vals[3];
+    lv_obj_t *vals[2];
     lv_obj_t *note_lbl;
     lv_obj_t *status_lbl;
 } fb_ctx_t;
@@ -112,40 +112,58 @@ static const lv_font_t *fb_fbody(int sz)
 
 static const char *fb_screen_label(uint32_t scr)
 {
-    switch (scr) {
-    case EPASS_SCREEN_LAOWU:      return "laowu (ST7701)";
-    case EPASS_SCREEN_HSD:        return "hsd (ST7701)";
-    case EPASS_SCREEN_BOE:        return "boe (ST7701)";
-    case EPASS_SCREEN_BOE_035:    return "boe_035 (720p)";
-    case EPASS_SCREEN_HSD_NV3052: return "hsd_nv3052 (720p)";
+    switch (syscfg_sanitize_screen(scr)) {
+    case EPASS_SCREEN_LAOWU:         return "laowu (ST7701)";
+    case EPASS_SCREEN_HSD:           return "hsd (ST7701)";
+    case EPASS_SCREEN_BOE:           return "boe (ST7701)";
     case EPASS_SCREEN_HG4274:        return "hg4274 (G6 倒装)";
     case EPASS_SCREEN_LCD10_SSD2828: return "lcd10 (B0.1 10\" 800x1280)";
-    default:                         return "unknown";
+    default:                         return "laowu (ST7701)";
     }
+}
+
+static uint32_t fb_next_screen(uint32_t cur)
+{
+#ifdef EPASS_BIGSCREEN_LITE
+    (void)cur;
+    return EPASS_SCREEN_LCD10_SSD2828;
+#else
+    static const uint32_t k_std_screens[4] = {
+        EPASS_SCREEN_LAOWU,
+        EPASS_SCREEN_HSD,
+        EPASS_SCREEN_BOE,
+        EPASS_SCREEN_HG4274,
+    };
+    uint32_t s = syscfg_sanitize_screen(cur);
+    for (size_t i = 0; i < 4U; i++) {
+        if (k_std_screens[i] == s) {
+            return k_std_screens[(i + 1U) % 4U];
+        }
+    }
+    return EPASS_SCREEN_LAOWU;
+#endif
 }
 
 static const char *fb_rev_note(uint32_t rev)
 {
     switch (rev) {
-    case EPASS_BOARD_REV_0_2: return "Rev 0.2: 屏 CS=PE3 · 早期分压按键";
-    case EPASS_BOARD_REV_0_3: return "Rev 0.3: 屏 CS=PE3 · 早期分压按键";
-    case EPASS_BOARD_REV_0_5: return "Rev 0.5: 屏 CS=PE11 · 5键 LRADC";
-    case EPASS_BOARD_REV_0_6:  return "Rev 0.6: 屏 CS=PE11 · 5键 LRADC · PE2断电";
-    case EPASS_BOARD_REV_B0_1: return "B0.1 保资10寸价签: SSD2828 · PA1电量 · 无按键(RNDIS遥控)";
+    case EPASS_BOARD_REV_0_2:  return "Rev 0.2: 早期通行证主板";
+    case EPASS_BOARD_REV_0_3:  return "Rev 0.3: 早期通行证主板";
+    case EPASS_BOARD_REV_0_5:  return "Rev 0.5: 标准 5 键通行证主板";
+    case EPASS_BOARD_REV_0_6:  return "Rev 0.6: 标准 5 键通行证主板 (常用)";
+    case EPASS_BOARD_REV_B0_1: return "B0.1 保资 10 寸价签: 800x1280 大屏";
     default:                   return "未知主板版本";
     }
 }
 
 static const char *fb_screen_note(uint32_t scr)
 {
-    switch (scr) {
-    case EPASS_SCREEN_LAOWU:      return "laowu: 384x640 ST7701 · 24MHz (v0.6 常用)";
-    case EPASS_SCREEN_HSD:        return "hsd: 384x640 ST7701 · 24MHz";
-    case EPASS_SCREEN_BOE:        return "boe: 384x640 ST7701 · 24MHz";
-    case EPASS_SCREEN_BOE_035:    return "boe_035: 720x1280 高分屏 · 60MHz";
-    case EPASS_SCREEN_HSD_NV3052: return "hsd_nv3052: 720x1280 高分屏 · 40MHz";
-    case EPASS_SCREEN_HG4274:        return "hg4274 G6: 360x640 · 21MHz · 倒装翻转+G6 Gamma";
-    case EPASS_SCREEN_LCD10_SSD2828: return "lcd10: 800x1280 SSD2828 MIPI桥 · 76MHz · PD19 DE";
+    switch (syscfg_sanitize_screen(scr)) {
+    case EPASS_SCREEN_LAOWU:         return "laowu: 360x640 老五屏 (v0.6 常用，自动匹配色序)";
+    case EPASS_SCREEN_HSD:           return "hsd: 360x640 瀚宇彩晶屏 (自动匹配色序)";
+    case EPASS_SCREEN_BOE:           return "boe: 360x640 京东方屏 (自动匹配色序)";
+    case EPASS_SCREEN_HG4274:        return "hg4274: 360x640 G6 倒装屏 (自动匹配色序)";
+    case EPASS_SCREEN_LCD10_SSD2828: return "lcd10: B0.1 10 寸 800x1280 大屏 (自动匹配色序)";
     default:                         return "未知屏幕驱动";
     }
 }
@@ -167,8 +185,8 @@ static lv_obj_t *add_lbl(lv_obj_t *parent, const char *txt, const lv_font_t *fon
 static void print_serial_prompt(const fb_ctx_t *ctx)
 {
     printf("[firstboot] rev=v%s screen=%s swap_br=%lu | UART blind cmds: "
-           "'firstboot rev <0.2|0.3|0.5|0.6|b0.1>', 'firstboot screen <laowu|hsd|boe|boe_035|hsd_nv3052|hg4274|lcd10>', "
-           "'firstboot swap <0|1>', 'firstboot preview', 'firstboot confirm'\n",
+           "'firstboot rev <0.2|0.3|0.5|0.6|b0.1>', 'firstboot screen <laowu|hsd|boe|hg4274>', "
+           "'firstboot preview', 'firstboot confirm'\n",
            syscfg_board_rev_name(ctx->draft_rev),
            syscfg_screen_name(ctx->draft_screen),
            (unsigned long)ctx->draft_swap_br);
@@ -178,13 +196,13 @@ static void refresh_ui(fb_ctx_t *ctx)
 {
     for (int i = 0; i < FB_ROW_COUNT; i++) {
         bool sel = (i == ctx->focus);
-        if (i == 4) {
+        if (i == 3) {
             lv_obj_set_style_bg_color(ctx->rows[i], lv_color_hex(sel ? FB_ACCENT : 0x123850U), 0);
             lv_obj_set_style_border_color(ctx->rows[i], lv_color_hex(sel ? 0x81D4FAU : FB_ACCENT), 0);
             lv_obj_set_style_border_width(ctx->rows[i], (sel ? 2 : 1) * s_fb_scale, 0);
             lv_obj_t *l = lv_obj_get_child(ctx->rows[i], 0);
             if (l) lv_obj_set_style_text_color(l, lv_color_hex(sel ? 0x06101AU : FB_TEXT_PRI), 0);
-        } else if (i == 3) {
+        } else if (i == 2) {
             lv_obj_set_style_bg_color(ctx->rows[i], lv_color_hex(sel ? 0x1C3A2CU : FB_BG_CARD_ALT), 0);
             lv_obj_set_style_border_color(ctx->rows[i], lv_color_hex(sel ? FB_GREEN : FB_BORDER), 0);
             lv_obj_set_style_border_width(ctx->rows[i], (sel ? 2 : 1) * s_fb_scale, 0);
@@ -199,7 +217,6 @@ static void refresh_ui(fb_ctx_t *ctx)
     snprintf(rb, sizeof(rb), "v%s", syscfg_board_rev_name(ctx->draft_rev));
     lv_label_set_text(ctx->vals[0], rb);
     lv_label_set_text(ctx->vals[1], fb_screen_label(ctx->draft_screen));
-    lv_label_set_text(ctx->vals[2], ctx->draft_swap_br ? "开启 (即时)" : "关闭 (即时)");
 
     char nb[192];
     snprintf(nb, sizeof(nb), "%s\n%s",
@@ -234,8 +251,8 @@ static void confirm_and_finish(fb_ctx_t *ctx)
                        (ctx->draft_screen != ctx->init_screen);
     if (cfg) {
         cfg->board_rev     = ctx->draft_rev;
-        cfg->screen_type   = ctx->draft_screen;
-        cfg->swap_br       = ctx->draft_swap_br;
+        cfg->screen_type   = syscfg_sanitize_screen(ctx->draft_screen);
+        cfg->swap_br       = syscfg_default_swap_br(cfg->screen_type);
         cfg->hw_configured = 1U;
         (void)vfs_save_syscfg();
         printf("[firstboot] saved hw_configured=1 rev=v%s screen=%s swap_br=%lu (reboot=%d)\n",
@@ -268,23 +285,18 @@ static void handle_key(fb_ctx_t *ctx, hal_key_t k)
         refresh_ui(ctx);
     } else if (k == HAL_KEY_3) {
         if (ctx->focus == 0) {
-            ctx->draft_rev = (ctx->draft_rev + 1U) % 5U;
+            ctx->draft_rev = (ctx->draft_rev + 1U) % 4U;
             refresh_ui(ctx);
             print_serial_prompt(ctx);
         } else if (ctx->focus == 1) {
-            ctx->draft_screen = (ctx->draft_screen + 1U) % 7U;
+            ctx->draft_screen = fb_next_screen(ctx->draft_screen);
             ctx->draft_swap_br = syscfg_default_swap_br(ctx->draft_screen);
             bsp_disp_set_swap_br(ctx->draft_swap_br != 0U);
             refresh_ui(ctx);
             print_serial_prompt(ctx);
         } else if (ctx->focus == 2) {
-            ctx->draft_swap_br = ctx->draft_swap_br ? 0U : 1U;
-            bsp_disp_set_swap_br(ctx->draft_swap_br != 0U);
-            refresh_ui(ctx);
-            print_serial_prompt(ctx);
-        } else if (ctx->focus == 3) {
             apply_live_preview(ctx);
-        } else if (ctx->focus == 4) {
+        } else if (ctx->focus == 3) {
             confirm_and_finish(ctx);
         }
     } else if (k == HAL_KEY_4) {
@@ -305,10 +317,13 @@ int app_firstboot_hw_main(void)
     ctx.running       = true;
     ctx.focus         = 0;
     ctx.init_rev      = cfg ? cfg->board_rev : EPASS_BOARD_REV_0_6;
-    ctx.init_screen   = cfg ? cfg->screen_type : EPASS_SCREEN_LAOWU;
+    ctx.init_screen   = cfg ? syscfg_sanitize_screen(cfg->screen_type) : EPASS_SCREEN_LAOWU;
+#ifdef EPASS_BIGSCREEN_LITE
+    ctx.init_screen   = EPASS_SCREEN_LCD10_SSD2828;
+#endif
     ctx.draft_rev     = ctx.init_rev;
     ctx.draft_screen  = ctx.init_screen;
-    ctx.draft_swap_br = cfg ? cfg->swap_br : syscfg_default_swap_br(ctx.init_screen);
+    ctx.draft_swap_br = syscfg_default_swap_br(ctx.init_screen);
 
     memset(&s_remote_req, 0, sizeof(s_remote_req));
     s_wizard_active = true;
@@ -414,12 +429,12 @@ int app_firstboot_hw_main(void)
              soc->soc_name, (unsigned long)soc->dram_mib, soc->arch_name);
     ctx.status_lbl = add_lbl(body, soc_line, fb_fbody(12), FB_AMBER, cw);
 
-    /* Rows 0..2: rev, screen, swap_br */
-    static const char *const k_labels[3] = { "主板版本", "屏幕驱动", "红蓝反转" };
-    for (int i = 0; i < 3; i++) {
+    /* Rows 0..1: rev, screen (swap_br auto-matched by screen) */
+    static const char *const k_labels[2] = { "主板版本", "屏幕驱动" };
+    for (int i = 0; i < 2; i++) {
         lv_obj_t *row = lv_obj_create(body);
         lv_obj_remove_style_all(row);
-        lv_obj_set_size(row, cw, 54 * sc);
+        lv_obj_set_size(row, cw, 58 * sc);
         lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(row, 10 * sc, 0);
         lv_obj_set_style_pad_hor(row, 14 * sc, 0);
@@ -432,7 +447,7 @@ int app_firstboot_hw_main(void)
         ctx.rows[i] = row;
     }
 
-    /* Hardware pinout & timing note card */
+    /* Hardware note card */
     lv_obj_t *nc = lv_obj_create(body);
     lv_obj_remove_style_all(nc);
     lv_obj_set_size(nc, cw, LV_SIZE_CONTENT);
@@ -446,27 +461,27 @@ int app_firstboot_hw_main(void)
     lv_obj_set_scrollable(nc, false);
     ctx.note_lbl = add_lbl(nc, "", fb_fbody(12), FB_TEXT_SEC, cw - 24 * sc);
 
-    /* Row 3: Live Panel Preview */
+    /* Row 2: Live Panel Preview */
     lv_obj_t *btn_prev = lv_obj_create(body);
     lv_obj_remove_style_all(btn_prev);
-    lv_obj_set_size(btn_prev, cw, 46 * sc);
+    lv_obj_set_size(btn_prev, cw, 48 * sc);
     lv_obj_set_style_bg_opa(btn_prev, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(btn_prev, 10 * sc, 0);
     lv_obj_set_flex_flow(btn_prev, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(btn_prev, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     add_lbl(btn_prev, "立即点亮测试当前屏幕（不重启）", fb_fbody(13), FB_GREEN, 0);
-    ctx.rows[3] = btn_prev;
+    ctx.rows[2] = btn_prev;
 
-    /* Row 4: Confirm & Continue */
+    /* Row 3: Confirm & Continue */
     lv_obj_t *btn_ok = lv_obj_create(body);
     lv_obj_remove_style_all(btn_ok);
-    lv_obj_set_size(btn_ok, cw, 54 * sc);
+    lv_obj_set_size(btn_ok, cw, 56 * sc);
     lv_obj_set_style_bg_opa(btn_ok, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(btn_ok, 11 * sc, 0);
     lv_obj_set_flex_flow(btn_ok, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(btn_ok, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     add_lbl(btn_ok, "确认硬件配置并继续", fb_ftitle(16), FB_TEXT_PRI, 0);
-    ctx.rows[4] = btn_ok;
+    ctx.rows[3] = btn_ok;
 
     /* Footer */
     lv_obj_t *ftr = lv_obj_create(root);

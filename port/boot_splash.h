@@ -39,7 +39,7 @@ void boot_splash_update_progress(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb
 void boot_splash_alpha_fade_out(int layer, uint32_t frames);
 
 /* Plays user-customized (/mnt/epass-data/boot-animation/) or built-in ESPL boot animation
- * with centered bottom text ("Power By Ikaros Momo" or splash.txt), synced to VSync. */
+ * with centered bottom text ("Power By Ikaros" or splash.txt), synced to VSync. */
 bool boot_splash_play_animation(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h,
                                 uint32_t default_loops);
 

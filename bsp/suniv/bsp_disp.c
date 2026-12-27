@@ -579,159 +579,6 @@ static const uint16_t s_seq_boe[] = {
     OP_END,
 };
 
-/* BOE 0.35" 720x1280 panel init sequence (from upstream boe_035.dts) */
-static const uint16_t s_seq_boe_035[] = {
-    OP_BEGIN_WRITE,
-    OP_CMD, 0xB9, OP_DATA, 0xF1, OP_DATA, 0x12, OP_DATA, 0x83,
-    OP_CMD, 0xB1, OP_DATA, 0x00, OP_DATA, 0x00, OP_DATA, 0x00, OP_DATA, 0xDA, OP_DATA, 0x80,
-    OP_CMD, 0xB2, OP_DATA, 0xC8, OP_DATA, 0x12, OP_DATA, 0xF0,
-    OP_CMD, 0xB3, OP_DATA, 0x10, OP_DATA, 0x10, OP_DATA, 0x28, OP_DATA, 0x28,
-                  OP_DATA, 0x03, OP_DATA, 0xFF, OP_DATA, 0x00, OP_DATA, 0x00,
-                  OP_DATA, 0x00, OP_DATA, 0x00,
-    OP_CMD, 0xB4, OP_DATA, 0x80,
-    OP_CMD, 0xB5, OP_DATA, 0x0A, OP_DATA, 0x0A,
-    OP_CMD, 0xB6, OP_DATA, 0x4B, OP_DATA, 0x4B,
-    OP_CMD, 0xB8, OP_DATA, 0x26, OP_DATA, 0x22, OP_DATA, 0xF0, OP_DATA, 0x63,
-    OP_CMD, 0xBA, OP_DATA, 0x32, OP_DATA, 0x81, OP_DATA, 0x05, OP_DATA, 0xF9,
-                  OP_DATA, 0x0E, OP_DATA, 0x0E, OP_DATA, 0x20, OP_DATA, 0x00,
-                  OP_DATA, 0x00, OP_DATA, 0x00, OP_DATA, 0x00, OP_DATA, 0x00,
-                  OP_DATA, 0x00, OP_DATA, 0x00, OP_DATA, 0x44, OP_DATA, 0x25,
-                  OP_DATA, 0x00, OP_DATA, 0x90, OP_DATA, 0x0A, OP_DATA, 0x00,
-                  OP_DATA, 0x00, OP_DATA, 0x01, OP_DATA, 0x4F, OP_DATA, 0x01,
-                  OP_DATA, 0x00, OP_DATA, 0x00, OP_DATA, 0x37,
-    OP_CMD, 0xBC, OP_DATA, 0x47,
-    OP_CMD, 0xBF, OP_DATA, 0x02, OP_DATA, 0x11, OP_DATA, 0x00,
-    OP_CMD, 0xC0, OP_DATA, 0x73, OP_DATA, 0x73, OP_DATA, 0x50, OP_DATA, 0x50,
-                  OP_DATA, 0x00, OP_DATA, 0x00, OP_DATA, 0x12, OP_DATA, 0x70, OP_DATA, 0x00,
-    OP_CMD, 0xC1, OP_DATA, 0x53, OP_DATA, 0x00, OP_DATA, 0x32, OP_DATA, 0x32,
-                  OP_DATA, 0x77, OP_DATA, 0xF4, OP_DATA, 0xFF, OP_DATA, 0xFF,
-                  OP_DATA, 0xCC, OP_DATA, 0xCC, OP_DATA, 0x77, OP_DATA, 0x77,
-    OP_CMD, 0xC6, OP_DATA, 0x82, OP_DATA, 0x00, OP_DATA, 0xBF, OP_DATA, 0xFF, OP_DATA, 0x00, OP_DATA, 0xFF,
-    OP_CMD, 0xC7, OP_DATA, 0xB8, OP_DATA, 0x00, OP_DATA, 0x0A, OP_DATA, 0x00, OP_DATA, 0x00, OP_DATA, 0x00,
-    OP_CMD, 0xC8, OP_DATA, 0x10, OP_DATA, 0x40, OP_DATA, 0x1E, OP_DATA, 0x02,
-    OP_CMD, 0xCC, OP_DATA, 0x0B,
-    OP_CMD, 0xE0, OP_DATA, 0x00, OP_DATA, 0x0B, OP_DATA, 0x12, OP_DATA, 0x25,
-                  OP_DATA, 0x30, OP_DATA, 0x39, OP_DATA, 0x42, OP_DATA, 0x37,
-                  OP_DATA, 0x07, OP_DATA, 0x0D, OP_DATA, 0x0D, OP_DATA, 0x11,
-                  OP_DATA, 0x13, OP_DATA, 0x10, OP_DATA, 0x12, OP_DATA, 0x12,
-                  OP_DATA, 0x19, OP_DATA, 0x00, OP_DATA, 0x0B, OP_DATA, 0x12,
-                  OP_DATA, 0x25, OP_DATA, 0x30, OP_DATA, 0x39, OP_DATA, 0x42,
-                  OP_DATA, 0x37, OP_DATA, 0x07, OP_DATA, 0x0D, OP_DATA, 0x0D,
-                  OP_DATA, 0x11, OP_DATA, 0x13, OP_DATA, 0x10, OP_DATA, 0x12,
-                  OP_DATA, 0x12, OP_DATA, 0x19,
-    OP_CMD, 0xE3, OP_DATA, 0x07, OP_DATA, 0x07, OP_DATA, 0x0B, OP_DATA, 0x0B,
-                  OP_DATA, 0x0B, OP_DATA, 0x0B, OP_DATA, 0x00, OP_DATA, 0x00,
-                  OP_DATA, 0x00, OP_DATA, 0x00, OP_DATA, 0xFF, OP_DATA, 0x00,
-                  OP_DATA, 0xC0, OP_DATA, 0x10,
-    OP_CMD, 0xE9, OP_DATA, 0xC8, OP_DATA, 0x10, OP_DATA, 0x10, OP_DATA, 0x05,
-                  OP_DATA, 0x0F, OP_DATA, 0x80, OP_DATA, 0x81, OP_DATA, 0x12,
-                  OP_DATA, 0x31, OP_DATA, 0x23, OP_DATA, 0xAF, OP_DATA, 0x8D,
-                  OP_DATA, 0x80, OP_DATA, 0x81, OP_DATA, 0x7F, OP_DATA, 0x10,
-                  OP_DATA, 0x03, OP_DATA, 0x00, OP_DATA, 0x19, OP_DATA, 0x00,
-                  OP_DATA, 0x00, OP_DATA, 0x00, OP_DATA, 0x03, OP_DATA, 0x00,
-                  OP_DATA, 0x19, OP_DATA, 0x00, OP_DATA, 0x00, OP_DATA, 0x00,
-                  OP_DATA, 0x4F, OP_DATA, 0x8A, OP_DATA, 0xCA, OP_DATA, 0xB7,
-                  OP_DATA, 0x58, OP_DATA, 0x31, OP_DATA, 0x75, OP_DATA, 0x31,
-                  OP_DATA, 0x31, OP_DATA, 0x88, OP_DATA, 0x88, OP_DATA, 0x4F,
-                  OP_DATA, 0x89, OP_DATA, 0xBA, OP_DATA, 0xB6, OP_DATA, 0x48,
-                  OP_DATA, 0x20, OP_DATA, 0x64, OP_DATA, 0x20, OP_DATA, 0x20,
-                  OP_DATA, 0x88, OP_DATA, 0x88, OP_DATA, 0x00, OP_DATA, 0x00,
-                  OP_DATA, 0x00, OP_DATA, 0x00, OP_DATA, 0x00, OP_DATA, 0x80,
-                  OP_DATA, 0x81, OP_DATA, 0x00, OP_DATA, 0x00, OP_DATA, 0x00,
-                  OP_DATA, 0x00, OP_DATA, 0x00, OP_DATA, 0x00,
-    OP_CMD, 0xEA, OP_DATA, 0x96, OP_DATA, 0x1F, OP_DATA, 0x01, OP_DATA, 0x01,
-                  OP_DATA, 0x00, OP_DATA, 0x00, OP_DATA, 0x03, OP_DATA, 0x1C,
-                  OP_DATA, 0x43, OP_DATA, 0x03, OP_DATA, 0x03, OP_DATA, 0x00,
-                  OP_DATA, 0x48, OP_DATA, 0xF2, OP_DATA, 0x0A, OP_DATA, 0xB0,
-                  OP_DATA, 0x28, OP_DATA, 0x46, OP_DATA, 0x02, OP_DATA, 0x46,
-                  OP_DATA, 0x9B, OP_DATA, 0x88, OP_DATA, 0x88, OP_DATA, 0x48,
-                  OP_DATA, 0xF3, OP_DATA, 0x1A, OP_DATA, 0xB1, OP_DATA, 0x38,
-                  OP_DATA, 0x57, OP_DATA, 0x13, OP_DATA, 0x57, OP_DATA, 0xAC,
-                  OP_DATA, 0x88, OP_DATA, 0x88, OP_DATA, 0x23, OP_DATA, 0x10,
-                  OP_DATA, 0x00, OP_DATA, 0x00, OP_DATA, 0x74, OP_DATA, 0x00,
-                  OP_DATA, 0x00, OP_DATA, 0x00, OP_DATA, 0x00, OP_DATA, 0x00,
-                  OP_DATA, 0x00, OP_DATA, 0x0D, OP_DATA, 0x80, OP_DATA, 0x00,
-                  OP_DATA, 0xF0, OP_DATA, 0x00, OP_DATA, 0x05, OP_DATA, 0x04,
-                  OP_DATA, 0x12, OP_DATA, 0x30, OP_DATA, 0x70, OP_DATA, 0x80,
-                  OP_DATA, 0x81, OP_DATA, 0x70, OP_DATA, 0x80, OP_DATA, 0x81, OP_DATA, 0x00,
-    OP_CMD, 0xEF, OP_DATA, 0xFF, OP_DATA, 0xFF, OP_DATA, 0x01,
-    OP_CMD, 0x11,
-    OP_END_WRITE,
-    OP_DELAY, 120,
-    OP_BEGIN_WRITE,
-    OP_CMD, 0x29,
-    OP_END_WRITE,
-    OP_DELAY, 20,
-    OP_END,
-};
-
-/* HSD NV3052 720x1280 panel init sequence (from upstream hsd_nv3052.dts) */
-static const uint16_t s_seq_hsd_nv3052[] = {
-    OP_BEGIN_WRITE,
-    OP_CMD, 0xFF, OP_DATA, 0x30, OP_CMD, 0xFF, OP_DATA, 0x52, OP_CMD, 0xFF, OP_DATA, 0x01,
-    OP_CMD, 0xE3, OP_DATA, 0x00, OP_CMD, 0xF6, OP_DATA, 0xC0, OP_CMD, 0xF0, OP_DATA, 0x00,
-    OP_CMD, 0x0A, OP_DATA, 0x00, OP_CMD, 0x23, OP_DATA, 0x92, OP_CMD, 0x24, OP_DATA, 0x10,
-    OP_CMD, 0x25, OP_DATA, 0x0A, OP_CMD, 0x26, OP_DATA, 0x2E, OP_CMD, 0x27, OP_DATA, 0x2E,
-    OP_CMD, 0x29, OP_DATA, 0x04, OP_CMD, 0x2A, OP_DATA, 0xFF, OP_CMD, 0x38, OP_DATA, 0x9C,
-    OP_CMD, 0x39, OP_DATA, 0xA7, OP_CMD, 0x3A, OP_DATA, 0x5E, OP_CMD, 0x49, OP_DATA, 0x3C,
-    OP_CMD, 0x91, OP_DATA, 0x67, OP_CMD, 0x92, OP_DATA, 0x67, OP_CMD, 0xA0, OP_DATA, 0x55,
-    OP_CMD, 0xA1, OP_DATA, 0x50, OP_CMD, 0xA4, OP_DATA, 0x9C, OP_CMD, 0xA7, OP_DATA, 0x02,
-    OP_CMD, 0xA8, OP_DATA, 0x01, OP_CMD, 0xA9, OP_DATA, 0x01, OP_CMD, 0xAA, OP_DATA, 0xFC,
-    OP_CMD, 0xAB, OP_DATA, 0x28, OP_CMD, 0xAC, OP_DATA, 0x06, OP_CMD, 0xAD, OP_DATA, 0x06,
-    OP_CMD, 0xAE, OP_DATA, 0x06, OP_CMD, 0xAF, OP_DATA, 0x03, OP_CMD, 0xB0, OP_DATA, 0x08,
-    OP_CMD, 0xB1, OP_DATA, 0x26, OP_CMD, 0xB2, OP_DATA, 0x28, OP_CMD, 0xB3, OP_DATA, 0x28,
-    OP_CMD, 0xB4, OP_DATA, 0x03, OP_CMD, 0xB5, OP_DATA, 0x08, OP_CMD, 0xB6, OP_DATA, 0x26,
-    OP_CMD, 0xB7, OP_DATA, 0x08, OP_CMD, 0xB8, OP_DATA, 0x26,
-    OP_CMD, 0xFF, OP_DATA, 0x30, OP_CMD, 0xFF, OP_DATA, 0x52, OP_CMD, 0xFF, OP_DATA, 0x02,
-    OP_CMD, 0xB1, OP_DATA, 0x11, OP_CMD, 0xD1, OP_DATA, 0x15, OP_CMD, 0xB4, OP_DATA, 0x2F,
-    OP_CMD, 0xD4, OP_DATA, 0x31, OP_CMD, 0xB2, OP_DATA, 0x13, OP_CMD, 0xD2, OP_DATA, 0x15,
-    OP_CMD, 0xB3, OP_DATA, 0x2D, OP_CMD, 0xD3, OP_DATA, 0x33, OP_CMD, 0xB6, OP_DATA, 0x22,
-    OP_CMD, 0xD6, OP_DATA, 0x24, OP_CMD, 0xB7, OP_DATA, 0x3D, OP_CMD, 0xD7, OP_DATA, 0x41,
-    OP_CMD, 0xC1, OP_DATA, 0x08, OP_CMD, 0xE1, OP_DATA, 0x08, OP_CMD, 0xB8, OP_DATA, 0x0D,
-    OP_CMD, 0xD8, OP_DATA, 0x0D, OP_CMD, 0xB9, OP_DATA, 0x04, OP_CMD, 0xD9, OP_DATA, 0x04,
-    OP_CMD, 0xBD, OP_DATA, 0x15, OP_CMD, 0xDD, OP_DATA, 0x15, OP_CMD, 0xBC, OP_DATA, 0x13,
-    OP_CMD, 0xDC, OP_DATA, 0x13, OP_CMD, 0xBB, OP_DATA, 0x11, OP_CMD, 0xDB, OP_DATA, 0x11,
-    OP_CMD, 0xBA, OP_DATA, 0x11, OP_CMD, 0xDA, OP_DATA, 0x11, OP_CMD, 0xBE, OP_DATA, 0x17,
-    OP_CMD, 0xDE, OP_DATA, 0x19, OP_CMD, 0xBF, OP_DATA, 0x0F, OP_CMD, 0xDF, OP_DATA, 0x11,
-    OP_CMD, 0xC0, OP_DATA, 0x16, OP_CMD, 0xE0, OP_DATA, 0x18, OP_CMD, 0xB5, OP_DATA, 0x37,
-    OP_CMD, 0xD5, OP_DATA, 0x34, OP_CMD, 0xB0, OP_DATA, 0x02, OP_CMD, 0xD0, OP_DATA, 0x05,
-    OP_CMD, 0xFF, OP_DATA, 0x30, OP_CMD, 0xFF, OP_DATA, 0x52, OP_CMD, 0xFF, OP_DATA, 0x03,
-    OP_CMD, 0x05, OP_DATA, 0x00, OP_CMD, 0x06, OP_DATA, 0x00, OP_CMD, 0x08, OP_DATA, 0x06,
-    OP_CMD, 0x09, OP_DATA, 0x07, OP_CMD, 0x25, OP_DATA, 0x32, OP_CMD, 0x2A, OP_DATA, 0x0A,
-    OP_CMD, 0x2B, OP_DATA, 0x0B, OP_CMD, 0x70, OP_DATA, 0x0F, OP_CMD, 0x71, OP_DATA, 0xC0,
-    OP_CMD, 0x30, OP_DATA, 0x2A, OP_CMD, 0x31, OP_DATA, 0x2A, OP_CMD, 0x32, OP_DATA, 0x2A,
-    OP_CMD, 0x33, OP_DATA, 0x2A, OP_CMD, 0x34, OP_DATA, 0xB1, OP_CMD, 0x35, OP_DATA, 0x76,
-    OP_CMD, 0x36, OP_DATA, 0x08, OP_CMD, 0x40, OP_DATA, 0x07, OP_CMD, 0x41, OP_DATA, 0x08,
-    OP_CMD, 0x42, OP_DATA, 0x09, OP_CMD, 0x43, OP_DATA, 0x0A, OP_CMD, 0x45, OP_DATA, 0x04,
-    OP_CMD, 0x46, OP_DATA, 0x05, OP_CMD, 0x48, OP_DATA, 0x06, OP_CMD, 0x49, OP_DATA, 0x07,
-    OP_CMD, 0x50, OP_DATA, 0x0B, OP_CMD, 0x51, OP_DATA, 0x0C, OP_CMD, 0x52, OP_DATA, 0x0D,
-    OP_CMD, 0x53, OP_DATA, 0x0E, OP_CMD, 0x55, OP_DATA, 0x08, OP_CMD, 0x56, OP_DATA, 0x09,
-    OP_CMD, 0x58, OP_DATA, 0x0A, OP_CMD, 0x59, OP_DATA, 0x0B, OP_CMD, 0x80, OP_DATA, 0x1F,
-    OP_CMD, 0x81, OP_DATA, 0x00, OP_CMD, 0x82, OP_DATA, 0x16, OP_CMD, 0x83, OP_DATA, 0x15,
-    OP_CMD, 0x84, OP_DATA, 0x0A, OP_CMD, 0x85, OP_DATA, 0x0C, OP_CMD, 0x86, OP_DATA, 0x0E,
-    OP_CMD, 0x87, OP_DATA, 0x10, OP_CMD, 0x88, OP_DATA, 0x02, OP_CMD, 0x8F, OP_DATA, 0x06,
-    OP_CMD, 0x96, OP_DATA, 0x1F, OP_CMD, 0x97, OP_DATA, 0x00, OP_CMD, 0x98, OP_DATA, 0x18,
-    OP_CMD, 0x99, OP_DATA, 0x17, OP_CMD, 0x9A, OP_DATA, 0x09, OP_CMD, 0x9B, OP_DATA, 0x0B,
-    OP_CMD, 0x9C, OP_DATA, 0x0D, OP_CMD, 0x9D, OP_DATA, 0x0F, OP_CMD, 0x9E, OP_DATA, 0x01,
-    OP_CMD, 0xA5, OP_DATA, 0x05, OP_CMD, 0xB0, OP_DATA, 0x00, OP_CMD, 0xB1, OP_DATA, 0x1F,
-    OP_CMD, 0xB2, OP_DATA, 0x16, OP_CMD, 0xB3, OP_DATA, 0x15, OP_CMD, 0xB4, OP_DATA, 0x0F,
-    OP_CMD, 0xB5, OP_DATA, 0x0D, OP_CMD, 0xB6, OP_DATA, 0x0B, OP_CMD, 0xB7, OP_DATA, 0x09,
-    OP_CMD, 0xB8, OP_DATA, 0x05, OP_CMD, 0xBF, OP_DATA, 0x01, OP_CMD, 0xC6, OP_DATA, 0x00,
-    OP_CMD, 0xC7, OP_DATA, 0x1F, OP_CMD, 0xC8, OP_DATA, 0x18, OP_CMD, 0xC9, OP_DATA, 0x17,
-    OP_CMD, 0xCA, OP_DATA, 0x10, OP_CMD, 0xCB, OP_DATA, 0x0E, OP_CMD, 0xCC, OP_DATA, 0x0C,
-    OP_CMD, 0xCD, OP_DATA, 0x0A, OP_CMD, 0xCE, OP_DATA, 0x06, OP_CMD, 0xD5, OP_DATA, 0x02,
-    OP_CMD, 0xFF, OP_DATA, 0x30, OP_CMD, 0xFF, OP_DATA, 0x52, OP_CMD, 0xFF, OP_DATA, 0x00,
-    OP_CMD, 0x36, OP_DATA, 0x0A,
-    OP_CMD, 0x11,
-    OP_END_WRITE,
-    OP_DELAY, 200,
-    OP_BEGIN_WRITE,
-    OP_CMD, 0x29,
-    OP_END_WRITE,
-    OP_DELAY, 100,
-    OP_END,
-};
-
 static volatile uint32_t s_vsync_count = 0;
 static SemaphoreHandle_t s_vsync_sem = NULL;
 static StaticSemaphore_t s_vsync_sem_buf;
@@ -961,12 +808,9 @@ static void st7701_run_init_seq(uint32_t board_rev, uint32_t screen_type)
     bsp_mdelay(1);
 
     const uint16_t *seq = s_seq_laowu_hsd;
+    screen_type = syscfg_sanitize_screen(screen_type);
     if (screen_type == EPASS_SCREEN_BOE) {
         seq = s_seq_boe;
-    } else if (screen_type == EPASS_SCREEN_BOE_035) {
-        seq = s_seq_boe_035;
-    } else if (screen_type == EPASS_SCREEN_HSD_NV3052) {
-        seq = s_seq_hsd_nv3052;
     }
     for (size_t i = 0; seq[i] != OP_END; ) {
         uint16_t op = seq[i++];
@@ -1361,16 +1205,6 @@ int bsp_disp_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
         dclk_div = 16U; /* 336 MHz / 16 = 21.000 MHz */
         clk_delay = 21U;
         s_yflip = true;
-    } else if (screen_type == EPASS_SCREEN_BOE_035) {
-        hact = 720U; vact = 1280U;
-        htotal = 720U + 45U + 4U + 45U; hbp = 45U + 4U; hsync = 4U;
-        vtotal = 1280U + 30U + 8U + 20U; vbp = 20U + 8U; vsync = 8U;
-        dclk_div = 4U; /* 240 MHz / 4 = 60 MHz */
-    } else if (screen_type == EPASS_SCREEN_HSD_NV3052) {
-        hact = 720U; vact = 1280U;
-        htotal = 720U + 46U + 10U + 36U; hbp = 36U + 10U; hsync = 10U;
-        vtotal = 1280U + 16U + 5U + 5U; vbp = 5U + 5U; vsync = 5U;
-        dclk_div = 6U; /* 240 MHz / 6 = 40 MHz */
     }
     s_panel_w = hact;
     s_panel_h = vact;

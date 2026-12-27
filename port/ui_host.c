@@ -796,7 +796,7 @@ static void ui_task_entry(void *arg)
         /* A/B OTA trial confirmation is driven by background heartbeat_task via
          * ui_host_poll_ota_trial_confirm() so foreground blocking boot_app
          * (e.g. bambu_panel / usb_cast) never starves slot confirmation. */
-        if (s_usb_dirty_pending && (bsp_timer_get_us64() - s_usb_dirty_us) >= 1500000ULL) {
+        if (s_usb_dirty_pending && (bsp_timer_get_us64() - s_usb_dirty_us) >= 2500000ULL) {
             if (usb_service_is_transfer_active()) {
                 /* Wait until active WebUSB / MTP file upload completes before scanning NAND */
                 s_usb_dirty_us = bsp_timer_get_us64();
@@ -814,12 +814,11 @@ static void ui_task_entry(void *arg)
                 extern void displayimg_backend_request_refresh(void);
                 uint32_t seq_before = s_usb_dirty_seq;
                 (void)vfs_storage_sync_nand();
+                /* Async PRTS reload will save catalog cache & rebuild SCREEN_OPLIST once done. */
                 (void)ui_host_reload_catalog(vfs_storage_is_sd_mounted());
-                (void)operator_catalog_save_cache();
                 (void)epass_apps_rescan();
                 mpy_app_host_rescan();
                 displayimg_backend_request_refresh();
-                screens_rebuild(SCREEN_OPLIST);
                 screens_rebuild(SCREEN_APPLIST);
                 screens_rebuild(SCREEN_FILEMANAGER);
                 if (s_usb_dirty_seq == seq_before) {
@@ -941,13 +940,14 @@ void ui_host_poll_ota_trial_confirm(void)
         s_ota_confirm_done = true;
         (void)ota_confirm_current_slot();
     } else if (up_us >= 30000000ULL) {
-        s_ota_confirm_done = true;
-        printf("[ota] Trial health gate NOT met after 30s (handoff=%d stor=%d blk=%d verr=%d frames=%lu) -> leaving slot unconfirmed for safe rollback\n",
-               th.display_handoff_ready ? 1 : 0,
-               th.storage_mounted ? 1 : 0,
-               th.nand_format_blocked ? 1 : 0,
-               th.video_fatal_error ? 1 : 0,
-               (unsigned long)th.video_presented_frames);
+        static bool s_ota_gate_warned = false;
+        if (!s_ota_gate_warned) {
+            s_ota_gate_warned = true;
+            printf("[ota] Trial health gate still pending after 30s (handoff=%d stor=%d blk=%d) -> will keep polling\n",
+                   th.display_handoff_ready ? 1 : 0,
+                   th.storage_mounted ? 1 : 0,
+                   th.nand_format_blocked ? 1 : 0);
+        }
     }
 }
 

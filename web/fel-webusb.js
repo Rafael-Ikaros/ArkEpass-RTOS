@@ -184,7 +184,7 @@ function readCString(bytes) {
 
 export function defaultSwapBRForScreen(screen) {
   const s = Number(screen);
-  return !(s === 0 || s === 1 || s === 2 || s === 4 || s === 5);
+  return s === 0 || s === 6;
 }
 
 export function buildRamFlashJob(epuBytes, opts = {}) {
