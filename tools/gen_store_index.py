@@ -237,32 +237,120 @@ def build_apps_index(root: Path, repo: str, branch: str) -> tuple[dict[str, Any]
                 icon_rel = f"apps/{slug}/icon.png"
                 icon_sha = sha256_file(icon_file)
 
-            items.append(
-                {
-                    "slug": slug,
-                    "name": name,
-                    "desc": str(man.get("desc") or "").strip(),
-                    "version": version,
-                    "author": str(man.get("author") or "").strip(),
-                    "category": str(man.get("category") or "").strip(),
-                    "homepage": str(man.get("homepage") or "").strip(),
-                    "min_fw_version": str(man.get("min_fw_version") or "").strip(),
-                    "tags": _clean_str_list(man.get("tags")),
-                    "entry": str(man.get("entry") or "").strip(),
-                    "needs_file": bool(man.get("needs_file", False)),
-                    "exts": _clean_str_list(man.get("exts")),
-                    "default_file": str(man.get("default_file") or "").strip(),
-                    "size": epapp_size,
-                    "crc32": epapp_crc,
-                    "sha256": epapp_sha,
-                    "manifest_path": f"apps/{slug}/manifest.json",
-                    "manifest_sha256": sha256_file(man_path),
-                    "icon_path": icon_rel,
-                    "icon_sha256": icon_sha,
-                    "epapp_path": epapp_rel,
-                    "download_url": download_url,
-                }
-            )
+            storage_hint = str(man.get("storage_hint") or "").strip()
+            raw_packs = man.get("data_packs")
+            parsed_packs: list[dict[str, Any]] = []
+            pack_err = False
+            if raw_packs is not None:
+                if not isinstance(raw_packs, list):
+                    errors.append(f"apps/{slug}/manifest.json: 'data_packs' must be a JSON array")
+                    continue
+                seen_pack_ids: set[str] = set()
+                for pi, dp in enumerate(raw_packs):
+                    if not isinstance(dp, dict):
+                        errors.append(f"apps/{slug}/manifest.json: data_packs[{pi}] must be an object")
+                        pack_err = True
+                        break
+                    pid = str(dp.get("id") or "").strip()
+                    pname = str(dp.get("name") or "").strip()
+                    raw_rel = str(dp.get("rel_path") or "").strip().replace("\\", "/")
+                    dl_url = str(dp.get("download_url") or "").strip()
+                    p_sha = str(dp.get("sha256") or "").strip().lower()
+                    if not pid:
+                        errors.append(f"apps/{slug}/manifest.json: data_packs[{pi}] missing non-empty 'id'")
+                        pack_err = True
+                        break
+                    if pid in seen_pack_ids:
+                        errors.append(f"apps/{slug}/manifest.json: duplicate data_packs id {pid!r}")
+                        pack_err = True
+                        break
+                    seen_pack_ids.add(pid)
+                    if not pname:
+                        errors.append(f"apps/{slug}/manifest.json: data_packs[{pi}] ({pid}) missing non-empty 'name'")
+                        pack_err = True
+                        break
+                    if (
+                        not raw_rel
+                        or "\x00" in raw_rel
+                        or raw_rel.startswith("/")
+                        or raw_rel.endswith("/")
+                        or re.match(r"^[a-zA-Z]:", raw_rel)
+                    ):
+                        errors.append(f"apps/{slug}/manifest.json: data_packs[{pi}] ({pid}) unsafe rel_path {raw_rel!r}")
+                        pack_err = True
+                        break
+                    rel_parts = [p for p in raw_rel.split("/") if p not in ("", ".")]
+                    if not rel_parts or any(p == ".." for p in rel_parts):
+                        errors.append(f"apps/{slug}/manifest.json: data_packs[{pi}] ({pid}) unsafe rel_path {raw_rel!r}")
+                        pack_err = True
+                        break
+                    clean_rel = posixpath.join(*rel_parts)
+                    if not (dl_url.startswith("http://") or dl_url.startswith("https://")):
+                        errors.append(
+                            f"apps/{slug}/manifest.json: data_packs[{pi}] ({pid}) download_url must be http/https"
+                        )
+                        pack_err = True
+                        break
+                    if p_sha and not RE_SHA256.match(p_sha):
+                        errors.append(f"apps/{slug}/manifest.json: data_packs[{pi}] ({pid}) invalid sha256")
+                        pack_err = True
+                        break
+                    try:
+                        p_size = int(dp.get("size") or 0)
+                    except (TypeError, ValueError):
+                        errors.append(f"apps/{slug}/manifest.json: data_packs[{pi}] ({pid}) invalid size")
+                        pack_err = True
+                        break
+                    if p_size < 0:
+                        errors.append(f"apps/{slug}/manifest.json: data_packs[{pi}] ({pid}) size must be >= 0")
+                        pack_err = True
+                        break
+                    parsed_packs.append(
+                        {
+                            "id": pid,
+                            "name": pname,
+                            "desc": str(dp.get("desc") or "").strip(),
+                            "rel_path": clean_rel,
+                            "required": bool(dp.get("required", False)),
+                            "default_selected": bool(dp.get("default_selected", False)),
+                            "recommended_storage": str(dp.get("recommended_storage") or "").strip(),
+                            "size": p_size,
+                            "sha256": p_sha,
+                            "download_url": dl_url,
+                        }
+                    )
+            if pack_err:
+                continue
+
+            item_obj: dict[str, Any] = {
+                "slug": slug,
+                "name": name,
+                "desc": str(man.get("desc") or "").strip(),
+                "version": version,
+                "author": str(man.get("author") or "").strip(),
+                "category": str(man.get("category") or "").strip(),
+                "homepage": str(man.get("homepage") or "").strip(),
+                "min_fw_version": str(man.get("min_fw_version") or "").strip(),
+                "tags": _clean_str_list(man.get("tags")),
+                "entry": str(man.get("entry") or "").strip(),
+                "needs_file": bool(man.get("needs_file", False)),
+                "exts": _clean_str_list(man.get("exts")),
+                "default_file": str(man.get("default_file") or "").strip(),
+                "size": epapp_size,
+                "crc32": epapp_crc,
+                "sha256": epapp_sha,
+                "manifest_path": f"apps/{slug}/manifest.json",
+                "manifest_sha256": sha256_file(man_path),
+                "icon_path": icon_rel,
+                "icon_sha256": icon_sha,
+                "epapp_path": epapp_rel,
+                "download_url": download_url,
+            }
+            if storage_hint:
+                item_obj["storage_hint"] = storage_hint
+            if parsed_packs:
+                item_obj["data_packs"] = parsed_packs
+            items.append(item_obj)
 
     items.sort(key=lambda x: (x["slug"].lower(), x["name"].lower()))
     payload: dict[str, Any] = {

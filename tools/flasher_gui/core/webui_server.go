@@ -252,6 +252,9 @@ func newAppStateWithOptions(opts AppStateOptions) *AppState {
 	a.appStore.SetCloudAppDownloader(a.cloudStore.AppsCacheRoot(), func(slug string) (string, error) {
 		return a.cloudStore.DownloadAppSync(slug, a.appendLog)
 	})
+	a.appStore.SetCloudAppPackDownloader(func(slug string, pack CloudAppDataPack, onProg DownloadProgressCallback) (string, error) {
+		return a.cloudStore.EnsureAppDataPackDownloaded(slug, pack, onProg)
+	})
 	if sess, err := LoadBambuSession(); err == nil && sess != nil {
 		a.bambuSess = sess
 		a.bambuStatus = fmt.Sprintf("已恢复拓竹会话 (UID=%s, %s)，正在刷新打印机...", sess.UID, strings.ToUpper(sess.Region))
@@ -2687,6 +2690,8 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 				"installed_sd":           epmDev.InstalledSD[c.Manifest.Slug],
 				"installed_version":      instVer,
 				"update_status":          updSt,
+				"storage_hint":           c.StorageHint,
+				"data_packs":             c.DataPacks,
 			})
 		}
 		resp["apps"] = map[string]any{"to_sd": toSD, "outdated_count": outdatedCount, "catalog": catOut}
@@ -3491,6 +3496,25 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		readJSON(r, &req)
 		a.appStore.SelectAll(req.Selected)
 		writeJSON(w, map[string]any{"ok": true})
+	})
+	mux.HandleFunc("/api/apps/packs/toggle", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Slug     string `json:"slug"`
+			PackID   string `json:"pack_id"`
+			Selected bool   `json:"selected"`
+		}
+		readJSON(r, &req)
+		ok := a.appStore.ToggleAppDataPack(strings.TrimSpace(req.Slug), strings.TrimSpace(req.PackID), req.Selected)
+		writeJSON(w, map[string]any{"ok": ok})
+	})
+	mux.HandleFunc("/api/apps/packs/select-optional", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Slug     string `json:"slug"`
+			Selected bool   `json:"selected"`
+		}
+		readJSON(r, &req)
+		ok := a.appStore.SetAllOptionalAppDataPacks(strings.TrimSpace(req.Slug), req.Selected)
+		writeJSON(w, map[string]any{"ok": ok})
 	})
 	mux.HandleFunc("/api/apps/install", func(w http.ResponseWriter, r *http.Request) {
 		a.appStore.InstallSelected(a.setProgress, func() {})

@@ -19,6 +19,8 @@ const state = {
   appsTarget: 'flash',
   opsTarget: 'flash',
   appsCatalog: [],
+  appPackSel: {},   // slug -> Set<packId>
+  appPacksOpen: {}, // slug -> boolean
   installedAppsFlash: new Set(),
   installedAppsSD: new Set(),
   deviceAppSlugs: new Set(),
@@ -589,6 +591,77 @@ async function loadCloudApps() {
   }
 }
 
+function ensureAppPackSelection(app) {
+  const packs = Array.isArray(app && app.data_packs) ? app.data_packs : [];
+  if (!packs.length) return new Set();
+  if (!state.appPackSel[app.slug]) {
+    const s = new Set();
+    for (const p of packs) {
+      if (p.required || p.default_selected) s.add(p.id);
+    }
+    state.appPackSel[app.slug] = s;
+  } else {
+    for (const p of packs) {
+      if (p.required) state.appPackSel[app.slug].add(p.id);
+    }
+  }
+  return state.appPackSel[app.slug];
+}
+
+function getSelectedDataPacks(app) {
+  const packs = Array.isArray(app && app.data_packs) ? app.data_packs : [];
+  if (!packs.length) return [];
+  const sel = ensureAppPackSelection(app);
+  return packs.filter((p) => p.required || sel.has(p.id));
+}
+
+function sanitizePackRelPath(raw) {
+  const s = String(raw || '').trim().replace(/\\/g, '/');
+  if (!s || s.startsWith('/') || s.endsWith('/') || /^[a-zA-Z]:/.test(s) || s.includes('\0')) {
+    throw new Error(`非法扩展包路径: ${raw}`);
+  }
+  const parts = s.split('/').filter((p) => p && p !== '.');
+  if (!parts.length || parts.some((p) => p === '..')) {
+    throw new Error(`扩展包路径包含禁止的穿越段: ${raw}`);
+  }
+  return parts.join('/');
+}
+
+async function fetchBytesWithProgress(url, expectedSize, onProgress) {
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const total = Number(resp.headers.get('content-length') || expectedSize || 0);
+  if (!resp.body || !resp.body.getReader) {
+    const buf = new Uint8Array(await resp.arrayBuffer());
+    if (onProgress) onProgress(buf.length, total || buf.length);
+    return buf;
+  }
+  const reader = resp.body.getReader();
+  const chunks = [];
+  let loaded = 0;
+  let lastReport = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value && value.length) {
+      chunks.push(value);
+      loaded += value.length;
+      if (onProgress && (loaded - lastReport >= 256 * 1024 || (total > 0 && loaded >= total))) {
+        lastReport = loaded;
+        onProgress(loaded, total || loaded);
+      }
+    }
+  }
+  const out = new Uint8Array(loaded);
+  let off = 0;
+  for (const ch of chunks) {
+    out.set(ch, off);
+    off += ch.length;
+  }
+  if (onProgress) onProgress(loaded, total || loaded);
+  return out;
+}
+
 function renderAppsGrid() {
   const grid = $('apps-grid');
   if (!state.appsCatalog.length) {
@@ -603,8 +676,72 @@ function renderAppsGrid() {
     const installedHere = instSet.has(app.slug);
     const installedAny = installedHere || state.deviceAppSlugs.has(app.slug);
     const iconUrl = app.icon_path ? applyMirror(`${RAW_BASE}/store-apps/${app.icon_path}`) : '';
+    const packs = Array.isArray(app.data_packs) ? app.data_packs : [];
+    const hasPacks = packs.length > 0;
+    const isOpen = !!state.appPacksOpen[app.slug];
+    const selSet = ensureAppPackSelection(app);
+    const selPacks = packs.filter((p) => p.required || selSet.has(p.id));
+    const selBytes = selPacks.reduce((acc, p) => acc + Number(p.size || 0), 0);
+    const hasSDRecSel = selPacks.some((p) => p.recommended_storage === 'sd');
+
+    let packsHtml = '';
+    if (app.storage_hint) {
+      packsHtml += `<div style="font-size:11.5px;color:#fcd34d;background:rgba(245,158,11,.10);border:1px solid rgba(245,158,11,.32);border-radius:7px;padding:6px 8px;line-height:1.45">${escapeHtml(app.storage_hint)}</div>`;
+    }
+    if (hasPacks) {
+      const sdWarn = (hasSDRecSel && !toSD)
+        ? `<div style="font-size:11.5px;color:#fef3c7;background:rgba(245,158,11,.14);border:1px solid rgba(245,158,11,.48);border-radius:7px;padding:6px 8px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+             <span>已选推荐 SD 卡存放的扩展包，板载 Flash 空间有限，建议改用 TF 卡 (0:/)</span>
+             <button type="button" class="sm" data-app-switch-sd="1">切换目标到 TF 卡 (推荐)</button>
+           </div>`
+        : '';
+      packsHtml += `
+        <div class="row spread" style="gap:6px;flex-wrap:wrap">
+          <button type="button" class="sm" data-app-packs-toggle="${escapeHtml(app.slug)}">
+            选装扩展包 (已选 ${selPacks.length}/${packs.length} · 约 ${fmtSize(selBytes)}) ${isOpen ? '▴' : '▾'}
+          </button>
+        </div>`;
+      if (isOpen) {
+        const rows = packs.map((p) => {
+          const isReq = !!p.required;
+          const checked = isReq || selSet.has(p.id);
+          const badge = isReq
+            ? '<span class="badge info">默认必装</span>'
+            : (p.recommended_storage === 'sd'
+                ? '<span class="badge warn">选装 · 推荐 SD 卡</span>'
+                : '<span class="badge">选装</span>');
+          return `
+            <label style="display:flex;align-items:flex-start;gap:7px;padding:6px 8px;border-radius:7px;background:rgba(15,23,42,.7);border:1px solid rgba(148,163,184,.2);font-size:11.5px;cursor:${isReq ? 'default' : 'pointer'};opacity:${isReq ? '.88' : '1'}">
+              <input type="checkbox" style="margin-top:2px" data-app-pack-chk="${escapeHtml(app.slug)}" data-pack-id="${escapeHtml(p.id)}" ${checked ? 'checked' : ''} ${isReq ? 'disabled' : ''}>
+              <div style="min-width:0;flex:1">
+                <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-weight:600">
+                  <span>${escapeHtml(p.name)}</span>${badge}
+                  <span style="font-family:var(--mono);font-weight:400;opacity:.75">${fmtSize(p.size || 0)}</span>
+                </div>
+                ${p.desc ? `<div style="font-size:10.5px;opacity:.72;margin-top:2px;line-height:1.35">${escapeHtml(p.desc)}</div>` : ''}
+              </div>
+            </label>`;
+        }).join('');
+        packsHtml += `
+          <div style="border-top:1px solid rgba(148,163,184,.2);padding-top:8px;display:flex;flex-direction:column;gap:6px">
+            <div class="row spread" style="gap:6px;flex-wrap:wrap">
+              <div class="row" style="gap:6px">
+                <button type="button" class="sm" data-app-packs-opt="${escapeHtml(app.slug)}" data-sel="0">仅基础版</button>
+                <button type="button" class="sm" data-app-packs-opt="${escapeHtml(app.slug)}" data-sel="1">全选扩展包</button>
+              </div>
+              <span class="card-sub" style="font-family:var(--mono)">预计推送 ${fmtSize(selBytes)}</span>
+            </div>
+            ${sdWarn}
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:6px;max-height:260px;overflow-y:auto">${rows}</div>
+          </div>`;
+      } else if (sdWarn) {
+        packsHtml += sdWarn;
+      }
+    }
+
     const card = document.createElement('div');
     card.className = 'app-card';
+    if (hasPacks && isOpen) card.style.gridColumn = '1 / -1';
     card.innerHTML = `
       <div class="app-top">
         ${iconUrl ? `<img class="app-icon" src="${escapeHtml(iconUrl)}" alt="" loading="lazy">` : '<div class="app-icon"></div>'}
@@ -617,6 +754,7 @@ function renderAppsGrid() {
           <div class="app-desc">${escapeHtml(app.desc || '')}</div>
         </div>
       </div>
+      ${packsHtml}
       <div class="row spread" style="margin-top:auto">
         <span class="card-sub" style="font-family:var(--mono)">${escapeHtml(app.slug)} · ${fmtSize(app.size)}</span>
         <div class="row">
@@ -638,10 +776,20 @@ async function installCloudApp(slug) {
   const app = state.appsCatalog.find((a) => a.slug === slug);
   if (!app) return;
 
+  const selectedPacks = getSelectedDataPacks(app);
   const toSD = state.appsTarget === 'sd';
+  const sdRecPacks = selectedPacks.filter((p) => p.recommended_storage === 'sd');
+  if (sdRecPacks.length > 0 && !toSD) {
+    const sdBytes = sdRecPacks.reduce((acc, p) => acc + Number(p.size || 0), 0);
+    const ok = confirm(
+      `检测到您勾选了 ${sdRecPacks.length} 个推荐 SD 卡存放的扩展包（共约 ${fmtSize(sdBytes)}），板载 Flash 空间有限，强烈建议切换至 TF 卡 (0:/) 安装。\n\n点击「确定」继续安装到板载 Flash，点击「取消」返回切换目标到 TF 卡。`
+    );
+    if (!ok) return;
+  }
+
   const baseRel = toSD ? `sd/apps/${slug}` : `apps/${slug}`;
   try {
-    setProgress('apps', true, 5, `正在下载 ${app.name} 元数据与程序包…`);
+    setProgress('apps', true, 3, `正在下载 ${app.name} 元数据与程序包…`);
     const manResp = await fetch(applyMirror(`${RAW_BASE}/store-apps/${app.manifest_path}`));
     if (!manResp.ok) throw new Error(`下载 manifest.json 失败 (HTTP ${manResp.status})`);
     const manBytes = new Uint8Array(await manResp.arrayBuffer());
@@ -655,34 +803,71 @@ async function installCloudApp(slug) {
     const epappURL = app.download_url
       ? applyMirror(app.download_url)
       : applyMirror(`${RAW_BASE}/store-apps/${app.epapp_path}`);
-    setProgress('apps', true, 20, `正在下载 ${app.slug}/app.epapp (${fmtSize(app.size)})…`);
+    setProgress('apps', true, 8, `正在下载 ${app.slug}/app.epapp (${fmtSize(app.size)})…`);
     const binResp = await fetch(epappURL);
     if (!binResp.ok) throw new Error(`下载 app.epapp 失败 (HTTP ${binResp.status})`);
     const binBytes = new Uint8Array(await binResp.arrayBuffer());
 
     if (app.sha256) {
-      setProgress('apps', true, 40, '正在校验 SHA-256…');
+      setProgress('apps', true, 12, '正在校验 app.epapp SHA-256…');
       const gotSha = await sha256Hex(binBytes);
       if (gotSha && gotSha.toLowerCase() !== String(app.sha256).toLowerCase()) {
         throw new Error(`SHA-256 校验失败: got ${gotSha.slice(0, 12)}, want ${app.sha256.slice(0, 12)}`);
       }
     }
 
-    setProgress('apps', true, 45, `正在创建设备目录 ${baseRel}…`);
+    const appPushEnd = selectedPacks.length > 0 ? 18 : 94;
+    setProgress('apps', true, 14, `正在创建设备目录 ${baseRel}…`);
     await client.fileMkdir(baseRel, true);
     await client.filePut(`${baseRel}/manifest.json`, manBytes);
     if (iconBytes) await client.filePut(`${baseRel}/icon.png`, iconBytes);
     await client.filePut(`${baseRel}/app.epapp`, binBytes, (done, total) => {
-      const pct = 50 + (total > 0 ? Math.round((done / total) * 44) : 44);
+      const pct = 14 + (total > 0 ? Math.round((done / total) * (appPushEnd - 14)) : (appPushEnd - 14));
       setProgress('apps', true, pct, `正在推送 ${app.name} (${fmtSize(done)} / ${fmtSize(total)})…`);
     });
+
+    if (selectedPacks.length > 0) {
+      const madeDirs = new Set([baseRel]);
+      const span = 76 / selectedPacks.length;
+      for (let pi = 0; pi < selectedPacks.length; pi++) {
+        const pack = selectedPacks[pi];
+        const cleanRel = sanitizePackRelPath(pack.rel_path);
+        const stepStart = 18 + Math.round(pi * span);
+        const dlUrl = applyMirror(pack.download_url);
+        setProgress('apps', true, stepStart, `正在下载扩展包 (${pi + 1}/${selectedPacks.length}): ${pack.name}…`);
+        const packBytes = await fetchBytesWithProgress(dlUrl, pack.size, (done, total) => {
+          const pct = stepStart + Math.round((total > 0 ? done / total : 1) * (span * 0.45));
+          setProgress('apps', true, pct, `下载 (${pi + 1}/${selectedPacks.length}) ${pack.name}: ${fmtSize(done)} / ${fmtSize(total)}`);
+        });
+        if (pack.sha256) {
+          const shaPct = stepStart + Math.round(span * 0.48);
+          setProgress('apps', true, shaPct, `正在校验扩展包 SHA-256: ${pack.name}…`);
+          const gotSha = await sha256Hex(packBytes);
+          if (gotSha && gotSha.toLowerCase() !== String(pack.sha256).toLowerCase()) {
+            throw new Error(`扩展包 ${pack.name} SHA-256 校验失败: got ${gotSha.slice(0, 12)}, want ${pack.sha256.slice(0, 12)}`);
+          }
+        }
+        const remotePath = `${baseRel}/${cleanRel}`;
+        const slashIdx = remotePath.lastIndexOf('/');
+        const parentDir = slashIdx > 0 ? remotePath.slice(0, slashIdx) : baseRel;
+        if (!madeDirs.has(parentDir)) {
+          await client.fileMkdir(parentDir, true);
+          madeDirs.add(parentDir);
+        }
+        const pushStart = stepStart + Math.round(span * 0.5);
+        await client.filePut(remotePath, packBytes, (done, total) => {
+          const pct = pushStart + Math.round((total > 0 ? done / total : 1) * (span * 0.5));
+          setProgress('apps', true, pct, `推送 (${pi + 1}/${selectedPacks.length}) ${pack.name}: ${fmtSize(done)} / ${fmtSize(total)}`);
+        });
+      }
+    }
 
     setProgress('apps', true, 96, '正在触发设备重新扫描应用 (app reload)…');
     await client.execCommand('app reload', 8000).catch(() => {});
     setProgress('apps', true, 100, `安装完成: ${app.name}`);
     await scanInstalledAppsOnDevice();
     await refreshDeviceOverview();
-    toast(`已安装 ${app.name} 到 ${toSD ? 'TF 卡' : '板载 Flash'}`);
+    toast(`已安装 ${app.name}${selectedPacks.length ? `（含 ${selectedPacks.length} 个资源包）` : ''} 到 ${toSD ? 'TF 卡' : '板载 Flash'}`);
     setTimeout(() => setProgress('apps', false), 1400);
   } catch (err) {
     setProgress('apps', false);
@@ -1570,6 +1755,39 @@ function init() {
     });
   });
   $('apps-grid').addEventListener('click', async (e) => {
+    const swSD = e.target.closest('[data-app-switch-sd]');
+    if (swSD) {
+      state.appsTarget = 'sd';
+      document.querySelectorAll('#apps-target-seg button').forEach((x) => {
+        x.classList.toggle('active', x.dataset.target === 'sd');
+      });
+      renderAppsGrid();
+      toast('已切换应用安装目标为 TF 卡 (0:/)');
+      return;
+    }
+    const toggleBtn = e.target.closest('[data-app-packs-toggle]');
+    if (toggleBtn) {
+      const slug = toggleBtn.dataset.appPacksToggle;
+      state.appPacksOpen[slug] = !state.appPacksOpen[slug];
+      renderAppsGrid();
+      return;
+    }
+    const optBtn = e.target.closest('[data-app-packs-opt]');
+    if (optBtn) {
+      const slug = optBtn.dataset.appPacksOpt;
+      const selAll = optBtn.dataset.sel === '1';
+      const app = state.appsCatalog.find((a) => a.slug === slug);
+      if (app && Array.isArray(app.data_packs)) {
+        const s = ensureAppPackSelection(app);
+        for (const p of app.data_packs) {
+          if (p.required) s.add(p.id);
+          else if (selAll) s.add(p.id);
+          else s.delete(p.id);
+        }
+        renderAppsGrid();
+      }
+      return;
+    }
     const runBtn = e.target.closest('[data-app-run]');
     if (runBtn) {
       try {
@@ -1584,6 +1802,23 @@ function init() {
     if (inst) installCloudApp(inst.dataset.appInstall);
     const uninst = e.target.closest('[data-app-uninstall]');
     if (uninst) uninstallCloudApp(uninst.dataset.appUninstall);
+  });
+  $('apps-grid').addEventListener('change', (e) => {
+    const chk = e.target.closest('[data-app-pack-chk]');
+    if (!chk) return;
+    const slug = chk.dataset.appPackChk;
+    const packId = chk.dataset.packId;
+    const app = state.appsCatalog.find((a) => a.slug === slug);
+    if (!app || !Array.isArray(app.data_packs)) return;
+    const pack = app.data_packs.find((p) => p.id === packId);
+    if (!pack || pack.required) {
+      chk.checked = true;
+      return;
+    }
+    const s = ensureAppPackSelection(app);
+    if (chk.checked) s.add(packId);
+    else s.delete(packId);
+    renderAppsGrid();
   });
 
   // Tab 3: Operators

@@ -8,18 +8,20 @@ import (
 
 // AppPkgManifest describes an .epapp package manifest.json entry.
 type AppPkgManifest struct {
-	Slug        string   `json:"slug"`
-	Name        string   `json:"name"`
-	Desc        string   `json:"desc"`
-	Version     string   `json:"version"`
-	Author      string   `json:"author,omitempty"`
-	Category    string   `json:"category,omitempty"`
-	Entry       string   `json:"entry"`
-	NeedsFile   bool     `json:"needs_file"`
-	Exts        []string `json:"exts"`
-	DefaultFile string   `json:"default_file"`
-	Size        int      `json:"size"`
-	CRC32       string   `json:"crc32"`
+	Slug        string             `json:"slug"`
+	Name        string             `json:"name"`
+	Desc        string             `json:"desc"`
+	Version     string             `json:"version"`
+	Author      string             `json:"author,omitempty"`
+	Category    string             `json:"category,omitempty"`
+	Entry       string             `json:"entry"`
+	NeedsFile   bool               `json:"needs_file"`
+	Exts        []string           `json:"exts"`
+	DefaultFile string             `json:"default_file"`
+	Size        int                `json:"size"`
+	CRC32       string             `json:"crc32"`
+	StorageHint string             `json:"storage_hint,omitempty"`
+	DataPacks   []CloudAppDataPack `json:"data_packs,omitempty"`
 }
 
 // OTAStatusInfo represents parsed output of board CLI `ota status`.

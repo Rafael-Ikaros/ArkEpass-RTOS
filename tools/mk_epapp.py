@@ -31,6 +31,7 @@ def main() -> int:
     ap.add_argument("--needs-dma", action="store_true", help="App uses Cedrus/DEFE DMA pool (release background mediaplayer DMA)")
     ap.add_argument("--exts", default="", help="Comma-separated file extensions (e.g. .mp4)")
     ap.add_argument("--default-file", default="", help="Default file when launched without arg")
+    ap.add_argument("--extra-manifest", default="", help="Optional JSON file with extra store metadata (storage_hint, data_packs, etc.)")
     ap.add_argument("--out-dir", required=True)
     args = ap.parse_args()
 
@@ -84,6 +85,15 @@ def main() -> int:
         "size": len(hdr) + len(elf_bytes),
         "crc32": f"0x{crc:08x}",
     }
+    if args.extra_manifest:
+        with open(args.extra_manifest, "r", encoding="utf-8") as ef:
+            extra = json.load(ef)
+        if not isinstance(extra, dict):
+            raise SystemExit(f"--extra-manifest root must be a JSON object: {args.extra_manifest}")
+        protected = {"slug", "entry", "size", "crc32"}
+        for k, v in extra.items():
+            if k not in protected:
+                manifest[k] = v
     with open(os.path.join(args.out_dir, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2)
 

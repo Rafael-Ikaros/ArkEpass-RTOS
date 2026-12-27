@@ -241,7 +241,20 @@ body.is-mobile .fm-shortcuts button{flex-shrink:0}
 
 /* App Store cards */
 .app-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(225px,1fr));gap:10px}
-.app-card{background:#0f172a;border:1px solid var(--border);border-radius:9px;padding:11px 12px;display:flex;gap:10px;cursor:pointer;transition:all .14s;position:relative}
+.app-card{background:#0f172a;border:1px solid var(--border);border-radius:9px;padding:11px 12px;display:flex;flex-direction:column;gap:8px;cursor:pointer;transition:all .14s;position:relative}
+.app-card.has-packs{grid-column:1 / -1}
+.app-card-top{display:flex;gap:10px;align-items:flex-start}
+.app-storage-hint{font-size:11.5px;color:#fcd34d;background:rgba(245,158,11,.10);border:1px solid rgba(245,158,11,.32);border-radius:7px;padding:6px 9px;line-height:1.45}
+.app-packs-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.app-packs-panel{border-top:1px solid var(--border);padding-top:8px;display:flex;flex-direction:column;gap:6px;cursor:default}
+.app-packs-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px;max-height:260px;overflow-y:auto;padding-right:2px}
+.app-pack-row{display:flex;align-items:flex-start;gap:7px;padding:6px 8px;border-radius:7px;background:#0b1220;border:1px solid var(--border);font-size:11.5px;cursor:pointer}
+.app-pack-row.req{opacity:.85;cursor:default;border-color:rgba(56,189,248,.32)}
+.app-pack-row input{margin-top:2px;accent-color:var(--accent)}
+.app-pack-info{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
+.app-pack-title{font-weight:600;color:#e2e8f0;display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.app-pack-desc{font-size:10.5px;color:var(--muted);line-height:1.35}
+.app-sd-warn{font-size:11.5px;color:#fef3c7;background:rgba(245,158,11,.14);border:1px solid rgba(245,158,11,.48);border-radius:7px;padding:7px 9px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .app-card:hover{border-color:rgba(148,163,184,.35);background:#131d33}
 .app-card.selected{border-color:var(--accent);background:rgba(56,189,248,.09)}
 .app-icon{width:42px;height:42px;border-radius:9px;background:#1e293b;flex-shrink:0;object-fit:cover;border:1px solid var(--border)}
@@ -3032,6 +3045,22 @@ let appsFilter = 'all';
 let opsToSD = false;
 let opsFaction = '';
 let lastStoreState = null;
+let expandedAppPacks = {};
+function toggleAppPacksExpand(slug){
+  expandedAppPacks[slug] = !expandedAppPacks[slug];
+  const grid = document.getElementById('app-grid');
+  if(grid) grid.dataset.key = '';
+  if(S) renderAppsGrid(S);
+}
+async function toggleAppDataPack(slug, packId, selected){
+  await apiPost('/api/apps/packs/toggle',{slug, pack_id: packId, selected: !!selected});
+}
+async function selectOptionalAppPacks(slug, selected){
+  await apiPost('/api/apps/packs/select-optional',{slug, selected: !!selected});
+}
+async function switchAppsTargetToSD(){
+  await apiPost('/api/apps/target',{to_sd: true});
+}
 function setAppsFilter(f){
   appsFilter = f || 'all';
   document.querySelectorAll('#apps-filter-seg button').forEach(b=>b.classList.toggle('active', b.dataset.f === appsFilter));
@@ -3084,7 +3113,8 @@ function renderAppsGrid(s){
     return true;
   });
   const dlBusy = !!(s.store && s.store.downloading);
-  const key = JSON.stringify({filtered, appsFilter, dlBusy});
+  const toSD = !!(s.apps && s.apps.to_sd);
+  const key = JSON.stringify({filtered, appsFilter, dlBusy, toSD, expandedAppPacks});
   if(grid.dataset.key === key) return;
   grid.dataset.key = key;
   grid.innerHTML = '';
@@ -3096,8 +3126,12 @@ function renderAppsGrid(s){
   all.forEach((it, idx)=>{ indexBySlug[it.slug] = idx; });
   filtered.forEach(item=>{
     const origIdx = indexBySlug[item.slug];
+    const packs = Array.isArray(item.data_packs) ? item.data_packs : [];
+    const hasPacks = packs.length > 0;
+    const hasHint = !!(item.storage_hint || '').trim();
+    const isOpen = !!expandedAppPacks[item.slug];
     const card = document.createElement('div');
-    card.className = 'app-card' + (item.selected ? ' selected' : '');
+    card.className = 'app-card' + (item.selected ? ' selected' : '') + ((hasPacks && isOpen) ? ' has-packs' : '');
     card.onclick = ()=>apiPost('/api/apps/toggle',{index:origIdx});
     const badges = [];
     if(item.source === 'cloud'){
@@ -3125,14 +3159,81 @@ function renderAppsGrid(s){
       ? `<button class="sm" style="padding:2px 8px;font-size:11px" ${dlBusy?'disabled':''} onclick="event.stopPropagation();downloadCloudApp('${slugEsc}')">${item.cloud_update_available ? '拉取新版' : '仅缓存'}</button>`
       : `<span>${sizeText}</span>`;
     const authorTxt = item.author ? ` · ${escHtml(item.author)}` : '';
+
+    let extraHtml = '';
+    if(hasHint){
+      extraHtml += `<div class="app-storage-hint" onclick="event.stopPropagation()">${escHtml(item.storage_hint)}</div>`;
+    }
+    if(hasPacks){
+      let selCount = 0;
+      let selBytes = 0;
+      let hasSDRecSel = false;
+      packs.forEach(p=>{
+        if(p.required || p.selected){
+          selCount++;
+          selBytes += Number(p.size || 0);
+          if(p.recommended_storage === 'sd') hasSDRecSel = true;
+        }
+      });
+      const sdWarnHtml = (hasSDRecSel && !toSD)
+        ? `<div class="app-sd-warn" onclick="event.stopPropagation()">
+             <span>检测到已选 SD 卡推荐扩展包，板载 Flash 空间有限，建议切换至 TF 卡安装</span>
+             <button class="sm warn" style="padding:2px 8px;font-size:11px" onclick="event.stopPropagation();switchAppsTargetToSD()">切换目标到 TF 卡 (推荐)</button>
+           </div>`
+        : '';
+      extraHtml += `
+        <div class="app-packs-bar" onclick="event.stopPropagation()">
+          <button class="sm" style="padding:3px 9px;font-size:11.5px" onclick="event.stopPropagation();toggleAppPacksExpand('${slugEsc}')">
+            选装扩展包 (已选 ${selCount}/${packs.length} · 约 ${fmtSize(selBytes)}) ${isOpen ? '▴' : '▾'}
+          </button>
+        </div>`;
+      if(isOpen){
+        const rowsHtml = packs.map(p=>{
+          const pidEsc = escHtml(p.id);
+          const isReq = !!p.required;
+          const isSel = isReq || !!p.selected;
+          const pBadge = isReq
+            ? '<span class="badge info">必装基础版</span>'
+            : (p.recommended_storage === 'sd'
+                ? '<span class="badge warn">选装 · 推荐 SD 卡</span>'
+                : '<span class="badge">选装</span>');
+          const cBadge = p.cached ? '<span class="badge ok">已缓存</span>' : '';
+          return `
+            <label class="app-pack-row${isReq ? ' req' : ''}" onclick="event.stopPropagation()">
+              <input type="checkbox" ${isSel ? 'checked' : ''} ${isReq ? 'disabled' : ''} onchange="event.stopPropagation();toggleAppDataPack('${slugEsc}','${pidEsc}',this.checked)">
+              <div class="app-pack-info">
+                <div class="app-pack-title"><span>${escHtml(p.name)}</span>${pBadge}${cBadge}<span style="font-family:var(--mono);color:var(--dim);font-weight:400">${fmtSize(p.size||0)}</span></div>
+                ${p.desc ? `<div class="app-pack-desc">${escHtml(p.desc)}</div>` : ''}
+              </div>
+            </label>`;
+        }).join('');
+        extraHtml += `
+          <div class="app-packs-panel" onclick="event.stopPropagation()">
+            <div class="app-packs-bar">
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button class="sm" style="padding:2px 8px;font-size:11px" onclick="event.stopPropagation();selectOptionalAppPacks('${slugEsc}',false)">仅保留基础版</button>
+                <button class="sm" style="padding:2px 8px;font-size:11px" onclick="event.stopPropagation();selectOptionalAppPacks('${slugEsc}',true)">全选扩展包 (推荐 SD 卡)</button>
+              </div>
+              <span style="font-size:11px;color:var(--dim);font-family:var(--mono)">预计推送 ${fmtSize(selBytes)}</span>
+            </div>
+            ${sdWarnHtml}
+            <div class="app-packs-list">${rowsHtml}</div>
+          </div>`;
+      } else if(sdWarnHtml){
+        extraHtml += sdWarnHtml;
+      }
+    }
+
     card.innerHTML = `
-      <img class="app-icon" src="/api/apps/icon/${slugEsc}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'">
-      <div class="app-icon-fallback" style="display:none">${initials}</div>
-      <div class="app-meta">
-        <div class="name" style="flex-wrap:wrap"><span>${escHtml(item.name)}</span>${badges.join('')}</div>
-        <div class="desc">${escHtml(item.desc||'')}</div>
-        <div class="foot"><span>v${escHtml(item.version||'1.0')}${authorTxt}</span>${metaRight}</div>
-      </div>`;
+      <div class="app-card-top">
+        <img class="app-icon" src="/api/apps/icon/${slugEsc}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'">
+        <div class="app-icon-fallback" style="display:none">${initials}</div>
+        <div class="app-meta">
+          <div class="name" style="flex-wrap:wrap"><span>${escHtml(item.name)}</span>${badges.join('')}</div>
+          <div class="desc">${escHtml(item.desc||'')}</div>
+          <div class="foot"><span>v${escHtml(item.version||'1.0')}${authorTxt}</span>${metaRight}</div>
+        </div>
+      </div>${extraHtml}`;
     grid.appendChild(card);
   });
 }

@@ -2,6 +2,8 @@ package core
 
 import (
 	"archive/zip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,30 +24,46 @@ const (
 	maxOperatorPackFiles     = 256
 )
 
+// CloudAppDataPack describes a required or optional auxiliary data pack for an app.
+type CloudAppDataPack struct {
+	ID                 string `json:"id"`
+	Name               string `json:"name"`
+	Desc               string `json:"desc,omitempty"`
+	RelPath            string `json:"rel_path"`
+	Required           bool   `json:"required,omitempty"`
+	DefaultSelected    bool   `json:"default_selected,omitempty"`
+	RecommendedStorage string `json:"recommended_storage,omitempty"`
+	Size               int64  `json:"size,omitempty"`
+	SHA256             string `json:"sha256,omitempty"`
+	DownloadURL        string `json:"download_url"`
+}
+
 // CloudAppItem mirrors an entry in store-apps/index.json.
 type CloudAppItem struct {
-	Slug           string   `json:"slug"`
-	Name           string   `json:"name"`
-	Desc           string   `json:"desc"`
-	Version        string   `json:"version"`
-	Author         string   `json:"author,omitempty"`
-	Category       string   `json:"category,omitempty"`
-	Homepage       string   `json:"homepage,omitempty"`
-	MinFWVersion   string   `json:"min_fw_version,omitempty"`
-	Tags           []string `json:"tags,omitempty"`
-	Entry          string   `json:"entry,omitempty"`
-	NeedsFile      bool     `json:"needs_file,omitempty"`
-	Exts           []string `json:"exts,omitempty"`
-	DefaultFile    string   `json:"default_file,omitempty"`
-	Size           int      `json:"size"`
-	CRC32          string   `json:"crc32,omitempty"`
-	SHA256         string   `json:"sha256,omitempty"`
-	ManifestPath   string   `json:"manifest_path,omitempty"`
-	ManifestSHA256 string   `json:"manifest_sha256,omitempty"`
-	IconPath       string   `json:"icon_path,omitempty"`
-	IconSHA256     string   `json:"icon_sha256,omitempty"`
-	EpappPath      string   `json:"epapp_path,omitempty"`
-	DownloadURL    string   `json:"download_url,omitempty"`
+	Slug           string             `json:"slug"`
+	Name           string             `json:"name"`
+	Desc           string             `json:"desc"`
+	Version        string             `json:"version"`
+	Author         string             `json:"author,omitempty"`
+	Category       string             `json:"category,omitempty"`
+	Homepage       string             `json:"homepage,omitempty"`
+	MinFWVersion   string             `json:"min_fw_version,omitempty"`
+	Tags           []string           `json:"tags,omitempty"`
+	Entry          string             `json:"entry,omitempty"`
+	NeedsFile      bool               `json:"needs_file,omitempty"`
+	Exts           []string           `json:"exts,omitempty"`
+	DefaultFile    string             `json:"default_file,omitempty"`
+	Size           int                `json:"size"`
+	CRC32          string             `json:"crc32,omitempty"`
+	SHA256         string             `json:"sha256,omitempty"`
+	ManifestPath   string             `json:"manifest_path,omitempty"`
+	ManifestSHA256 string             `json:"manifest_sha256,omitempty"`
+	IconPath       string             `json:"icon_path,omitempty"`
+	IconSHA256     string             `json:"icon_sha256,omitempty"`
+	EpappPath      string             `json:"epapp_path,omitempty"`
+	DownloadURL    string             `json:"download_url,omitempty"`
+	StorageHint    string             `json:"storage_hint,omitempty"`
+	DataPacks      []CloudAppDataPack `json:"data_packs,omitempty"`
 }
 
 // CloudAppIndex represents store-apps/index.json.
@@ -467,6 +485,8 @@ func DownloadCloudAppToCache(
 				DefaultFile: item.DefaultFile,
 				Size:        item.Size,
 				CRC32:       item.CRC32,
+				StorageHint: item.StorageHint,
+				DataPacks:   item.DataPacks,
 			}
 			raw, _ := json.MarshalIndent(man, "", "  ")
 			if werr := os.WriteFile(manDst, raw, 0644); werr != nil {
@@ -487,6 +507,8 @@ func DownloadCloudAppToCache(
 			DefaultFile: item.DefaultFile,
 			Size:        item.Size,
 			CRC32:       item.CRC32,
+			StorageHint: item.StorageHint,
+			DataPacks:   item.DataPacks,
 		}
 		raw, _ := json.MarshalIndent(man, "", "  ")
 		if werr := os.WriteFile(manDst, raw, 0644); werr != nil {
@@ -501,6 +523,123 @@ func DownloadCloudAppToCache(
 		_, _, _ = DownloadFileVerified(client, iconURL, iconDst, item.IconSHA256, 0, nil)
 	}
 	return dstDir, nil
+}
+
+// sanitizeDataPackRelPath validates and cleans a relative file path for an app data pack.
+func sanitizeDataPackRelPath(relPath string) (string, error) {
+	s := strings.TrimSpace(strings.ReplaceAll(relPath, "\\", "/"))
+	if s == "" || strings.HasSuffix(s, "/") {
+		return "", fmt.Errorf("无效的扩展包相对路径: %q", relPath)
+	}
+	if strings.ContainsRune(s, 0) {
+		return "", fmt.Errorf("扩展包路径包含空字符: %q", relPath)
+	}
+	if strings.HasPrefix(s, "/") || (len(s) >= 2 && s[1] == ':') {
+		return "", fmt.Errorf("扩展包禁止使用绝对路径或盘符: %q", relPath)
+	}
+	parts := strings.Split(s, "/")
+	clean := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p == "" || p == "." {
+			continue
+		}
+		if p == ".." {
+			return "", fmt.Errorf("扩展包路径禁止路径穿越: %q", relPath)
+		}
+		clean = append(clean, p)
+	}
+	if len(clean) == 0 {
+		return "", fmt.Errorf("无效的扩展包相对路径: %q", relPath)
+	}
+	return path.Join(clean...), nil
+}
+
+// verifyLocalFileSHA256 returns true if localPath exists, matches wantSize (when > 0),
+// and matches wantSHA256 (when non-empty).
+func verifyLocalFileSHA256(localPath, wantSHA256 string, wantSize int64) bool {
+	if localPath == "" {
+		return false
+	}
+	st, err := os.Stat(localPath)
+	if err != nil || st.IsDir() || st.Size() <= 0 {
+		return false
+	}
+	if wantSize > 0 && st.Size() != wantSize {
+		return false
+	}
+	want := strings.ToLower(strings.TrimSpace(wantSHA256))
+	if want == "" {
+		return true
+	}
+	f, err := os.Open(localPath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return false
+	}
+	return hex.EncodeToString(h.Sum(nil)) == want
+}
+
+// CachedAppDataPackPath returns `<appsCacheRoot>/<slug>/data_packs/<clean_rel_path>` safely.
+// Returns empty string when slug or relPath is unsafe.
+func CachedAppDataPackPath(appsCacheRoot, slug, relPath string) string {
+	if strings.TrimSpace(appsCacheRoot) == "" {
+		return ""
+	}
+	safeSlug := sanitizePathSegment(slug)
+	if safeSlug == "" || safeSlug == "unknown" {
+		return ""
+	}
+	cleanRel, err := sanitizeDataPackRelPath(relPath)
+	if err != nil {
+		return ""
+	}
+	base := filepath.Join(appsCacheRoot, safeSlug, "data_packs")
+	joined := filepath.Join(base, filepath.FromSlash(cleanRel))
+	relCheck, err := filepath.Rel(base, joined)
+	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) || filepath.IsAbs(relCheck) {
+		return ""
+	}
+	return joined
+}
+
+// DownloadCloudAppDataPack downloads one auxiliary app data pack with mirror resolution and SHA-256 verification.
+func DownloadCloudAppDataPack(
+	client *http.Client,
+	cfg UpdaterConfig,
+	slug string,
+	pack CloudAppDataPack,
+	appsCacheRoot string,
+	overrideRawBase string,
+	onProg DownloadProgressCallback,
+) (string, error) {
+	cfg = cfg.normalized()
+	safeSlug := sanitizePathSegment(slug)
+	if safeSlug == "" || safeSlug == "unknown" {
+		return "", errors.New("无效的应用 slug")
+	}
+	cleanRel, err := sanitizeDataPackRelPath(pack.RelPath)
+	if err != nil {
+		return "", err
+	}
+	dst := CachedAppDataPackPath(appsCacheRoot, safeSlug, cleanRel)
+	if dst == "" {
+		return "", errors.New("无法生成有效的扩展包缓存路径")
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+		return "", fmt.Errorf("创建扩展包缓存目录失败: %w", err)
+	}
+	dlURL := ResolveStoreAssetURL(cfg.Repo, cfg.AppsBranch, "", pack.DownloadURL, cfg.MirrorPrefix, overrideRawBase)
+	if dlURL == "" {
+		return "", fmt.Errorf("扩展包 %s 缺少有效的下载地址", pack.Name)
+	}
+	if _, _, err := DownloadFileVerified(client, dlURL, dst, pack.SHA256, pack.Size, onProg); err != nil {
+		return "", fmt.Errorf("下载扩展包 %s 失败: %w", pack.Name, err)
+	}
+	return dst, nil
 }
 
 // CachedOperatorZipPath returns `<opsCacheRoot>/<opID>/pack.zip`.
@@ -811,6 +950,52 @@ func (m *CloudStoreManager) DownloadAppSync(slug string, onLog func(string)) (st
 		onLog(fmt.Sprintf("[云端应用商店] 已缓存 %s 并通过 SHA-256 校验 -> %s", item.Name, dir))
 	}
 	return dir, nil
+}
+
+// EnsureAppDataPackDownloaded returns the verified local cache path for an app data pack,
+// downloading it via the configured GitHub mirror and validating SHA-256 when not cached.
+func (m *CloudStoreManager) EnsureAppDataPackDownloaded(
+	slug string,
+	pack CloudAppDataPack,
+	onProg DownloadProgressCallback,
+) (string, error) {
+	dst := CachedAppDataPackPath(m.appsCacheRoot, slug, pack.RelPath)
+	if dst != "" && verifyLocalFileSHA256(dst, pack.SHA256, pack.Size) {
+		return dst, nil
+	}
+
+	m.mu.Lock()
+	if m.downloading {
+		m.mu.Unlock()
+		return "", errors.New("当前已有云端下载任务正在进行，请稍候")
+	}
+	m.downloading = true
+	m.downloadTask = "pack:" + slug + ":" + pack.ID
+	m.downloadPct = 0
+	m.downloadSpeedKB = 0
+	m.downloadStage = fmt.Sprintf("正在下载扩展包 %s ...", pack.Name)
+	rawBase := m.overrideRawBase
+	m.mu.Unlock()
+
+	defer func() {
+		m.mu.Lock()
+		m.downloading = false
+		m.downloadTask = ""
+		m.mu.Unlock()
+	}()
+
+	cfg := m.Config()
+	return DownloadCloudAppDataPack(nil, cfg, slug, pack, m.appsCacheRoot, rawBase, func(done, total int64, pct, speedKB int) {
+		m.mu.Lock()
+		m.downloadPct = pct
+		m.downloadSpeedKB = speedKB
+		m.downloadStage = fmt.Sprintf("下载 %s · %.2f / %.2f MB (%d KB/s)",
+			pack.Name, float64(done)/(1024*1024), float64(total)/(1024*1024), speedKB)
+		m.mu.Unlock()
+		if onProg != nil {
+			onProg(done, total, pct, speedKB)
+		}
+	})
 }
 
 // DownloadOperatorSync synchronously downloads one operator pack.zip to local cache.

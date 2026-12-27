@@ -947,6 +947,13 @@ func (c *EPMClient) ExecCommandTimeout(cmd string, timeoutMs uint32) (string, er
 // ---------- App Store Catalog & Hot-Install Manager ----------
 // AppPkgManifest is defined in cross-platform ota_parse.go so Linux CI tests can run.
 
+// AppDataPackEntry tracks user selection & local cache status for one app data pack.
+type AppDataPackEntry struct {
+	CloudAppDataPack
+	Selected bool `json:"selected"`
+	Cached   bool `json:"cached"`
+}
+
 type AppCatalogEntry struct {
 	Manifest         AppPkgManifest
 	ManifestJSON     []byte
@@ -959,6 +966,35 @@ type AppCatalogEntry struct {
 	CloudUpdateAvail bool
 	CloudSHA256      string
 	CloudSize        int
+	StorageHint      string
+	DataPacks        []AppDataPackEntry
+}
+
+func buildDataPackEntries(cacheRoot, slug string, packs []CloudAppDataPack, prevSel map[string]bool) []AppDataPackEntry {
+	if len(packs) == 0 {
+		return nil
+	}
+	out := make([]AppDataPackEntry, 0, len(packs))
+	for _, p := range packs {
+		sel := p.Required || p.DefaultSelected
+		if !p.Required && prevSel != nil {
+			if prev, ok := prevSel[p.ID]; ok {
+				sel = prev
+			}
+		}
+		cached := false
+		if dst := CachedAppDataPackPath(cacheRoot, slug, p.RelPath); dst != "" {
+			if st, err := os.Stat(dst); err == nil && !st.IsDir() && st.Size() > 0 && (p.Size <= 0 || st.Size() == p.Size) {
+				cached = true
+			}
+		}
+		out = append(out, AppDataPackEntry{
+			CloudAppDataPack: p,
+			Selected:         sel,
+			Cached:           cached,
+		})
+	}
+	return out
 }
 
 func loadAppFromDir(dir, fallbackSlug, source string, defaultSelected bool) (AppCatalogEntry, bool) {
@@ -1056,16 +1092,17 @@ func loadAppCatalogWithCache(cloudCacheRoot string) []AppCatalogEntry {
 }
 
 type AppStoreService struct {
-	mu                 sync.Mutex
-	ioMu               sync.Mutex
-	catalog            []AppCatalogEntry
-	cloudCacheRoot     string
-	cloudIndex         *CloudAppIndex
-	cloudAppDownloader func(slug string) (string, error)
-	devInfo            EPMDeviceInfo
-	toSD               bool
-	busy               bool
-	status             string
+	mu                     sync.Mutex
+	ioMu                   sync.Mutex
+	catalog                []AppCatalogEntry
+	cloudCacheRoot         string
+	cloudIndex             *CloudAppIndex
+	cloudAppDownloader     func(slug string) (string, error)
+	cloudAppPackDownloader func(slug string, pack CloudAppDataPack, onProg DownloadProgressCallback) (string, error)
+	devInfo                EPMDeviceInfo
+	toSD                   bool
+	busy                   bool
+	status                 string
 
 	// Persistent reusable EPMClient (owned by ioMu) to eliminate per-click Open+Hello latency
 	client             *EPMClient
@@ -1097,6 +1134,12 @@ func (s *AppStoreService) SetCloudAppDownloader(cacheRoot string, fn func(slug s
 	s.rebuildCatalogLocked(nil, false)
 }
 
+func (s *AppStoreService) SetCloudAppPackDownloader(fn func(slug string, pack CloudAppDataPack, onProg DownloadProgressCallback) (string, error)) {
+	s.mu.Lock()
+	s.cloudAppPackDownloader = fn
+	s.mu.Unlock()
+}
+
 // MergeCloudApps merges store-apps/index.json entries into the live catalog while preserving user selections.
 func (s *AppStoreService) MergeCloudApps(idx *CloudAppIndex) {
 	s.rebuildCatalogLocked(idx, true)
@@ -1113,8 +1156,16 @@ func (s *AppStoreService) rebuildCatalogLocked(newIdx *CloudAppIndex, updateIdx 
 		s.cloudIndex = newIdx
 	}
 	selBySlug := map[string]bool{}
+	packSelBySlug := map[string]map[string]bool{}
 	for _, e := range s.catalog {
 		selBySlug[e.Manifest.Slug] = e.Selected
+		if len(e.DataPacks) > 0 {
+			pm := make(map[string]bool, len(e.DataPacks))
+			for _, p := range e.DataPacks {
+				pm[p.ID] = p.Selected || p.Required
+			}
+			packSelBySlug[e.Manifest.Slug] = pm
+		}
 	}
 	base := loadAppCatalogWithCache(s.cloudCacheRoot)
 	bySlug := make(map[string]AppCatalogEntry, len(base))
@@ -1122,6 +1173,8 @@ func (s *AppStoreService) rebuildCatalogLocked(newIdx *CloudAppIndex, updateIdx 
 		if prevSel, ok := selBySlug[e.Manifest.Slug]; ok {
 			e.Selected = prevSel
 		}
+		e.StorageHint = e.Manifest.StorageHint
+		e.DataPacks = buildDataPackEntries(s.cloudCacheRoot, e.Manifest.Slug, e.Manifest.DataPacks, packSelBySlug[e.Manifest.Slug])
 		bySlug[e.Manifest.Slug] = e
 	}
 	if s.cloudIndex != nil {
@@ -1138,6 +1191,14 @@ func (s *AppStoreService) rebuildCatalogLocked(newIdx *CloudAppIndex, updateIdx 
 				}
 				if existing.Manifest.Category == "" {
 					existing.Manifest.Category = ca.Category
+				}
+				if ca.StorageHint != "" {
+					existing.StorageHint = ca.StorageHint
+					existing.Manifest.StorageHint = ca.StorageHint
+				}
+				if len(ca.DataPacks) > 0 {
+					existing.Manifest.DataPacks = ca.DataPacks
+					existing.DataPacks = buildDataPackEntries(s.cloudCacheRoot, ca.Slug, ca.DataPacks, packSelBySlug[ca.Slug])
 				}
 				if IsNewerVersion(existing.Manifest.Version, ca.Version) ||
 					(ca.CRC32 != "" && existing.Manifest.CRC32 != "" && !strings.EqualFold(existing.Manifest.CRC32, ca.CRC32) && existing.Source == "cloud_cached") {
@@ -1158,6 +1219,8 @@ func (s *AppStoreService) rebuildCatalogLocked(newIdx *CloudAppIndex, updateIdx 
 					DefaultFile: ca.DefaultFile,
 					Size:        ca.Size,
 					CRC32:       ca.CRC32,
+					StorageHint: ca.StorageHint,
+					DataPacks:   ca.DataPacks,
 				}
 				bySlug[ca.Slug] = AppCatalogEntry{
 					Manifest:     man,
@@ -1167,6 +1230,8 @@ func (s *AppStoreService) rebuildCatalogLocked(newIdx *CloudAppIndex, updateIdx 
 					CloudVersion: ca.Version,
 					CloudSHA256:  ca.SHA256,
 					CloudSize:    ca.Size,
+					StorageHint:  ca.StorageHint,
+					DataPacks:    buildDataPackEntries(s.cloudCacheRoot, ca.Slug, ca.DataPacks, packSelBySlug[ca.Slug]),
 				}
 			}
 		}
@@ -1179,6 +1244,13 @@ func (s *AppStoreService) Snapshot() (catalog []AppCatalogEntry, dev EPMDeviceIn
 	defer s.mu.Unlock()
 	cp := make([]AppCatalogEntry, len(s.catalog))
 	copy(cp, s.catalog)
+	for i := range cp {
+		if len(cp[i].DataPacks) > 0 {
+			dp := make([]AppDataPackEntry, len(cp[i].DataPacks))
+			copy(dp, cp[i].DataPacks)
+			cp[i].DataPacks = dp
+		}
+	}
 	d := s.devInfo
 	d.InstalledFlash = map[string]bool{}
 	for k, v := range s.devInfo.InstalledFlash {
@@ -1227,6 +1299,50 @@ func (s *AppStoreService) SetTargetSD(toSD bool) {
 	s.mu.Lock()
 	s.toSD = toSD
 	s.mu.Unlock()
+}
+
+// ToggleAppDataPack updates selection of an optional data pack; required packs cannot be deselected.
+func (s *AppStoreService) ToggleAppDataPack(slug, packID string, selected bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.catalog {
+		if s.catalog[i].Manifest.Slug != slug {
+			continue
+		}
+		for j := range s.catalog[i].DataPacks {
+			if s.catalog[i].DataPacks[j].ID != packID {
+				continue
+			}
+			if s.catalog[i].DataPacks[j].Required {
+				s.catalog[i].DataPacks[j].Selected = true
+				return false
+			}
+			s.catalog[i].DataPacks[j].Selected = selected
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+// SetAllOptionalAppDataPacks selects or deselects all non-required data packs of an app.
+func (s *AppStoreService) SetAllOptionalAppDataPacks(slug string, selected bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.catalog {
+		if s.catalog[i].Manifest.Slug != slug {
+			continue
+		}
+		for j := range s.catalog[i].DataPacks {
+			if s.catalog[i].DataPacks[j].Required {
+				s.catalog[i].DataPacks[j].Selected = true
+			} else {
+				s.catalog[i].DataPacks[j].Selected = selected
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // CloseClient immediately closes any persistent EPM USB transport handle.
@@ -1643,6 +1759,8 @@ func (s *AppStoreService) InstallSelected(onProgress func(int, string, string), 
 		// Ensure any selected cloud-only or cloud-updated app is downloaded to local cache first
 		s.mu.Lock()
 		dlFn := s.cloudAppDownloader
+		packDlFn := s.cloudAppPackDownloader
+		cacheRoot := s.cloudCacheRoot
 		s.mu.Unlock()
 		for i := range todo {
 			if (len(todo[i].EpappBin) == 0 || todo[i].CloudUpdateAvail) && dlFn != nil {
@@ -1657,7 +1775,19 @@ func (s *AppStoreService) InstallSelected(onProgress func(int, string, string), 
 					}
 					return
 				}
+				prevPacks := todo[i].DataPacks
+				prevHint := todo[i].StorageHint
 				if loaded, ok := loadAppFromDir(dir, todo[i].Manifest.Slug, "cloud_cached", true); ok {
+					if len(prevPacks) > 0 {
+						loaded.DataPacks = prevPacks
+					} else if len(loaded.Manifest.DataPacks) > 0 {
+						loaded.DataPacks = buildDataPackEntries(cacheRoot, loaded.Manifest.Slug, loaded.Manifest.DataPacks, nil)
+					}
+					if prevHint != "" {
+						loaded.StorageHint = prevHint
+					} else {
+						loaded.StorageHint = loaded.Manifest.StorageHint
+					}
 					todo[i] = loaded
 					s.ReloadCatalog()
 				}
@@ -1687,11 +1817,16 @@ func (s *AppStoreService) InstallSelected(onProgress func(int, string, string), 
 		}
 		_ = c.Mkdir(prefix)
 
+		anyPackDownloaded := false
 		for idx, app := range todo {
 			pctBase := (idx * 90) / len(todo)
+			pctSpan := 90 / len(todo)
+			if pctSpan < 10 {
+				pctSpan = 10
+			}
 			dir := prefix + "/" + app.Manifest.Slug
 			if onProgress != nil {
-				onProgress(pctBase+5, fmt.Sprintf("正在安装 %s (%d/%d)...", app.Manifest.Name, idx+1, len(todo)),
+				onProgress(pctBase+2, fmt.Sprintf("正在安装 %s (%d/%d)...", app.Manifest.Name, idx+1, len(todo)),
 					fmt.Sprintf("[应用商店] 热安装 %s (%d KB) -> %s", app.Manifest.Name, len(app.EpappBin)/1024, dir))
 			}
 			if err := c.Mkdir(dir); err != nil {
@@ -1724,6 +1859,107 @@ func (s *AppStoreService) InstallSelected(onProgress func(int, string, string), 
 				}
 				return
 			}
+
+			// Download (if not cached) and push all required + selected data packs
+			var activePacks []AppDataPackEntry
+			for _, dp := range app.DataPacks {
+				if dp.Required || dp.Selected {
+					activePacks = append(activePacks, dp)
+				}
+			}
+			madeDirs := map[string]bool{dir: true}
+			for pi, dp := range activePacks {
+				cleanRel, rerr := sanitizeDataPackRelPath(dp.RelPath)
+				if rerr != nil {
+					if onProgress != nil {
+						onProgress(pctBase, "扩展包路径非法", "[应用商店] "+rerr.Error())
+					}
+					return
+				}
+				localPath := CachedAppDataPackPath(cacheRoot, app.Manifest.Slug, cleanRel)
+				packBasePct := pctBase + 5 + ((pi * (pctSpan - 5)) / len(activePacks))
+				packStepSpan := (pctSpan - 5) / len(activePacks)
+				if packStepSpan < 2 {
+					packStepSpan = 2
+				}
+				if !verifyLocalFileSHA256(localPath, dp.SHA256, dp.Size) {
+					if packDlFn == nil {
+						if onProgress != nil {
+							onProgress(pctBase, "缺少扩展包下载器", "[应用商店] 扩展包 "+dp.Name+" 未缓存且未配置下载器")
+						}
+						return
+					}
+					if onProgress != nil {
+						onProgress(packBasePct, fmt.Sprintf("下载扩展包 (%d/%d): %s...", pi+1, len(activePacks), dp.Name),
+							fmt.Sprintf("[应用商店] 开始下载扩展包 %s (%.2f MB)...", dp.Name, float64(dp.Size)/(1024*1024)))
+					}
+					dlPath, derr := packDlFn(app.Manifest.Slug, dp.CloudAppDataPack, func(done, total int64, pct, speedKB int) {
+						if onProgress != nil {
+							curPct := packBasePct + (pct*(packStepSpan/2))/100
+							onProgress(curPct, fmt.Sprintf("下载 (%d/%d) %s · %.2f / %.2f MB (%d KB/s)",
+								pi+1, len(activePacks), dp.Name,
+								float64(done)/(1024*1024), float64(total)/(1024*1024), speedKB), "")
+						}
+					})
+					if derr != nil {
+						if onProgress != nil {
+							onProgress(0, "扩展包下载失败", "[应用商店] 下载扩展包 "+dp.Name+" 失败: "+derr.Error())
+						}
+						return
+					}
+					localPath = dlPath
+					anyPackDownloaded = true
+				}
+				packBytes, rdErr := os.ReadFile(localPath)
+				if rdErr != nil || len(packBytes) == 0 {
+					if onProgress != nil {
+						onProgress(0, "读取扩展包失败", fmt.Sprintf("[应用商店] 读取缓存扩展包 %s 失败: %v", localPath, rdErr))
+					}
+					return
+				}
+				remoteFile := dir + "/" + cleanRel
+				remoteDir := path.Dir(remoteFile)
+				if !madeDirs[remoteDir] {
+					if err := c.Mkdir(remoteDir); err != nil {
+						s.handleClientErrLocked(err)
+						if onProgress != nil {
+							onProgress(packBasePct, "创建扩展包目录失败", "[应用商店] mkdir "+remoteDir+" 失败: "+err.Error())
+						}
+						return
+					}
+					madeDirs[remoteDir] = true
+				}
+				pushStartPct := packBasePct + packStepSpan/2
+				if onProgress != nil {
+					onProgress(pushStartPct, fmt.Sprintf("推送扩展包 (%d/%d): %s (%.2f MB)...", pi+1, len(activePacks), dp.Name, float64(len(packBytes))/(1024*1024)),
+						fmt.Sprintf("[应用商店] 推送扩展包 %s (%.2f MB) -> %s", dp.Name, float64(len(packBytes))/(1024*1024), remoteFile))
+				}
+				lastReportDone := -1
+				if err := c.PutFileProgress(remoteFile, packBytes, func(done, total int) {
+					if onProgress == nil || total <= 0 {
+						return
+					}
+					if done == total || lastReportDone < 0 || done-lastReportDone >= 512*1024 {
+						lastReportDone = done
+						curPct := pushStartPct + (done*(packStepSpan-packStepSpan/2))/total
+						if curPct > 95 {
+							curPct = 95
+						}
+						onProgress(curPct, fmt.Sprintf("推送 (%d/%d) %s · %.2f / %.2f MB",
+							pi+1, len(activePacks), dp.Name,
+							float64(done)/(1024*1024), float64(total)/(1024*1024)), "")
+					}
+				}); err != nil {
+					s.handleClientErrLocked(err)
+					if onProgress != nil {
+						onProgress(packBasePct, "写入扩展包失败", "[应用商店] 写入 "+remoteFile+" 失败: "+err.Error())
+					}
+					return
+				}
+			}
+		}
+		if anyPackDownloaded {
+			s.ReloadCatalog()
 		}
 
 		out, err := c.ExecCommand("app reload")

@@ -752,6 +752,12 @@ function(epass_pack_epapp SLUG OBJ_TARGET ENTRY NAME DESC ICON EXTS DEF_FILE ARG
     if(NOT "${DEF_FILE}" STREQUAL "")
         list(APPEND MK_EXTRA_ARGS "--default-file" "${DEF_FILE}")
     endif()
+    set(EXTRA_META_DEP "")
+    set(STORE_META_FILE "${CMAKE_CURRENT_SOURCE_DIR}/port/epass_apps/${SLUG}_store_meta.json")
+    if(EXISTS "${STORE_META_FILE}")
+        list(APPEND MK_EXTRA_ARGS "--extra-manifest" "${STORE_META_FILE}")
+        set(EXTRA_META_DEP "${STORE_META_FILE}")
+    endif()
     add_custom_command(
         OUTPUT ${REL_ELF} ${OUT_BIN}
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
@@ -767,7 +773,7 @@ function(epass_pack_epapp SLUG OBJ_TARGET ENTRY NAME DESC ICON EXTS DEF_FILE ARG
                 --icon "${ICON}"
                 ${MK_EXTRA_ARGS}
                 --out-dir "${OUT_DIR}"
-        DEPENDS ${OBJ_TARGET} $<TARGET_OBJECTS:${OBJ_TARGET}> ${EXTRA_LIBS} ${ICON} ${CMAKE_CURRENT_SOURCE_DIR}/tools/mk_epapp.py
+        DEPENDS ${OBJ_TARGET} $<TARGET_OBJECTS:${OBJ_TARGET}> ${EXTRA_LIBS} ${ICON} ${EXTRA_META_DEP} ${CMAKE_CURRENT_SOURCE_DIR}/tools/mk_epapp.py
         COMMAND_EXPAND_LISTS
         COMMENT "Packaging dynamic ARM926 app: ${SLUG}.epapp"
     )
@@ -814,7 +820,7 @@ epass_pack_epapp("epniccc" epass_app_epniccc_obj "app_epniccc_main"
     "EP-NICCC" "Atari ST ST-NICCC 2000 经典 3D 多边形流式动画演示"
     "${EPASS_APPS_DIR}/applications/epniccc/icon.png" "" "" FALSE "" FALSE)
 epass_pack_epapp("lilith_pet" epass_app_lilith_pet_obj "app_lilith_pet_main"
-    "莉莉丝桌宠" "60FPS Cedrus 硬解 Spine 互动桌宠，支持摸头、换姿态与动作点播"
+    "莉莉丝桌宠" "60FPS SSAA-2× 互动桌宠（默认含基础版 60MB，支持 5 档作息与 13 套选装服装扩展包，扩展包推荐存 SD 卡）"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/lilith_pet.png" "" "" FALSE "" TRUE)
 
 set(EPAPP_SYMTAB_C "${CMAKE_CURRENT_BINARY_DIR}/generated/epapp_symtab.c")

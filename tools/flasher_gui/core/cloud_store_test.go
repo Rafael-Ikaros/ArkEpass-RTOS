@@ -224,3 +224,167 @@ func TestCloudStoreFetchAndDownloadEndToEnd(t *testing.T) {
 		t.Fatal("expected SHA-256 mismatch error")
 	}
 }
+
+func TestCloudAppDataPackDownloadVerifyAndSelection(t *testing.T) {
+	basePackBin := []byte("LPK1_BASE_PACK_BINARY_PAYLOAD_12345")
+	optPackBin := []byte("LPK1_OUTFIT_01_BINARY_PAYLOAD_67890")
+	baseSha := sha256HexBytes(basePackBin)
+	optSha := sha256HexBytes(optPackBin)
+
+	// 1. Verify mirror URL resolution for Release download URLs
+	mirrored := ResolveStoreAssetURL(
+		"Owner/Repo",
+		"store-apps",
+		"",
+		"https://github.com/Owner/Repo/releases/download/app-packs-lilith/lilith_base.lpack",
+		"https://ghfast.top/",
+		"",
+	)
+	wantMirrored := "https://ghfast.top/https://github.com/Owner/Repo/releases/download/app-packs-lilith/lilith_base.lpack"
+	if mirrored != wantMirrored {
+		t.Fatalf("mirror URL got %q, want %q", mirrored, wantMirrored)
+	}
+
+	// 2. Verify CachedAppDataPackPath rejects traversal & absolute paths
+	cacheRoot := filepath.Join(t.TempDir(), "apps_cache")
+	if p := CachedAppDataPackPath(cacheRoot, "lilith_pet", "../escape.lpack"); p != "" {
+		t.Fatalf("expected empty path on traversal, got %q", p)
+	}
+	if p := CachedAppDataPackPath(cacheRoot, "lilith_pet", "/abs/file.lpack"); p != "" {
+		t.Fatalf("expected empty path on absolute rel_path, got %q", p)
+	}
+	if p := CachedAppDataPackPath(cacheRoot, "lilith_pet", "outfits/01_blackcat_sun.lpack"); !strings.HasSuffix(filepath.ToSlash(p), "/lilith_pet/data_packs/outfits/01_blackcat_sun.lpack") {
+		t.Fatalf("unexpected cached pack path: %q", p)
+	}
+
+	// 3. Spin up test HTTP server serving index with data_packs + release pack files
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/Owner/Repo/store-apps/index.json":
+			idx := CloudAppIndex{
+				Schema: 1,
+				Kind:   "apps",
+				Branch: "store-apps",
+				Repo:   "Owner/Repo",
+				Total:  1,
+				Apps: []CloudAppItem{
+					{
+						Slug:        "lilith_pet",
+						Name:        "莉莉丝桌宠",
+						Version:     "1.4.0",
+						Size:        1024,
+						StorageHint: "默认含基础核心包；13套主题服装推荐存 SD 卡",
+						DataPacks: []CloudAppDataPack{
+							{
+								ID:                 "base",
+								Name:               "基础核心包（必装）",
+								RelPath:            "lilith_base.lpack",
+								Required:           true,
+								DefaultSelected:    true,
+								RecommendedStorage: "auto",
+								Size:               int64(len(basePackBin)),
+								SHA256:             baseSha,
+								DownloadURL:        srv.URL + "/releases/lilith_base.lpack",
+							},
+							{
+								ID:                 "outfit_01",
+								Name:               "黑猫墨镜（选装）",
+								RelPath:            "outfits/01_blackcat_sun.lpack",
+								Required:           false,
+								DefaultSelected:    false,
+								RecommendedStorage: "sd",
+								Size:               int64(len(optPackBin)),
+								SHA256:             optSha,
+								DownloadURL:        srv.URL + "/releases/01_blackcat_sun.lpack",
+							},
+						},
+					},
+				},
+			}
+			_ = json.NewEncoder(w).Encode(idx)
+		case "/releases/lilith_base.lpack":
+			_, _ = w.Write(basePackBin)
+		case "/releases/01_blackcat_sun.lpack":
+			_, _ = w.Write(optPackBin)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cfg := UpdaterConfig{Repo: "Owner/Repo", AppsBranch: "store-apps"}
+	idx, found, err := FetchCloudAppIndex(srv.Client(), cfg, srv.URL)
+	if err != nil || !found || len(idx.Apps) != 1 || len(idx.Apps[0].DataPacks) != 2 {
+		t.Fatalf("FetchCloudAppIndex data_packs parse failed: found=%v err=%v idx=%+v", found, err, idx)
+	}
+	if idx.Apps[0].StorageHint == "" {
+		t.Fatal("expected non-empty StorageHint")
+	}
+
+	// 4. Download & verify SHA-256 for required & optional pack
+	gotBasePath, err := DownloadCloudAppDataPack(srv.Client(), cfg, "lilith_pet", idx.Apps[0].DataPacks[0], cacheRoot, srv.URL, nil)
+	if err != nil {
+		t.Fatalf("DownloadCloudAppDataPack(base) failed: %v", err)
+	}
+	gotBytes, err := os.ReadFile(gotBasePath)
+	if err != nil || !bytes.Equal(gotBytes, basePackBin) {
+		t.Fatalf("downloaded base pack mismatch: err=%v", err)
+	}
+
+	// Reject bad SHA-256
+	badPack := idx.Apps[0].DataPacks[1]
+	badPack.SHA256 = strings.Repeat("f", 64)
+	if _, err := DownloadCloudAppDataPack(srv.Client(), cfg, "lilith_pet", badPack, cacheRoot, srv.URL, nil); err == nil {
+		t.Fatal("expected SHA-256 mismatch error for data pack")
+	}
+
+	// 5. Verify AppStoreService default selection & required pack cannot be unchecked
+	svc := NewAppStoreService()
+	svc.SetCloudAppDownloader(cacheRoot, nil)
+	svc.MergeCloudApps(idx)
+	cat, _, _, _, _ := svc.Snapshot()
+	var lilith *AppCatalogEntry
+	for i := range cat {
+		if cat[i].Manifest.Slug == "lilith_pet" {
+			lilith = &cat[i]
+			break
+		}
+	}
+	if lilith == nil || len(lilith.DataPacks) != 2 {
+		t.Fatalf("expected lilith_pet with 2 data packs in catalog, got %+v", lilith)
+	}
+	if !lilith.DataPacks[0].Selected || !lilith.DataPacks[0].Cached {
+		t.Fatalf("expected base pack selected=true cached=true, got %+v", lilith.DataPacks[0])
+	}
+	if lilith.DataPacks[1].Selected {
+		t.Fatalf("expected optional pack default selected=false, got %+v", lilith.DataPacks[1])
+	}
+
+	// Required pack cannot be unchecked
+	if ok := svc.ToggleAppDataPack("lilith_pet", "base", false); ok {
+		t.Fatal("expected ToggleAppDataPack(base, false) to return false")
+	}
+	cat, _, _, _, _ = svc.Snapshot()
+	for _, e := range cat {
+		if e.Manifest.Slug == "lilith_pet" && !e.DataPacks[0].Selected {
+			t.Fatal("required base pack must remain selected")
+		}
+	}
+
+	// Optional pack can be toggled on and bulk-cleared while keeping required pack selected
+	if ok := svc.ToggleAppDataPack("lilith_pet", "outfit_01", true); !ok {
+		t.Fatal("expected ToggleAppDataPack(outfit_01, true) to succeed")
+	}
+	if ok := svc.SetAllOptionalAppDataPacks("lilith_pet", false); !ok {
+		t.Fatal("expected SetAllOptionalAppDataPacks(false) to succeed")
+	}
+	cat, _, _, _, _ = svc.Snapshot()
+	for _, e := range cat {
+		if e.Manifest.Slug == "lilith_pet" {
+			if !e.DataPacks[0].Selected || e.DataPacks[1].Selected {
+				t.Fatalf("unexpected pack states after bulk clear: base=%v opt=%v", e.DataPacks[0].Selected, e.DataPacks[1].Selected)
+			}
+		}
+	}
+}
