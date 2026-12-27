@@ -9,7 +9,7 @@ extern "C" {
 
 /*
  * Lilith 60 FPS Pre-Rendered H.264 State-Machine Pack ("LPK1")
- * + Optional Real-Time Head-Tracked Accessory Overlay Extension ("LOV1")
+ * + Optional Real-Time Head-Tracked Accessory Overlay Extension ("LOV1" / "LOV2")
  *
  * Binary layout (all fields little-endian, 100% backward compatible):
  *   [0 .. 63]                     lpk_header_t (64 bytes)
@@ -18,12 +18,15 @@ extern "C" {
  *   [clip.data_offset ..)         Contiguous Annex-B H.264 Access Units
  *                                 (Frame 0 always starts with SPS + PPS + IDR)
  *
- * Optional LOV1 trailer (located at EOF - 16):
+ * Optional LOV1 / LOV2 trailer (located at EOF - 16):
  *   [sprite.data_offset ..)       Compressed RGBA PNG accessory sprites
  *   [footer.sprite_off ..)        lpk_ov_sprite_t[sprite_count] (64 bytes each)
- *   [clip_track_off[i] ..)        lpk_head_pose_t[clip[i].frame_count] (8 bytes each)
+ *                                 - LOV2: pivot_x/pivot_y referenced to front_head (HAT)
+ *                                   or front_sp_sunglasses (GLASSES) respectively
+ *   [clip_track_off[i] ..)        - LOV1: lpk_head_pose_t[clip[i].frame_count] (8B/frame)
+ *                                 - LOV2: lpk_dual_pose_t[clip[i].frame_count] (16B/frame)
  *   [footer.track_tab_off ..)     uint32_t clip_track_off[clip_count] (0 = no track)
- *   [EOF - 16 .. EOF)             lpk_ov_footer_t (16 bytes)
+ *   [EOF - 16 .. EOF)             lpk_ov_footer_t (16 bytes; magic = LOV1 or LOV2)
  */
 
 #define LPK_MAGIC                   0x314B504CUL /* "LPK1" LE */
@@ -34,8 +37,9 @@ extern "C" {
 #define LPK_SAVE_MAGIC              0x3156534CUL /* "LSV1" LE */
 #define LPK_SAVE_VERSION            2U
 
-/* Real-time head-tracked overlay ("LOV1") constants */
-#define LPK_OV_MAGIC                0x31564F4CUL /* "LOV1" LE */
+/* Real-time head-tracked overlay ("LOV1" / "LOV2") constants */
+#define LPK_OV_MAGIC                0x31564F4CUL /* "LOV1" LE (legacy single-anchor) */
+#define LPK_OV_MAGIC_V2             0x32564F4CUL /* "LOV2" LE (dual-anchor hat + glasses) */
 #define LPK_OV_MAX_SPRITES          32U
 #define LPK_OV_SLOT_HAT             0U
 #define LPK_OV_SLOT_GLASSES         1U
@@ -104,6 +108,13 @@ typedef struct {
 _Static_assert(sizeof(lpk_head_pose_t) == 8U, "lpk_head_pose_t must be 8 bytes");
 
 typedef struct {
+    lpk_head_pose_t hat;     /* 追踪 front_head（13 款头饰） */
+    lpk_head_pose_t glasses; /* 追踪 front_glasses/front_sp_sunglasses（6 款眼镜/脸饰） */
+} lpk_dual_pose_t;
+
+_Static_assert(sizeof(lpk_dual_pose_t) == 16U, "lpk_dual_pose_t must be 16 bytes");
+
+typedef struct {
     char     id[20];       /* 如 "ov_hat_blackcat", "ov_gls_sun" */
     char     label[20];    /* UTF-8 中文名，如 "黑猫耳", "酷酷墨镜" */
     uint8_t  slot_type;    /* LPK_OV_SLOT_HAT (0) / LPK_OV_SLOT_GLASSES (1) */
@@ -121,7 +132,7 @@ typedef struct {
 _Static_assert(sizeof(lpk_ov_sprite_t) == 64U, "lpk_ov_sprite_t must be 64 bytes");
 
 typedef struct {
-    uint32_t magic;         /* LPK_OV_MAGIC ("LOV1") */
+    uint32_t magic;         /* LPK_OV_MAGIC ("LOV1") or LPK_OV_MAGIC_V2 ("LOV2") */
     uint32_t sprite_off;    /* lpk_ov_sprite_t[sprite_count] 偏移 */
     uint32_t sprite_count;  /* 1 .. LPK_OV_MAX_SPRITES */
     uint32_t track_tab_off; /* uint32_t clip_track_off[clip_count] 偏移 (0 表示该切片无追踪) */

@@ -38,8 +38,9 @@ LPK_MAGIC = 0x314B504C  # "LPK1" LE
 LPK_VERSION = 1
 LPK_MAX_CLIPS = 256  # Synced with port/epass_apps/lilith_pack.h
 
-# LOV1 Real-Time Head-Tracked Overlay extension constants
-LPK_OV_MAGIC = 0x31564F4C  # "LOV1" LE
+# LOV1 / LOV2 Real-Time Head-Tracked Overlay extension constants
+LPK_OV_MAGIC = 0x31564F4C     # "LOV1" LE (legacy single-anchor)
+LPK_OV_MAGIC_V2 = 0x32564F4C  # "LOV2" LE (dual-anchor front_head + front_glasses)
 LPK_OV_MAX_SPRITES = 32
 LPK_OV_SLOT_HAT = 0
 LPK_OV_SLOT_GLASSES = 1
@@ -444,7 +445,7 @@ def crop_and_encode_sprite_png(
     height: int,
     ref_x_px: float,
     ref_y_px: float,
-    max_dim: int = 180,
+    max_dim: int = 260,
 ) -> Optional[Tuple[int, int, int, int, bytes]]:
     """
     Un-premultiply WebGL Spine RGBA output, crop tight bounding box where alpha > 4
@@ -592,8 +593,10 @@ def generate_mock_ov_sprites() -> List[Dict[str, Any]]:
     return sprites
 
 
-def generate_mock_head_track(clip_spec: Dict[str, Any], frame_count: int) -> List[Tuple[int, int, int, int]]:
-    """Generate realistic mock per-frame lpk_head_pose_t list for CI/unit testing."""
+def generate_mock_head_track(
+    clip_spec: Dict[str, Any], frame_count: int
+) -> List[Tuple[int, int, int, int, int, int, int, int]]:
+    """Generate realistic mock per-frame LOV2 dual-anchor (hat + glasses) lpk_dual_pose_t list."""
     anim = clip_spec["anim"]
     hidden = (
         anim.startswith("sleep_")
@@ -603,16 +606,20 @@ def generate_mock_head_track(clip_spec: Dict[str, Any], frame_count: int) -> Lis
         or "hide" in anim
     )
     if hidden:
-        return [(0, 0, 0, 0)] * frame_count
+        return [(0, 0, 0, 0, 0, 0, 0, 0)] * frame_count
 
-    poses: List[Tuple[int, int, int, int]] = []
+    poses: List[Tuple[int, int, int, int, int, int, int, int]] = []
     for f in range(frame_count):
         phase = (2.0 * math.pi * f) / max(1, frame_count)
-        x_q4 = int(round((180.0 + 3.0 * math.sin(phase)) * 16.0))
-        y_q4 = int(round((205.0 + 2.0 * math.cos(phase)) * 16.0))
-        rot_q4 = int(round((2.5 * math.sin(phase)) * 16.0))
-        scale_q8 = 256
-        poses.append((x_q4, y_q4, rot_q4, scale_q8))
+        hx_q4 = int(round((180.0 + 2.5 * math.sin(phase)) * 16.0))
+        hy_q4 = int(round((188.0 + 1.5 * math.cos(phase)) * 16.0))
+        hr_q4 = int(round((2.0 * math.sin(phase)) * 16.0))
+        hs_q8 = 256
+        gx_q4 = int(round((180.0 + 3.2 * math.sin(phase)) * 16.0))
+        gy_q4 = int(round((208.0 + 2.4 * math.cos(phase)) * 16.0))
+        gr_q4 = int(round((2.5 * math.sin(phase)) * 16.0))
+        gs_q8 = 256
+        poses.append((hx_q4, hy_q4, hr_q4, hs_q8, gx_q4, gy_q4, gr_q4, gs_q8))
     return poses
 
 
@@ -801,22 +808,31 @@ def pack_lpk1(
             fcnt = len(c["aus"])
             tr = ov_tracks[idx] if (ov_tracks and idx < len(ov_tracks)) else None
             if tr and len(tr) > 0:
-                # Pad or trim defensively to exact AU frame_count
+                # Pad or trim defensively to exact AU frame_count (LOV2: 16B lpk_dual_pose_t per frame)
                 norm_tr = list(tr[:fcnt])
                 while len(norm_tr) < fcnt:
                     norm_tr.append(norm_tr[-1])
                 track_offs.append(cursor)
-                for x_q4, y_q4, rot_q4, scale_q8 in norm_tr:
+                for row in norm_tr:
+                    if len(row) >= 8:
+                        hx, hy, hr, hs, gx, gy, gr, gs = row[:8]
+                    else:
+                        hx, hy, hr, hs = row[:4]
+                        gx, gy, gr, gs = hx, hy, hr, hs
                     ov_trailer.extend(
                         struct.pack(
-                            "<hhhH",
-                            max(-32768, min(32767, int(x_q4))),
-                            max(-32768, min(32767, int(y_q4))),
-                            max(-32768, min(32767, int(rot_q4))),
-                            max(0, min(65535, int(scale_q8))),
+                            "<hhhHhhhH",
+                            max(-32768, min(32767, int(hx))),
+                            max(-32768, min(32767, int(hy))),
+                            max(-32768, min(32767, int(hr))),
+                            max(0, min(65535, int(hs))),
+                            max(-32768, min(32767, int(gx))),
+                            max(-32768, min(32767, int(gy))),
+                            max(-32768, min(32767, int(gr))),
+                            max(0, min(65535, int(gs))),
                         )
                     )
-                cursor += fcnt * 8
+                cursor += fcnt * 16
             else:
                 track_offs.append(0)
 
@@ -826,7 +842,7 @@ def pack_lpk1(
             ov_trailer.extend(struct.pack("<I", off))
         cursor += len(track_offs) * 4
 
-        footer = struct.pack("<IIII", LPK_OV_MAGIC, sprite_off, len(ov_sprites), track_tab_off)
+        footer = struct.pack("<IIII", LPK_OV_MAGIC_V2, sprite_off, len(ov_sprites), track_tab_off)
         assert len(footer) == 16
         ov_trailer.extend(footer)
         cursor += 16
@@ -1137,8 +1153,11 @@ const app = {{
         const renderer = canvas.renderer;
         const cam = renderer.camera;
 
-        // Reference head anchor for LOV1 real-time overlay export & per-frame pose tracking
-        let refXpx = W / 2, refYpx = H * 0.35, refRot = 0, refScaleWorldToPx = 1.0;
+        // Dual reference anchors for LOV2:
+        //   - Hat anchor:     front_head (13 hats/hair accessories)
+        //   - Glasses anchor: front_sp_sunglasses / front_glasses (6 glasses/face stickers)
+        let refHeadXpx = W / 2, refHeadYpx = H * 0.32, refHeadRot = 0, refHeadScaleWorldToPx = 1.0;
+        let refGlsXpx = W / 2, refGlsYpx = H * 0.35, refGlsRot = 0, refGlsScaleWorldToPx = 1.0;
         const refCamX = baseBounds.x + baseBounds.width / 2;
         const refCamY = baseBounds.y + baseBounds.height / 2;
         const refCamZoom = Math.max(baseBounds.width / W, baseBounds.height / H) * 1.06;
@@ -1160,13 +1179,21 @@ const app = {{
           skeleton.updateWorldTransform(spine.Physics.update);
 
           const refSlot = skeleton.findSlot('front_sp_sunglasses');
-          const refBone = (refSlot && refSlot.bone) ? refSlot.bone : skeleton.findBone('front_head');
-          if (refBone) {{
-            refXpx = (refBone.worldX - refCamX) / refCamZoom + W / 2;
-            refYpx = H / 2 - (refBone.worldY - refCamY) / refCamZoom;
-            refRot = refBone.getWorldRotationX();
-            const sx = Math.abs(refBone.getWorldScaleX());
-            refScaleWorldToPx = (sx > 1e-4 ? sx : 1.0) / refCamZoom;
+          const refHeadBone = skeleton.findBone('front_head') || (refSlot && refSlot.bone);
+          if (refHeadBone) {{
+            refHeadXpx = (refHeadBone.worldX - refCamX) / refCamZoom + W / 2;
+            refHeadYpx = H / 2 - (refHeadBone.worldY - refCamY) / refCamZoom;
+            refHeadRot = refHeadBone.getWorldRotationX();
+            const sxH = Math.abs(refHeadBone.getWorldScaleX());
+            refHeadScaleWorldToPx = (sxH > 1e-4 ? sxH : 1.0) / refCamZoom;
+          }}
+          const refGlsBone = (refSlot && refSlot.bone) ? refSlot.bone : (skeleton.findBone('front_glasses') || refHeadBone);
+          if (refGlsBone) {{
+            refGlsXpx = (refGlsBone.worldX - refCamX) / refCamZoom + W / 2;
+            refGlsYpx = H / 2 - (refGlsBone.worldY - refCamY) / refCamZoom;
+            refGlsRot = refGlsBone.getWorldRotationX();
+            const sxG = Math.abs(refGlsBone.getWorldScaleX());
+            refGlsScaleWorldToPx = (sxG > 1e-4 ? sxG : 1.0) / refCamZoom;
           }}
 
           // Collect default/hat_none slot indices so cat/dog ears do not duplicate hair bows
@@ -1228,12 +1255,13 @@ const app = {{
             renderer.drawSkeleton(skeleton, true);
             renderer.end();
 
+            const isHatSlot = (sp.slot_type === {LPK_OV_SLOT_HAT});
             await postJson('/api/ov_sprite_begin', {{
               id: sp.id,
               label: sp.label,
               slot_type: sp.slot_type,
-              ref_x: refXpx,
-              ref_y: refYpx,
+              ref_x: isHatSlot ? refHeadXpx : refGlsXpx,
+              ref_y: isHatSlot ? refHeadYpx : refGlsYpx,
             }});
             await postBinary('/api/ov_sprite_rgba', readFlippedRGBA(gl));
           }}
@@ -1295,9 +1323,11 @@ const app = {{
               animState.setAnimation(1, overlayName, true);
             }}
 
-            // Prepare tracking skeleton (same outfit + acc/sunglasses) for head bone visibility & pose
+            // Prepare tracking skeleton (same outfit + acc/sunglasses + Track 1 overlayAnim!)
             let trackState = null;
             let trackSlot = null;
+            let trackHeadBone = null;
+            let trackGlsBone = null;
             if (trackSkeleton) {{
               const trCombined = new spine.Skin('lilith-track');
               const baseOutfit = spec.base_skin || suggestOutfit(animName);
@@ -1310,8 +1340,31 @@ const app = {{
               trackSkeleton.setSlotsToSetupPose();
               trackState = new spine.AnimationState(stateData);
               trackState.setAnimation(0, animName, isLoop);
+              if (overlayAnim) {{
+                trackState.setAnimation(1, overlayName, true);
+              }}
               trackSlot = trackSkeleton.findSlot('front_sp_sunglasses');
+              trackHeadBone = trackSkeleton.findBone('front_head');
+              trackGlsBone = (trackSlot && trackSlot.bone) ? trackSlot.bone : trackSkeleton.findBone('front_glasses');
             }}
+
+            const sampleBonePose = (bone, rRot, rScaleW2P) => {{
+              if (!bone) return [0, 0, 0, 0];
+              const xPx = (bone.worldX - cam.position.x) / cam.zoom + W / 2;
+              const yPx = H / 2 - (bone.worldY - cam.position.y) / cam.zoom;
+              const rotDelta = wrap180(bone.getWorldRotationX() - rRot);
+              const sx = Math.abs(bone.getWorldScaleX());
+              const relScale = (sx / cam.zoom) / rScaleW2P;
+              if (xPx >= -100 && xPx <= W + 100 && yPx >= -100 && yPx <= H + 100 && relScale > 0.05) {{
+                return [
+                  clampInt(xPx * 16, -32768, 32767),
+                  clampInt(yPx * 16, -32768, 32767),
+                  clampInt(-rotDelta * 16, -32768, 32767),
+                  clampInt(relScale * 256, 16, 1024),
+                ];
+              }}
+              return [0, 0, 0, 0];
+            }};
 
             let clipBounds = baseBounds;
             const isDynamicPose =
@@ -1355,26 +1408,16 @@ const app = {{
               if (trackSkeleton && trackState) {{
                 trackState.apply(trackSkeleton);
                 trackSkeleton.updateWorldTransform(spine.Physics.update);
-                if (trackSlot && trackSlot.bone && trackSlot.bone.active &&
-                    trackSlot.getAttachment() && trackSlot.color.a > 0.1) {{
-                  const b = trackSlot.bone;
-                  const xPx = (b.worldX - cam.position.x) / cam.zoom + W / 2;
-                  const yPx = H / 2 - (b.worldY - cam.position.y) / cam.zoom;
-                  const rotDelta = wrap180(b.getWorldRotationX() - refRot);
-                  const sx = Math.abs(b.getWorldScaleX());
-                  const relScale = (sx / cam.zoom) / refScaleWorldToPx;
-                  if (xPx >= -100 && xPx <= W + 100 && yPx >= -100 && yPx <= H + 100 && relScale > 0.05) {{
-                    clipPoses.push([
-                      clampInt(xPx * 16, -32768, 32767),
-                      clampInt(yPx * 16, -32768, 32767),
-                      clampInt(-rotDelta * 16, -32768, 32767),
-                      clampInt(relScale * 256, 16, 1024),
-                    ]);
-                  }} else {{
-                    clipPoses.push([0, 0, 0, 0]);
-                  }}
+                const frontVisible = Boolean(
+                  trackSlot && trackSlot.bone && trackSlot.bone.active &&
+                  trackSlot.getAttachment() && trackSlot.color.a > 0.1
+                );
+                if (frontVisible) {{
+                  const hp = sampleBonePose(trackHeadBone || trackGlsBone, refHeadRot, refHeadScaleWorldToPx);
+                  const gp = sampleBonePose(trackGlsBone || trackHeadBone, refGlsRot, refGlsScaleWorldToPx);
+                  clipPoses.push([hp[0], hp[1], hp[2], hp[3], gp[0], gp[1], gp[2], gp[3]]);
                 }} else {{
-                  clipPoses.push([0, 0, 0, 0]);
+                  clipPoses.push([0, 0, 0, 0, 0, 0, 0, 0]);
                 }}
               }}
 
@@ -1579,7 +1622,7 @@ def bake_packs_from_spine_package(
                             height,
                             float(om["ref_x"]),
                             float(om["ref_y"]),
-                            max_dim=180,
+                            max_dim=260,
                         )
                         if cropped is not None:
                             sw, sh, px, py, png_b = cropped
@@ -1659,7 +1702,7 @@ def bake_packs_from_spine_package(
                         raw_poses = payload.get("poses")
                         if with_overlays and isinstance(raw_poses, list):
                             cur_state["pack_tracks"].append(
-                                [(int(p[0]), int(p[1]), int(p[2]), int(p[3])) for p in raw_poses]
+                                [tuple(int(v) for v in p) for p in raw_poses]
                             )
                         else:
                             cur_state["pack_tracks"].append(None)
@@ -1692,7 +1735,7 @@ def bake_packs_from_spine_package(
                         )
                         sz = job["out_path"].stat().st_size
                         results.append((job["out_path"], len(clips_done), sz))
-                        ov_note = f", LOV1={len(ov_sprites_baked)} sprites" if (with_overlays and ov_sprites_baked) else ""
+                        ov_note = f", LOV2={len(ov_sprites_baked)} sprites" if (with_overlays and ov_sprites_baked) else ""
                         print(
                             f"[pack] SAVED {job['out_path'].name}: "
                             f"{len(clips_done)} clips{ov_note}, {sz / (1024 * 1024):.2f} MiB"
@@ -1925,7 +1968,7 @@ def main() -> int:
         mock_dur = 0.15 if (is_single_suite or is_modular_dir) else 0.4
         for p_idx, job in enumerate(pack_jobs):
             clips_data: List[Dict[str, Any]] = []
-            ov_tracks: List[Optional[List[Tuple[int, int, int, int]]]] = []
+            ov_tracks: List[Optional[List[Sequence[int]]]] = []
             for c_idx, c in enumerate(job["clips"]):
                 aus = encode_mock_clip(
                     ffmpeg_exe,
@@ -1960,7 +2003,7 @@ def main() -> int:
             )
             sz = job["out_path"].stat().st_size
             results.append((job["out_path"], len(clips_data), sz))
-            ov_note = f", LOV1={len(mock_ov_sprites)} sprites" if mock_ov_sprites else ""
+            ov_note = f", LOV2={len(mock_ov_sprites)} sprites" if mock_ov_sprites else ""
             print(f"[bake-mock] OK -> {job['out_path']} ({sz} B, {len(clips_data)} clips{ov_note})")
         print_summary(results, time.time() - t0)
         return 0

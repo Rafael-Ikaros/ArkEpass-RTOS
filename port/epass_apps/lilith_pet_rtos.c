@@ -76,10 +76,8 @@ extern int               closedir(lp_posix_dir_t *dirp);
 #define LP_QUEUE_MAX        16
 #define LP_MAX_MENU_ITEMS   128
 
-#define LP_OV_CANVAS_W      220
-#define LP_OV_CANVAS_H      220
-#define LP_OV_CENTER_X      110
-#define LP_OV_CENTER_Y      125
+#define LP_OV_CANVAS_MIN    32
+#define LP_OV_CANVAS_MAX    260
 
 /* 360-entry Q14 sine table: round(sin(deg * pi / 180) * 16384), zero libm dependency */
 static const int16_t s_sin_q14[360] = {
@@ -182,12 +180,23 @@ typedef struct {
 } lilith_clip_ref_t;
 
 typedef struct {
-    char      id[20];
-    int       w;
-    int       h;
-    int       pivot_x;
-    int       pivot_y;
-    uint32_t *pixels; /* Decoded ARGB8888 (A<<24 | R<<16 | G<<8 | B) */
+    char            id[20];
+    int             w;
+    int             h;
+    int             pivot_x;
+    int             pivot_y;
+    uint32_t       *pixels;            /* Decoded straight ARGB8888 (A<<24|R<<16|G<<8|B) */
+    int             canvas_sz;         /* Tight circumcircle canvas width == height */
+    uint32_t       *canvas;            /* canvas_sz * canvas_sz ARGB8888 */
+    lv_image_dsc_t  dsc;
+    lpk_head_pose_t last_pose;         /* Last applied pose (for >=2 movement threshold) */
+    int16_t         last_rot_q4;       /* Last rasterized angle (for >=4 redraw threshold) */
+    uint32_t        last_eff_scale_q8; /* Last rasterized scale (for >=3 redraw threshold) */
+    int32_t         last_scr_x;
+    int32_t         last_scr_y;
+    bool            shown;
+    bool            dirty;
+    bool            img_bound;
 } lp_ov_loaded_t;
 
 typedef struct {
@@ -285,8 +294,9 @@ typedef struct {
     uint32_t           clip_count;
     char               save_dir[96];
 
-    /* LOV1 real-time overlay sprite catalog */
+    /* LOV1 / LOV2 real-time overlay sprite catalog */
     bool               has_ov;
+    bool               ov_is_v2;
     uint8_t            ov_pack_idx;
     uint32_t           ov_sprite_count;
     lpk_ov_sprite_t    ov_sprites[LPK_OV_MAX_SPRITES];
@@ -301,10 +311,10 @@ typedef struct {
     atomic_int         cur_clip_idx;
     atomic_uint        fps_x10;
     atomic_int         dec_ready;
+    atomic_uint        lv_refr_period_ms;
 
-    /* Per-frame head pose published from decoder thread (guarded by brief critical section;
-     * avoids 64-bit __atomic_load_8/__atomic_store_8 helpers not exported on ARM926) */
-    lpk_head_pose_t    shared_pose;
+    /* Per-frame dual-anchor pose published from decoder thread (guarded by brief critical section) */
+    lpk_dual_pose_t    shared_pose;
     uint32_t           shared_pose_valid;
     uint16_t           shared_vid_w;
     uint16_t           shared_vid_h;
@@ -327,7 +337,7 @@ typedef struct {
     int                  open_pack_idx;
     uint32_t            *cur_frame_lens;
     uint32_t             cur_frame_cap;
-    lpk_head_pose_t     *cur_head_poses;
+    lpk_dual_pose_t     *cur_dual_poses;
     uint32_t             cur_pose_cap;
     bool                 cur_has_poses;
     bsp_cedrus_session_t cedrus;
@@ -346,14 +356,9 @@ typedef struct {
     uint32_t           scr_h;
     int                sc;
 
-    /* UI-thread real-time overlay compositor state */
-    uint32_t          *ov_canvas; /* 220 x 220 ARGB8888 (193,600 B) */
-    lv_image_dsc_t     ov_dsc;
+    /* UI-thread independent tight overlay slots (hat & glasses) */
     lp_ov_loaded_t     ov_hat;
     lp_ov_loaded_t     ov_glasses;
-    lpk_head_pose_t    last_ov_pose;
-    bool               last_ov_shown;
-    bool               ov_dirty;
 
     /* Interactive & state-machine fields (owned by UI thread) */
     lp_posture_t       posture;
@@ -377,7 +382,8 @@ typedef struct {
 
     /* LVGL 9.6 UI objects */
     lv_obj_t          *root;
-    lv_obj_t          *ov_img;       /* Created BEFORE HUD/bubble/menu so UI floats above */
+    lv_obj_t          *ov_gls_img;   /* Glasses layer (below hat, below HUD/bubble/menu) */
+    lv_obj_t          *ov_hat_img;   /* Hat layer (above glasses, below HUD/bubble/menu) */
     lv_obj_t          *hud_pill;
     lv_obj_t          *hud_lbl;
     lv_obj_t          *bubble_card;
@@ -392,6 +398,32 @@ typedef struct {
 static inline int lp_iabs(int v)
 {
     return (v < 0) ? -v : v;
+}
+
+/* Pure integer square root (floor(sqrt(n))), zero libm dependency */
+static uint32_t lp_isqrt(uint32_t n)
+{
+    uint32_t x = n;
+    uint32_t c = 0U;
+    uint32_t d = 1U << 30;
+    while (d > x) d >>= 2;
+    while (d != 0U) {
+        if (x >= c + d) {
+            x -= c + d;
+            c = (c >> 1) + d;
+        } else {
+            c >>= 1;
+        }
+        d >>= 2;
+    }
+    return c;
+}
+
+/* Symmetric integer division rounding for both positive and negative numerators (den > 0) */
+static inline int64_t lp_div_round_i64(int64_t num, int64_t den)
+{
+    if (den <= 0LL) return 0LL;
+    return (num >= 0LL) ? ((num + (den >> 1)) / den) : ((num - (den >> 1)) / den);
 }
 
 static const lv_font_t *lp_font_title(int sz)
@@ -489,18 +521,30 @@ static void lp_show_bubble(lilith_ctx_t *c, const char *text)
     c->bubble_until_us = bsp_timer_get_us64() + LP_BUBBLE_SHOW_US;
 }
 
-/* ---- LOV1 Real-Time Head-Tracked Overlay Loader & Fixed-Point Affine Compositor ---- */
+/* ---- LOV1 / LOV2 Dual-Anchor Overlay Loader & 2x2 Bilinear Fixed-Point Compositor ---- */
 
-static void lp_ov_free_slot(lp_ov_loaded_t *slot)
+static void lp_ov_free_slot(lp_ov_loaded_t *slot, lv_obj_t *img)
 {
+    if (img) {
+        lv_obj_set_hidden(img, true);
+    }
     if (slot->pixels) {
         free(slot->pixels);
         slot->pixels = NULL;
     }
+    if (slot->canvas) {
+        free(slot->canvas);
+        slot->canvas = NULL;
+    }
+    memset(&slot->dsc, 0, sizeof(slot->dsc));
     slot->w = 0;
     slot->h = 0;
     slot->pivot_x = 0;
     slot->pivot_y = 0;
+    slot->canvas_sz = 0;
+    slot->shown = false;
+    slot->dirty = false;
+    slot->img_bound = false;
     slot->id[0] = '\0';
 }
 
@@ -519,7 +563,9 @@ static bool lp_ov_load_sprite(lilith_ctx_t *c, int sprite_idx)
         return false;
     }
     const lpk_ov_sprite_t *sp = &c->ov_sprites[sprite_idx];
-    lp_ov_loaded_t *dst = (sp->slot_type == LPK_OV_SLOT_GLASSES) ? &c->ov_glasses : &c->ov_hat;
+    bool is_gls = (sp->slot_type == LPK_OV_SLOT_GLASSES);
+    lp_ov_loaded_t *dst = is_gls ? &c->ov_glasses : &c->ov_hat;
+    lv_obj_t *img = is_gls ? c->ov_gls_img : c->ov_hat_img;
     if (sp->data_size == 0U || sp->data_size > (256U * 1024U)) {
         return false;
     }
@@ -564,14 +610,38 @@ static bool lp_ov_load_sprite(lilith_ctx_t *c, int sprite_idx)
     }
     stbi_image_free(rgba);
 
-    lp_ov_free_slot(dst);
+    /* Allocate tight circumcircle canvas sized strictly to this sprite */
+    uint32_t diag = lp_isqrt((uint32_t)(img_w * img_w + img_h * img_h)) * (uint32_t)(c->sc > 1 ? c->sc : 1);
+    int csz = (int)diag + 8;
+    if (csz < LP_OV_CANVAS_MIN) csz = LP_OV_CANVAS_MIN;
+    if (csz > LP_OV_CANVAS_MAX) csz = LP_OV_CANVAS_MAX;
+    size_t cbytes = (size_t)csz * (size_t)csz * sizeof(uint32_t);
+    uint32_t *canvas = (uint32_t *)calloc(1, cbytes);
+    if (!canvas) {
+        free(argb);
+        return false;
+    }
+
+    lp_ov_free_slot(dst, img);
     snprintf(dst->id, sizeof(dst->id), "%s", sp->id);
     dst->w = img_w;
     dst->h = img_h;
     dst->pivot_x = (int)sp->pivot_x;
     dst->pivot_y = (int)sp->pivot_y;
     dst->pixels = argb;
-    c->ov_dirty = true;
+    dst->canvas_sz = csz;
+    dst->canvas = canvas;
+
+    memset(&dst->dsc, 0, sizeof(dst->dsc));
+    dst->dsc.header.magic  = LV_IMAGE_HEADER_MAGIC;
+    dst->dsc.header.cf     = LV_COLOR_FORMAT_ARGB8888;
+    dst->dsc.header.w      = (uint32_t)csz;
+    dst->dsc.header.h      = (uint32_t)csz;
+    dst->dsc.header.stride = (uint32_t)csz * 4U;
+    dst->dsc.data_size     = (uint32_t)cbytes;
+    dst->dsc.data          = (const uint8_t *)dst->canvas;
+    dst->dirty = true;
+    dst->img_bound = false;
     return true;
 }
 
@@ -595,22 +665,32 @@ static void lp_sincos_q14(int32_t rot_q4, int32_t *out_sin, int32_t *out_cos)
     *out_cos = c0 + (((c1 - c0) * frac) >> 4);
 }
 
-/* Pure 16.16 fixed-point inverse affine blit with Porter-Duff SRC_OVER alpha blend */
-static void lp_blit_sprite_affine(uint32_t *canvas, int cw, int ch, int cx, int cy,
+/* 16.16 fixed-point 2x2 bilinear inverse affine blit centered on sprite geometric center.
+ * Alpha-weighted color interpolation eliminates dark fringes on transparent sprite edges. */
+static void lp_blit_sprite_affine(uint32_t *canvas, int csz,
                                   const lp_ov_loaded_t *sp, int32_t sin_q14, int32_t cos_q14,
                                   uint32_t eff_scale_q8)
 {
-    if (!sp || !sp->pixels || sp->w <= 0 || sp->h <= 0 || eff_scale_q8 < 16U) return;
+    if (!canvas || !sp || !sp->pixels || sp->w <= 0 || sp->h <= 0 || eff_scale_q8 < 16U) return;
 
-    int32_t fwd_a = (int32_t)(((int64_t)cos_q14 * (int64_t)eff_scale_q8) >> 14);
-    int32_t fwd_b = (int32_t)(((int64_t)sin_q14 * (int64_t)eff_scale_q8) >> 14);
-    int32_t cxs[4] = { -sp->pivot_x, sp->w - sp->pivot_x, -sp->pivot_x, sp->w - sp->pivot_x };
-    int32_t cys[4] = { -sp->pivot_y, -sp->pivot_y, sp->h - sp->pivot_y, sp->h - sp->pivot_y };
+    const int cx = csz >> 1;
+    const int cy = csz >> 1;
+    const int sw = sp->w;
+    const int sh = sp->h;
+    const uint32_t *src = sp->pixels;
 
-    int min_x = cw, max_x = -1, min_y = ch, max_y = -1;
+    /* Forward-project 4 sprite corners around geometric center to compute tight dirty bbox */
+    int32_t half_w_q1 = sw; /* (sw / 2) in Q1 */
+    int32_t half_h_q1 = sh; /* (sh / 2) in Q1 */
+    int32_t cxs[4] = { -half_w_q1, half_w_q1, -half_w_q1, half_w_q1 };
+    int32_t cys[4] = { -half_h_q1, -half_h_q1, half_h_q1, half_h_q1 };
+    int32_t fwd_a = (int32_t)(((int64_t)cos_q14 * (int64_t)eff_scale_q8) >> 14); /* Q8 */
+    int32_t fwd_b = (int32_t)(((int64_t)sin_q14 * (int64_t)eff_scale_q8) >> 14); /* Q8 */
+
+    int min_x = csz, max_x = -1, min_y = csz, max_y = -1;
     for (int k = 0; k < 4; k++) {
-        int px = cx + (int)(((int64_t)cxs[k] * fwd_a - (int64_t)cys[k] * fwd_b) >> 8);
-        int py = cy + (int)(((int64_t)cxs[k] * fwd_b + (int64_t)cys[k] * fwd_a) >> 8);
+        int px = cx + (int)lp_div_round_i64((int64_t)cxs[k] * fwd_a - (int64_t)cys[k] * fwd_b, 512LL);
+        int py = cy + (int)lp_div_round_i64((int64_t)cxs[k] * fwd_b + (int64_t)cys[k] * fwd_a, 512LL);
         if (px < min_x) min_x = px;
         if (px > max_x) max_x = px;
         if (py < min_y) min_y = py;
@@ -620,84 +700,180 @@ static void lp_blit_sprite_affine(uint32_t *canvas, int cw, int ch, int cx, int 
     min_y -= 2; max_y += 2;
     if (min_x < 0) min_x = 0;
     if (min_y < 0) min_y = 0;
-    if (max_x >= cw) max_x = cw - 1;
-    if (max_y >= ch) max_y = ch - 1;
+    if (max_x >= csz) max_x = csz - 1;
+    if (max_y >= csz) max_y = csz - 1;
     if (min_x > max_x || min_y > max_y) return;
 
     uint32_t inv_s_q16 = (256U * 65536U) / eff_scale_q8;
     int32_t a_q16 = (int32_t)(((int64_t)cos_q14 * (int64_t)inv_s_q16) >> 14);
     int32_t b_q16 = (int32_t)(((int64_t)sin_q14 * (int64_t)inv_s_q16) >> 14);
-    int32_t piv_x_q16 = (sp->pivot_x << 16) + 32768;
-    int32_t piv_y_q16 = (sp->pivot_y << 16) + 32768;
-
-    const int sw = sp->w;
-    const int sh = sp->h;
-    const uint32_t *src = sp->pixels;
+    int32_t src_cx_q16 = sw << 15; /* sw / 2.0 in Q16 */
+    int32_t src_cy_q16 = sh << 15; /* sh / 2.0 in Q16 */
 
     for (int y = min_y; y <= max_y; y++) {
         int32_t ry = y - cy;
         int32_t rx0 = min_x - cx;
-        int32_t u_q16 = a_q16 * rx0 + b_q16 * ry + piv_x_q16;
-        int32_t v_q16 = -b_q16 * rx0 + a_q16 * ry + piv_y_q16;
-        uint32_t *row_dst = canvas + (size_t)y * (size_t)cw;
+        int32_t u_q16 = a_q16 * rx0 + b_q16 * ry + src_cx_q16;
+        int32_t v_q16 = -b_q16 * rx0 + a_q16 * ry + src_cy_q16;
+        uint32_t *row_dst = canvas + (size_t)y * (size_t)csz;
 
         for (int x = min_x; x <= max_x; x++) {
-            int su = u_q16 >> 16;
-            int sv = v_q16 >> 16;
+            int32_t cu = u_q16;
+            int32_t cv = v_q16;
             u_q16 += a_q16;
             v_q16 -= b_q16;
 
-            if ((unsigned)su >= (unsigned)sw || (unsigned)sv >= (unsigned)sh) {
+            int u0 = (cu >= 0) ? (cu >> 16) : -(((-cu) + 65535) >> 16);
+            int v0 = (cv >= 0) ? (cv >> 16) : -(((-cv) + 65535) >> 16);
+            if (u0 < -1 || u0 >= sw || v0 < -1 || v0 >= sh) {
                 continue;
             }
-            uint32_t spix = src[(size_t)sv * (size_t)sw + (size_t)su];
-            uint32_t sa = spix >> 24;
-            if (sa == 0U) continue;
 
-            uint32_t dpix = row_dst[x];
-            if (sa == 255U || (dpix >> 24) == 0U) {
-                row_dst[x] = spix;
+            uint32_t fx = (uint32_t)((cu - (u0 << 16)) >> 8);
+            uint32_t fy = (uint32_t)((cv - (v0 << 16)) >> 8);
+
+            if (fx == 0U && fy == 0U) {
+                if ((unsigned)u0 < (unsigned)sw && (unsigned)v0 < (unsigned)sh) {
+                    uint32_t p = src[(size_t)v0 * (size_t)sw + (size_t)u0];
+                    if ((p >> 24) != 0U) row_dst[x] = p;
+                }
                 continue;
             }
-            uint32_t da = dpix >> 24;
-            uint32_t inv_sa = 255U - sa;
-            uint32_t w_dst = (da * inv_sa + 127U) / 255U;
-            uint32_t out_a = sa + w_dst;
+
+            int u1 = u0 + 1;
+            int v1 = v0 + 1;
+            bool in_u0 = ((unsigned)u0 < (unsigned)sw);
+            bool in_u1 = ((unsigned)u1 < (unsigned)sw);
+            bool in_v0 = ((unsigned)v0 < (unsigned)sh);
+            bool in_v1 = ((unsigned)v1 < (unsigned)sh);
+
+            uint32_t p00 = (in_u0 && in_v0) ? src[(size_t)v0 * (size_t)sw + (size_t)u0] : 0U;
+            uint32_t p10 = (in_u1 && in_v0) ? src[(size_t)v0 * (size_t)sw + (size_t)u1] : 0U;
+            uint32_t p01 = (in_u0 && in_v1) ? src[(size_t)v1 * (size_t)sw + (size_t)u0] : 0U;
+            uint32_t p11 = (in_u1 && in_v1) ? src[(size_t)v1 * (size_t)sw + (size_t)u1] : 0U;
+
+            uint32_t a00 = p00 >> 24;
+            uint32_t a10 = p10 >> 24;
+            uint32_t a01 = p01 >> 24;
+            uint32_t a11 = p11 >> 24;
+            if ((a00 | a10 | a01 | a11) == 0U) continue;
+
+            uint32_t ifx = 256U - fx;
+            uint32_t ify = 256U - fy;
+            uint32_t wa00 = ((ifx * ify) >> 8) * a00;
+            uint32_t wa10 = ((fx  * ify) >> 8) * a10;
+            uint32_t wa01 = ((ifx * fy)  >> 8) * a01;
+            uint32_t wa11 = ((fx  * fy)  >> 8) * a11;
+            uint32_t a_sum = wa00 + wa10 + wa01 + wa11;
+            if (a_sum < 128U) continue;
+
+            uint32_t out_a = (a_sum + 128U) >> 8;
             if (out_a > 255U) out_a = 255U;
-            if (out_a > 0U) {
-                uint32_t sr = (spix >> 16) & 0xFFU;
-                uint32_t sg = (spix >> 8)  & 0xFFU;
-                uint32_t sb =  spix        & 0xFFU;
-                uint32_t dr = (dpix >> 16) & 0xFFU;
-                uint32_t dg = (dpix >> 8)  & 0xFFU;
-                uint32_t db =  dpix        & 0xFFU;
-                uint32_t half = out_a >> 1;
-                uint32_t or_ = (sr * sa + dr * w_dst + half) / out_a;
-                uint32_t og  = (sg * sa + dg * w_dst + half) / out_a;
-                uint32_t ob  = (sb * sa + db * w_dst + half) / out_a;
-                if (or_ > 255U) or_ = 255U;
-                if (og  > 255U) og  = 255U;
-                if (ob  > 255U) ob  = 255U;
-                row_dst[x] = (out_a << 24) | (or_ << 16) | (og << 8) | ob;
-            }
+
+            uint32_t r_sum = wa00 * ((p00 >> 16) & 0xFFU) + wa10 * ((p10 >> 16) & 0xFFU)
+                           + wa01 * ((p01 >> 16) & 0xFFU) + wa11 * ((p11 >> 16) & 0xFFU);
+            uint32_t g_sum = wa00 * ((p00 >>  8) & 0xFFU) + wa10 * ((p10 >>  8) & 0xFFU)
+                           + wa01 * ((p01 >>  8) & 0xFFU) + wa11 * ((p11 >>  8) & 0xFFU);
+            uint32_t b_sum = wa00 * ( p00        & 0xFFU) + wa10 * ( p10        & 0xFFU)
+                           + wa01 * ( p01        & 0xFFU) + wa11 * ( p11        & 0xFFU);
+            uint32_t half_a = a_sum >> 1;
+            uint32_t out_r = (r_sum + half_a) / a_sum;
+            uint32_t out_g = (g_sum + half_a) / a_sum;
+            uint32_t out_b = (b_sum + half_a) / a_sum;
+            if (out_r > 255U) out_r = 255U;
+            if (out_g > 255U) out_g = 255U;
+            if (out_b > 255U) out_b = 255U;
+            row_dst[x] = (out_a << 24) | (out_r << 16) | (out_g << 8) | out_b;
         }
     }
 }
 
-static void lp_update_overlay(lilith_ctx_t *c)
+static void lp_update_ov_slot(lp_ov_loaded_t *slot, lv_obj_t *img,
+                              const lpk_head_pose_t *pose, bool valid,
+                              uint32_t dx, uint32_t dy, uint32_t dw, uint32_t dh,
+                              uint16_t vw, uint16_t vh)
 {
-    if (!c->ov_img || !c->ov_canvas) return;
-    bool has_equipped = (c->ov_hat.pixels != NULL || c->ov_glasses.pixels != NULL);
-    if (!c->has_ov || !has_equipped) {
-        if (c->last_ov_shown) {
-            lv_obj_set_hidden(c->ov_img, true);
-            c->last_ov_shown = false;
+    if (!img) return;
+    if (!slot->pixels || !slot->canvas || !valid || pose->scale_q8 == 0U) {
+        if (slot->shown) {
+            lv_obj_set_hidden(img, true);
+            slot->shown = false;
         }
-        c->ov_dirty = false;
         return;
     }
 
-    lpk_head_pose_t pose;
+    if (!slot->img_bound) {
+        lv_obj_set_size(img, slot->canvas_sz, slot->canvas_sz);
+        lv_image_set_src(img, &slot->dsc);
+        slot->img_bound = true;
+        slot->dirty = true;
+    }
+
+    bool changed = slot->dirty || !slot->shown ||
+                   lp_iabs((int)pose->x_q4 - (int)slot->last_pose.x_q4) >= 2 ||
+                   lp_iabs((int)pose->y_q4 - (int)slot->last_pose.y_q4) >= 2 ||
+                   lp_iabs((int)pose->rot_q4 - (int)slot->last_pose.rot_q4) >= 2 ||
+                   lp_iabs((int)pose->scale_q8 - (int)slot->last_pose.scale_q8) >= 2;
+    if (!changed) return;
+
+    /* 1. Map bone anchor (x_q4, y_q4) using actual video dimensions (vw, vh) */
+    int32_t ax = (int32_t)dx + (int32_t)lp_div_round_i64((int64_t)pose->x_q4 * (int64_t)dw, (int64_t)vw * 16LL);
+    int32_t ay = (int32_t)dy + (int32_t)lp_div_round_i64((int64_t)pose->y_q4 * (int64_t)dh, (int64_t)vh * 16LL);
+
+    uint32_t eff_scale_q8 = (uint32_t)(((uint64_t)pose->scale_q8 * (uint64_t)dw + (uint64_t)(vw >> 1)) / (uint64_t)vw);
+    if (eff_scale_q8 < 16U) eff_scale_q8 = 16U;
+    if (eff_scale_q8 > 512U) eff_scale_q8 = 512U;
+
+    int32_t sin_q14 = 0, cos_q14 = 16384;
+    lp_sincos_q14((int32_t)pose->rot_q4, &sin_q14, &cos_q14);
+
+    /* 2. Rotate & scale (w/2 - pivot_x, h/2 - pivot_y) to find sprite geometric center on screen */
+    int32_t off_x_q1 = slot->w - 2 * slot->pivot_x;
+    int32_t off_y_q1 = slot->h - 2 * slot->pivot_y;
+    int64_t rx_num = ((int64_t)off_x_q1 * (int64_t)cos_q14 - (int64_t)off_y_q1 * (int64_t)sin_q14) * (int64_t)eff_scale_q8;
+    int64_t ry_num = ((int64_t)off_x_q1 * (int64_t)sin_q14 + (int64_t)off_y_q1 * (int64_t)cos_q14) * (int64_t)eff_scale_q8;
+    int32_t cx_scr = ax + (int32_t)lp_div_round_i64(rx_num, 1LL << 23);
+    int32_t cy_scr = ay + (int32_t)lp_div_round_i64(ry_num, 1LL << 23);
+    int32_t pos_x  = cx_scr - (slot->canvas_sz >> 1);
+    int32_t pos_y  = cy_scr - (slot->canvas_sz >> 1);
+
+    /* 3. Translation fast path: skip canvas clear & affine redraw if rot/scale unchanged */
+    bool need_redraw = slot->dirty || !slot->shown ||
+                       lp_iabs((int)pose->rot_q4 - (int)slot->last_rot_q4) >= 4 ||
+                       lp_iabs((int)eff_scale_q8 - (int)slot->last_eff_scale_q8) >= 3;
+
+    if (need_redraw) {
+        memset(slot->canvas, 0, (size_t)slot->canvas_sz * (size_t)slot->canvas_sz * sizeof(uint32_t));
+        lp_blit_sprite_affine(slot->canvas, slot->canvas_sz, slot, sin_q14, cos_q14, eff_scale_q8);
+        slot->last_rot_q4 = pose->rot_q4;
+        slot->last_eff_scale_q8 = eff_scale_q8;
+        slot->dirty = false;
+        lv_obj_set_pos(img, pos_x, pos_y);
+        if (!slot->shown) {
+            lv_obj_set_hidden(img, false);
+            slot->shown = true;
+        }
+        lv_obj_invalidate(img);
+    } else {
+        if (pos_x != slot->last_scr_x || pos_y != slot->last_scr_y) {
+            lv_obj_set_pos(img, pos_x, pos_y);
+        }
+        if (!slot->shown) {
+            lv_obj_set_hidden(img, false);
+            slot->shown = true;
+        }
+    }
+
+    slot->last_pose = *pose;
+    slot->last_scr_x = pos_x;
+    slot->last_scr_y = pos_y;
+}
+
+static void lp_update_overlay(lilith_ctx_t *c)
+{
+    if (!c->has_ov) return;
+
+    lpk_dual_pose_t pose;
     uint32_t valid = 0U;
     uint16_t vw = 360U, vh = 640U;
     taskENTER_CRITICAL();
@@ -709,52 +885,13 @@ static void lp_update_overlay(lilith_ctx_t *c)
     }
     taskEXIT_CRITICAL();
 
-    if (!valid || pose.scale_q8 == 0U) {
-        if (c->last_ov_shown) {
-            lv_obj_set_hidden(c->ov_img, true);
-            c->last_ov_shown = false;
-        }
-        return;
-    }
-
-    bool changed = c->ov_dirty || !c->last_ov_shown ||
-                   lp_iabs((int)pose.x_q4 - (int)c->last_ov_pose.x_q4) >= 4 ||
-                   lp_iabs((int)pose.y_q4 - (int)c->last_ov_pose.y_q4) >= 4 ||
-                   lp_iabs((int)pose.rot_q4 - (int)c->last_ov_pose.rot_q4) >= 4 ||
-                   lp_iabs((int)pose.scale_q8 - (int)c->last_ov_pose.scale_q8) >= 4;
-    if (!changed) return;
-
     uint32_t dx = 0U, dy = 0U, dw = c->scr_w, dh = c->scr_h;
     lp_fit_rect(vw, vh, c->scr_w, c->scr_h, &dx, &dy, &dw, &dh);
 
-    int32_t sx = (int32_t)dx + (int32_t)(((int64_t)pose.x_q4 * (int64_t)dw + (int64_t)(360 * 8)) / (360 * 16));
-    int32_t sy = (int32_t)dy + (int32_t)(((int64_t)pose.y_q4 * (int64_t)dh + (int64_t)(640 * 8)) / (640 * 16));
-
-    uint32_t eff_scale_q8 = (uint32_t)(((uint64_t)pose.scale_q8 * (uint64_t)dw + 180ULL) / 360ULL);
-    if (eff_scale_q8 > 512U) eff_scale_q8 = 512U;
-
-    int32_t sin_q14 = 0, cos_q14 = 16384;
-    lp_sincos_q14((int32_t)pose.rot_q4, &sin_q14, &cos_q14);
-
-    memset(c->ov_canvas, 0, (size_t)LP_OV_CANVAS_W * (size_t)LP_OV_CANVAS_H * sizeof(uint32_t));
-    if (c->ov_glasses.pixels) {
-        lp_blit_sprite_affine(c->ov_canvas, LP_OV_CANVAS_W, LP_OV_CANVAS_H,
-                              LP_OV_CENTER_X, LP_OV_CENTER_Y,
-                              &c->ov_glasses, sin_q14, cos_q14, eff_scale_q8);
-    }
-    if (c->ov_hat.pixels) {
-        lp_blit_sprite_affine(c->ov_canvas, LP_OV_CANVAS_W, LP_OV_CANVAS_H,
-                              LP_OV_CENTER_X, LP_OV_CENTER_Y,
-                              &c->ov_hat, sin_q14, cos_q14, eff_scale_q8);
-    }
-
-    lv_obj_set_pos(c->ov_img, sx - LP_OV_CENTER_X, sy - LP_OV_CENTER_Y);
-    lv_obj_set_hidden(c->ov_img, false);
-    lv_obj_invalidate(c->ov_img);
-
-    c->last_ov_pose = pose;
-    c->last_ov_shown = true;
-    c->ov_dirty = false;
+    lp_update_ov_slot(&c->ov_glasses, c->ov_gls_img, &pose.glasses, (valid != 0U),
+                      dx, dy, dw, dh, vw, vh);
+    lp_update_ov_slot(&c->ov_hat, c->ov_hat_img, &pose.hat, (valid != 0U),
+                      dx, dy, dw, dh, vw, vh);
 }
 
 /* ---- Persistent Save v2 (FatFs f_open / f_read / f_write / f_close) ---- */
@@ -895,13 +1032,13 @@ static bool lp_register_one_pack(lilith_ctx_t *c, const char *path)
         return false;
     }
 
-    /* Probe optional LOV1 real-time overlay footer at EOF - 16 */
+    /* Probe optional LOV2 / LOV1 real-time overlay footer at EOF - 16 */
     uint32_t *track_offs = NULL;
     if (!c->has_ov && fsize >= (long)(sizeof(lpk_header_t) + sizeof(lpk_ov_footer_t))) {
         lpk_ov_footer_t ftr;
         if (fseek(fp, fsize - (long)sizeof(lpk_ov_footer_t), SEEK_SET) == 0 &&
             fread(&ftr, 1, sizeof(ftr), fp) == sizeof(ftr) &&
-            ftr.magic == LPK_OV_MAGIC &&
+            (ftr.magic == LPK_OV_MAGIC_V2 || ftr.magic == LPK_OV_MAGIC) &&
             ftr.sprite_count > 0U &&
             ftr.sprite_count <= LPK_OV_MAX_SPRITES &&
             (long)(ftr.sprite_off + ftr.sprite_count * sizeof(lpk_ov_sprite_t)) <= fsize &&
@@ -918,9 +1055,11 @@ static bool lp_register_one_pack(lilith_ctx_t *c, const char *path)
                         c->ov_sprites[s].label[sizeof(c->ov_sprites[s].label) - 1U] = '\0';
                     }
                     c->has_ov = true;
+                    c->ov_is_v2 = (ftr.magic == LPK_OV_MAGIC_V2);
                     c->ov_pack_idx = (uint8_t)c->pack_count;
                     c->ov_sprite_count = ftr.sprite_count;
-                    printf("[lilith] LOV1 overlay active: %lu sprites\n",
+                    printf("[lilith] %s overlay active: %lu sprites\n",
+                           c->ov_is_v2 ? "LOV2" : "LOV1",
                            (unsigned long)c->ov_sprite_count);
                 } else {
                     if (track_offs) {
@@ -1214,7 +1353,7 @@ static void lp_switch_posture(lilith_ctx_t *c, lp_posture_t target_p, bool annou
 
 /* ---- Cedrus 60.0 FPS Hardware Decoder Thread (5-slot DPB + Tear-Free VSYNC) ---- */
 
-static void lp_publish_head_pose(lilith_ctx_t *c, const lpk_head_pose_t *pose, bool valid,
+static void lp_publish_dual_pose(lilith_ctx_t *c, const lpk_dual_pose_t *pose, bool valid,
                                  uint16_t vid_w, uint16_t vid_h)
 {
     taskENTER_CRITICAL();
@@ -1222,7 +1361,8 @@ static void lp_publish_head_pose(lilith_ctx_t *c, const lpk_head_pose_t *pose, b
         c->shared_pose = *pose;
         c->shared_pose_valid = 1U;
     } else {
-        c->shared_pose.scale_q8 = 0U;
+        c->shared_pose.hat.scale_q8 = 0U;
+        c->shared_pose.glasses.scale_q8 = 0U;
         c->shared_pose_valid = 0U;
     }
     c->shared_vid_w = vid_w;
@@ -1416,25 +1556,38 @@ static bool lp_dec_prepare_clip(lilith_ctx_t *c, int clip_idx)
         return false;
     }
 
-    /* On-demand read of LOV1 per-frame head poses (a few KB per clip) */
+    /* On-demand read of LOV2 (16B) or legacy LOV1 (8B -> duplicated dual) per-frame poses */
     c->cur_has_poses = false;
     if (ref->track_off != 0U && fcnt > 0U) {
         if (fcnt > c->cur_pose_cap) {
-            lpk_head_pose_t *np = (lpk_head_pose_t *)realloc(
-                c->cur_head_poses, (size_t)fcnt * sizeof(lpk_head_pose_t));
+            lpk_dual_pose_t *np = (lpk_dual_pose_t *)realloc(
+                c->cur_dual_poses, (size_t)fcnt * sizeof(lpk_dual_pose_t));
             if (np) {
-                c->cur_head_poses = np;
+                c->cur_dual_poses = np;
                 c->cur_pose_cap = fcnt;
             }
         }
-        if (c->cur_head_poses && fcnt <= c->cur_pose_cap &&
-            fseek(c->fp, (long)ref->track_off, SEEK_SET) == 0 &&
-            fread(c->cur_head_poses, sizeof(lpk_head_pose_t), fcnt, c->fp) == fcnt) {
-            c->cur_has_poses = true;
+        if (c->cur_dual_poses && fcnt <= c->cur_pose_cap &&
+            fseek(c->fp, (long)ref->track_off, SEEK_SET) == 0) {
+            if (c->ov_is_v2) {
+                if (fread(c->cur_dual_poses, sizeof(lpk_dual_pose_t), fcnt, c->fp) == fcnt) {
+                    c->cur_has_poses = true;
+                }
+            } else {
+                if (fread(c->cur_dual_poses, sizeof(lpk_head_pose_t), fcnt, c->fp) == fcnt) {
+                    const lpk_head_pose_t *raw = (const lpk_head_pose_t *)c->cur_dual_poses;
+                    for (int i = (int)fcnt - 1; i >= 0; i--) {
+                        lpk_head_pose_t p = raw[i];
+                        c->cur_dual_poses[i].hat = p;
+                        c->cur_dual_poses[i].glasses = p;
+                    }
+                    c->cur_has_poses = true;
+                }
+            }
         }
     }
     if (!c->cur_has_poses) {
-        lp_publish_head_pose(c, NULL, false, pk->hdr.width, pk->hdr.height);
+        lp_publish_dual_pose(c, NULL, false, pk->hdr.width, pk->hdr.height);
     }
 
     lp_reset_dpb_for_switch(c);
@@ -1455,7 +1608,7 @@ static void lilith_dec_task_entry(void *arg)
     c->open_pack_idx = -1;
     c->cur_frame_lens = NULL;
     c->cur_frame_cap = 0U;
-    c->cur_head_poses = NULL;
+    c->cur_dual_poses = NULL;
     c->cur_pose_cap = 0U;
     c->cur_has_poses = false;
 
@@ -1548,7 +1701,12 @@ static void lilith_dec_task_entry(void *arg)
         if (flen > 0U && flen <= au_cap) {
             if (fread(au_buf, 1, flen, c->fp) == flen) {
                 if (c->cur_has_poses && fidx < ref->entry.frame_count) {
-                    lp_publish_head_pose(c, &c->cur_head_poses[fidx], true, phdr->width, phdr->height);
+                    uint32_t pose_idx = fidx;
+                    if (use_vsync_60 && atomic_load(&c->lv_refr_period_ms) >= 25U) {
+                        uint32_t fcnt = ref->entry.frame_count;
+                        pose_idx = (fidx + 1U < fcnt) ? (fidx + 1U) : (cur_loop ? 0U : fidx);
+                    }
+                    lp_publish_dual_pose(c, &c->cur_dual_poses[pose_idx], true, phdr->width, phdr->height);
                 }
                 if (lp_decode_au(c, au_buf, flen, use_vsync_60)) {
                     atomic_store(&c->dec_ready, 1);
@@ -1603,9 +1761,9 @@ static void lilith_dec_task_entry(void *arg)
         free(c->cur_frame_lens);
         c->cur_frame_lens = NULL;
     }
-    if (c->cur_head_poses) {
-        free(c->cur_head_poses);
-        c->cur_head_poses = NULL;
+    if (c->cur_dual_poses) {
+        free(c->cur_dual_poses);
+        c->cur_dual_poses = NULL;
     }
     if (au_buf) free(au_buf);
     c->dec_task = NULL;
@@ -2200,13 +2358,12 @@ static void lp_handle_menu_confirm(lilith_ctx_t *c)
         int keep_scr = c->menu_scroll;
         if (it.param < 0) {
             if (is_gls) {
-                lp_ov_free_slot(&c->ov_glasses);
+                lp_ov_free_slot(&c->ov_glasses, c->ov_gls_img);
                 c->save.ov_glasses_id[0] = '\0';
             } else {
-                lp_ov_free_slot(&c->ov_hat);
+                lp_ov_free_slot(&c->ov_hat, c->ov_hat_img);
                 c->save.ov_hat_id[0] = '\0';
             }
-            c->ov_dirty = true;
             c->save_dirty = true;
             lp_save_flush(c);
             lp_update_overlay(c);
@@ -2226,11 +2383,10 @@ static void lp_handle_menu_confirm(lilith_ctx_t *c)
         c->menu_scroll = keep_scr;
         lp_render_menu(c);
     } else if (it.action == 17) {
-        lp_ov_free_slot(&c->ov_hat);
-        lp_ov_free_slot(&c->ov_glasses);
+        lp_ov_free_slot(&c->ov_hat, c->ov_hat_img);
+        lp_ov_free_slot(&c->ov_glasses, c->ov_gls_img);
         c->save.ov_hat_id[0] = '\0';
         c->save.ov_glasses_id[0] = '\0';
-        c->ov_dirty = true;
         c->save_dirty = true;
         lp_save_flush(c);
         lp_update_overlay(c);
@@ -2406,27 +2562,16 @@ static void lp_build_pet_ui(lilith_ctx_t *c)
     lv_obj_set_style_bg_opa(c->root, LV_OPA_TRANSP, 0);
     lv_obj_set_scrollable(c->root, false);
 
-    /* Real-time accessory overlay canvas MUST be created BEFORE HUD/bubble/menu
-     * so UI elements always float cleanly above hats & glasses. */
+    /* Independent tight accessory layers MUST be created BEFORE HUD/bubble/menu:
+     * glasses layer below hat layer, both cleanly below HUD, bubble & menu. */
     if (c->has_ov) {
-        size_t bytes = (size_t)LP_OV_CANVAS_W * (size_t)LP_OV_CANVAS_H * sizeof(uint32_t);
-        c->ov_canvas = (uint32_t *)calloc(1, bytes);
-        if (c->ov_canvas) {
-            memset(&c->ov_dsc, 0, sizeof(c->ov_dsc));
-            c->ov_dsc.header.magic  = LV_IMAGE_HEADER_MAGIC;
-            c->ov_dsc.header.cf     = LV_COLOR_FORMAT_ARGB8888;
-            c->ov_dsc.header.w      = LP_OV_CANVAS_W;
-            c->ov_dsc.header.h      = LP_OV_CANVAS_H;
-            c->ov_dsc.header.stride = LP_OV_CANVAS_W * 4U;
-            c->ov_dsc.data_size     = (uint32_t)bytes;
-            c->ov_dsc.data          = (const uint8_t *)c->ov_canvas;
+        c->ov_gls_img = lv_image_create(c->root);
+        lv_obj_set_pos(c->ov_gls_img, 0, 0);
+        lv_obj_set_hidden(c->ov_gls_img, true);
 
-            c->ov_img = lv_image_create(c->root);
-            lv_obj_set_size(c->ov_img, LP_OV_CANVAS_W, LP_OV_CANVAS_H);
-            lv_obj_set_pos(c->ov_img, 0, 0);
-            lv_image_set_src(c->ov_img, &c->ov_dsc);
-            lv_obj_set_hidden(c->ov_img, true);
-        }
+        c->ov_hat_img = lv_image_create(c->root);
+        lv_obj_set_pos(c->ov_hat_img, 0, 0);
+        lv_obj_set_hidden(c->ov_hat_img, true);
     }
 
     /* Top translucent status capsule */
@@ -2546,6 +2691,7 @@ int app_lilith_pet_main(void)
     atomic_store(&c->cur_clip_idx, 0);
     atomic_store(&c->fps_x10, 0U);
     atomic_store(&c->dec_ready, 0);
+    atomic_store(&c->lv_refr_period_ms, 33U);
 
     hal_input_t in;
     hal_input_init(&in);
@@ -2759,8 +2905,14 @@ int app_lilith_pet_main(void)
             }
         }
 
-        lv_timer_handler();
-        vTaskDelay(pdMS_TO_TICKS(16));
+        uint32_t next_ms = lv_timer_handler();
+        if (next_ms >= 25U && next_ms <= 40U) {
+            atomic_store(&c->lv_refr_period_ms, next_ms);
+        } else if (next_ms >= 12U && next_ms < 25U) {
+            atomic_store(&c->lv_refr_period_ms, next_ms);
+        }
+        uint32_t sleep_ms = (next_ms > 3U) ? 3U : (next_ms ? next_ms : 1U);
+        vTaskDelay(pdMS_TO_TICKS(sleep_ms));
     }
 
     /* Clean teardown: stop decoder thread first, persist save, free overlay & LVGL & heap */
@@ -2777,12 +2929,10 @@ int app_lilith_pet_main(void)
         lv_obj_clean(c->root);
         lv_obj_set_style_bg_opa(c->root, LV_OPA_COVER, 0);
     }
-    lp_ov_free_slot(&c->ov_hat);
-    lp_ov_free_slot(&c->ov_glasses);
-    if (c->ov_canvas) {
-        free(c->ov_canvas);
-        c->ov_canvas = NULL;
-    }
+    c->ov_gls_img = NULL;
+    c->ov_hat_img = NULL;
+    lp_ov_free_slot(&c->ov_hat, NULL);
+    lp_ov_free_slot(&c->ov_glasses, NULL);
     free(c);
     return 0;
 }
