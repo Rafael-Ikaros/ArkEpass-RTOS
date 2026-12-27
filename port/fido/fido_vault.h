@@ -166,6 +166,7 @@ int fido_vault_sign_p256_der(const fido_vault_t *vault,
 
 /* ---- Discoverable Passkey & TOTP Helpers ---- */
 int fido_vault_upsert_rk(fido_vault_t *vault, const fido_rk_entry_t *entry);
+int fido_vault_del_rk(fido_vault_t *vault, size_t idx);
 int fido_vault_find_rks_by_rp(const fido_vault_t *vault, const uint8_t rp_id_hash[32],
                               int *out_indices, int max_out);
 int fido_vault_add_totp(fido_vault_t *vault, const fido_totp_entry_t *entry);

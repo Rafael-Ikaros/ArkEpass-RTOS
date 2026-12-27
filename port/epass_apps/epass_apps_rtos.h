@@ -22,7 +22,7 @@
 #ifdef EPASS_BIGSCREEN_LITE
 #define EPASS_APP_BUILTIN_COUNT   3
 #else
-#define EPASS_APP_BUILTIN_COUNT   2
+#define EPASS_APP_BUILTIN_COUNT   3
 #endif
 #define EPASS_APP_MAX_DYNAMIC     32
 #define EPASS_APP_FIRSTBOOT_HW    100 /* Internal first-boot HW/screen wizard */
@@ -36,6 +36,7 @@ typedef int epass_app_id_t;
 #else
 #define EPASS_APP_QUICK_START        (0)
 #define EPASS_APP_SYSTEM_MAINTENANCE (1)
+#define EPASS_APP_FIDO_KEY           (2)
 #endif
 
 typedef struct {

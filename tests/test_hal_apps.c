@@ -8,11 +8,11 @@ int main(void)
 {
     epass_apps_clear_dynamic();
 
-    /* Base firmware keeps ONLY the 2 essential built-in apps */
-    assert(epass_apps_native_count() == 2);
+    /* Base firmware keeps 3 essential built-in apps (quick_start, system_maintenance, fido_key) */
+    assert(epass_apps_native_count() == 3);
 
     epass_app_meta_t m;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
         assert(epass_apps_get_meta(i, &m));
         assert(m.name && m.name[0]);
         assert(m.slug && m.slug[0]);
@@ -21,9 +21,10 @@ int main(void)
         assert(epass_apps_find_by_slug(m.slug) == m.id);
     }
     assert(!epass_apps_get_meta(-1, &m));
-    assert(!epass_apps_get_meta(2, &m));
+    assert(!epass_apps_get_meta(3, &m));
     assert(epass_apps_find_by_slug("quick_start") == EPASS_APP_QUICK_START);
     assert(epass_apps_find_by_slug("system_maintenance") == EPASS_APP_SYSTEM_MAINTENANCE);
+    assert(epass_apps_find_by_slug("fido_key") == EPASS_APP_FIDO_KEY);
     assert(epass_apps_find_by_slug("bilibili") == EPASS_APP_NONE);
     assert(epass_apps_match_extension("/sd/demo.mp4") == EPASS_APP_NONE);
 
@@ -41,15 +42,16 @@ int main(void)
         "{\"slug\":\"bilibili\",\"name\":\"bilibili\",\"version\":\"1.1.0\",\"needs_file\":false}",
         "0:/apps/bilibili/app.epapp", "A:/sd/apps/bilibili/icon.png", true));
 
-    /* Deduplication: re-registering same slug or builtin slug must be rejected */
+    /* Deduplication: re-registering same slug or builtin slug (including fido_key) must be rejected */
     assert(!epass_apps_register_dynamic_json("bilibili", "{\"slug\":\"bilibili\"}", "1:/apps/bilibili/app.epapp", "", false));
     assert(!epass_apps_register_dynamic_json("quick_start", "{\"slug\":\"quick_start\"}", "1:/apps/qs/app.epapp", "", false));
+    assert(!epass_apps_register_dynamic_json("fido_key", "{\"slug\":\"fido_key\"}", "1:/apps/fido_key/app.epapp", "", false));
 
-    assert(epass_apps_native_count() == 5);
+    assert(epass_apps_native_count() == 6);
     int vp_id = epass_apps_find_by_slug("video_player");
     int iv_id = epass_apps_find_by_slug("image_viewer");
     int bl_id = epass_apps_find_by_slug("bilibili");
-    assert(vp_id == 2 && iv_id == 3 && bl_id == 4);
+    assert(vp_id == 3 && iv_id == 4 && bl_id == 5);
     assert(epass_apps_get_meta(bl_id, &m) && m.is_dynamic && m.from_sd);
 
     /* Extension associations route to dynamically installed .epapp apps */
@@ -61,7 +63,7 @@ int main(void)
     assert(epass_apps_match_extension(NULL) == EPASS_APP_NONE);
 
     epass_apps_clear_dynamic();
-    assert(epass_apps_native_count() == 2);
+    assert(epass_apps_native_count() == 3);
 
     /* Capacity check: EPASS_APP_MAX_DYNAMIC >= 32 and 12+ dynamic apps register cleanly */
     assert(EPASS_APP_MAX_DYNAMIC >= 32);
@@ -74,13 +76,13 @@ int main(void)
         snprintf(path, sizeof(path), "1:/apps/%s/app.epapp", slug);
         snprintf(icon, sizeof(icon), "A:/mnt/epass-data/apps/%s/icon.png", slug);
         assert(epass_apps_register_dynamic_json(slug, json, path, icon, false));
-        assert(epass_apps_find_by_slug(slug) == 2 + i);
+        assert(epass_apps_find_by_slug(slug) == 3 + i);
     }
-    assert(epass_apps_native_count() == 2 + 16);
-    assert(epass_apps_get_meta(2 + 15, &m) && m.is_dynamic && strcmp(m.slug, "dyn_game_15") == 0);
+    assert(epass_apps_native_count() == 3 + 16);
+    assert(epass_apps_get_meta(3 + 15, &m) && m.is_dynamic && strcmp(m.slug, "dyn_game_15") == 0);
 
     epass_apps_clear_dynamic();
-    assert(epass_apps_native_count() == 2);
+    assert(epass_apps_native_count() == 3);
 
     printf("ALL DECOUPLED DYNAMIC APP REGISTRY & EXTENSION TESTS PASSED\n");
     return 0;

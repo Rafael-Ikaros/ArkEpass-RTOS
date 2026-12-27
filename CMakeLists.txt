@@ -995,6 +995,7 @@ add_executable(epass-rtos.elf
 if(NOT EPASS_BIGSCREEN_LITE)
     target_sources(epass-rtos.elf PRIVATE
         ${NEXT_UI_SRC}/ui_screens/screens/screen_lockhint.c
+        port/epass_apps/fido_key_rtos.c
         port/operator_catalog.c
         port/mp4_demux_rtos.c
         port/drm_warpper_rtos.c
@@ -1073,6 +1074,8 @@ target_include_directories(epass-rtos.elf PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/bsp/suniv
     ${CMAKE_CURRENT_SOURCE_DIR}/port
     ${CMAKE_CURRENT_SOURCE_DIR}/port/fido
+    ${CMAKE_CURRENT_SOURCE_DIR}/port/epass_apps
+    ${EPASS_APPS_DIR}/hal/include
     ${CMAKE_CURRENT_SOURCE_DIR}/port/wifi
     ${CMAKE_CURRENT_SOURCE_DIR}/app
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/dhara/include

@@ -65,6 +65,19 @@ static const epass_app_meta_t s_builtin_apps[EPASS_APP_BUILTIN_COUNT] = {
         .is_dynamic     = false,
         .from_sd        = false,
     },
+#ifndef EPASS_BIGSCREEN_LITE
+    {
+        .id             = EPASS_APP_FIDO_KEY,
+        .slug           = "fido_key",
+        .name           = "物理安全密钥",
+        .desc           = "FIDO2/Passkey 硬件密钥与离线 TOTP，纯 HID 隔离模式",
+        .version        = "内置",
+        .icon_lvgl_path = "A:/root/apps/fido_key/icon.png",
+        .needs_file     = false,
+        .is_dynamic     = false,
+        .from_sd        = false,
+    },
+#endif
 };
 
 typedef struct {
@@ -269,6 +282,7 @@ extern void mediaplayer_release_dma(mediaplayer_t *mp);
 extern void ui_host_release_bg_dma(void);
 extern void ui_host_restore_bg_dma(void);
 extern int app_quick_start_main(void);
+extern int app_fido_key_main(void);
 #else
 extern int app_bambu_panel_main(void);
 extern int app_usb_cast_main(void);
@@ -494,6 +508,8 @@ bool epass_apps_poll_and_run_pending(void)
         rc = app_quick_start_main();
     } else if (id == EPASS_APP_SYSTEM_MAINTENANCE) {
         rc = app_system_maintenance_main();
+    } else if (id == EPASS_APP_FIDO_KEY) {
+        rc = app_fido_key_main();
     } else if (id == EPASS_APP_FIRSTBOOT_HW) {
         rc = app_firstboot_hw_main();
     } else if (is_dyn) {

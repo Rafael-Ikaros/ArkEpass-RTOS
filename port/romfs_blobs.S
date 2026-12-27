@@ -43,6 +43,7 @@
     ROMFS_BLOB blob_app_icon_cast,       "assets/icons/usb_cast.png"
 #else
     ROMFS_BLOB blob_app_icon_qs,         "third_party/epass-applications/applications/quick_start/icon.png"
+    ROMFS_BLOB blob_app_icon_fido,       "assets/icons/fido_key.png"
 #endif
 
     /* ArkEPass Next (drm_app_neo) UI assets (17.7 KiB) */

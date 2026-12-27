@@ -1116,6 +1116,18 @@ int fido_vault_upsert_rk(fido_vault_t *vault, const fido_rk_entry_t *entry)
     return fido_vault_save(vault);
 }
 
+int fido_vault_del_rk(fido_vault_t *vault, size_t idx)
+{
+    if (!vault || !vault->unlocked) return FIDO_ERR_LOCKED;
+    if (idx >= (size_t)vault->plain.rk_count) return FIDO_ERR_INVALID;
+    for (size_t i = idx; i + 1U < (size_t)vault->plain.rk_count; i++) {
+        vault->plain.rk[i] = vault->plain.rk[i + 1U];
+    }
+    vault->plain.rk_count--;
+    mbedtls_platform_zeroize(&vault->plain.rk[vault->plain.rk_count], sizeof(fido_rk_entry_t));
+    return fido_vault_save(vault);
+}
+
 int fido_vault_find_rks_by_rp(const fido_vault_t *vault, const uint8_t rp_id_hash[32],
                               int *out_indices, int max_out)
 {
