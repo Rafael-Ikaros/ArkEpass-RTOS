@@ -9,6 +9,7 @@ extern "C" {
 
 /*
  * Lilith 60 FPS Pre-Rendered H.264 State-Machine Pack ("LPK1")
+ * + Optional Real-Time Head-Tracked Accessory Overlay Extension ("LOV1")
  *
  * Binary layout (all fields little-endian, 100% backward compatible):
  *   [0 .. 63]                     lpk_header_t (64 bytes)
@@ -16,15 +17,28 @@ extern "C" {
  *   [clip.frame_table_off ..)     uint32_t frame_len[clip.frame_count]
  *   [clip.data_offset ..)         Contiguous Annex-B H.264 Access Units
  *                                 (Frame 0 always starts with SPS + PPS + IDR)
+ *
+ * Optional LOV1 trailer (located at EOF - 16):
+ *   [sprite.data_offset ..)       Compressed RGBA PNG accessory sprites
+ *   [footer.sprite_off ..)        lpk_ov_sprite_t[sprite_count] (64 bytes each)
+ *   [clip_track_off[i] ..)        lpk_head_pose_t[clip[i].frame_count] (8 bytes each)
+ *   [footer.track_tab_off ..)     uint32_t clip_track_off[clip_count] (0 = no track)
+ *   [EOF - 16 .. EOF)             lpk_ov_footer_t (16 bytes)
  */
 
 #define LPK_MAGIC                   0x314B504CUL /* "LPK1" LE */
 #define LPK_VERSION                 1U
-#define LPK_MAX_CLIPS               64U          /* Per-pack clip limit */
+#define LPK_MAX_CLIPS               256U         /* Single-pack clip limit (upgraded from 64) */
 #define LPK_MAX_PACKS               16U          /* Max modular .lpack files mounted */
 #define LPK_MAX_TOTAL_CLIPS         256U         /* Max total clips across all packs */
 #define LPK_SAVE_MAGIC              0x3156534CUL /* "LSV1" LE */
-#define LPK_SAVE_VERSION            1U
+#define LPK_SAVE_VERSION            2U
+
+/* Real-time head-tracked overlay ("LOV1") constants */
+#define LPK_OV_MAGIC                0x31564F4CUL /* "LOV1" LE */
+#define LPK_OV_MAX_SPRITES          32U
+#define LPK_OV_SLOT_HAT             0U
+#define LPK_OV_SLOT_GLASSES         1U
 
 /* Clip category values (uint8_t) */
 #define LPK_CAT_IDLE_STAND          0U  /* 便服站立待机 */
@@ -79,6 +93,41 @@ typedef struct {
 } lpk_clip_entry_t;
 
 _Static_assert(sizeof(lpk_clip_entry_t) == 64U, "lpk_clip_entry_t must be 64 bytes");
+
+typedef struct {
+    int16_t  x_q4;      /* 头部锚点屏幕 X * 16 (360x640 基准坐标) */
+    int16_t  y_q4;      /* 头部锚点屏幕 Y * 16 */
+    int16_t  rot_q4;    /* 相对参考姿态的顺时针旋转角(度) * 16 */
+    uint16_t scale_q8;  /* 相对参考姿态的缩放 * 256 (0 表示该帧隐藏叠层) */
+} lpk_head_pose_t;
+
+_Static_assert(sizeof(lpk_head_pose_t) == 8U, "lpk_head_pose_t must be 8 bytes");
+
+typedef struct {
+    char     id[20];       /* 如 "ov_hat_blackcat", "ov_gls_sun" */
+    char     label[20];    /* UTF-8 中文名，如 "黑猫耳", "酷酷墨镜" */
+    uint8_t  slot_type;    /* LPK_OV_SLOT_HAT (0) / LPK_OV_SLOT_GLASSES (1) */
+    uint8_t  reserved;     /* 0 */
+    uint16_t w;            /* 贴图宽 (px) */
+    uint16_t h;            /* 贴图高 (px) */
+    int16_t  pivot_x;      /* 头部锚点相对贴图左上角的 X 偏移 (px) */
+    int16_t  pivot_y;      /* 头部锚点相对贴图左上角的 Y 偏移 (px) */
+    uint16_t reserved2;    /* 0 (explicit 4-byte alignment padding) */
+    uint32_t data_offset;  /* 文件内 PNG 压缩数据偏移 */
+    uint32_t data_size;    /* PNG 字节数 */
+    uint32_t reserved3;    /* 0 */
+} lpk_ov_sprite_t;
+
+_Static_assert(sizeof(lpk_ov_sprite_t) == 64U, "lpk_ov_sprite_t must be 64 bytes");
+
+typedef struct {
+    uint32_t magic;         /* LPK_OV_MAGIC ("LOV1") */
+    uint32_t sprite_off;    /* lpk_ov_sprite_t[sprite_count] 偏移 */
+    uint32_t sprite_count;  /* 1 .. LPK_OV_MAX_SPRITES */
+    uint32_t track_tab_off; /* uint32_t clip_track_off[clip_count] 偏移 (0 表示该切片无追踪) */
+} lpk_ov_footer_t;
+
+_Static_assert(sizeof(lpk_ov_footer_t) == 16U, "lpk_ov_footer_t must be 16 bytes");
 
 #ifdef __cplusplus
 }

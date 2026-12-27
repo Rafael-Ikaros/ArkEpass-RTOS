@@ -1,22 +1,28 @@
 #!/usr/bin/env python3
 """
-ArkEPass RTOS — Lilith 60 FPS Spine-to-LPK1 Offline Baker (Pure Stdlib + ffmpeg + Edge/Chrome)
+ArkEPass RTOS — Lilith 60 FPS Spine-to-LPK1+LOV1 Offline Baker (Pure Stdlib + ffmpeg + Edge/Chrome)
 
-Zero external pip dependencies. Supports both:
-  1. Legacy single-pack mode: `--out lilith.lpack --preset flash|full`
-  2. Full modular 8-pack suite mode: `--suite all --out-dir packs/` (or `--packs 01,04` / `--only 01,04`
-     + `--skip-existing`), covering all 45 skins, 15-act Opening Theater, Birthday/Tea, Posture
-     Transitions, Patrol/Neglect Peek-a-Boo, and Track 1 Emotion overlays in a single headless browser run.
+Zero external pip dependencies. Supports three high-flexibility workflows:
+  1. Unified single-file pack + LOV1 real-time head-tracked mix-and-match overlays:
+       --suite all --single-file --with-overlays --out lilith.lpack
+     Packs 99 full-featured 60 FPS clips + 19 transparent RGBA PNG sprites (13 hats + 6 glasses)
+     + per-frame head-tracking poses (lpk_head_pose_t) into a single byte-aligned lilith.lpack.
+  2. Custom zero-clipping native-composited outfit pack:
+       --outfit casual|pajamas --hat acc/blackcat --glasses acc/sunglasses
+       --sofa acc/sofa_princess --bedding acc/bedding_strawberry --pack-name "..."
+  3. Legacy single-pack (--out --preset flash|full) & modular 8-pack suite (--suite all --out-dir).
 
-Also supports `--mock` (via ffmpeg `testsrc2`) for fast CI/unit validation without the Spine package.
+Also supports `--mock` (via ffmpeg `testsrc2` + pure-Python RGBA PNG generator) for fast CI/unit validation.
 """
 
 from __future__ import annotations
 
 import argparse
+import binascii
 import functools
 import http.server
 import json
+import math
 import os
 import pathlib
 import shutil
@@ -25,11 +31,18 @@ import subprocess
 import tempfile
 import threading
 import time
+import zlib
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 LPK_MAGIC = 0x314B504C  # "LPK1" LE
 LPK_VERSION = 1
-LPK_MAX_CLIPS = 64
+LPK_MAX_CLIPS = 256  # Synced with port/epass_apps/lilith_pack.h
+
+# LOV1 Real-Time Head-Tracked Overlay extension constants
+LPK_OV_MAGIC = 0x31564F4C  # "LOV1" LE
+LPK_OV_MAX_SPRITES = 32
+LPK_OV_SLOT_HAT = 0
+LPK_OV_SLOT_GLASSES = 1
 
 # 19 clip categories synced 1:1 with port/epass_apps/lilith_pack.h
 LPK_CAT_IDLE_STAND = 0
@@ -54,6 +67,31 @@ LPK_CAT_MUSIC = 18
 
 LPK_FLAG_LOOP = 1 << 0
 LPK_FLAG_RETURN_IDLE = 1 << 1
+
+# 19 Real-Time Overlay Sprites (13 Hats + 6 Glasses/Face accessories)
+OV_SPRITE_SPECS: List[Dict[str, Any]] = [
+    # 13 Hats (LPK_OV_SLOT_HAT = 0)
+    {"id": "ov_hat_blackcat", "skin": "acc/blackcat",         "label": "黑猫耳",     "slot_type": LPK_OV_SLOT_HAT, "skip_hat_none": True},
+    {"id": "ov_hat_whitecat", "skin": "acc/whitecat",         "label": "白猫耳",     "slot_type": LPK_OV_SLOT_HAT, "skip_hat_none": True},
+    {"id": "ov_hat_whitedog", "skin": "acc/whitedog",         "label": "小白狗耳",   "slot_type": LPK_OV_SLOT_HAT, "skip_hat_none": True},
+    {"id": "ov_hat_beret",    "skin": "acc/beret",            "label": "贝雷帽",     "slot_type": LPK_OV_SLOT_HAT, "skip_hat_none": False},
+    {"id": "ov_hat_sunhat",   "skin": "acc/sunhat",           "label": "遮阳草帽",   "slot_type": LPK_OV_SLOT_HAT, "skip_hat_none": False},
+    {"id": "ov_hat_xmas",     "skin": "acc/christmashat",     "label": "圣诞帽",     "slot_type": LPK_OV_SLOT_HAT, "skip_hat_none": False},
+    {"id": "ov_hat_princess", "skin": "acc/princesshat",      "label": "公主皇冠",   "slot_type": LPK_OV_SLOT_HAT, "skip_hat_none": False},
+    {"id": "ov_hat_anniv",    "skin": "acc/anniversaryhat",   "label": "周年庆礼帽", "slot_type": LPK_OV_SLOT_HAT, "skip_hat_none": False},
+    {"id": "ov_hat_strawb",   "skin": "acc/strawberrypudhat", "label": "草莓布丁帽", "slot_type": LPK_OV_SLOT_HAT, "skip_hat_none": False},
+    {"id": "ov_hat_gplumes",  "skin": "acc/goldplumes",       "label": "金羽头饰",   "slot_type": LPK_OV_SLOT_HAT, "skip_hat_none": False},
+    {"id": "ov_hat_pplumes",  "skin": "acc/pinkplumes",       "label": "粉羽头饰",   "slot_type": LPK_OV_SLOT_HAT, "skip_hat_none": False},
+    {"id": "ov_hat_berry",    "skin": "cfund/berryhat",       "label": "蓝莓帽",     "slot_type": LPK_OV_SLOT_HAT, "skip_hat_none": False},
+    {"id": "ov_hat_cake",     "skin": "cfund/cakehat",        "label": "蛋糕帽",     "slot_type": LPK_OV_SLOT_HAT, "skip_hat_none": False},
+    # 6 Glasses / Face accessories (LPK_OV_SLOT_GLASSES = 1)
+    {"id": "ov_gls_gold",     "skin": "acc/glodglasses",      "label": "金丝眼镜",   "slot_type": LPK_OV_SLOT_GLASSES, "skip_hat_none": False},
+    {"id": "ov_gls_sun",      "skin": "acc/sunglasses",       "label": "酷酷墨镜",   "slot_type": LPK_OV_SLOT_GLASSES, "skip_hat_none": False},
+    {"id": "ov_gls_monocle",  "skin": "acc/monocle",          "label": "单片眼镜",   "slot_type": LPK_OV_SLOT_GLASSES, "skip_hat_none": False},
+    {"id": "ov_gls_rainbow",  "skin": "acc/rainbowglasses",   "label": "彩虹眼镜",   "slot_type": LPK_OV_SLOT_GLASSES, "skip_hat_none": False},
+    {"id": "ov_gls_tear",     "skin": "acc/tearglasses",      "label": "泪滴眼镜",   "slot_type": LPK_OV_SLOT_GLASSES, "skip_hat_none": False},
+    {"id": "ov_gls_heart",    "skin": "acc/heartsticker",     "label": "爱心贴纸",   "slot_type": LPK_OV_SLOT_GLASSES, "skip_hat_none": False},
+]
 
 
 def _clip(
@@ -104,21 +142,21 @@ FLASH_PRESET: List[Tuple[str, str, int, int, float]] = [
 ]
 
 FULL_EXTRA_PRESET: List[Tuple[str, str, int, int, float]] = [
-    ("stand_pajamas_idle",        "睡衣站立", LPK_CAT_IDLE_PAJAMA_STAND, LPK_FLAG_LOOP,        2.0),
-    ("stand_casual_happy_sigh",   "开心轻叹", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE, 2.0),
-    ("stand_casual_lazy_wave",    "懒懒挥手", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE, 2.0),
-    ("stand_casual_stretch",      "伸懒腰",   LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE, 2.0),
-    ("stand_casual_think",        "托腮思考", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE, 2.0),
-    ("stand_casual_confuse",      "困惑歪头", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE, 2.0),
-    ("stand_casual_cake_idle",    "生日蛋糕", LPK_CAT_BIRTHDAY,          LPK_FLAG_LOOP,        2.0),
-    ("stand_dessert_idle",        "下午甜点", LPK_CAT_BIRTHDAY,          LPK_FLAG_LOOP,        2.0),
-    ("sit_casual_sofa_doubt",     "沙发歪头", LPK_CAT_SIT_INTERACT,      LPK_FLAG_RETURN_IDLE, 2.0),
-    ("sit_casual_turnhead",       "坐姿回头", LPK_CAT_SIT_INTERACT,      LPK_FLAG_RETURN_IDLE, 2.0),
-    ("lie_pajamas_idle",          "被窝躺卧", LPK_CAT_IDLE_LIE,          LPK_FLAG_LOOP,        2.0),
-    ("show_01",                   "开场演出", LPK_CAT_SHOW,              LPK_FLAG_RETURN_IDLE, 2.5),
+    ("stand_pajamas_idle",      "睡衣站立", LPK_CAT_IDLE_PAJAMA_STAND, LPK_FLAG_LOOP,        2.0),
+    ("stand_casual_happy_sigh", "开心轻叹", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE, 2.0),
+    ("stand_casual_lazy_wave",  "懒懒挥手", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE, 2.0),
+    ("stand_casual_stretch",    "伸懒腰",   LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE, 2.0),
+    ("stand_casual_think",      "托腮思考", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE, 2.0),
+    ("stand_casual_confuse",    "困惑歪头", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE, 2.0),
+    ("stand_casual_cake_idle",  "生日蛋糕", LPK_CAT_BIRTHDAY,          LPK_FLAG_LOOP,        2.0),
+    ("stand_dessert_idle",      "下午甜点", LPK_CAT_BIRTHDAY,          LPK_FLAG_LOOP,        2.0),
+    ("sit_casual_sofa_doubt",   "沙发歪头", LPK_CAT_SIT_INTERACT,      LPK_FLAG_RETURN_IDLE, 2.0),
+    ("sit_casual_turnhead",     "坐姿回头", LPK_CAT_SIT_INTERACT,      LPK_FLAG_RETURN_IDLE, 2.0),
+    ("lie_pajamas_idle",        "被窝躺卧", LPK_CAT_IDLE_LIE,          LPK_FLAG_LOOP,        2.0),
+    ("show_01",                 "开场演出", LPK_CAT_SHOW,              LPK_FLAG_RETURN_IDLE, 2.5),
 ]
 
-# Full 8-Pack Modular Suite (119 clips, 100% aligned with animations.csv, skins.csv & lilith_pet_rtos.c)
+# Full 8-Pack Modular Suite (119 clips total; 99 clips when single-file + LOV1 overlays skips 20 hat/glasses clips)
 SUITE_PACKS: List[Dict[str, Any]] = [
     {
         "key": "01",
@@ -148,24 +186,24 @@ SUITE_PACKS: List[Dict[str, Any]] = [
         "filename": "02_pajamas_sleep.lpack",
         "pack_name": "02 睡衣与睡眠互动",
         "clips": [
-            _clip("stand_pajamas_idle",     "睡衣站立", LPK_CAT_IDLE_PAJAMA_STAND, LPK_FLAG_LOOP,        base_skin="default/pajamas"),
-            _clip("stand_pajamas_rub_head", "睡衣摸头", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE, base_skin="default/pajamas"),
-            _clip("stand_pajamas_stretch",  "睡衣伸懒腰", LPK_CAT_INTERACT,        LPK_FLAG_RETURN_IDLE, base_skin="default/pajamas"),
-            _clip("stand_pajamas_tsundere", "睡衣傲娇", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE, base_skin="default/pajamas"),
-            _clip("stand_pajamas_yawn",     "睡衣哈欠", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE, base_skin="default/pajamas"),
-            _clip("stand_pajamas_music",    "睡衣听歌", LPK_CAT_MUSIC,             LPK_FLAG_LOOP,        base_skin="default/pajamas"),
-            _clip("lie_pajamas_idle",       "被窝趴卧", LPK_CAT_IDLE_LIE,          LPK_FLAG_LOOP,        base_skin="default/pajamas"),
-            _clip("lie_pajamas_flirt",      "趴卧撩人", LPK_CAT_LIE_INTERACT,      LPK_FLAG_RETURN_IDLE, base_skin="default/pajamas"),
-            _clip("lie_pajamas_shake_leg",  "趴卧晃腿", LPK_CAT_LIE_INTERACT,      LPK_FLAG_RETURN_IDLE, base_skin="default/pajamas"),
-            _clip("lie_pajamas_snap",       "趴卧打响指", LPK_CAT_LIE_INTERACT,    LPK_FLAG_RETURN_IDLE, base_skin="default/pajamas"),
-            _clip("sleep_pajamas_idle",     "睡衣晚安", LPK_CAT_IDLE_SLEEP,        LPK_FLAG_LOOP,        base_skin="default/pajamas"),
-            _clip("sleep_pajamas_mumble",   "轻声梦呓", LPK_CAT_SLEEP_INTERACT,    LPK_FLAG_RETURN_IDLE, base_skin="default/pajamas"),
-            _clip("sleep_pajamas_rub_eyes", "迷糊揉眼", LPK_CAT_SLEEP_INTERACT,    LPK_FLAG_RETURN_IDLE, base_skin="default/pajamas"),
-            _clip("sleep_cover_blanket",    "拉好被子", LPK_CAT_SLEEP_INTERACT,    LPK_FLAG_RETURN_IDLE, anim="sleep_pajamas_cover_blanket", base_skin="default/pajamas"),
-            _clip("sleep_take_blanket",     "踢开被子", LPK_CAT_SLEEP_INTERACT,    LPK_FLAG_RETURN_IDLE, anim="sleep_pajamas_take_blanket",  base_skin="default/pajamas"),
-            _clip("sleep_twitch_bare",      "睡梦轻颤", LPK_CAT_SLEEP_INTERACT,    LPK_FLAG_RETURN_IDLE, anim="sleep_pajamas_twitch_bare",   base_skin="default/pajamas"),
-            _clip("sleep_lie_down",         "准备躺下", LPK_CAT_TRANSITION,        LPK_FLAG_RETURN_IDLE, anim="sleep_pajamas_lie_down",      base_skin="default/pajamas"),
-            _clip("sleep_stand_up",         "起床站立", LPK_CAT_TRANSITION,        LPK_FLAG_RETURN_IDLE, anim="sleep_pajamas_stand_up",      base_skin="default/pajamas"),
+            _clip("stand_pajamas_idle",     "睡衣站立",   LPK_CAT_IDLE_PAJAMA_STAND, LPK_FLAG_LOOP,        base_skin="default/pajamas"),
+            _clip("stand_pajamas_rub_head", "睡衣摸头",   LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE, base_skin="default/pajamas"),
+            _clip("stand_pajamas_stretch",  "睡衣伸懒腰", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE, base_skin="default/pajamas"),
+            _clip("stand_pajamas_tsundere", "睡衣傲娇",   LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE, base_skin="default/pajamas"),
+            _clip("stand_pajamas_yawn",     "睡衣哈欠",   LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE, base_skin="default/pajamas"),
+            _clip("stand_pajamas_music",    "睡衣听歌",   LPK_CAT_MUSIC,             LPK_FLAG_LOOP,        base_skin="default/pajamas"),
+            _clip("lie_pajamas_idle",       "被窝趴卧",   LPK_CAT_IDLE_LIE,          LPK_FLAG_LOOP,        base_skin="default/pajamas"),
+            _clip("lie_pajamas_flirt",      "趴卧撩人",   LPK_CAT_LIE_INTERACT,      LPK_FLAG_RETURN_IDLE, base_skin="default/pajamas"),
+            _clip("lie_pajamas_shake_leg",  "趴卧晃腿",   LPK_CAT_LIE_INTERACT,      LPK_FLAG_RETURN_IDLE, base_skin="default/pajamas"),
+            _clip("lie_pajamas_snap",       "趴卧打响指", LPK_CAT_LIE_INTERACT,      LPK_FLAG_RETURN_IDLE, base_skin="default/pajamas"),
+            _clip("sleep_pajamas_idle",     "睡衣晚安",   LPK_CAT_IDLE_SLEEP,        LPK_FLAG_LOOP,        base_skin="default/pajamas"),
+            _clip("sleep_pajamas_mumble",   "轻声梦呓",   LPK_CAT_SLEEP_INTERACT,    LPK_FLAG_RETURN_IDLE, base_skin="default/pajamas"),
+            _clip("sleep_pajamas_rub_eyes", "迷糊揉眼",   LPK_CAT_SLEEP_INTERACT,    LPK_FLAG_RETURN_IDLE, base_skin="default/pajamas"),
+            _clip("sleep_cover_blanket",    "拉好被子",   LPK_CAT_SLEEP_INTERACT,    LPK_FLAG_RETURN_IDLE, anim="sleep_pajamas_cover_blanket", base_skin="default/pajamas"),
+            _clip("sleep_take_blanket",     "踢开被子",   LPK_CAT_SLEEP_INTERACT,    LPK_FLAG_RETURN_IDLE, anim="sleep_pajamas_take_blanket",  base_skin="default/pajamas"),
+            _clip("sleep_twitch_bare",      "睡梦轻颤",   LPK_CAT_SLEEP_INTERACT,    LPK_FLAG_RETURN_IDLE, anim="sleep_pajamas_twitch_bare",   base_skin="default/pajamas"),
+            _clip("sleep_lie_down",         "准备躺下",   LPK_CAT_TRANSITION,        LPK_FLAG_RETURN_IDLE, anim="sleep_pajamas_lie_down",      base_skin="default/pajamas"),
+            _clip("sleep_stand_up",         "起床站立",   LPK_CAT_TRANSITION,        LPK_FLAG_RETURN_IDLE, anim="sleep_pajamas_stand_up",      base_skin="default/pajamas"),
         ],
     },
     {
@@ -186,18 +224,18 @@ SUITE_PACKS: List[Dict[str, Any]] = [
         "filename": "04_closet_hats.lpack",
         "pack_name": "04 衣橱头饰帽子14款",
         "clips": [
-            _clip("hat_none",        "经典发带", LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="default/hat_none"),
-            _clip("hat_blackcat",    "黑猫耳",   LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="acc/blackcat"),
-            _clip("hat_whitecat",    "白猫耳",   LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="acc/whitecat"),
-            _clip("hat_whitedog",    "小白狗耳", LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="acc/whitedog"),
+            _clip("hat_none",        "经典发带",   LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="default/hat_none"),
+            _clip("hat_blackcat",    "黑猫耳",     LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="acc/blackcat"),
+            _clip("hat_whitecat",    "白猫耳",     LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="acc/whitecat"),
+            _clip("hat_whitedog",    "小白狗耳",   LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="acc/whitedog"),
             _clip("hat_beret",       "优雅贝雷帽", LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="acc/beret"),
             _clip("hat_sunhat",      "夏日遮阳帽", LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="acc/sunhat"),
-            _clip("hat_christmas",   "圣诞帽",   LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="acc/christmashat"),
-            _clip("hat_princess",    "公主皇冠", LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="acc/princesshat"),
-            _clip("hat_anniversary", "周年礼帽", LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="acc/anniversaryhat"),
+            _clip("hat_christmas",   "圣诞帽",     LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="acc/christmashat"),
+            _clip("hat_princess",    "公主皇冠",   LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="acc/princesshat"),
+            _clip("hat_anniversary", "周年礼帽",   LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="acc/anniversaryhat"),
             _clip("hat_strawberry",  "草莓布丁帽", LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="acc/strawberrypudhat"),
-            _clip("hat_goldplumes",  "金色羽饰", LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="acc/goldplumes"),
-            _clip("hat_pinkplumes",  "粉色羽饰", LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="acc/pinkplumes"),
+            _clip("hat_goldplumes",  "金色羽饰",   LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="acc/goldplumes"),
+            _clip("hat_pinkplumes",  "粉色羽饰",   LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="acc/pinkplumes"),
             _clip("hat_berryhat",    "众筹莓果帽", LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="cfund/berryhat"),
             _clip("hat_cakehat",     "众筹蛋糕帽", LPK_CAT_CLOSET_HAT, LPK_FLAG_LOOP, anim="stand_casual_idle", hat_skin="cfund/cakehat"),
         ],
@@ -208,33 +246,33 @@ SUITE_PACKS: List[Dict[str, Any]] = [
         "pack_name": "05 眼镜沙发床品25款",
         "clips": [
             # 6 Glasses / Face accessories
-            _clip("gls_gold",        "金丝眼镜", LPK_CAT_CLOSET_GLASSES, LPK_FLAG_LOOP, anim="stand_casual_idle", glasses_skin="acc/glodglasses"),
-            _clip("gls_sun",         "酷炫墨镜", LPK_CAT_CLOSET_GLASSES, LPK_FLAG_LOOP, anim="stand_casual_idle", glasses_skin="acc/sunglasses"),
-            _clip("gls_monocle",     "单片眼镜", LPK_CAT_CLOSET_GLASSES, LPK_FLAG_LOOP, anim="stand_casual_idle", glasses_skin="acc/monocle"),
-            _clip("gls_rainbow",     "彩虹眼镜", LPK_CAT_CLOSET_GLASSES, LPK_FLAG_LOOP, anim="stand_casual_idle", glasses_skin="acc/rainbowglasses"),
-            _clip("gls_tear",        "泪滴眼镜", LPK_CAT_CLOSET_GLASSES, LPK_FLAG_LOOP, anim="stand_casual_idle", glasses_skin="acc/tearglasses"),
-            _clip("gls_heart",       "爱心贴纸", LPK_CAT_CLOSET_GLASSES, LPK_FLAG_LOOP, anim="stand_casual_idle", glasses_skin="acc/heartsticker"),
+            _clip("gls_gold",        "金丝眼镜",   LPK_CAT_CLOSET_GLASSES, LPK_FLAG_LOOP, anim="stand_casual_idle", glasses_skin="acc/glodglasses"),
+            _clip("gls_sun",         "酷炫墨镜",   LPK_CAT_CLOSET_GLASSES, LPK_FLAG_LOOP, anim="stand_casual_idle", glasses_skin="acc/sunglasses"),
+            _clip("gls_monocle",     "单片眼镜",   LPK_CAT_CLOSET_GLASSES, LPK_FLAG_LOOP, anim="stand_casual_idle", glasses_skin="acc/monocle"),
+            _clip("gls_rainbow",     "彩虹眼镜",   LPK_CAT_CLOSET_GLASSES, LPK_FLAG_LOOP, anim="stand_casual_idle", glasses_skin="acc/rainbowglasses"),
+            _clip("gls_tear",        "泪滴眼镜",   LPK_CAT_CLOSET_GLASSES, LPK_FLAG_LOOP, anim="stand_casual_idle", glasses_skin="acc/tearglasses"),
+            _clip("gls_heart",       "爱心贴纸",   LPK_CAT_CLOSET_GLASSES, LPK_FLAG_LOOP, anim="stand_casual_idle", glasses_skin="acc/heartsticker"),
             # 10 Sofas
-            _clip("sofa_default",    "经典沙发", LPK_CAT_CLOSET_SOFA, LPK_FLAG_LOOP, anim="sit_casual_sofa_idle", sofa_skin="default/sofa"),
-            _clip("sofa_01",         "沙发 01",  LPK_CAT_CLOSET_SOFA, LPK_FLAG_LOOP, anim="sit_casual_sofa_idle", sofa_skin="acc/sofa01"),
-            _clip("sofa_02",         "沙发 02",  LPK_CAT_CLOSET_SOFA, LPK_FLAG_LOOP, anim="sit_casual_sofa_idle", sofa_skin="acc/sofa02"),
-            _clip("sofa_03",         "沙发 03",  LPK_CAT_CLOSET_SOFA, LPK_FLAG_LOOP, anim="sit_casual_sofa_idle", sofa_skin="acc/sofa03"),
-            _clip("sofa_04",         "沙发 04",  LPK_CAT_CLOSET_SOFA, LPK_FLAG_LOOP, anim="sit_casual_sofa_idle", sofa_skin="acc/sofa04"),
-            _clip("sofa_05",         "沙发 05",  LPK_CAT_CLOSET_SOFA, LPK_FLAG_LOOP, anim="sit_casual_sofa_idle", sofa_skin="acc/sofa05"),
-            _clip("sofa_06",         "沙发 06",  LPK_CAT_CLOSET_SOFA, LPK_FLAG_LOOP, anim="sit_casual_sofa_idle", sofa_skin="acc/sofa06"),
-            _clip("sofa_07",         "沙发 07",  LPK_CAT_CLOSET_SOFA, LPK_FLAG_LOOP, anim="sit_casual_sofa_idle", sofa_skin="acc/sofa07"),
-            _clip("sofa_08",         "沙发 08",  LPK_CAT_CLOSET_SOFA, LPK_FLAG_LOOP, anim="sit_casual_sofa_idle", sofa_skin="acc/sofa08"),
-            _clip("sofa_princess",   "公主沙发", LPK_CAT_CLOSET_SOFA, LPK_FLAG_LOOP, anim="sit_casual_sofa_idle", sofa_skin="acc/sofa_princess"),
+            _clip("sofa_default",    "经典沙发",   LPK_CAT_CLOSET_SOFA, LPK_FLAG_LOOP, anim="sit_casual_sofa_idle", sofa_skin="default/sofa"),
+            _clip("sofa_01",         "沙发 01",    LPK_CAT_CLOSET_SOFA, LPK_FLAG_LOOP, anim="sit_casual_sofa_idle", sofa_skin="acc/sofa01"),
+            _clip("sofa_02",         "沙发 02",    LPK_CAT_CLOSET_SOFA, LPK_FLAG_LOOP, anim="sit_casual_sofa_idle", sofa_skin="acc/sofa02"),
+            _clip("sofa_03",         "沙发 03",    LPK_CAT_CLOSET_SOFA, LPK_FLAG_LOOP, anim="sit_casual_sofa_idle", sofa_skin="acc/sofa03"),
+            _clip("sofa_04",         "沙发 04",    LPK_CAT_CLOSET_SOFA, LPK_FLAG_LOOP, anim="sit_casual_sofa_idle", sofa_skin="acc/sofa04"),
+            _clip("sofa_05",         "沙发 05",    LPK_CAT_CLOSET_SOFA, LPK_FLAG_LOOP, anim="sit_casual_sofa_idle", sofa_skin="acc/sofa05"),
+            _clip("sofa_06",         "沙发 06",    LPK_CAT_CLOSET_SOFA, LPK_FLAG_LOOP, anim="sit_casual_sofa_idle", sofa_skin="acc/sofa06"),
+            _clip("sofa_07",         "沙发 07",    LPK_CAT_CLOSET_SOFA, LPK_FLAG_LOOP, anim="sit_casual_sofa_idle", sofa_skin="acc/sofa07"),
+            _clip("sofa_08",         "沙发 08",    LPK_CAT_CLOSET_SOFA, LPK_FLAG_LOOP, anim="sit_casual_sofa_idle", sofa_skin="acc/sofa08"),
+            _clip("sofa_princess",   "公主沙发",   LPK_CAT_CLOSET_SOFA, LPK_FLAG_LOOP, anim="sit_casual_sofa_idle", sofa_skin="acc/sofa_princess"),
             # 9 Beddings
-            _clip("bed_default",     "经典床品", LPK_CAT_CLOSET_BEDDING, LPK_FLAG_LOOP, anim="sleep_pajamas_idle", base_skin="default/pajamas", bedding_skin="default/bedding"),
-            _clip("bed_blueberry",   "蓝莓床品", LPK_CAT_CLOSET_BEDDING, LPK_FLAG_LOOP, anim="sleep_pajamas_idle", base_skin="default/pajamas", bedding_skin="acc/bedding_blueberry"),
+            _clip("bed_default",     "经典床品",   LPK_CAT_CLOSET_BEDDING, LPK_FLAG_LOOP, anim="sleep_pajamas_idle", base_skin="default/pajamas", bedding_skin="default/bedding"),
+            _clip("bed_blueberry",   "蓝莓床品",   LPK_CAT_CLOSET_BEDDING, LPK_FLAG_LOOP, anim="sleep_pajamas_idle", base_skin="default/pajamas", bedding_skin="acc/bedding_blueberry"),
             _clip("bed_chocolate",   "巧克力床品", LPK_CAT_CLOSET_BEDDING, LPK_FLAG_LOOP, anim="sleep_pajamas_idle", base_skin="default/pajamas", bedding_skin="acc/bedding_chocolate"),
             _clip("bed_clover",      "三叶草床品", LPK_CAT_CLOSET_BEDDING, LPK_FLAG_LOOP, anim="sleep_pajamas_idle", base_skin="default/pajamas", bedding_skin="acc/bedding_clover"),
-            _clip("bed_dot",         "波点床品", LPK_CAT_CLOSET_BEDDING, LPK_FLAG_LOOP, anim="sleep_pajamas_idle", base_skin="default/pajamas", bedding_skin="acc/bedding_dot"),
-            _clip("bed_lemon",       "柠檬床品", LPK_CAT_CLOSET_BEDDING, LPK_FLAG_LOOP, anim="sleep_pajamas_idle", base_skin="default/pajamas", bedding_skin="acc/bedding_lemon"),
-            _clip("bed_milk",        "牛奶床品", LPK_CAT_CLOSET_BEDDING, LPK_FLAG_LOOP, anim="sleep_pajamas_idle", base_skin="default/pajamas", bedding_skin="acc/bedding_milk"),
-            _clip("bed_princess",    "公主床品", LPK_CAT_CLOSET_BEDDING, LPK_FLAG_LOOP, anim="sleep_pajamas_idle", base_skin="default/pajamas", bedding_skin="acc/bedding_princess"),
-            _clip("bed_strawberry",  "草莓床品", LPK_CAT_CLOSET_BEDDING, LPK_FLAG_LOOP, anim="sleep_pajamas_idle", base_skin="default/pajamas", bedding_skin="acc/bedding_strawberry"),
+            _clip("bed_dot",         "波点床品",   LPK_CAT_CLOSET_BEDDING, LPK_FLAG_LOOP, anim="sleep_pajamas_idle", base_skin="default/pajamas", bedding_skin="acc/bedding_dot"),
+            _clip("bed_lemon",       "柠檬床品",   LPK_CAT_CLOSET_BEDDING, LPK_FLAG_LOOP, anim="sleep_pajamas_idle", base_skin="default/pajamas", bedding_skin="acc/bedding_lemon"),
+            _clip("bed_milk",        "牛奶床品",   LPK_CAT_CLOSET_BEDDING, LPK_FLAG_LOOP, anim="sleep_pajamas_idle", base_skin="default/pajamas", bedding_skin="acc/bedding_milk"),
+            _clip("bed_princess",    "公主床品",   LPK_CAT_CLOSET_BEDDING, LPK_FLAG_LOOP, anim="sleep_pajamas_idle", base_skin="default/pajamas", bedding_skin="acc/bedding_princess"),
+            _clip("bed_strawberry",  "草莓床品",   LPK_CAT_CLOSET_BEDDING, LPK_FLAG_LOOP, anim="sleep_pajamas_idle", base_skin="default/pajamas", bedding_skin="acc/bedding_strawberry"),
         ],
     },
     {
@@ -264,12 +302,12 @@ SUITE_PACKS: List[Dict[str, Any]] = [
         "filename": "07_birthday_tea.lpack",
         "pack_name": "07 生日庆祝与下午茶",
         "clips": [
-            _clip("stand_casual_cake_up",   "端出蛋糕", LPK_CAT_BIRTHDAY, LPK_FLAG_RETURN_IDLE, prop_skin="default/birthday"),
-            _clip("stand_casual_cake_idle", "许愿待机", LPK_CAT_BIRTHDAY, LPK_FLAG_LOOP,        prop_skin="default/birthday"),
-            _clip("stand_casual_cake_end",  "吹灭蜡烛", LPK_CAT_BIRTHDAY, LPK_FLAG_RETURN_IDLE, prop_skin="default/birthday"),
-            _clip("stand_casual_confetti",  "礼花庆祝", LPK_CAT_BIRTHDAY, LPK_FLAG_RETURN_IDLE),
-            _clip("stand_dessert_up",       "端出甜点", LPK_CAT_BIRTHDAY, LPK_FLAG_RETURN_IDLE, anim="stand_casual_dessert_up",   prop_skin="default/cake"),
-            _clip("stand_dessert_idle",     "下午茶时光", LPK_CAT_BIRTHDAY, LPK_FLAG_LOOP,      anim="stand_casual_dessert_idle", prop_skin="default/cake"),
+            _clip("stand_casual_cake_up",   "端出蛋糕",   LPK_CAT_BIRTHDAY, LPK_FLAG_RETURN_IDLE, prop_skin="default/birthday"),
+            _clip("stand_casual_cake_idle", "许愿待机",   LPK_CAT_BIRTHDAY, LPK_FLAG_LOOP,        prop_skin="default/birthday"),
+            _clip("stand_casual_cake_end",  "吹灭蜡烛",   LPK_CAT_BIRTHDAY, LPK_FLAG_RETURN_IDLE, prop_skin="default/birthday"),
+            _clip("stand_casual_confetti",  "礼花庆祝",   LPK_CAT_BIRTHDAY, LPK_FLAG_RETURN_IDLE),
+            _clip("stand_dessert_up",       "端出甜点",   LPK_CAT_BIRTHDAY, LPK_FLAG_RETURN_IDLE, anim="stand_casual_dessert_up",   prop_skin="default/cake"),
+            _clip("stand_dessert_idle",     "下午茶时光", LPK_CAT_BIRTHDAY, LPK_FLAG_LOOP,        anim="stand_casual_dessert_idle", prop_skin="default/cake"),
         ],
     },
     {
@@ -278,15 +316,15 @@ SUITE_PACKS: List[Dict[str, Any]] = [
         "pack_name": "08 巡逻躲猫猫与情绪",
         "clips": [
             # Patrol walk & Neglect peek-a-boo
-            _clip("left_casual_walk",       "向左散步", LPK_CAT_WALK_NEGLECT, LPK_FLAG_RETURN_IDLE),
-            _clip("left_casual_walkend",    "左步停下", LPK_CAT_WALK_NEGLECT, LPK_FLAG_RETURN_IDLE),
-            _clip("right_casual_walk",      "向右散步", LPK_CAT_WALK_NEGLECT, LPK_FLAG_RETURN_IDLE),
-            _clip("right_casual_walkend",   "右步停下", LPK_CAT_WALK_NEGLECT, LPK_FLAG_RETURN_IDLE),
-            _clip("stand_look_around",      "四处张望", LPK_CAT_WALK_NEGLECT, LPK_FLAG_RETURN_IDLE, anim="stand_casual_look_around"),
-            _clip("stand_casual_hide",      "赌气躲藏", LPK_CAT_WALK_NEGLECT, LPK_FLAG_RETURN_IDLE),
-            _clip("stand_casual_peek_idle", "偷偷瞄看", LPK_CAT_WALK_NEGLECT, LPK_FLAG_LOOP),
-            _clip("stand_screen_peek",      "趴屏偷看", LPK_CAT_WALK_NEGLECT, LPK_FLAG_LOOP,        anim="stand_casual_screen_peek"),
-            _clip("stand_casual_peek_end",  "抓包跳出", LPK_CAT_WALK_NEGLECT, LPK_FLAG_RETURN_IDLE),
+            _clip("left_casual_walk",       "向左散步",     LPK_CAT_WALK_NEGLECT, LPK_FLAG_RETURN_IDLE),
+            _clip("left_casual_walkend",    "左步停下",     LPK_CAT_WALK_NEGLECT, LPK_FLAG_RETURN_IDLE),
+            _clip("right_casual_walk",      "向右散步",     LPK_CAT_WALK_NEGLECT, LPK_FLAG_RETURN_IDLE),
+            _clip("right_casual_walkend",   "右步停下",     LPK_CAT_WALK_NEGLECT, LPK_FLAG_RETURN_IDLE),
+            _clip("stand_look_around",      "四处张望",     LPK_CAT_WALK_NEGLECT, LPK_FLAG_RETURN_IDLE, anim="stand_casual_look_around"),
+            _clip("stand_casual_hide",      "赌气躲藏",     LPK_CAT_WALK_NEGLECT, LPK_FLAG_RETURN_IDLE),
+            _clip("stand_casual_peek_idle", "偷偷瞄看",     LPK_CAT_WALK_NEGLECT, LPK_FLAG_LOOP),
+            _clip("stand_screen_peek",      "趴屏偷看",     LPK_CAT_WALK_NEGLECT, LPK_FLAG_LOOP,        anim="stand_casual_screen_peek"),
+            _clip("stand_casual_peek_end",  "抓包跳出",     LPK_CAT_WALK_NEGLECT, LPK_FLAG_RETURN_IDLE),
             # Track 1 Emotion overlays
             _clip("emo_smile",    "情绪 开心微笑", LPK_CAT_EMOTION, LPK_FLAG_RETURN_IDLE, anim="stand_casual_idle", overlay_anim="emoji_smile_1"),
             _clip("emo_shy",      "情绪 害羞浅笑", LPK_CAT_EMOTION, LPK_FLAG_RETURN_IDLE, anim="stand_casual_idle", overlay_anim="emoji_smile_4"),
@@ -311,6 +349,42 @@ def legacy_preset_to_clips(preset: Sequence[Tuple[str, str, int, int, float]]) -
     return out
 
 
+def apply_custom_outfit_overrides(
+    clips: List[Dict[str, Any]],
+    *,
+    outfit: str = "",
+    hat: str = "",
+    glasses: str = "",
+    sofa: str = "",
+    bedding: str = "",
+) -> List[Dict[str, Any]]:
+    """
+    Apply PC-side custom outfit overrides so Spine WebGL natively composites hair/hat/glasses
+    depth ordering with 100% zero clipping across the entire pack.
+    """
+    out: List[Dict[str, Any]] = []
+    base_override = f"default/{outfit}" if outfit in ("casual", "pajamas") else ""
+    for orig in clips:
+        c = dict(orig)
+        cat = c["category"]
+        anim_name = c["anim"]
+        if base_override and cat not in (LPK_CAT_IDLE_LIE, LPK_CAT_LIE_INTERACT, LPK_CAT_IDLE_SLEEP, LPK_CAT_SLEEP_INTERACT, LPK_CAT_CLOSET_BEDDING):
+            if not (anim_name.startswith("sleep_") or anim_name.startswith("lie_")):
+                c["base_skin"] = base_override
+        if hat and cat != LPK_CAT_CLOSET_HAT:
+            c["hat_skin"] = hat
+        if glasses and cat != LPK_CAT_CLOSET_GLASSES:
+            c["glasses_skin"] = glasses
+        if sofa and cat != LPK_CAT_CLOSET_SOFA:
+            if cat in (LPK_CAT_IDLE_SIT, LPK_CAT_SIT_INTERACT) or anim_name.startswith("sit_") or "sofa" in anim_name:
+                c["sofa_skin"] = sofa
+        if bedding and cat != LPK_CAT_CLOSET_BEDDING:
+            if cat in (LPK_CAT_IDLE_LIE, LPK_CAT_LIE_INTERACT, LPK_CAT_IDLE_SLEEP, LPK_CAT_SLEEP_INTERACT) or anim_name.startswith("sleep_") or anim_name.startswith("lie_"):
+                c["bedding_skin"] = bedding
+        out.append(c)
+    return out
+
+
 def validate_suite_definitions() -> None:
     seen_ids = set()
     for pack in SUITE_PACKS:
@@ -323,6 +397,16 @@ def validate_suite_definitions() -> None:
             seen_ids.add(cid)
             assert 0 <= c["category"] <= 18, f"invalid category {c['category']} for {cid}"
 
+    seen_ov = set()
+    assert 1 <= len(OV_SPRITE_SPECS) <= LPK_OV_MAX_SPRITES
+    for sp in OV_SPRITE_SPECS:
+        sid = sp["id"]
+        assert len(sid.encode("ascii")) <= 19, f"ov sprite id > 19 bytes: {sid}"
+        assert len(sp["label"].encode("utf-8")) <= 19, f"ov sprite label > 19 bytes: {sp['label']}"
+        assert sid not in seen_ov, f"duplicate ov sprite id: {sid}"
+        seen_ov.add(sid)
+        assert sp["slot_type"] in (LPK_OV_SLOT_HAT, LPK_OV_SLOT_GLASSES)
+
 
 def is_valid_existing_lpack(path: pathlib.Path) -> bool:
     if not path.is_file() or path.stat().st_size < 128:
@@ -334,6 +418,202 @@ def is_valid_existing_lpack(path: pathlib.Path) -> bool:
         return magic == LPK_MAGIC and ver == LPK_VERSION and 1 <= cnt <= LPK_MAX_CLIPS and toff == 64
     except Exception:
         return False
+
+
+def encode_rgba_png_pure(rgba: bytes, width: int, height: int) -> bytes:
+    """Pure Python standard-library RGBA PNG encoder (zero pip dependencies)."""
+    def _chunk(ctype: bytes, data: bytes) -> bytes:
+        crc = binascii.crc32(ctype + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
+
+    stride = width * 4
+    raw_rows = bytearray()
+    for y in range(height):
+        raw_rows.append(0)  # Filter type 0 (None)
+        off = y * stride
+        raw_rows.extend(rgba[off : off + stride])
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    idat = zlib.compress(bytes(raw_rows), level=9)
+    return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", idat) + _chunk(b"IEND", b"")
+
+
+def crop_and_encode_sprite_png(
+    rgba_bytes: bytes,
+    width: int,
+    height: int,
+    ref_x_px: float,
+    ref_y_px: float,
+    max_dim: int = 180,
+) -> Optional[Tuple[int, int, int, int, bytes]]:
+    """
+    Un-premultiply WebGL Spine RGBA output, crop tight bounding box where alpha > 4
+    (with 2px AA padding), proportionally downscale to <= max_dim if needed, and
+    compute exact (w, h, pivot_x, pivot_y, png_bytes).
+    """
+    if len(rgba_bytes) < width * height * 4:
+        return None
+
+    # Find tight alpha > 4 bounding box
+    min_x, min_y = width, height
+    max_x, max_y = -1, -1
+    stride = width * 4
+    for y in range(height):
+        row_off = y * stride
+        for x in range(width):
+            if rgba_bytes[row_off + x * 4 + 3] > 4:
+                if x < min_x:
+                    min_x = x
+                if x > max_x:
+                    max_x = x
+                if y < min_y:
+                    min_y = y
+                if y > max_y:
+                    max_y = y
+
+    if max_x < min_x or max_y < min_y:
+        return None
+
+    min_x = max(0, min_x - 2)
+    min_y = max(0, min_y - 2)
+    max_x = min(width - 1, max_x + 2)
+    max_y = min(height - 1, max_y + 2)
+
+    cw = max_x - min_x + 1
+    ch = max_y - min_y + 1
+    piv_x = ref_x_px - float(min_x)
+    piv_y = ref_y_px - float(min_y)
+
+    # Extract cropped buffer and un-premultiply RGB so straight-alpha SRC_OVER has zero dark fringe
+    cropped = bytearray(cw * ch * 4)
+    dst_i = 0
+    for y in range(min_y, max_y + 1):
+        row_off = y * stride + min_x * 4
+        for x in range(cw):
+            si = row_off + x * 4
+            r = rgba_bytes[si]
+            g = rgba_bytes[si + 1]
+            b = rgba_bytes[si + 2]
+            a = rgba_bytes[si + 3]
+            if a == 0:
+                cropped[dst_i] = 0
+                cropped[dst_i + 1] = 0
+                cropped[dst_i + 2] = 0
+                cropped[dst_i + 3] = 0
+            elif a < 255:
+                cropped[dst_i] = min(255, (r * 255 + (a >> 1)) // a)
+                cropped[dst_i + 1] = min(255, (g * 255 + (a >> 1)) // a)
+                cropped[dst_i + 2] = min(255, (b * 255 + (a >> 1)) // a)
+                cropped[dst_i + 3] = a
+            else:
+                cropped[dst_i] = r
+                cropped[dst_i + 1] = g
+                cropped[dst_i + 2] = b
+                cropped[dst_i + 3] = 255
+            dst_i += 4
+
+    out_w, out_h = cw, ch
+    out_rgba = bytes(cropped)
+    if cw > max_dim or ch > max_dim:
+        scale = min(max_dim / float(cw), max_dim / float(ch))
+        out_w = max(1, int(round(cw * scale)))
+        out_h = max(1, int(round(ch * scale)))
+        piv_x *= out_w / float(cw)
+        piv_y *= out_h / float(ch)
+        try:
+            from PIL import Image
+
+            im = Image.frombytes("RGBA", (cw, ch), out_rgba)
+            im = im.resize((out_w, out_h), Image.Resampling.LANCZOS)
+            out_rgba = im.tobytes()
+        except ImportError:
+            # Pure Python bilinear fallback resize
+            resized = bytearray(out_w * out_h * 4)
+            for dy in range(out_h):
+                sy = min(ch - 1, int(dy * ch / out_h))
+                for dx in range(out_w):
+                    sx = min(cw - 1, int(dx * cw / out_w))
+                    si = (sy * cw + sx) * 4
+                    di = (dy * out_w + dx) * 4
+                    resized[di : di + 4] = out_rgba[si : si + 4]
+            out_rgba = bytes(resized)
+
+    png_bytes = encode_rgba_png_pure(out_rgba, out_w, out_h)
+    return out_w, out_h, int(round(piv_x)), int(round(piv_y)), png_bytes
+
+
+def generate_mock_ov_sprites() -> List[Dict[str, Any]]:
+    """Generate 19 compact valid RGBA PNG mock overlay sprites (zero PIL dependency)."""
+    sprites: List[Dict[str, Any]] = []
+    for idx, sp in enumerate(OV_SPRITE_SPECS):
+        w, h = 64, 48 if sp["slot_type"] == LPK_OV_SLOT_HAT else 32
+        buf = bytearray(w * h * 4)
+        # Distinct pastel RGB per sprite
+        r = 120 + ((idx * 37) % 130)
+        g = 110 + ((idx * 53) % 135)
+        b = 140 + ((idx * 71) % 115)
+        if sp["slot_type"] == LPK_OV_SLOT_HAT:
+            # Cute hat/cat-ear silhouette
+            for y in range(6, h - 6):
+                for x in range(8, w - 8):
+                    dx = (x - w / 2.0) / (w * 0.36)
+                    dy = (y - h * 0.65) / (h * 0.42)
+                    in_dome = (dx * dx + dy * dy <= 1.0)
+                    in_ear = (y < h * 0.55) and (abs(x - w * 0.28) < (y * 0.55) or abs(x - w * 0.72) < (y * 0.55))
+                    if in_dome or in_ear:
+                        off = (y * w + x) * 4
+                        buf[off : off + 4] = bytes((r, g, b, 235))
+            piv_x, piv_y = w // 2, h - 4
+        else:
+            # Glasses twin-lens silhouette
+            for y in range(6, h - 6):
+                for x in range(6, w - 6):
+                    l_d = ((x - w * 0.30) ** 2 + (y - h * 0.50) ** 2) ** 0.5
+                    r_d = ((x - w * 0.70) ** 2 + (y - h * 0.50) ** 2) ** 0.5
+                    bridge = (abs(y - h * 0.45) <= 2 and w * 0.42 <= x <= w * 0.58)
+                    if l_d <= 10.5 or r_d <= 10.5 or bridge:
+                        off = (y * w + x) * 4
+                        a = 240 if (l_d >= 7.5 and r_d >= 7.5) or bridge else 120
+                        buf[off : off + 4] = bytes((r, g, b, a))
+            piv_x, piv_y = w // 2, h // 2
+        png_bytes = encode_rgba_png_pure(bytes(buf), w, h)
+        sprites.append(
+            {
+                "id": sp["id"],
+                "label": sp["label"],
+                "slot_type": sp["slot_type"],
+                "w": w,
+                "h": h,
+                "pivot_x": piv_x,
+                "pivot_y": piv_y,
+                "png_bytes": png_bytes,
+            }
+        )
+    return sprites
+
+
+def generate_mock_head_track(clip_spec: Dict[str, Any], frame_count: int) -> List[Tuple[int, int, int, int]]:
+    """Generate realistic mock per-frame lpk_head_pose_t list for CI/unit testing."""
+    anim = clip_spec["anim"]
+    hidden = (
+        anim.startswith("sleep_")
+        or anim.startswith("lie_")
+        or anim.startswith("left_")
+        or anim.startswith("right_")
+        or "hide" in anim
+    )
+    if hidden:
+        return [(0, 0, 0, 0)] * frame_count
+
+    poses: List[Tuple[int, int, int, int]] = []
+    for f in range(frame_count):
+        phase = (2.0 * math.pi * f) / max(1, frame_count)
+        x_q4 = int(round((180.0 + 3.0 * math.sin(phase)) * 16.0))
+        y_q4 = int(round((205.0 + 2.0 * math.cos(phase)) * 16.0))
+        rot_q4 = int(round((2.5 * math.sin(phase)) * 16.0))
+        scale_q8 = 256
+        poses.append((x_q4, y_q4, rot_q4, scale_q8))
+    return poses
 
 
 def split_annexb_access_units(bitstream: bytes) -> List[bytes]:
@@ -386,6 +666,17 @@ def split_annexb_access_units(bitstream: bytes) -> List[bytes]:
     return aus
 
 
+def _utf8_pad(text: str, total_len: int) -> bytes:
+    raw = text.encode("utf-8")[: total_len - 1]
+    while True:
+        try:
+            raw.decode("utf-8")
+            break
+        except UnicodeDecodeError:
+            raw = raw[:-1]
+    return raw.ljust(total_len, b"\x00")
+
+
 def pack_lpk1(
     out_path: pathlib.Path,
     clips_data: List[Dict[str, Any]],
@@ -394,6 +685,8 @@ def pack_lpk1(
     fps_num: int = 60,
     fps_den: int = 1,
     pack_name: str = "Lilith 60FPS Spine Pack",
+    ov_sprites: Optional[List[Dict[str, Any]]] = None,
+    ov_tracks: Optional[List[Optional[List[Tuple[int, int, int, int]]]]] = None,
 ) -> None:
     if not clips_data or len(clips_data) > LPK_MAX_CLIPS:
         raise ValueError(f"clip_count must be 1..{LPK_MAX_CLIPS}, got {len(clips_data)}")
@@ -419,15 +712,7 @@ def pack_lpk1(
     for idx, c in enumerate(clips_data):
         aus: List[bytes] = c["aus"]
         id_b = c["id"].encode("ascii")[:23].ljust(24, b"\x00")
-        lbl_b = c["label"].encode("utf-8")[:23]
-        while True:
-            try:
-                lbl_b.decode("utf-8")
-                break
-            except UnicodeDecodeError:
-                lbl_b = lbl_b[:-1]
-        lbl_b = lbl_b.ljust(24, b"\x00")
-
+        lbl_b = _utf8_pad(c["label"], 24)
         data_sz = sum(len(au) for au in aus)
         entries_bin.extend(
             struct.pack(
@@ -446,15 +731,6 @@ def pack_lpk1(
             tables_bin.extend(struct.pack("<I", len(au)))
             payloads_bin.extend(au)
 
-    name_b = pack_name.encode("utf-8")[:35]
-    while True:
-        try:
-            name_b.decode("utf-8")
-            break
-        except UnicodeDecodeError:
-            name_b = name_b[:-1]
-    name_b = name_b.ljust(36, b"\x00")
-
     hdr = struct.pack(
         "<IHHHHHHIII36s",
         LPK_MAGIC,
@@ -467,10 +743,93 @@ def pack_lpk1(
         clip_count,
         table_offset,
         0,
-        name_b,
+        _utf8_pad(pack_name, 36),
     )
     assert len(hdr) == 64
     assert len(entries_bin) == clip_count * 64
+
+    # Optional LOV1 real-time overlay trailer (located at EOF - 16)
+    ov_trailer = bytearray()
+    if ov_sprites:
+        if len(ov_sprites) > LPK_OV_MAX_SPRITES:
+            raise ValueError(f"ov_sprites count exceeds {LPK_OV_MAX_SPRITES}")
+
+        def _align4() -> None:
+            nonlocal cursor
+            pad = (-cursor) & 3
+            if pad:
+                ov_trailer.extend(b"\x00" * pad)
+                cursor += pad
+
+        _align4()
+        sprite_entries = bytearray()
+        for sp in ov_sprites:
+            png_bytes: bytes = sp["png_bytes"]
+            sp_off = cursor
+            ov_trailer.extend(png_bytes)
+            cursor += len(png_bytes)
+            _align4()
+            sp_id_b = sp["id"].encode("ascii")[:19].ljust(20, b"\x00")
+            sp_lbl_b = _utf8_pad(sp["label"], 20)
+            sprite_entries.extend(
+                struct.pack(
+                    "<20s20sBBHHhhHIII",
+                    sp_id_b,
+                    sp_lbl_b,
+                    int(sp["slot_type"]) & 0xFF,
+                    0,
+                    int(sp["w"]) & 0xFFFF,
+                    int(sp["h"]) & 0xFFFF,
+                    int(sp["pivot_x"]),
+                    int(sp["pivot_y"]),
+                    0,
+                    sp_off,
+                    len(png_bytes),
+                    0,
+                )
+            )
+
+        assert len(sprite_entries) == len(ov_sprites) * 64
+        _align4()
+        sprite_off = cursor
+        ov_trailer.extend(sprite_entries)
+        cursor += len(sprite_entries)
+
+        _align4()
+        track_offs: List[int] = []
+        for idx, c in enumerate(clips_data):
+            fcnt = len(c["aus"])
+            tr = ov_tracks[idx] if (ov_tracks and idx < len(ov_tracks)) else None
+            if tr and len(tr) > 0:
+                # Pad or trim defensively to exact AU frame_count
+                norm_tr = list(tr[:fcnt])
+                while len(norm_tr) < fcnt:
+                    norm_tr.append(norm_tr[-1])
+                track_offs.append(cursor)
+                for x_q4, y_q4, rot_q4, scale_q8 in norm_tr:
+                    ov_trailer.extend(
+                        struct.pack(
+                            "<hhhH",
+                            max(-32768, min(32767, int(x_q4))),
+                            max(-32768, min(32767, int(y_q4))),
+                            max(-32768, min(32767, int(rot_q4))),
+                            max(0, min(65535, int(scale_q8))),
+                        )
+                    )
+                cursor += fcnt * 8
+            else:
+                track_offs.append(0)
+
+        _align4()
+        track_tab_off = cursor
+        for off in track_offs:
+            ov_trailer.extend(struct.pack("<I", off))
+        cursor += len(track_offs) * 4
+
+        footer = struct.pack("<IIII", LPK_OV_MAGIC, sprite_off, len(ov_sprites), track_tab_off)
+        assert len(footer) == 16
+        ov_trailer.extend(footer)
+        cursor += 16
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_out = out_path.with_suffix(out_path.suffix + ".tmp")
@@ -479,6 +838,8 @@ def pack_lpk1(
         f.write(entries_bin)
         f.write(tables_bin)
         f.write(payloads_bin)
+        if ov_trailer:
+            f.write(ov_trailer)
     tmp_out.replace(out_path)
 
 
@@ -627,10 +988,18 @@ def _read_exact(stream, length: int) -> bytes:
     return bytes(buf)
 
 
-def make_baker_html(width: int, height: int, fps: int, packs_spec: List[Dict[str, Any]]) -> str:
+def make_baker_html(
+    width: int,
+    height: int,
+    fps: int,
+    packs_spec: List[Dict[str, Any]],
+    with_overlays: bool = False,
+) -> str:
     spec_json = json.dumps(packs_spec, ensure_ascii=False)
+    ov_json = json.dumps(OV_SPRITE_SPECS if with_overlays else [], ensure_ascii=False)
+    ov_flag = "true" if with_overlays else "false"
     return f"""<!doctype html>
-<html><head><meta charset="utf-8"><title>Lilith 60FPS Suite Baker</title></head>
+<html><head><meta charset="utf-8"><title>Lilith 60FPS Baker</title></head>
 <body style="margin:0;background:#080c12;overflow:hidden">
 <canvas id="c" width="{width}" height="{height}" style="width:{width}px;height:{height}px"></canvas>
 <script type="module">
@@ -638,6 +1007,8 @@ import * as spine from './spine-webgl.min.js';
 
 const W = {width}, H = {height}, FPS = {fps};
 const PACKS = {spec_json};
+const WITH_OVERLAYS = {ov_flag};
+const OV_SPRITES = {ov_json};
 
 function suggestOutfit(animName) {{
   if (animName.includes('_pajamas_') || animName.startsWith('sleep_') || animName.startsWith('lie_')) {{
@@ -677,6 +1048,16 @@ function unionBounds(a, b) {{
   return {{ x: minX, y: minY, width: maxX - minX, height: maxY - minY }};
 }}
 
+function wrap180(deg) {{
+  let d = ((deg + 180) % 360 + 360) % 360 - 180;
+  return d;
+}}
+
+function clampInt(v, lo, hi) {{
+  const n = Math.round(v);
+  return n < lo ? lo : (n > hi ? hi : n);
+}}
+
 async function postJson(url, obj) {{
   let lastErr = null;
   for (let attempt = 0; attempt < 4; attempt++) {{
@@ -696,28 +1077,39 @@ async function postJson(url, obj) {{
   throw lastErr || new Error('POST ' + url + ' failed');
 }}
 
-async function postFrame(rgbaBytes) {{
+async function postBinary(url, rgbaBytes) {{
   let lastErr = null;
   for (let attempt = 0; attempt < 4; attempt++) {{
     try {{
-      const r = await fetch('/api/frame', {{
+      const r = await fetch(url, {{
         method: 'POST',
         headers: {{ 'Content-Type': 'application/octet-stream' }},
         body: rgbaBytes,
       }});
       if (r.ok) return;
-      lastErr = new Error('POST /api/frame failed: ' + r.status);
+      lastErr = new Error('POST ' + url + ' failed: ' + r.status);
     }} catch (err) {{
       lastErr = err;
     }}
     if (attempt < 3) await new Promise((res) => setTimeout(res, 100));
   }}
-  throw lastErr || new Error('POST /api/frame failed after retries');
+  throw lastErr || new Error('POST ' + url + ' failed after retries');
 }}
 
 const canvasEl = document.getElementById('c');
 const rawRow = new Uint8Array(W * H * 4);
 const flipped = new Uint8Array(W * H * 4);
+
+function readFlippedRGBA(gl) {{
+  gl.finish();
+  gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, rawRow);
+  const rowBytes = W * 4;
+  for (let y = 0; y < H; y++) {{
+    const srcOff = (H - 1 - y) * rowBytes;
+    flipped.set(rawRow.subarray(srcOff, srcOff + rowBytes), y * rowBytes);
+  }}
+  return flipped;
+}}
 
 const app = {{
   loadAssets(canvas) {{
@@ -744,6 +1136,111 @@ const app = {{
         const gl = canvas.context.gl;
         const renderer = canvas.renderer;
         const cam = renderer.camera;
+
+        // Reference head anchor for LOV1 real-time overlay export & per-frame pose tracking
+        let refXpx = W / 2, refYpx = H * 0.35, refRot = 0, refScaleWorldToPx = 1.0;
+        const refCamX = baseBounds.x + baseBounds.width / 2;
+        const refCamY = baseBounds.y + baseBounds.height / 2;
+        const refCamZoom = Math.max(baseBounds.width / W, baseBounds.height / H) * 1.06;
+
+        if (WITH_OVERLAYS) {{
+          const refCombined = new spine.Skin('lilith-ov-ref');
+          for (const sn of ['default/casual', 'acc/sunglasses', 'default/hat_none', 'default/sofa']) {{
+            const s = data.findSkin(sn);
+            if (s) refCombined.addSkin(s);
+          }}
+          skeleton.setSkin(refCombined);
+          skeleton.setToSetupPose();
+          skeleton.setSlotsToSetupPose();
+          const refState = new spine.AnimationState(stateData);
+          if (data.findAnimation('stand_casual_idle')) {{
+            refState.setAnimation(0, 'stand_casual_idle', true);
+            refState.apply(skeleton);
+          }}
+          skeleton.updateWorldTransform(spine.Physics.update);
+
+          const refSlot = skeleton.findSlot('front_sp_sunglasses');
+          const refBone = (refSlot && refSlot.bone) ? refSlot.bone : skeleton.findBone('front_head');
+          if (refBone) {{
+            refXpx = (refBone.worldX - refCamX) / refCamZoom + W / 2;
+            refYpx = H / 2 - (refBone.worldY - refCamY) / refCamZoom;
+            refRot = refBone.getWorldRotationX();
+            const sx = Math.abs(refBone.getWorldScaleX());
+            refScaleWorldToPx = (sx > 1e-4 ? sx : 1.0) / refCamZoom;
+          }}
+
+          // Collect default/hat_none slot indices so cat/dog ears do not duplicate hair bows
+          const hatNoneSlotSet = new Set();
+          const hatNoneSkin = data.findSkin('default/hat_none');
+          if (hatNoneSkin && typeof hatNoneSkin.getAttachments === 'function') {{
+            for (const att of hatNoneSkin.getAttachments()) {{
+              hatNoneSlotSet.add(att.slotIndex);
+            }}
+          }}
+
+          // Export all 19 transparent RGBA overlay sprites on transparent WebGL canvas
+          for (const sp of OV_SPRITES) {{
+            const targetSkin = data.findSkin(sp.skin);
+            if (!targetSkin) {{
+              await postJson('/api/ov_sprite_skip', {{ id: sp.id, skin: sp.skin }});
+              continue;
+            }}
+            const spCombined = new spine.Skin('lilith-ov-sp');
+            const casualSkin = data.findSkin('default/casual');
+            if (casualSkin) spCombined.addSkin(casualSkin);
+            spCombined.addSkin(targetSkin);
+
+            skeleton.setSkin(spCombined);
+            skeleton.setToSetupPose();
+            skeleton.setSlotsToSetupPose();
+            const spState = new spine.AnimationState(stateData);
+            if (data.findAnimation('stand_casual_idle')) {{
+              spState.setAnimation(0, 'stand_casual_idle', true);
+              spState.apply(skeleton);
+            }}
+            skeleton.updateWorldTransform(spine.Physics.update);
+
+            const allowedSlots = new Set();
+            if (typeof targetSkin.getAttachments === 'function') {{
+              for (const att of targetSkin.getAttachments()) {{
+                if (sp.skip_hat_none && hatNoneSlotSet.has(att.slotIndex)) continue;
+                allowedSlots.add(att.slotIndex);
+              }}
+            }}
+            for (const slot of skeleton.slots) {{
+              if (!allowedSlots.has(slot.data.index)) {{
+                slot.setAttachment(null);
+                slot.color.a = 0;
+              }}
+            }}
+
+            gl.viewport(0, 0, W, H);
+            cam.viewportWidth = W;
+            cam.viewportHeight = H;
+            cam.position.x = refCamX;
+            cam.position.y = refCamY;
+            cam.position.z = 0;
+            cam.zoom = refCamZoom;
+            cam.update();
+
+            canvas.clear(0.0, 0.0, 0.0, 0.0);
+            renderer.begin();
+            renderer.drawSkeleton(skeleton, true);
+            renderer.end();
+
+            await postJson('/api/ov_sprite_begin', {{
+              id: sp.id,
+              label: sp.label,
+              slot_type: sp.slot_type,
+              ref_x: refXpx,
+              ref_y: refYpx,
+            }});
+            await postBinary('/api/ov_sprite_rgba', readFlippedRGBA(gl));
+          }}
+        }}
+
+        // Lightweight tracking skeleton for per-frame head pose extraction
+        const trackSkeleton = WITH_OVERLAYS ? new spine.Skeleton(data) : null;
 
         for (const pack of PACKS) {{
           await postJson('/api/pack_begin', {{
@@ -798,8 +1295,24 @@ const app = {{
               animState.setAnimation(1, overlayName, true);
             }}
 
-            // Camera framing: dynamic bounds for sit/sleep/lie; stable baseBounds for stand,
-            // with anti-crop expansion if show_* / peek / hide exceeds baseBounds.
+            // Prepare tracking skeleton (same outfit + acc/sunglasses) for head bone visibility & pose
+            let trackState = null;
+            let trackSlot = null;
+            if (trackSkeleton) {{
+              const trCombined = new spine.Skin('lilith-track');
+              const baseOutfit = spec.base_skin || suggestOutfit(animName);
+              for (const sn of [baseOutfit, 'acc/sunglasses', 'default/hat_none', 'default/sofa']) {{
+                const s = data.findSkin(sn);
+                if (s) trCombined.addSkin(s);
+              }}
+              trackSkeleton.setSkin(trCombined);
+              trackSkeleton.setToSetupPose();
+              trackSkeleton.setSlotsToSetupPose();
+              trackState = new spine.AnimationState(stateData);
+              trackState.setAnimation(0, animName, isLoop);
+              trackSlot = trackSkeleton.findSlot('front_sp_sunglasses');
+            }}
+
             let clipBounds = baseBounds;
             const isDynamicPose =
               animName.startsWith('sit_') || animName.startsWith('sleep_') || animName.startsWith('lie_');
@@ -820,9 +1333,13 @@ const app = {{
               }}
             }}
 
+            const clipPoses = [];
             const dt = 1.0 / FPS;
             for (let f = 0; f < totalFrames; f++) {{
-              if (f > 0) animState.update(dt);
+              if (f > 0) {{
+                animState.update(dt);
+                if (trackState) trackState.update(dt);
+              }}
               animState.apply(skeleton);
               skeleton.updateWorldTransform(spine.Physics.update);
 
@@ -835,21 +1352,43 @@ const app = {{
               cam.zoom = Math.max(clipBounds.width / W, clipBounds.height / H) * 1.06;
               cam.update();
 
+              if (trackSkeleton && trackState) {{
+                trackState.apply(trackSkeleton);
+                trackSkeleton.updateWorldTransform(spine.Physics.update);
+                if (trackSlot && trackSlot.bone && trackSlot.bone.active &&
+                    trackSlot.getAttachment() && trackSlot.color.a > 0.1) {{
+                  const b = trackSlot.bone;
+                  const xPx = (b.worldX - cam.position.x) / cam.zoom + W / 2;
+                  const yPx = H / 2 - (b.worldY - cam.position.y) / cam.zoom;
+                  const rotDelta = wrap180(b.getWorldRotationX() - refRot);
+                  const sx = Math.abs(b.getWorldScaleX());
+                  const relScale = (sx / cam.zoom) / refScaleWorldToPx;
+                  if (xPx >= -100 && xPx <= W + 100 && yPx >= -100 && yPx <= H + 100 && relScale > 0.05) {{
+                    clipPoses.push([
+                      clampInt(xPx * 16, -32768, 32767),
+                      clampInt(yPx * 16, -32768, 32767),
+                      clampInt(-rotDelta * 16, -32768, 32767),
+                      clampInt(relScale * 256, 16, 1024),
+                    ]);
+                  }} else {{
+                    clipPoses.push([0, 0, 0, 0]);
+                  }}
+                }} else {{
+                  clipPoses.push([0, 0, 0, 0]);
+                }}
+              }}
+
               canvas.clear(0.033, 0.047, 0.070, 1.0);
               renderer.begin();
               renderer.drawSkeleton(skeleton, true);
               renderer.end();
 
-              gl.finish();
-              gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, rawRow);
-              const rowBytes = W * 4;
-              for (let y = 0; y < H; y++) {{
-                const srcOff = (H - 1 - y) * rowBytes;
-                flipped.set(rawRow.subarray(srcOff, srcOff + rowBytes), y * rowBytes);
-              }}
-              await postFrame(flipped);
+              await postBinary('/api/frame', readFlippedRGBA(gl));
             }}
-            await postJson('/api/clip_end', {{ id: spec.id }});
+            await postJson('/api/clip_end', {{
+              id: spec.id,
+              poses: WITH_OVERLAYS ? clipPoses : null,
+            }});
           }}
 
           await postJson('/api/pack_end', {{ key: pack.key, filename: pack.filename }});
@@ -869,7 +1408,7 @@ const app = {{
 
 new spine.SpineCanvas(canvasEl, {{
   app,
-  webglConfig: {{ alpha: false, antialias: true, preserveDrawingBuffer: true }},
+  webglConfig: {{ alpha: true, premultipliedAlpha: false, antialias: true, preserveDrawingBuffer: true }},
 }});
 </script>
 </body></html>"""
@@ -884,6 +1423,7 @@ def bake_packs_from_spine_package(
     crf: int,
     browser_path: str,
     out_icon_path: Optional[pathlib.Path] = None,
+    with_overlays: bool = False,
 ) -> List[Tuple[pathlib.Path, int, int]]:
     preview_dir = package_dir / "Preview"
     if not (preview_dir / "assets" / "Lilith.skel").is_file():
@@ -902,21 +1442,26 @@ def bake_packs_from_spine_package(
         for job in pack_jobs
     ]
     job_by_key = {job["key"]: job for job in pack_jobs}
-    baker_html = make_baker_html(width, height, fps, packs_spec).encode("utf-8")
+    baker_html = make_baker_html(
+        width, height, fps, packs_spec, with_overlays=with_overlays
+    ).encode("utf-8")
 
     done_evt = threading.Event()
     err_holder: List[str] = []
     results: List[Tuple[pathlib.Path, int, int]] = []
+    ov_sprites_baked: List[Dict[str, Any]] = []
     state_lock = threading.Lock()
     cur_state: Dict[str, Any] = {
         "pack_key": None,
         "pack_clips": [],
+        "pack_tracks": [],
         "proc": None,
         "stdout_chunks": [],
         "reader": None,
         "meta": None,
         "frame_idx": 0,
         "icon_saved": False,
+        "ov_meta": None,
     }
 
     def start_ffmpeg() -> Tuple[subprocess.Popen, List[bytes], threading.Thread]:
@@ -1024,11 +1569,54 @@ def bake_packs_from_spine_package(
                 self.end_headers()
                 return
 
+            if self.path == "/api/ov_sprite_rgba":
+                with state_lock:
+                    om = cur_state["ov_meta"]
+                    if om is not None:
+                        cropped = crop_and_encode_sprite_png(
+                            body,
+                            width,
+                            height,
+                            float(om["ref_x"]),
+                            float(om["ref_y"]),
+                            max_dim=180,
+                        )
+                        if cropped is not None:
+                            sw, sh, px, py, png_b = cropped
+                            ov_sprites_baked.append(
+                                {
+                                    "id": om["id"],
+                                    "label": om["label"],
+                                    "slot_type": int(om["slot_type"]),
+                                    "w": sw,
+                                    "h": sh,
+                                    "pivot_x": px,
+                                    "pivot_y": py,
+                                    "png_bytes": png_b,
+                                }
+                            )
+                            print(
+                                f"  [ov] {om['id']} ({om['label']}): "
+                                f"{sw}x{sh} pivot=({px},{py}) png={len(png_b)} B"
+                            )
+                        else:
+                            print(f"  [ov-warn] {om['id']} rendered empty alpha, skipped")
+                        cur_state["ov_meta"] = None
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+
             payload = json.loads(body.decode("utf-8")) if body else {}
             with state_lock:
-                if self.path == "/api/pack_begin":
+                if self.path == "/api/ov_sprite_begin":
+                    cur_state["ov_meta"] = payload
+                elif self.path == "/api/ov_sprite_skip":
+                    print(f"  [ov-skip] missing skin '{payload.get('skin')}' for '{payload.get('id')}'")
+                elif self.path == "/api/pack_begin":
                     cur_state["pack_key"] = payload["key"]
                     cur_state["pack_clips"] = []
+                    cur_state["pack_tracks"] = []
                     print(f"\n[pack] === Baking {payload['filename']} ({payload['pack_name']}) ===")
                 elif self.path == "/api/clip_begin":
                     proc, chunks, reader = start_ffmpeg()
@@ -1068,6 +1656,13 @@ def bake_packs_from_spine_package(
                                 "aus": aus,
                             }
                         )
+                        raw_poses = payload.get("poses")
+                        if with_overlays and isinstance(raw_poses, list):
+                            cur_state["pack_tracks"].append(
+                                [(int(p[0]), int(p[1]), int(p[2]), int(p[3])) for p in raw_poses]
+                            )
+                        else:
+                            cur_state["pack_tracks"].append(None)
                         print(f"         -> {len(aus)} AUs, {len(h264_bytes) / 1024:.1f} KiB")
                     cur_state.update(
                         proc=None,
@@ -1081,6 +1676,7 @@ def bake_packs_from_spine_package(
                 elif self.path == "/api/pack_end":
                     pk = cur_state["pack_key"]
                     clips_done = cur_state["pack_clips"]
+                    tracks_done = cur_state["pack_tracks"]
                     job = job_by_key[pk]
                     if clips_done:
                         pack_lpk1(
@@ -1091,16 +1687,20 @@ def bake_packs_from_spine_package(
                             fps_num=fps,
                             fps_den=1,
                             pack_name=job["pack_name"],
+                            ov_sprites=ov_sprites_baked if (with_overlays and ov_sprites_baked) else None,
+                            ov_tracks=tracks_done if (with_overlays and ov_sprites_baked) else None,
                         )
                         sz = job["out_path"].stat().st_size
                         results.append((job["out_path"], len(clips_done), sz))
+                        ov_note = f", LOV1={len(ov_sprites_baked)} sprites" if (with_overlays and ov_sprites_baked) else ""
                         print(
                             f"[pack] SAVED {job['out_path'].name}: "
-                            f"{len(clips_done)} clips, {sz / (1024 * 1024):.2f} MiB"
+                            f"{len(clips_done)} clips{ov_note}, {sz / (1024 * 1024):.2f} MiB"
                         )
                     else:
                         err_holder.append(f"Pack {job['out_path'].name} produced 0 clips")
                     cur_state["pack_clips"] = []
+                    cur_state["pack_tracks"] = []
                 elif self.path == "/api/done":
                     done_evt.set()
                 elif self.path == "/api/error":
@@ -1137,7 +1737,7 @@ def bake_packs_from_spine_package(
             f"--window-size={width},{height}",
             url,
         ]
-        print(f"[bake] launching headless browser ({len(pack_jobs)} pack(s)): {browser_exe}")
+        print(f"[bake] launching headless browser ({len(pack_jobs)} pack(s), overlays={with_overlays}): {browser_exe}")
         browser_proc = subprocess.Popen(
             browser_cmd,
             stdout=subprocess.DEVNULL,
@@ -1178,25 +1778,27 @@ def parse_pack_filter(raw: str) -> Optional[set]:
 def print_summary(results: List[Tuple[pathlib.Path, int, int]], elapsed_s: float) -> None:
     total_clips = sum(r[1] for r in results)
     total_bytes = sum(r[2] for r in results)
-    print("\n================ LILITH SUITE BAKE SUMMARY ================")
+    print("\n================ LILITH BAKE SUMMARY ================")
     for p, cnt, sz in results:
         print(f"  {p.name:<32s} | {cnt:3d} clips | {sz / (1024 * 1024):6.2f} MiB ({sz} B)")
-    print("-----------------------------------------------------------")
+    print("-----------------------------------------------------")
     print(
         f"  TOTAL: {len(results)} pack(s), {total_clips} clips, "
         f"{total_bytes / (1024 * 1024):.2f} MiB ({total_bytes} B) in {elapsed_s:.2f}s"
     )
-    print("===========================================================")
+    print("=====================================================")
 
 
 def main() -> int:
     validate_suite_definitions()
 
-    ap = argparse.ArgumentParser(description="Lilith 60 FPS Spine-to-LPK1 Offline Baker")
+    ap = argparse.ArgumentParser(description="Lilith 60 FPS Spine-to-LPK1+LOV1 Offline Baker")
     ap.add_argument("--package", default="", help="Path to Lilith_Spine_Package directory")
     ap.add_argument("--out", default="", help="Single-pack output lilith.lpack file path")
     ap.add_argument("--out-dir", default="", help="Modular suite output directory (e.g. packs/)")
-    ap.add_argument("--suite", choices=("", "all"), default="", help="Modular multi-pack suite mode ('all')")
+    ap.add_argument("--suite", choices=("", "all"), default="", help="Full suite mode ('all')")
+    ap.add_argument("--single-file", action="store_true", help="Combine suite clips into one single .lpack (--out)")
+    ap.add_argument("--with-overlays", action="store_true", help="Embed LOV1 19 transparent accessory PNGs + per-frame head tracking")
     ap.add_argument("--packs", default="", help="Comma-separated pack keys to bake (e.g. 01,04,05)")
     ap.add_argument("--only", default="", help="Filter pack keys when using --suite all (e.g. 01,04)")
     ap.add_argument("--skip-existing", action="store_true", help="Skip already valid non-empty .lpack files")
@@ -1207,20 +1809,61 @@ def main() -> int:
     ap.add_argument("--height", type=int, default=640, help="Output video height (default 640)")
     ap.add_argument("--browser", default="", help="Optional custom msedge/chrome executable path")
     ap.add_argument("--out-icon", default="", help="Optional 64x64 PNG icon cropped from stand_casual_idle frame 0")
-    ap.add_argument("--mock", action="store_true", help="Generate valid 60 FPS test LPK1 via ffmpeg testsrc2")
+    # Custom zero-clipping native outfit customization
+    ap.add_argument("--outfit", choices=("", "casual", "pajamas"), default="", help="Override main outfit skin")
+    ap.add_argument("--hat", default="", help="Override hat skin natively across clips (e.g. acc/blackcat)")
+    ap.add_argument("--glasses", default="", help="Override glasses skin natively across clips (e.g. acc/sunglasses)")
+    ap.add_argument("--sofa", default="", help="Override sofa skin natively on sit clips (e.g. acc/sofa_princess)")
+    ap.add_argument("--bedding", default="", help="Override bedding skin natively on sleep/lie clips")
+    ap.add_argument("--pack-name", default="", help="Custom UTF-8 pack title stored in LPK1 header")
+    ap.add_argument("--mock", action="store_true", help="Generate valid 60 FPS test LPK1(+LOV1) via ffmpeg testsrc2")
     args = ap.parse_args()
 
-    is_suite_mode = bool(args.suite == "all" or args.packs or args.out_dir)
+    key_filter = parse_pack_filter(args.only) or parse_pack_filter(args.packs)
+    is_suite_selected = bool(args.suite == "all" or args.packs)
+    is_single_suite = bool(args.single_file and (is_suite_selected or not args.out_dir))
+    is_modular_dir = bool((is_suite_selected or args.out_dir) and not args.single_file)
+
     pack_jobs: List[Dict[str, Any]] = []
     skipped_results: List[Tuple[pathlib.Path, int, int]] = []
 
-    if is_suite_mode:
+    if is_single_suite:
+        if not args.out:
+            ap.error("--single-file 模式必须提供 --out <lilith.lpack路径>")
+        combined_clips: List[Dict[str, Any]] = []
+        for pack in SUITE_PACKS:
+            if key_filter is not None and pack["key"] not in key_filter:
+                continue
+            for c in pack["clips"]:
+                # When --with-overlays is active in single-file mode, skip the 20 redundant
+                # single-slot hat (14) + glasses (6) video clips -> 99 full-featured clips!
+                if args.with_overlays and c["category"] in (LPK_CAT_CLOSET_HAT, LPK_CAT_CLOSET_GLASSES):
+                    continue
+                combined_clips.append(c)
+        if not combined_clips:
+            ap.error("未匹配到任何切片，请检查 --packs / --only 参数")
+        combined_clips = apply_custom_outfit_overrides(
+            combined_clips,
+            outfit=args.outfit,
+            hat=args.hat,
+            glasses=args.glasses,
+            sofa=args.sofa,
+            bedding=args.bedding,
+        )
+        default_name = "Lilith 60FPS All-In-One LOV1" if args.with_overlays else "Lilith 60FPS All-In-One"
+        pack_jobs.append(
+            {
+                "key": "single_suite",
+                "out_path": pathlib.Path(args.out),
+                "pack_name": args.pack_name or default_name,
+                "clips": combined_clips,
+            }
+        )
+    elif is_modular_dir:
         if not args.out_dir:
-            ap.error("模块化套件模式 (--suite / --packs) 必须提供 --out-dir <目录>")
+            ap.error("模块化分包模式 (--suite / --packs) 必须提供 --out-dir <目录>，或加 --single-file --out <路径>")
         out_dir = pathlib.Path(args.out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        key_filter = parse_pack_filter(args.only) or parse_pack_filter(args.packs)
-
         for pack in SUITE_PACKS:
             if key_filter is not None and pack["key"] not in key_filter:
                 continue
@@ -1229,12 +1872,20 @@ def main() -> int:
                 print(f"[skip-existing] {target.name} ({target.stat().st_size} B)")
                 skipped_results.append((target, len(pack["clips"]), target.stat().st_size))
                 continue
+            clips_mod = apply_custom_outfit_overrides(
+                pack["clips"],
+                outfit=args.outfit,
+                hat=args.hat,
+                glasses=args.glasses,
+                sofa=args.sofa,
+                bedding=args.bedding,
+            )
             pack_jobs.append(
                 {
                     "key": pack["key"],
                     "out_path": target,
-                    "pack_name": pack["pack_name"],
-                    "clips": pack["clips"],
+                    "pack_name": args.pack_name or pack["pack_name"],
+                    "clips": clips_mod,
                 }
             )
         if not pack_jobs and not skipped_results:
@@ -1245,13 +1896,20 @@ def main() -> int:
         preset_rows = list(FLASH_PRESET)
         if args.preset == "full":
             preset_rows.extend(FULL_EXTRA_PRESET)
-        out_path = pathlib.Path(args.out)
+        clips_leg = apply_custom_outfit_overrides(
+            legacy_preset_to_clips(preset_rows),
+            outfit=args.outfit,
+            hat=args.hat,
+            glasses=args.glasses,
+            sofa=args.sofa,
+            bedding=args.bedding,
+        )
         pack_jobs.append(
             {
                 "key": "single",
-                "out_path": out_path,
-                "pack_name": f"Lilith {args.preset.upper()} {args.fps}FPS",
-                "clips": legacy_preset_to_clips(preset_rows),
+                "out_path": pathlib.Path(args.out),
+                "pack_name": args.pack_name or f"Lilith {args.preset.upper()} {args.fps}FPS",
+                "clips": clips_leg,
             }
         )
 
@@ -1263,9 +1921,11 @@ def main() -> int:
     if args.mock:
         ffmpeg_exe = find_ffmpeg()
         results = list(skipped_results)
-        mock_dur = 0.2 if is_suite_mode else 0.4
+        mock_ov_sprites = generate_mock_ov_sprites() if args.with_overlays else None
+        mock_dur = 0.15 if (is_single_suite or is_modular_dir) else 0.4
         for p_idx, job in enumerate(pack_jobs):
             clips_data: List[Dict[str, Any]] = []
+            ov_tracks: List[Optional[List[Tuple[int, int, int, int]]]] = []
             for c_idx, c in enumerate(job["clips"]):
                 aus = encode_mock_clip(
                     ffmpeg_exe,
@@ -1285,6 +1945,8 @@ def main() -> int:
                         "aus": aus,
                     }
                 )
+                if args.with_overlays:
+                    ov_tracks.append(generate_mock_head_track(c, len(aus)))
             pack_lpk1(
                 job["out_path"],
                 clips_data,
@@ -1293,15 +1955,14 @@ def main() -> int:
                 fps_num=args.fps,
                 fps_den=1,
                 pack_name=job["pack_name"],
+                ov_sprites=mock_ov_sprites,
+                ov_tracks=ov_tracks if args.with_overlays else None,
             )
             sz = job["out_path"].stat().st_size
             results.append((job["out_path"], len(clips_data), sz))
-            print(f"[bake-mock] OK -> {job['out_path']} ({sz} B, {len(clips_data)} clips)")
+            ov_note = f", LOV1={len(mock_ov_sprites)} sprites" if mock_ov_sprites else ""
+            print(f"[bake-mock] OK -> {job['out_path']} ({sz} B, {len(clips_data)} clips{ov_note})")
         print_summary(results, time.time() - t0)
-        return 0
-
-    if not pack_jobs:
-        print_summary(skipped_results, time.time() - t0)
         return 0
 
     if not args.package:
@@ -1316,6 +1977,7 @@ def main() -> int:
         crf=args.crf,
         browser_path=args.browser,
         out_icon_path=pathlib.Path(args.out_icon) if args.out_icon else None,
+        with_overlays=args.with_overlays,
     )
     print_summary(skipped_results + baked, time.time() - t0)
     return 0
