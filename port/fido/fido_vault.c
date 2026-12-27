@@ -275,27 +275,39 @@ bool fido_vault_exists(const char *path)
 #endif
 }
 
-static int vault_read_all(const char *path, uint8_t *buf, size_t expected_len)
+static int vault_read_file_buf(const char *path, uint8_t **out_buf, size_t *out_len)
 {
+    if (!out_buf || !out_len) return FIDO_ERR_INVALID;
+    *out_buf = NULL;
+    *out_len = 0;
 #ifdef EPASS_HOST_TEST
     FILE *fp = fopen(path, "rb");
     if (!fp) return FIDO_ERR_NOT_FOUND;
-    size_t nr = fread(buf, 1, expected_len, fp);
-    int extra = fgetc(fp);
+    if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return FIDO_ERR_IO; }
+    long sz = ftell(fp);
+    if (sz <= 0 || sz > 65536L) { fclose(fp); return FIDO_ERR_CORRUPT; }
+    if (fseek(fp, 0, SEEK_SET) != 0) { fclose(fp); return FIDO_ERR_IO; }
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz);
+    if (!buf) { fclose(fp); return FIDO_ERR_IO; }
+    size_t nr = fread(buf, 1, (size_t)sz, fp);
     fclose(fp);
-    if (nr != expected_len || extra != EOF) return FIDO_ERR_CORRUPT;
+    if (nr != (size_t)sz) { free(buf); return FIDO_ERR_IO; }
+    *out_buf = buf;
+    *out_len = (size_t)sz;
     return FIDO_OK;
 #else
     FIL fil;
     if (f_open(&fil, path, FA_READ) != FR_OK) return FIDO_ERR_NOT_FOUND;
-    if ((size_t)f_size(&fil) != expected_len) {
-        f_close(&fil);
-        return FIDO_ERR_CORRUPT;
-    }
+    FSIZE_t sz = f_size(&fil);
+    if (sz == 0 || sz > 65536U) { f_close(&fil); return FIDO_ERR_CORRUPT; }
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz);
+    if (!buf) { f_close(&fil); return FIDO_ERR_IO; }
     UINT br = 0;
-    FRESULT fr = f_read(&fil, buf, (UINT)expected_len, &br);
+    FRESULT fr = f_read(&fil, buf, (UINT)sz, &br);
     f_close(&fil);
-    if (fr != FR_OK || (size_t)br != expected_len) return FIDO_ERR_IO;
+    if (fr != FR_OK || (size_t)br != (size_t)sz) { free(buf); return FIDO_ERR_IO; }
+    *out_buf = buf;
+    *out_len = (size_t)sz;
     return FIDO_OK;
 #endif
 }
@@ -386,10 +398,48 @@ static void vault_secure_delete_file(const char *path)
 #endif
 }
 
+/* ---- Legacy Vault v1 Plain Layout (for transparent v1 -> v2 migration) ---- */
+
+typedef struct {
+    char     rp_id[64];
+    uint8_t  rp_id_hash[32];
+    uint8_t  user_id[64];
+    uint8_t  user_id_len;
+    uint8_t  pad[3];
+    char     user_name[64];
+    char     user_display[64];
+    uint8_t  cred_nonce[32];
+    uint32_t sign_count;
+    uint64_t created_ts;
+} fido_rk_entry_v1_t;
+
+typedef struct {
+    char     issuer[32];
+    char     account[48];
+    uint8_t  secret[64];
+    uint8_t  secret_len;
+    uint8_t  digits;
+    uint8_t  algo;
+    uint8_t  pad;
+    uint32_t period;
+} fido_totp_entry_v1_t;
+
+typedef struct {
+    uint8_t              master_seed[32];
+    uint32_t             global_sign_count;
+    uint8_t              pin_sha256_left16[16];
+    uint8_t              rk_count;
+    uint8_t              totp_count;
+    uint8_t              pad[2];
+    fido_rk_entry_v1_t   rk[FIDO_VAULT_MAX_RK];
+    fido_totp_entry_v1_t totp[FIDO_VAULT_MAX_TOTP];
+} fido_vault_plain_v1_t;
+
 /* ---- Vault Crypto Helpers ---- */
 
-#define VAULT_AAD_LEN  offsetof(fido_vault_header_t, pin_retries)
-#define VAULT_DISK_LEN (sizeof(fido_vault_header_t) + sizeof(fido_vault_plain_t) + 16U)
+#define VAULT_AAD_LEN     offsetof(fido_vault_header_t, pin_retries)
+#define VAULT_DISK_LEN_V1 (sizeof(fido_vault_header_t) + sizeof(fido_vault_plain_v1_t) + 16U)
+#define VAULT_DISK_LEN    (sizeof(fido_vault_header_t) + sizeof(fido_vault_plain_t) + 16U)
 
 static int vault_compute_retries_mac(const uint8_t uid16[16],
                                      const uint8_t salt[32],
@@ -489,23 +539,32 @@ static int vault_encrypt_and_persist(fido_vault_t *vault)
     return wrc;
 }
 
+static bool vault_disk_header_valid(const fido_vault_header_t *hdr, size_t file_len)
+{
+    if (memcmp(hdr->magic, FIDO_VAULT_MAGIC, 4) != 0) return false;
+    if (hdr->version == FIDO_VAULT_VERSION && file_len == VAULT_DISK_LEN) return true;
+    if (hdr->version == FIDO_VAULT_VERSION_V1 && file_len == VAULT_DISK_LEN_V1) return true;
+    return false;
+}
+
 int fido_vault_get_retries(const char *path, const uint8_t uid16[16], int *out_retries)
 {
     if (!path || !path[0]) path = FIDO_VAULT_DEFAULT_PATH;
     if (!uid16 || !out_retries) return FIDO_ERR_INVALID;
 
-    uint8_t *disk = (uint8_t *)malloc(VAULT_DISK_LEN);
-    if (!disk) return FIDO_ERR_IO;
-    int rc = vault_read_all(path, disk, VAULT_DISK_LEN);
-    if (rc != FIDO_OK) {
+    uint8_t *disk = NULL;
+    size_t disk_len = 0;
+    int rc = vault_read_file_buf(path, &disk, &disk_len);
+    if (rc != FIDO_OK) return rc;
+    if (disk_len < sizeof(fido_vault_header_t)) {
         free(disk);
-        return rc;
+        return FIDO_ERR_CORRUPT;
     }
     fido_vault_header_t hdr;
     memcpy(&hdr, disk, sizeof(hdr));
     free(disk);
 
-    if (memcmp(hdr.magic, FIDO_VAULT_MAGIC, 4) != 0 || hdr.version != FIDO_VAULT_VERSION) {
+    if (!vault_disk_header_valid(&hdr, disk_len)) {
         return FIDO_ERR_CORRUPT;
     }
     uint8_t want_mac[16];
@@ -572,18 +631,18 @@ int fido_vault_unlock(fido_vault_t *vault, const char *path,
     if (!vault || !uid16 || !pin || pin_len == 0U) return FIDO_ERR_INVALID;
     if (!path || !path[0]) path = FIDO_VAULT_DEFAULT_PATH;
 
-    uint8_t *disk = (uint8_t *)malloc(VAULT_DISK_LEN);
-    if (!disk) return FIDO_ERR_IO;
-
-    int rc = vault_read_all(path, disk, VAULT_DISK_LEN);
-    if (rc != FIDO_OK) {
+    uint8_t *disk = NULL;
+    size_t disk_len = 0;
+    int rc = vault_read_file_buf(path, &disk, &disk_len);
+    if (rc != FIDO_OK) return rc;
+    if (disk_len < sizeof(fido_vault_header_t)) {
         free(disk);
-        return rc;
+        return FIDO_ERR_CORRUPT;
     }
 
     fido_vault_header_t hdr;
     memcpy(&hdr, disk, sizeof(hdr));
-    if (memcmp(hdr.magic, FIDO_VAULT_MAGIC, 4) != 0 || hdr.version != FIDO_VAULT_VERSION) {
+    if (!vault_disk_header_valid(&hdr, disk_len)) {
         free(disk);
         return FIDO_ERR_CORRUPT;
     }
@@ -612,17 +671,62 @@ int fido_vault_unlock(fido_vault_t *vault, const char *path,
     fido_vault_plain_t dec_plain;
     memset(&dec_plain, 0, sizeof(dec_plain));
     const uint8_t *ct = disk + sizeof(hdr);
-    const uint8_t *tag = ct + sizeof(dec_plain);
+    bool migrated_from_v1 = false;
+    int grc = -1;
 
     mbedtls_gcm_context gcm;
     mbedtls_gcm_init(&gcm);
-    int grc = mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, try_kek, 256);
-    if (grc == 0) {
-        grc = mbedtls_gcm_auth_decrypt(&gcm, sizeof(dec_plain),
-                                       hdr.iv, sizeof(hdr.iv),
-                                       (const uint8_t *)&hdr, VAULT_AAD_LEN,
-                                       tag, 16U,
-                                       ct, (uint8_t *)&dec_plain);
+    if (mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, try_kek, 256) == 0) {
+        if (hdr.version == FIDO_VAULT_VERSION) {
+            const uint8_t *tag = ct + sizeof(dec_plain);
+            grc = mbedtls_gcm_auth_decrypt(&gcm, sizeof(dec_plain),
+                                           hdr.iv, sizeof(hdr.iv),
+                                           (const uint8_t *)&hdr, VAULT_AAD_LEN,
+                                           tag, 16U,
+                                           ct, (uint8_t *)&dec_plain);
+        } else {
+            fido_vault_plain_v1_t v1;
+            memset(&v1, 0, sizeof(v1));
+            const uint8_t *tag = ct + sizeof(v1);
+            grc = mbedtls_gcm_auth_decrypt(&gcm, sizeof(v1),
+                                           hdr.iv, sizeof(hdr.iv),
+                                           (const uint8_t *)&hdr, VAULT_AAD_LEN,
+                                           tag, 16U,
+                                           ct, (uint8_t *)&v1);
+            if (grc == 0) {
+                memcpy(dec_plain.master_seed, v1.master_seed, 32);
+                dec_plain.global_sign_count = v1.global_sign_count;
+                memcpy(dec_plain.pin_sha256_left16, v1.pin_sha256_left16, 16);
+                dec_plain.rk_count = v1.rk_count <= FIDO_VAULT_MAX_RK ? v1.rk_count : FIDO_VAULT_MAX_RK;
+                dec_plain.totp_count = v1.totp_count <= FIDO_VAULT_MAX_TOTP ? v1.totp_count : FIDO_VAULT_MAX_TOTP;
+                for (uint8_t i = 0; i < dec_plain.rk_count; i++) {
+                    memcpy(dec_plain.rk[i].rp_id, v1.rk[i].rp_id, sizeof(dec_plain.rk[i].rp_id));
+                    memcpy(dec_plain.rk[i].rp_id_hash, v1.rk[i].rp_id_hash, 32);
+                    memcpy(dec_plain.rk[i].user_id, v1.rk[i].user_id, sizeof(dec_plain.rk[i].user_id));
+                    dec_plain.rk[i].user_id_len = v1.rk[i].user_id_len;
+                    dec_plain.rk[i].cred_protect = FIDO_CRED_PROTECT_OPTIONAL;
+                    dec_plain.rk[i].hmac_secret_enabled = 0;
+                    memcpy(dec_plain.rk[i].user_name, v1.rk[i].user_name, sizeof(dec_plain.rk[i].user_name));
+                    memcpy(dec_plain.rk[i].user_display, v1.rk[i].user_display, sizeof(dec_plain.rk[i].user_display));
+                    memcpy(dec_plain.rk[i].cred_nonce, v1.rk[i].cred_nonce, 32);
+                    dec_plain.rk[i].sign_count = v1.rk[i].sign_count;
+                    dec_plain.rk[i].created_ts = v1.rk[i].created_ts;
+                }
+                for (uint8_t i = 0; i < dec_plain.totp_count; i++) {
+                    memcpy(dec_plain.totp[i].issuer, v1.totp[i].issuer, sizeof(dec_plain.totp[i].issuer));
+                    memcpy(dec_plain.totp[i].account, v1.totp[i].account, sizeof(dec_plain.totp[i].account));
+                    memcpy(dec_plain.totp[i].secret, v1.totp[i].secret, sizeof(dec_plain.totp[i].secret));
+                    dec_plain.totp[i].secret_len = v1.totp[i].secret_len;
+                    dec_plain.totp[i].digits = v1.totp[i].digits;
+                    dec_plain.totp[i].algo = v1.totp[i].algo;
+                    dec_plain.totp[i].is_hotp = 0;
+                    dec_plain.totp[i].period = v1.totp[i].period;
+                    dec_plain.totp[i].counter = 0;
+                }
+                migrated_from_v1 = true;
+            }
+            mbedtls_platform_zeroize(&v1, sizeof(v1));
+        }
     }
     mbedtls_gcm_free(&gcm);
 
@@ -642,7 +746,7 @@ int fido_vault_unlock(fido_vault_t *vault, const char *path,
         }
         (void)vault_compute_retries_mac(uid16, hdr.salt, hdr.pin_retries, hdr.pin_retries_mac);
         memcpy(disk, &hdr, sizeof(hdr));
-        (void)vault_write_atomic(path, disk, VAULT_DISK_LEN);
+        (void)vault_write_atomic(path, disk, disk_len);
         free(disk);
         return FIDO_ERR_BAD_PIN;
     }
@@ -653,14 +757,15 @@ int fido_vault_unlock(fido_vault_t *vault, const char *path,
     memcpy(vault->uid16, uid16, 16);
     memcpy(vault->kek, try_kek, 32);
     vault->hdr = hdr;
+    vault->hdr.version = FIDO_VAULT_VERSION;
     vault->plain = dec_plain;
     vault->unlocked = true;
 
     mbedtls_platform_zeroize(try_kek, sizeof(try_kek));
     mbedtls_platform_zeroize(&dec_plain, sizeof(dec_plain));
 
-    /* Reset retry counter to 8 upon successful unlock */
-    if (vault->hdr.pin_retries != FIDO_VAULT_MAX_RETRIES) {
+    /* Reset retry counter to 8 and/or persist v1 -> v2 upgrade upon successful unlock */
+    if (vault->hdr.pin_retries != FIDO_VAULT_MAX_RETRIES || migrated_from_v1) {
         vault->hdr.pin_retries = FIDO_VAULT_MAX_RETRIES;
         (void)vault_encrypt_and_persist(vault);
     }
@@ -1169,23 +1274,144 @@ int fido_vault_del_totp(fido_vault_t *vault, size_t idx)
     return fido_vault_save(vault);
 }
 
-/* ---- RFC 6238 TOTP ---- */
+int fido_vault_totp_next_hotp(fido_vault_t *vault, size_t idx, uint32_t *out_code)
+{
+    if (!vault || !vault->unlocked) return FIDO_ERR_LOCKED;
+    if (!out_code || idx >= (size_t)vault->plain.totp_count) return FIDO_ERR_INVALID;
+    fido_totp_entry_t *e = &vault->plain.totp[idx];
+    if (!e->is_hotp) return FIDO_ERR_INVALID;
 
-int fido_totp_compute(const uint8_t *secret, size_t secret_len,
-                      uint64_t unix_time, uint32_t period,
-                      uint8_t digits, uint8_t algo,
-                      uint32_t *out_code, uint32_t *out_remaining_sec)
+    uint32_t code = 0;
+    int rc = fido_hotp_compute(e->secret, e->secret_len, e->counter, e->digits, e->algo, &code);
+    if (rc != FIDO_OK) return rc;
+
+    e->counter++;
+    rc = fido_vault_save(vault);
+    if (rc != FIDO_OK) {
+        e->counter--;
+        return rc;
+    }
+    *out_code = code;
+    return FIDO_OK;
+}
+
+/* ---- 8-Slot Static High-Entropy Password Manager ---- */
+
+static const char s_static_charset[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*-_=+?";
+
+int fido_vault_static_generate(fido_vault_t *vault, size_t slot_idx,
+                               const char *label, size_t len_32_to_64, bool append_enter)
+{
+    if (!vault || !vault->unlocked) return FIDO_ERR_LOCKED;
+    if (slot_idx >= FIDO_MAX_STATIC_SLOTS ||
+        len_32_to_64 < FIDO_STATIC_MIN_LEN || len_32_to_64 > FIDO_STATIC_MAX_LEN) {
+        return FIDO_ERR_INVALID;
+    }
+
+    const size_t nchars = sizeof(s_static_charset) - 1U;
+    const unsigned int limit = (256U / (unsigned int)nchars) * (unsigned int)nchars;
+    char pw[FIDO_STATIC_MAX_LEN + 1];
+    uint8_t rnd[64];
+    size_t got = 0;
+    while (got < len_32_to_64) {
+        fido_entropy_read(rnd, sizeof(rnd));
+        for (size_t i = 0; i < sizeof(rnd) && got < len_32_to_64; i++) {
+            if ((unsigned int)rnd[i] < limit) {
+                pw[got++] = s_static_charset[rnd[i] % nchars];
+            }
+        }
+    }
+    pw[len_32_to_64] = '\0';
+    mbedtls_platform_zeroize(rnd, sizeof(rnd));
+
+    int rc = fido_vault_static_set(vault, slot_idx, label, pw, append_enter);
+    mbedtls_platform_zeroize(pw, sizeof(pw));
+    return rc;
+}
+
+int fido_vault_static_set(fido_vault_t *vault, size_t slot_idx,
+                          const char *label, const char *secret, bool append_enter)
+{
+    if (!vault || !vault->unlocked) return FIDO_ERR_LOCKED;
+    if (slot_idx >= FIDO_MAX_STATIC_SLOTS || !secret) return FIDO_ERR_INVALID;
+    size_t slen = strlen(secret);
+    if (slen == 0U || slen > FIDO_STATIC_MAX_LEN) return FIDO_ERR_INVALID;
+
+    fido_static_slot_t *s = &vault->plain.static_slots[slot_idx];
+    mbedtls_platform_zeroize(s, sizeof(*s));
+    s->used = 1U;
+    if (label && label[0]) {
+        size_t llen = strlen(label);
+        if (llen >= sizeof(s->label)) llen = sizeof(s->label) - 1U;
+        memcpy(s->label, label, llen);
+        s->label[llen] = '\0';
+    } else {
+        snprintf(s->label, sizeof(s->label), "Slot %u", (unsigned)(slot_idx + 1U));
+    }
+    memcpy(s->secret, secret, slen);
+    s->secret[slen] = '\0';
+    s->secret_len = (uint8_t)slen;
+    s->append_enter = append_enter ? 1U : 0U;
+    return fido_vault_save(vault);
+}
+
+int fido_vault_static_delete(fido_vault_t *vault, size_t slot_idx)
+{
+    if (!vault || !vault->unlocked) return FIDO_ERR_LOCKED;
+    if (slot_idx >= FIDO_MAX_STATIC_SLOTS) return FIDO_ERR_INVALID;
+    mbedtls_platform_zeroize(&vault->plain.static_slots[slot_idx], sizeof(fido_static_slot_t));
+    return fido_vault_save(vault);
+}
+
+/* ---- CTAP2.1 hmac-secret Deterministic Derivation ---- */
+
+int fido_vault_derive_hmac_secret(const fido_vault_t *vault,
+                                  const uint8_t rp_id_hash[32],
+                                  const uint8_t cred_nonce[32],
+                                  const uint8_t salt32[32],
+                                  uint8_t out_hmac32[32])
+{
+    if (!vault || !vault->unlocked) return FIDO_ERR_LOCKED;
+    if (!rp_id_hash || !cred_nonce || !salt32 || !out_hmac32) return FIDO_ERR_INVALID;
+
+    static const char prefix[] = "ARK-FIDO2-HMAC-SECRET-V1";
+    uint8_t info[sizeof(prefix) - 1U + 32U];
+    memcpy(info, prefix, sizeof(prefix) - 1U);
+    memcpy(info + sizeof(prefix) - 1U, cred_nonce, 32U);
+
+    uint8_t cred_random[32];
+    int rc = fido_hkdf_sha256(rp_id_hash, 32U,
+                              vault->plain.master_seed, 32U,
+                              info, sizeof(info),
+                              cred_random, sizeof(cred_random));
+    mbedtls_platform_zeroize(info, sizeof(info));
+    if (rc != FIDO_OK) {
+        mbedtls_platform_zeroize(cred_random, sizeof(cred_random));
+        return rc;
+    }
+
+    const mbedtls_md_info_t *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+    int hrc = md ? mbedtls_md_hmac(md, cred_random, sizeof(cred_random), salt32, 32U, out_hmac32) : -1;
+    mbedtls_platform_zeroize(cred_random, sizeof(cred_random));
+    return (hrc == 0) ? FIDO_OK : FIDO_ERR_CRYPTO;
+}
+
+/* ---- RFC 4226 HOTP & RFC 6238 TOTP ---- */
+
+int fido_hotp_compute(const uint8_t *secret, size_t secret_len,
+                      uint64_t counter, uint8_t digits, uint8_t algo,
+                      uint32_t *out_code)
 {
     if (!secret || secret_len == 0U || !out_code) return FIDO_ERR_INVALID;
-    if (period == 0U) period = 30U;
     if (digits != 6U && digits != 8U) digits = 6U;
 
     mbedtls_md_type_t md_type = (algo == FIDO_TOTP_ALGO_SHA256) ? MBEDTLS_MD_SHA256 : MBEDTLS_MD_SHA1;
     const mbedtls_md_info_t *md = mbedtls_md_info_from_type(md_type);
     if (!md) return FIDO_ERR_CRYPTO;
 
-    uint64_t step = unix_time / (uint64_t)period;
     uint8_t msg[8];
+    uint64_t step = counter;
     for (int i = 7; i >= 0; i--) {
         msg[i] = (uint8_t)(step & 0xFFU);
         step >>= 8;
@@ -1208,6 +1434,18 @@ int fido_totp_compute(const uint8_t *secret, size_t secret_len,
 
     uint32_t mod = (digits == 8U) ? 100000000U : 1000000U;
     *out_code = bin % mod;
+    return FIDO_OK;
+}
+
+int fido_totp_compute(const uint8_t *secret, size_t secret_len,
+                      uint64_t unix_time, uint32_t period,
+                      uint8_t digits, uint8_t algo,
+                      uint32_t *out_code, uint32_t *out_remaining_sec)
+{
+    if (!secret || secret_len == 0U || !out_code) return FIDO_ERR_INVALID;
+    if (period == 0U) period = 30U;
+    int rc = fido_hotp_compute(secret, secret_len, unix_time / (uint64_t)period, digits, algo, out_code);
+    if (rc != FIDO_OK) return rc;
     if (out_remaining_sec) {
         *out_remaining_sec = period - (uint32_t)(unix_time % (uint64_t)period);
     }

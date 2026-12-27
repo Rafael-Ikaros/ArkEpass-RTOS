@@ -237,6 +237,7 @@ if(EPASS_BUILD_HOST_TESTS)
     )
     add_executable(test_fido_key
         tests/test_fido_key.c
+        app/cli_shell.c
         port/fido/fido_cbor.c
         port/fido/fido_vault.c
         port/fido/fido_ctap.c
@@ -247,6 +248,7 @@ if(EPASS_BUILD_HOST_TESTS)
         "MBEDTLS_CONFIG_FILE=\"mbedtls_config_epass.h\""
     )
     target_include_directories(test_fido_key PRIVATE
+        app
         port
         port/fido
         third_party/mbedtls/include

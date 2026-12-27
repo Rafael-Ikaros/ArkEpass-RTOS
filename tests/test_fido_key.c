@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "cli_shell.h"
 #include "fido_cbor.h"
 #include "fido_ctap.h"
 #include "fido_vault.h"
@@ -404,7 +405,7 @@ static void test_ctap_and_u2f_e2e(void)
     fido_cbor_dec_t d;
     fido_cbor_dec_init(&d, rbuf + 1, rlen - 1U);
     size_t icnt = 0;
-    assert(fido_cbor_dec_map(&d, &icnt) && icnt == 5);
+    assert(fido_cbor_dec_map(&d, &icnt) && icnt == 6);
 
     /* 4. CTAP2 ClientPIN: getKeyAgreement + getPinToken */
     uint8_t req_buf[512];
@@ -757,12 +758,648 @@ static void test_totp_rfc6238(void)
     printf("[PASS] test_totp_rfc6238\n");
 }
 
+/* ---- 7. RFC 4226 HOTP Standard Vectors & Counter Persistence ---- */
+static void test_hotp_rfc4226(void)
+{
+    const uint8_t key_sha1[20] = "12345678901234567890";
+    const uint32_t expected[4] = { 755224U, 287082U, 359152U, 969429U };
+    for (uint64_t ctr = 0; ctr < 4; ctr++) {
+        uint32_t code = 0;
+        assert(fido_hotp_compute(key_sha1, 20, ctr, 6U, FIDO_TOTP_ALGO_SHA1, &code) == FIDO_OK);
+        assert(code == expected[ctr]);
+    }
+
+    const char *vpath = "/tmp/test_arkepass_hotp_vault.bin";
+    const uint8_t uid16[16] = { 0xA1,0xA2,0xA3,0xA4,0xA5,0xA6,0xA7,0xA8,0xB1,0xB2,0xB3,0xB4,0xB5,0xB6,0xB7,0xB8 };
+    fido_vault_t v;
+    memset(&v, 0, sizeof(v));
+    (void)fido_vault_wipe(&v, vpath);
+    assert(fido_vault_create(&v, vpath, uid16, "135790", 6, 1000, NULL) == FIDO_OK);
+
+    fido_totp_entry_t he;
+    memset(&he, 0, sizeof(he));
+    snprintf(he.issuer, sizeof(he.issuer), "YubiTest");
+    snprintf(he.account, sizeof(he.account), "hotp-user");
+    memcpy(he.secret, key_sha1, 20);
+    he.secret_len = 20;
+    he.digits = 6;
+    he.algo = FIDO_TOTP_ALGO_SHA1;
+    he.is_hotp = 1;
+    he.counter = 0;
+    assert(fido_vault_add_totp(&v, &he) == FIDO_OK);
+
+    uint32_t c0 = 0, c1 = 0, c2 = 0;
+    assert(fido_vault_totp_next_hotp(&v, 0, &c0) == FIDO_OK && c0 == 755224U);
+    assert(fido_vault_totp_next_hotp(&v, 0, &c1) == FIDO_OK && c1 == 287082U);
+    assert(v.plain.totp[0].counter == 2ULL);
+
+    /* Lock & reopen to verify incremented counter persisted encrypted */
+    fido_vault_lock(&v);
+    int retries = 0;
+    assert(fido_vault_unlock(&v, vpath, uid16, "135790", 6, &retries) == FIDO_OK);
+    assert(v.plain.totp_count == 1U && v.plain.totp[0].is_hotp == 1U && v.plain.totp[0].counter == 2ULL);
+    assert(fido_vault_totp_next_hotp(&v, 0, &c2) == FIDO_OK && c2 == 359152U);
+    assert(v.plain.totp[0].counter == 3ULL);
+
+    (void)fido_vault_wipe(&v, vpath);
+    printf("[PASS] test_hotp_rfc4226\n");
+}
+
+/* ---- 8. 8-Slot Static High-Entropy Password Manager ---- */
+static void test_static_password_slots(void)
+{
+    const char *vpath = "/tmp/test_arkepass_static_vault.bin";
+    const uint8_t uid16[16] = { 9,8,7,6,5,4,3,2,1,0,11,12,13,14,15,16 };
+    const char *allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*-_=+?";
+    const size_t lens[FIDO_MAX_STATIC_SLOTS] = { 32, 36, 40, 48, 52, 56, 60, 64 };
+
+    fido_vault_t v;
+    memset(&v, 0, sizeof(v));
+    (void)fido_vault_wipe(&v, vpath);
+    assert(fido_vault_create(&v, vpath, uid16, "246813", 6, 1000, NULL) == FIDO_OK);
+
+    /* Reject out-of-range lengths & slot index */
+    assert(fido_vault_static_generate(&v, 0, "short", 16, true) == FIDO_ERR_INVALID);
+    assert(fido_vault_static_generate(&v, 0, "long", 65, true) == FIDO_ERR_INVALID);
+    assert(fido_vault_static_generate(&v, FIDO_MAX_STATIC_SLOTS, "oob", 32, true) == FIDO_ERR_INVALID);
+
+    char saved_secrets[FIDO_MAX_STATIC_SLOTS][FIDO_STATIC_MAX_LEN + 1];
+    for (size_t i = 0; i < FIDO_MAX_STATIC_SLOTS; i++) {
+        char lbl[24];
+        snprintf(lbl, sizeof(lbl), "KeySlot-%u", (unsigned)i);
+        assert(fido_vault_static_generate(&v, i, lbl, lens[i], (i % 2U) == 0U) == FIDO_OK);
+        const fido_static_slot_t *s = &v.plain.static_slots[i];
+        assert(s->used == 1U && s->secret_len == lens[i] && strlen(s->secret) == lens[i]);
+        assert(strcmp(s->label, lbl) == 0);
+        assert(s->append_enter == ((i % 2U) == 0U ? 1U : 0U));
+        for (size_t k = 0; k < lens[i]; k++) {
+            assert(strchr(allowed, s->secret[k]) != NULL);
+        }
+        memcpy(saved_secrets[i], s->secret, lens[i] + 1U);
+    }
+
+    /* Lock must zeroize all static password slots in RAM */
+    fido_vault_lock(&v);
+    uint8_t zero_sec[FIDO_STATIC_MAX_LEN + 1];
+    memset(zero_sec, 0, sizeof(zero_sec));
+    for (size_t i = 0; i < FIDO_MAX_STATIC_SLOTS; i++) {
+        assert(v.plain.static_slots[i].used == 0U);
+        assert(memcmp(v.plain.static_slots[i].secret, zero_sec, sizeof(zero_sec)) == 0);
+    }
+
+    /* Reopen & verify all 8 slots match exactly */
+    int retries = 0;
+    assert(fido_vault_unlock(&v, vpath, uid16, "246813", 6, &retries) == FIDO_OK);
+    for (size_t i = 0; i < FIDO_MAX_STATIC_SLOTS; i++) {
+        assert(v.plain.static_slots[i].used == 1U);
+        assert(v.plain.static_slots[i].secret_len == lens[i]);
+        assert(strcmp(v.plain.static_slots[i].secret, saved_secrets[i]) == 0);
+    }
+
+    /* Delete slot 3 and confirm persistence */
+    assert(fido_vault_static_delete(&v, 3) == FIDO_OK);
+    assert(v.plain.static_slots[3].used == 0U);
+    fido_vault_lock(&v);
+    assert(fido_vault_unlock(&v, vpath, uid16, "246813", 6, &retries) == FIDO_OK);
+    assert(v.plain.static_slots[3].used == 0U);
+    assert(memcmp(v.plain.static_slots[3].secret, zero_sec, sizeof(zero_sec)) == 0);
+    assert(v.plain.static_slots[4].used == 1U && strcmp(v.plain.static_slots[4].secret, saved_secrets[4]) == 0);
+
+    (void)fido_vault_wipe(&v, vpath);
+    printf("[PASS] test_static_password_slots\n");
+}
+
+/* ---- 9 & 10. CTAP2.1 hmac-secret, credProtect=3 & CredentialManagement (0x0A) ---- */
+static void test_ctap21_extensions_and_cred_mgmt(void)
+{
+    const char *vpath = "/tmp/test_arkepass_ctap21_vault.bin";
+    const uint8_t uid16[16] = { 0x31,0x32,0x33,0x34,0x35,0x36,0x37,0x38,0x41,0x42,0x43,0x44,0x45,0x46,0x47,0x48 };
+
+    fido_vault_t vault;
+    memset(&vault, 0, sizeof(vault));
+    (void)fido_vault_wipe(&vault, vpath);
+    assert(fido_vault_create(&vault, vpath, uid16, "987654", 6, 1000, NULL) == FIDO_OK);
+
+    mock_hid_bus_t bus;
+    memset(&bus, 0, sizeof(bus));
+    bus.next_confirm = FIDO_CONFIRM_ACCEPT;
+    fido_ctap_callbacks_t cbs = {
+        .tx_packet = mock_tx_packet,
+        .request_user_confirm = mock_confirm,
+        .on_wink = mock_wink,
+        .now_ms = mock_now_ms,
+        .user = &bus,
+    };
+
+    fido_ctap_t ctap;
+    fido_ctap_init(&ctap, &vault, vpath, uid16, 1000, &cbs);
+
+    uint8_t rcmd = 0, rbuf[1536], req_buf[512];
+    size_t rlen = sizeof(rbuf);
+    fido_cbor_enc_t e;
+    fido_cbor_dec_t d;
+
+    /* CTAPHID_INIT */
+    const uint8_t nonce8[8] = { 1,2,3,4,5,6,7,8 };
+    send_hid_cmd(&ctap, &bus, FIDO_CTAPHID_BROADCAST_CID, FIDO_HID_CMD_INIT, nonce8, 8, &rcmd, rbuf, &rlen);
+    assert(rcmd == FIDO_HID_CMD_INIT && rlen == 17U);
+    uint32_t cid = ((uint32_t)rbuf[8] << 24) | ((uint32_t)rbuf[9] << 16) |
+                   ((uint32_t)rbuf[10] << 8) | rbuf[11];
+
+    /* ClientPIN getKeyAgreement */
+    req_buf[0] = CTAP2_CMD_CLIENT_PIN;
+    fido_cbor_enc_init(&e, req_buf + 1, sizeof(req_buf) - 1);
+    assert(fido_cbor_enc_map(&e, 2));
+    assert(fido_cbor_enc_uint(&e, 1) && fido_cbor_enc_uint(&e, 1));
+    assert(fido_cbor_enc_uint(&e, 2) && fido_cbor_enc_uint(&e, 2));
+    rlen = sizeof(rbuf);
+    send_hid_cmd(&ctap, &bus, cid, FIDO_HID_CMD_CBOR, req_buf, 1 + e.len, &rcmd, rbuf, &rlen);
+    assert(rcmd == FIDO_HID_CMD_CBOR && rbuf[0] == CTAP2_OK);
+
+    uint8_t auth_x[32], auth_y[32];
+    fido_cbor_dec_init(&d, rbuf + 1, rlen - 1U);
+    size_t mcnt = 0; uint64_t mk = 0;
+    assert(fido_cbor_dec_map(&d, &mcnt) && mcnt == 1);
+    assert(fido_cbor_dec_uint(&d, &mk) && mk == 1);
+    size_t ccnt = 0;
+    assert(fido_cbor_dec_map(&d, &ccnt) && ccnt == 5);
+    for (size_t i = 0; i < ccnt; i++) {
+        int64_t ck = 0;
+        assert(fido_cbor_dec_int(&d, &ck));
+        if (ck == -2) {
+            const uint8_t *p = NULL; size_t n = 0;
+            assert(fido_cbor_dec_bytes(&d, &p, &n) && n == 32);
+            memcpy(auth_x, p, 32);
+        } else if (ck == -3) {
+            const uint8_t *p = NULL; size_t n = 0;
+            assert(fido_cbor_dec_bytes(&d, &p, &n) && n == 32);
+            memcpy(auth_y, p, 32);
+        } else {
+            assert(fido_cbor_dec_skip(&d));
+        }
+    }
+
+    /* Compute host ephemeral ECDH key & shared_secret */
+    mbedtls_ecp_group grp;
+    mbedtls_mpi host_d, host_z;
+    mbedtls_ecp_point host_Q, auth_Q;
+    mbedtls_ecp_group_init(&grp);
+    mbedtls_mpi_init(&host_d);
+    mbedtls_mpi_init(&host_z);
+    mbedtls_ecp_point_init(&host_Q);
+    mbedtls_ecp_point_init(&auth_Q);
+    assert(mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1) == 0);
+    assert(mbedtls_ecdh_gen_public(&grp, &host_d, &host_Q, test_rng_cb, NULL) == 0);
+    assert(mbedtls_mpi_read_binary(&auth_Q.X, auth_x, 32) == 0);
+    assert(mbedtls_mpi_read_binary(&auth_Q.Y, auth_y, 32) == 0);
+    assert(mbedtls_mpi_lset(&auth_Q.Z, 1) == 0);
+    assert(mbedtls_ecdh_compute_shared(&grp, &host_z, &auth_Q, &host_d, test_rng_cb, NULL) == 0);
+    uint8_t host_x[32], host_y[32], z_raw[32], shared[32];
+    assert(mbedtls_mpi_write_binary(&host_Q.X, host_x, 32) == 0);
+    assert(mbedtls_mpi_write_binary(&host_Q.Y, host_y, 32) == 0);
+    assert(mbedtls_mpi_write_binary(&host_z, z_raw, 32) == 0);
+    (void)mbedtls_sha256_ret(z_raw, 32, shared, 0);
+    mbedtls_ecp_point_free(&auth_Q);
+    mbedtls_ecp_point_free(&host_Q);
+    mbedtls_mpi_free(&host_z);
+    mbedtls_mpi_free(&host_d);
+    mbedtls_ecp_group_free(&grp);
+
+    /* getPinToken */
+    uint8_t pin_sha[32], pin_hash_enc[16], pin_token[32];
+    (void)mbedtls_sha256_ret((const uint8_t *)"987654", 6, pin_sha, 0);
+    host_aes256_cbc_zero(true, shared, pin_sha, pin_hash_enc, 16);
+
+    req_buf[0] = CTAP2_CMD_CLIENT_PIN;
+    fido_cbor_enc_init(&e, req_buf + 1, sizeof(req_buf) - 1);
+    assert(fido_cbor_enc_map(&e, 4));
+    assert(fido_cbor_enc_uint(&e, 1) && fido_cbor_enc_uint(&e, 1));
+    assert(fido_cbor_enc_uint(&e, 2) && fido_cbor_enc_uint(&e, 5));
+    assert(fido_cbor_enc_uint(&e, 3) && fido_cbor_enc_map(&e, 5) &&
+           fido_cbor_enc_int(&e, 1) && fido_cbor_enc_int(&e, 2) &&
+           fido_cbor_enc_int(&e, 3) && fido_cbor_enc_int(&e, -25) &&
+           fido_cbor_enc_int(&e, -1) && fido_cbor_enc_int(&e, 1) &&
+           fido_cbor_enc_int(&e, -2) && fido_cbor_enc_bytes(&e, host_x, 32) &&
+           fido_cbor_enc_int(&e, -3) && fido_cbor_enc_bytes(&e, host_y, 32));
+    assert(fido_cbor_enc_uint(&e, 6) && fido_cbor_enc_bytes(&e, pin_hash_enc, 16));
+    rlen = sizeof(rbuf);
+    send_hid_cmd(&ctap, &bus, cid, FIDO_HID_CMD_CBOR, req_buf, 1 + e.len, &rcmd, rbuf, &rlen);
+    assert(rcmd == FIDO_HID_CMD_CBOR && rbuf[0] == CTAP2_OK);
+    fido_cbor_dec_init(&d, rbuf + 1, rlen - 1U);
+    const uint8_t *pt_enc = NULL; size_t pt_len = 0;
+    assert(fido_cbor_dec_map(&d, &mcnt) && fido_cbor_dec_uint(&d, &mk) && mk == 2);
+    assert(fido_cbor_dec_bytes(&d, &pt_enc, &pt_len) && pt_len == 32);
+    host_aes256_cbc_zero(false, shared, pt_enc, pin_token, 32);
+
+    const mbedtls_md_info_t *sha256_md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+
+    /* 1. MakeCredential with hmac-secret=true & credProtect=3 on vault.example */
+    uint8_t cdh[32], pauth[32];
+    (void)mbedtls_sha256_ret((const uint8_t *)"cdh-ctap21-1", 12, cdh, 0);
+    assert(mbedtls_md_hmac(sha256_md, pin_token, 32, cdh, 32, pauth) == 0);
+
+    req_buf[0] = CTAP2_CMD_MAKE_CREDENTIAL;
+    fido_cbor_enc_init(&e, req_buf + 1, sizeof(req_buf) - 1);
+    assert(fido_cbor_enc_map(&e, 8));
+    assert(fido_cbor_enc_uint(&e, 1) && fido_cbor_enc_bytes(&e, cdh, 32));
+    assert(fido_cbor_enc_uint(&e, 2) && fido_cbor_enc_map(&e, 1) &&
+           fido_cbor_enc_text(&e, "id") && fido_cbor_enc_text(&e, "vault.example"));
+    assert(fido_cbor_enc_uint(&e, 3) && fido_cbor_enc_map(&e, 3) &&
+           fido_cbor_enc_text(&e, "id") && fido_cbor_enc_bytes(&e, (const uint8_t *)"uid-a", 5) &&
+           fido_cbor_enc_text(&e, "name") && fido_cbor_enc_text(&e, "alice") &&
+           fido_cbor_enc_text(&e, "displayName") && fido_cbor_enc_text(&e, "Alice"));
+    assert(fido_cbor_enc_uint(&e, 4) && fido_cbor_enc_array(&e, 1) &&
+           fido_cbor_enc_map(&e, 2) &&
+           fido_cbor_enc_text(&e, "alg") && fido_cbor_enc_int(&e, -7) &&
+           fido_cbor_enc_text(&e, "type") && fido_cbor_enc_text(&e, "public-key"));
+    assert(fido_cbor_enc_uint(&e, 6) && fido_cbor_enc_map(&e, 2) &&
+           fido_cbor_enc_text(&e, "credProtect") && fido_cbor_enc_uint(&e, 3) &&
+           fido_cbor_enc_text(&e, "hmac-secret") && fido_cbor_enc_bool(&e, true));
+    assert(fido_cbor_enc_uint(&e, 7) && fido_cbor_enc_map(&e, 1) &&
+           fido_cbor_enc_text(&e, "rk") && fido_cbor_enc_bool(&e, true));
+    assert(fido_cbor_enc_uint(&e, 8) && fido_cbor_enc_bytes(&e, pauth, 16));
+    assert(fido_cbor_enc_uint(&e, 9) && fido_cbor_enc_uint(&e, 1));
+
+    rlen = sizeof(rbuf);
+    send_hid_cmd(&ctap, &bus, cid, FIDO_HID_CMD_CBOR, req_buf, 1 + e.len, &rcmd, rbuf, &rlen);
+    assert(rcmd == FIDO_HID_CMD_CBOR && rbuf[0] == CTAP2_OK);
+
+    const uint8_t *ad_ptr = NULL; size_t ad_len = 0;
+    fido_cbor_dec_init(&d, rbuf + 1, rlen - 1U);
+    assert(fido_cbor_dec_map(&d, &mcnt) && mcnt == 3);
+    for (size_t i = 0; i < mcnt; i++) {
+        assert(fido_cbor_dec_uint(&d, &mk));
+        if (mk == 2) assert(fido_cbor_dec_bytes(&d, &ad_ptr, &ad_len));
+        else assert(fido_cbor_dec_skip(&d));
+    }
+    assert(ad_ptr && (ad_ptr[32] & 0xC5U) == 0xC5U); /* UP | UV | AT | ED */
+    uint8_t cid1[FIDO_CRED_ID_LEN];
+    memcpy(cid1, ad_ptr + 37 + 16 + 2, FIDO_CRED_ID_LEN);
+
+    /* Verify authData trailing CBOR extensions map contains credProtect=3 & hmac-secret=true */
+    const uint8_t *tail = ad_ptr + 37 + 16 + 2 + FIDO_CRED_ID_LEN;
+    size_t tail_len = ad_len - (37 + 16 + 2 + FIDO_CRED_ID_LEN);
+    fido_cbor_dec_t td;
+    fido_cbor_dec_init(&td, tail, tail_len);
+    assert(fido_cbor_dec_skip(&td)); /* skip COSE pubkey */
+    size_t xcnt = 0;
+    assert(fido_cbor_dec_map(&td, &xcnt) && xcnt == 2);
+    bool seen_cp = false, seen_hs = false;
+    for (size_t i = 0; i < xcnt; i++) {
+        char xk[24];
+        assert(fido_cbor_dec_text_copy(&td, xk, sizeof(xk)));
+        if (strcmp(xk, "credProtect") == 0) {
+            uint64_t cpv = 0;
+            assert(fido_cbor_dec_uint(&td, &cpv) && cpv == 3ULL);
+            seen_cp = true;
+        } else if (strcmp(xk, "hmac-secret") == 0) {
+            bool hsv = false;
+            assert(fido_cbor_dec_bool(&td, &hsv) && hsv);
+            seen_hs = true;
+        }
+    }
+    assert(seen_cp && seen_hs);
+
+    /* Unwrap cred_nonce to independently compute expected hmac-secret values */
+    uint8_t rp1_hash[32], cred1_nonce[32];
+    (void)mbedtls_sha256_ret((const uint8_t *)"vault.example", 13, rp1_hash, 0);
+    assert(fido_vault_unwrap_cred_id(&vault, rp1_hash, cid1, FIDO_CRED_ID_LEN, cred1_nonce) == FIDO_OK);
+
+    /* 2. credProtect=3 enforcement: GetAssertion WITHOUT pinUvAuthParam must return CTAP2_ERR_PIN_REQUIRED */
+    req_buf[0] = CTAP2_CMD_GET_ASSERTION;
+    fido_cbor_enc_init(&e, req_buf + 1, sizeof(req_buf) - 1);
+    assert(fido_cbor_enc_map(&e, 3));
+    assert(fido_cbor_enc_uint(&e, 1) && fido_cbor_enc_text(&e, "vault.example"));
+    assert(fido_cbor_enc_uint(&e, 2) && fido_cbor_enc_bytes(&e, cdh, 32));
+    assert(fido_cbor_enc_uint(&e, 3) && fido_cbor_enc_array(&e, 1) &&
+           fido_cbor_enc_map(&e, 2) &&
+           fido_cbor_enc_text(&e, "id") && fido_cbor_enc_bytes(&e, cid1, FIDO_CRED_ID_LEN) &&
+           fido_cbor_enc_text(&e, "type") && fido_cbor_enc_text(&e, "public-key"));
+    rlen = sizeof(rbuf);
+    send_hid_cmd(&ctap, &bus, cid, FIDO_HID_CMD_CBOR, req_buf, 1 + e.len, &rcmd, rbuf, &rlen);
+    assert(rcmd == FIDO_HID_CMD_CBOR && rbuf[0] == CTAP2_ERR_PIN_REQUIRED);
+
+    /* 3a. hmac-secret with BAD saltAuth must return CTAP2_ERR_PIN_AUTH_INVALID */
+    uint8_t salt1[32], salt2[32], salts64[64], salt_enc32[32], salt_enc64[64], salt_auth[32];
+    memset(salt1, 0x11, 32);
+    memset(salt2, 0x22, 32);
+    memcpy(salts64, salt1, 32);
+    memcpy(salts64 + 32, salt2, 32);
+    host_aes256_cbc_zero(true, shared, salt1, salt_enc32, 32);
+    host_aes256_cbc_zero(true, shared, salts64, salt_enc64, 64);
+    assert(mbedtls_md_hmac(sha256_md, shared, 32, salt_enc32, 32, salt_auth) == 0);
+
+    uint8_t bad_salt_auth[16];
+    memcpy(bad_salt_auth, salt_auth, 16);
+    bad_salt_auth[0] ^= 0xFFU;
+
+    req_buf[0] = CTAP2_CMD_GET_ASSERTION;
+    fido_cbor_enc_init(&e, req_buf + 1, sizeof(req_buf) - 1);
+    assert(fido_cbor_enc_map(&e, 6));
+    assert(fido_cbor_enc_uint(&e, 1) && fido_cbor_enc_text(&e, "vault.example"));
+    assert(fido_cbor_enc_uint(&e, 2) && fido_cbor_enc_bytes(&e, cdh, 32));
+    assert(fido_cbor_enc_uint(&e, 3) && fido_cbor_enc_array(&e, 1) &&
+           fido_cbor_enc_map(&e, 2) &&
+           fido_cbor_enc_text(&e, "id") && fido_cbor_enc_bytes(&e, cid1, FIDO_CRED_ID_LEN) &&
+           fido_cbor_enc_text(&e, "type") && fido_cbor_enc_text(&e, "public-key"));
+    assert(fido_cbor_enc_uint(&e, 4) && fido_cbor_enc_map(&e, 1) &&
+           fido_cbor_enc_text(&e, "hmac-secret") && fido_cbor_enc_map(&e, 3) &&
+           fido_cbor_enc_uint(&e, 1) && fido_cbor_enc_map(&e, 5) &&
+           fido_cbor_enc_int(&e, 1) && fido_cbor_enc_int(&e, 2) &&
+           fido_cbor_enc_int(&e, 3) && fido_cbor_enc_int(&e, -25) &&
+           fido_cbor_enc_int(&e, -1) && fido_cbor_enc_int(&e, 1) &&
+           fido_cbor_enc_int(&e, -2) && fido_cbor_enc_bytes(&e, host_x, 32) &&
+           fido_cbor_enc_int(&e, -3) && fido_cbor_enc_bytes(&e, host_y, 32) &&
+           fido_cbor_enc_uint(&e, 2) && fido_cbor_enc_bytes(&e, salt_enc32, 32) &&
+           fido_cbor_enc_uint(&e, 3) && fido_cbor_enc_bytes(&e, bad_salt_auth, 16));
+    assert(fido_cbor_enc_uint(&e, 6) && fido_cbor_enc_bytes(&e, pauth, 16));
+    assert(fido_cbor_enc_uint(&e, 7) && fido_cbor_enc_uint(&e, 1));
+    rlen = sizeof(rbuf);
+    send_hid_cmd(&ctap, &bus, cid, FIDO_HID_CMD_CBOR, req_buf, 1 + e.len, &rcmd, rbuf, &rlen);
+    assert(rcmd == FIDO_HID_CMD_CBOR && rbuf[0] == CTAP2_ERR_PIN_AUTH_INVALID);
+
+    /* 3b. hmac-secret SINGLE salt (32B) E2E */
+    req_buf[0] = CTAP2_CMD_GET_ASSERTION;
+    fido_cbor_enc_init(&e, req_buf + 1, sizeof(req_buf) - 1);
+    assert(fido_cbor_enc_map(&e, 6));
+    assert(fido_cbor_enc_uint(&e, 1) && fido_cbor_enc_text(&e, "vault.example"));
+    assert(fido_cbor_enc_uint(&e, 2) && fido_cbor_enc_bytes(&e, cdh, 32));
+    assert(fido_cbor_enc_uint(&e, 3) && fido_cbor_enc_array(&e, 1) &&
+           fido_cbor_enc_map(&e, 2) &&
+           fido_cbor_enc_text(&e, "id") && fido_cbor_enc_bytes(&e, cid1, FIDO_CRED_ID_LEN) &&
+           fido_cbor_enc_text(&e, "type") && fido_cbor_enc_text(&e, "public-key"));
+    assert(fido_cbor_enc_uint(&e, 4) && fido_cbor_enc_map(&e, 1) &&
+           fido_cbor_enc_text(&e, "hmac-secret") && fido_cbor_enc_map(&e, 3) &&
+           fido_cbor_enc_uint(&e, 1) && fido_cbor_enc_map(&e, 5) &&
+           fido_cbor_enc_int(&e, 1) && fido_cbor_enc_int(&e, 2) &&
+           fido_cbor_enc_int(&e, 3) && fido_cbor_enc_int(&e, -25) &&
+           fido_cbor_enc_int(&e, -1) && fido_cbor_enc_int(&e, 1) &&
+           fido_cbor_enc_int(&e, -2) && fido_cbor_enc_bytes(&e, host_x, 32) &&
+           fido_cbor_enc_int(&e, -3) && fido_cbor_enc_bytes(&e, host_y, 32) &&
+           fido_cbor_enc_uint(&e, 2) && fido_cbor_enc_bytes(&e, salt_enc32, 32) &&
+           fido_cbor_enc_uint(&e, 3) && fido_cbor_enc_bytes(&e, salt_auth, 16));
+    assert(fido_cbor_enc_uint(&e, 6) && fido_cbor_enc_bytes(&e, pauth, 16));
+    assert(fido_cbor_enc_uint(&e, 7) && fido_cbor_enc_uint(&e, 1));
+    rlen = sizeof(rbuf);
+    send_hid_cmd(&ctap, &bus, cid, FIDO_HID_CMD_CBOR, req_buf, 1 + e.len, &rcmd, rbuf, &rlen);
+    assert(rcmd == FIDO_HID_CMD_CBOR && rbuf[0] == CTAP2_OK);
+
+    const uint8_t *ga_ad = NULL; size_t ga_ad_len = 0;
+    fido_cbor_dec_init(&d, rbuf + 1, rlen - 1U);
+    assert(fido_cbor_dec_map(&d, &mcnt));
+    for (size_t i = 0; i < mcnt; i++) {
+        assert(fido_cbor_dec_uint(&d, &mk));
+        if (mk == 2) assert(fido_cbor_dec_bytes(&d, &ga_ad, &ga_ad_len));
+        else assert(fido_cbor_dec_skip(&d));
+    }
+    assert(ga_ad && ga_ad_len > 37U && (ga_ad[32] & 0x80U) != 0U);
+    fido_cbor_dec_init(&td, ga_ad + 37, ga_ad_len - 37U);
+    assert(fido_cbor_dec_map(&td, &xcnt) && xcnt == 1);
+    char hk[24];
+    const uint8_t *hs_out_enc = NULL; size_t hs_out_len = 0;
+    assert(fido_cbor_dec_text_copy(&td, hk, sizeof(hk)) && strcmp(hk, "hmac-secret") == 0);
+    assert(fido_cbor_dec_bytes(&td, &hs_out_enc, &hs_out_len) && hs_out_len == 32U);
+    uint8_t got_h1[32], exp_h1[32], exp_h2[32];
+    host_aes256_cbc_zero(false, shared, hs_out_enc, got_h1, 32);
+    assert(fido_vault_derive_hmac_secret(&vault, rp1_hash, cred1_nonce, salt1, exp_h1) == FIDO_OK);
+    assert(fido_vault_derive_hmac_secret(&vault, rp1_hash, cred1_nonce, salt2, exp_h2) == FIDO_OK);
+    assert(memcmp(got_h1, exp_h1, 32) == 0);
+
+    /* 3c. hmac-secret DUAL salt (64B) E2E */
+    assert(mbedtls_md_hmac(sha256_md, shared, 32, salt_enc64, 64, salt_auth) == 0);
+    req_buf[0] = CTAP2_CMD_GET_ASSERTION;
+    fido_cbor_enc_init(&e, req_buf + 1, sizeof(req_buf) - 1);
+    assert(fido_cbor_enc_map(&e, 6));
+    assert(fido_cbor_enc_uint(&e, 1) && fido_cbor_enc_text(&e, "vault.example"));
+    assert(fido_cbor_enc_uint(&e, 2) && fido_cbor_enc_bytes(&e, cdh, 32));
+    assert(fido_cbor_enc_uint(&e, 3) && fido_cbor_enc_array(&e, 1) &&
+           fido_cbor_enc_map(&e, 2) &&
+           fido_cbor_enc_text(&e, "id") && fido_cbor_enc_bytes(&e, cid1, FIDO_CRED_ID_LEN) &&
+           fido_cbor_enc_text(&e, "type") && fido_cbor_enc_text(&e, "public-key"));
+    assert(fido_cbor_enc_uint(&e, 4) && fido_cbor_enc_map(&e, 1) &&
+           fido_cbor_enc_text(&e, "hmac-secret") && fido_cbor_enc_map(&e, 3) &&
+           fido_cbor_enc_uint(&e, 1) && fido_cbor_enc_map(&e, 5) &&
+           fido_cbor_enc_int(&e, 1) && fido_cbor_enc_int(&e, 2) &&
+           fido_cbor_enc_int(&e, 3) && fido_cbor_enc_int(&e, -25) &&
+           fido_cbor_enc_int(&e, -1) && fido_cbor_enc_int(&e, 1) &&
+           fido_cbor_enc_int(&e, -2) && fido_cbor_enc_bytes(&e, host_x, 32) &&
+           fido_cbor_enc_int(&e, -3) && fido_cbor_enc_bytes(&e, host_y, 32) &&
+           fido_cbor_enc_uint(&e, 2) && fido_cbor_enc_bytes(&e, salt_enc64, 64) &&
+           fido_cbor_enc_uint(&e, 3) && fido_cbor_enc_bytes(&e, salt_auth, 16));
+    assert(fido_cbor_enc_uint(&e, 6) && fido_cbor_enc_bytes(&e, pauth, 16));
+    assert(fido_cbor_enc_uint(&e, 7) && fido_cbor_enc_uint(&e, 1));
+    rlen = sizeof(rbuf);
+    send_hid_cmd(&ctap, &bus, cid, FIDO_HID_CMD_CBOR, req_buf, 1 + e.len, &rcmd, rbuf, &rlen);
+    assert(rcmd == FIDO_HID_CMD_CBOR && rbuf[0] == CTAP2_OK);
+
+    ga_ad = NULL; ga_ad_len = 0;
+    fido_cbor_dec_init(&d, rbuf + 1, rlen - 1U);
+    assert(fido_cbor_dec_map(&d, &mcnt));
+    for (size_t i = 0; i < mcnt; i++) {
+        assert(fido_cbor_dec_uint(&d, &mk));
+        if (mk == 2) assert(fido_cbor_dec_bytes(&d, &ga_ad, &ga_ad_len));
+        else assert(fido_cbor_dec_skip(&d));
+    }
+    assert(ga_ad && ga_ad_len > 37U);
+    fido_cbor_dec_init(&td, ga_ad + 37, ga_ad_len - 37U);
+    assert(fido_cbor_dec_map(&td, &xcnt) && xcnt == 1);
+    assert(fido_cbor_dec_text_copy(&td, hk, sizeof(hk)) && strcmp(hk, "hmac-secret") == 0);
+    assert(fido_cbor_dec_bytes(&td, &hs_out_enc, &hs_out_len) && hs_out_len == 64U);
+    uint8_t got_h64[64];
+    host_aes256_cbc_zero(false, shared, hs_out_enc, got_h64, 64);
+    assert(memcmp(got_h64, exp_h1, 32) == 0 && memcmp(got_h64 + 32, exp_h2, 32) == 0);
+
+    /* Register a second discoverable passkey on second.example */
+    req_buf[0] = CTAP2_CMD_MAKE_CREDENTIAL;
+    fido_cbor_enc_init(&e, req_buf + 1, sizeof(req_buf) - 1);
+    assert(fido_cbor_enc_map(&e, 7));
+    assert(fido_cbor_enc_uint(&e, 1) && fido_cbor_enc_bytes(&e, cdh, 32));
+    assert(fido_cbor_enc_uint(&e, 2) && fido_cbor_enc_map(&e, 1) &&
+           fido_cbor_enc_text(&e, "id") && fido_cbor_enc_text(&e, "second.example"));
+    assert(fido_cbor_enc_uint(&e, 3) && fido_cbor_enc_map(&e, 2) &&
+           fido_cbor_enc_text(&e, "id") && fido_cbor_enc_bytes(&e, (const uint8_t *)"uid-b", 5) &&
+           fido_cbor_enc_text(&e, "name") && fido_cbor_enc_text(&e, "bob"));
+    assert(fido_cbor_enc_uint(&e, 4) && fido_cbor_enc_array(&e, 1) &&
+           fido_cbor_enc_map(&e, 2) &&
+           fido_cbor_enc_text(&e, "alg") && fido_cbor_enc_int(&e, -7) &&
+           fido_cbor_enc_text(&e, "type") && fido_cbor_enc_text(&e, "public-key"));
+    assert(fido_cbor_enc_uint(&e, 7) && fido_cbor_enc_map(&e, 1) &&
+           fido_cbor_enc_text(&e, "rk") && fido_cbor_enc_bool(&e, true));
+    assert(fido_cbor_enc_uint(&e, 8) && fido_cbor_enc_bytes(&e, pauth, 16));
+    assert(fido_cbor_enc_uint(&e, 9) && fido_cbor_enc_uint(&e, 1));
+    rlen = sizeof(rbuf);
+    send_hid_cmd(&ctap, &bus, cid, FIDO_HID_CMD_CBOR, req_buf, 1 + e.len, &rcmd, rbuf, &rlen);
+    assert(rcmd == FIDO_HID_CMD_CBOR && rbuf[0] == CTAP2_OK);
+
+    /* 4. CTAP2.1 CredentialManagement (0x0A): getCredsMetadata -> enumerateRPs -> enumerateCredentials -> deleteCredential */
+    uint8_t sub_b = 0x01;
+    assert(mbedtls_md_hmac(sha256_md, pin_token, 32, &sub_b, 1, pauth) == 0);
+    req_buf[0] = CTAP2_CMD_CRED_MGMT;
+    fido_cbor_enc_init(&e, req_buf + 1, sizeof(req_buf) - 1);
+    assert(fido_cbor_enc_map(&e, 3));
+    assert(fido_cbor_enc_uint(&e, 1) && fido_cbor_enc_uint(&e, 1));
+    assert(fido_cbor_enc_uint(&e, 3) && fido_cbor_enc_uint(&e, 1));
+    assert(fido_cbor_enc_uint(&e, 4) && fido_cbor_enc_bytes(&e, pauth, 16));
+    rlen = sizeof(rbuf);
+    send_hid_cmd(&ctap, &bus, cid, FIDO_HID_CMD_CBOR, req_buf, 1 + e.len, &rcmd, rbuf, &rlen);
+    assert(rcmd == FIDO_HID_CMD_CBOR && rbuf[0] == CTAP2_OK);
+    uint64_t cur_rks = 0, rem_rks = 0;
+    fido_cbor_dec_init(&d, rbuf + 1, rlen - 1U);
+    assert(fido_cbor_dec_map(&d, &mcnt) && mcnt == 2);
+    assert(fido_cbor_dec_uint(&d, &mk) && mk == 1 && fido_cbor_dec_uint(&d, &cur_rks) && cur_rks == 2ULL);
+    assert(fido_cbor_dec_uint(&d, &mk) && mk == 2 && fido_cbor_dec_uint(&d, &rem_rks) && rem_rks == FIDO_VAULT_MAX_RK - 2ULL);
+
+    /* enumerateRPsBegin (0x02) + enumerateRPsGetNextRP (0x03) */
+    sub_b = 0x02;
+    assert(mbedtls_md_hmac(sha256_md, pin_token, 32, &sub_b, 1, pauth) == 0);
+    req_buf[0] = CTAP2_CMD_CRED_MGMT;
+    fido_cbor_enc_init(&e, req_buf + 1, sizeof(req_buf) - 1);
+    assert(fido_cbor_enc_map(&e, 3));
+    assert(fido_cbor_enc_uint(&e, 1) && fido_cbor_enc_uint(&e, 2));
+    assert(fido_cbor_enc_uint(&e, 3) && fido_cbor_enc_uint(&e, 1));
+    assert(fido_cbor_enc_uint(&e, 4) && fido_cbor_enc_bytes(&e, pauth, 16));
+    rlen = sizeof(rbuf);
+    send_hid_cmd(&ctap, &bus, cid, FIDO_HID_CMD_CBOR, req_buf, 1 + e.len, &rcmd, rbuf, &rlen);
+    assert(rcmd == FIDO_HID_CMD_CBOR && rbuf[0] == CTAP2_OK);
+    uint64_t total_rps = 0;
+    fido_cbor_dec_init(&d, rbuf + 1, rlen - 1U);
+    assert(fido_cbor_dec_map(&d, &mcnt) && mcnt == 3);
+    for (size_t i = 0; i < mcnt; i++) {
+        assert(fido_cbor_dec_uint(&d, &mk));
+        if (mk == 5) assert(fido_cbor_dec_uint(&d, &total_rps));
+        else assert(fido_cbor_dec_skip(&d));
+    }
+    assert(total_rps == 2ULL);
+
+    req_buf[0] = CTAP2_CMD_CRED_MGMT;
+    fido_cbor_enc_init(&e, req_buf + 1, sizeof(req_buf) - 1);
+    assert(fido_cbor_enc_map(&e, 1) && fido_cbor_enc_uint(&e, 1) && fido_cbor_enc_uint(&e, 3));
+    rlen = sizeof(rbuf);
+    send_hid_cmd(&ctap, &bus, cid, FIDO_HID_CMD_CBOR, req_buf, 1 + e.len, &rcmd, rbuf, &rlen);
+    assert(rcmd == FIDO_HID_CMD_CBOR && rbuf[0] == CTAP2_OK);
+
+    /* enumerateCredentialsBegin (0x04) for vault.example */
+    uint8_t params_buf[128], hmac_in[140];
+    fido_cbor_enc_t pe;
+    fido_cbor_enc_init(&pe, params_buf, sizeof(params_buf));
+    assert(fido_cbor_enc_map(&pe, 1) && fido_cbor_enc_uint(&pe, 1) && fido_cbor_enc_bytes(&pe, rp1_hash, 32));
+    hmac_in[0] = 0x04;
+    memcpy(hmac_in + 1, params_buf, pe.len);
+    assert(mbedtls_md_hmac(sha256_md, pin_token, 32, hmac_in, 1 + pe.len, pauth) == 0);
+
+    req_buf[0] = CTAP2_CMD_CRED_MGMT;
+    fido_cbor_enc_init(&e, req_buf + 1, sizeof(req_buf) - 1);
+    assert(fido_cbor_enc_map(&e, 4));
+    assert(fido_cbor_enc_uint(&e, 1) && fido_cbor_enc_uint(&e, 4));
+    assert(fido_cbor_enc_uint(&e, 2) && fido_cbor_enc_raw(&e, params_buf, pe.len));
+    assert(fido_cbor_enc_uint(&e, 3) && fido_cbor_enc_uint(&e, 1));
+    assert(fido_cbor_enc_uint(&e, 4) && fido_cbor_enc_bytes(&e, pauth, 16));
+    rlen = sizeof(rbuf);
+    send_hid_cmd(&ctap, &bus, cid, FIDO_HID_CMD_CBOR, req_buf, 1 + e.len, &rcmd, rbuf, &rlen);
+    assert(rcmd == FIDO_HID_CMD_CBOR && rbuf[0] == CTAP2_OK);
+
+    uint64_t cm_total_creds = 0, cm_cp = 0;
+    fido_cbor_dec_init(&d, rbuf + 1, rlen - 1U);
+    assert(fido_cbor_dec_map(&d, &mcnt) && mcnt == 5);
+    for (size_t i = 0; i < mcnt; i++) {
+        assert(fido_cbor_dec_uint(&d, &mk));
+        if (mk == 9) assert(fido_cbor_dec_uint(&d, &cm_total_creds));
+        else if (mk == 10) assert(fido_cbor_dec_uint(&d, &cm_cp));
+        else assert(fido_cbor_dec_skip(&d));
+    }
+    assert(cm_total_creds == 1ULL && cm_cp == 3ULL);
+
+    /* deleteCredential (0x06) for cid1 */
+    fido_cbor_enc_init(&pe, params_buf, sizeof(params_buf));
+    assert(fido_cbor_enc_map(&pe, 1) && fido_cbor_enc_uint(&pe, 2) &&
+           fido_cbor_enc_map(&pe, 2) &&
+           fido_cbor_enc_text(&pe, "id") && fido_cbor_enc_bytes(&pe, cid1, FIDO_CRED_ID_LEN) &&
+           fido_cbor_enc_text(&pe, "type") && fido_cbor_enc_text(&pe, "public-key"));
+    hmac_in[0] = 0x06;
+    memcpy(hmac_in + 1, params_buf, pe.len);
+    assert(mbedtls_md_hmac(sha256_md, pin_token, 32, hmac_in, 1 + pe.len, pauth) == 0);
+
+    req_buf[0] = CTAP2_CMD_CRED_MGMT;
+    fido_cbor_enc_init(&e, req_buf + 1, sizeof(req_buf) - 1);
+    assert(fido_cbor_enc_map(&e, 4));
+    assert(fido_cbor_enc_uint(&e, 1) && fido_cbor_enc_uint(&e, 6));
+    assert(fido_cbor_enc_uint(&e, 2) && fido_cbor_enc_raw(&e, params_buf, pe.len));
+    assert(fido_cbor_enc_uint(&e, 3) && fido_cbor_enc_uint(&e, 1));
+    assert(fido_cbor_enc_uint(&e, 4) && fido_cbor_enc_bytes(&e, pauth, 16));
+    rlen = sizeof(rbuf);
+    send_hid_cmd(&ctap, &bus, cid, FIDO_HID_CMD_CBOR, req_buf, 1 + e.len, &rcmd, rbuf, &rlen);
+    assert(rcmd == FIDO_HID_CMD_CBOR && rbuf[0] == CTAP2_OK);
+
+    /* Confirm metadata count decremented to 1 (also verify preview alias 0x41) */
+    sub_b = 0x01;
+    assert(mbedtls_md_hmac(sha256_md, pin_token, 32, &sub_b, 1, pauth) == 0);
+    req_buf[0] = CTAP2_CMD_CRED_MGMT_PREVIEW;
+    fido_cbor_enc_init(&e, req_buf + 1, sizeof(req_buf) - 1);
+    assert(fido_cbor_enc_map(&e, 3));
+    assert(fido_cbor_enc_uint(&e, 1) && fido_cbor_enc_uint(&e, 1));
+    assert(fido_cbor_enc_uint(&e, 3) && fido_cbor_enc_uint(&e, 1));
+    assert(fido_cbor_enc_uint(&e, 4) && fido_cbor_enc_bytes(&e, pauth, 16));
+    rlen = sizeof(rbuf);
+    send_hid_cmd(&ctap, &bus, cid, FIDO_HID_CMD_CBOR, req_buf, 1 + e.len, &rcmd, rbuf, &rlen);
+    assert(rcmd == FIDO_HID_CMD_CBOR && rbuf[0] == CTAP2_OK);
+    fido_cbor_dec_init(&d, rbuf + 1, rlen - 1U);
+    assert(fido_cbor_dec_map(&d, &mcnt) && mcnt == 2);
+    assert(fido_cbor_dec_uint(&d, &mk) && mk == 1 && fido_cbor_dec_uint(&d, &cur_rks) && cur_rks == 1ULL);
+
+    fido_ctap_deinit(&ctap);
+    (void)fido_vault_wipe(&vault, vpath);
+    printf("[PASS] test_ctap21_extensions_and_cred_mgmt\n");
+}
+
+/* ---- 11. UART / CLI Hardware Security Lock Interception ---- */
+static void cli_capture_cb(const char *s, void *ctx)
+{
+    char *dst = (char *)ctx;
+    if (!s || !dst) return;
+    size_t cur = strlen(dst);
+    size_t n = strlen(s);
+    if (cur + n >= 4095U) n = 4095U - cur;
+    if (n > 0U) {
+        memcpy(dst + cur, s, n);
+        dst[cur + n] = '\0';
+    }
+}
+
+static void test_cli_hardware_security_lock(void)
+{
+    char out[4096];
+
+    fido_security_lock_set(false);
+    out[0] = '\0';
+    cli_shell_process_line("help", cli_capture_cb, out);
+    assert(strstr(out, "ArkEPass FreeRTOS CLI") != NULL);
+
+    fido_security_lock_set(true);
+    const char *cmds[] = { "help", "ls 1:/fido", "mpy demo", "usb status", "screenshot" };
+    for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
+        out[0] = '\0';
+        cli_shell_process_line(cmds[i], cli_capture_cb, out);
+        assert(strstr(out, "[fido] CLI locked") != NULL);
+    }
+
+    fido_security_lock_set(false);
+    out[0] = '\0';
+    cli_shell_process_line("ls", cli_capture_cb, out);
+    assert(strcmp(out, "OK:ls:1\n") == 0);
+
+    printf("[PASS] test_cli_hardware_security_lock\n");
+}
+
 int main(void)
 {
     test_cbor();
     test_vault_and_crypto();
     test_ctap_and_u2f_e2e();
     test_totp_rfc6238();
-    printf("ALL FIDO2/CTAP2/U2F/TOTP TESTS PASSED!\n");
+    test_hotp_rfc4226();
+    test_static_password_slots();
+    test_ctap21_extensions_and_cred_mgmt();
+    test_cli_hardware_security_lock();
+    printf("ALL FIDO2/CTAP2.1/U2F/TOTP/HOTP/STATIC/LOCK TESTS PASSED!\n");
     return 0;
 }

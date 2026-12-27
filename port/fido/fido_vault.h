@@ -21,14 +21,22 @@ extern "C" {
  */
 
 #define FIDO_VAULT_MAGIC          "EPFK"
-#define FIDO_VAULT_VERSION        1U
+#define FIDO_VAULT_VERSION_V1     1U
+#define FIDO_VAULT_VERSION        2U
 #define FIDO_VAULT_DEFAULT_ITERS  60000U
 #define FIDO_VAULT_MAX_RETRIES    8U
 #define FIDO_VAULT_MAX_RK         16U
 #define FIDO_VAULT_MAX_TOTP       16U
+#define FIDO_MAX_STATIC_SLOTS     8U
+#define FIDO_STATIC_MIN_LEN       32U
+#define FIDO_STATIC_MAX_LEN       64U
 #define FIDO_VAULT_DEFAULT_PATH   "1:/fido/vault.bin"
 #define FIDO_CRED_ID_LEN          64U  /* magic(4) + iv(12) + ct(32) + tag(16) */
 #define FIDO_RECOVERY_STR_MIN_CAP 80U
+
+#define FIDO_CRED_PROTECT_OPTIONAL           1U
+#define FIDO_CRED_PROTECT_OPTIONAL_WITH_LIST 2U
+#define FIDO_CRED_PROTECT_REQUIRED           3U
 
 #define FIDO_TOTP_ALGO_SHA1       0U
 #define FIDO_TOTP_ALGO_SHA256     1U
@@ -51,7 +59,9 @@ typedef struct {
     uint8_t  rp_id_hash[32];
     uint8_t  user_id[64];
     uint8_t  user_id_len;
-    uint8_t  pad[3];
+    uint8_t  cred_protect;        /* 1=optional, 2=optionalWithList, 3=uvRequired */
+    uint8_t  hmac_secret_enabled; /* 1 if hmac-secret extension enabled */
+    uint8_t  pad;
     char     user_name[64];
     char     user_display[64];
     uint8_t  cred_nonce[32];
@@ -66,19 +76,29 @@ typedef struct {
     uint8_t  secret_len;
     uint8_t  digits;  /* 6 or 8 */
     uint8_t  algo;    /* FIDO_TOTP_ALGO_SHA1 / FIDO_TOTP_ALGO_SHA256 */
-    uint8_t  pad;
-    uint32_t period;  /* default 30 */
+    uint8_t  is_hotp; /* 0 = TOTP (RFC 6238), 1 = HOTP (RFC 4226) */
+    uint32_t period;  /* default 30 (TOTP) */
+    uint64_t counter; /* moving counter (HOTP) */
 } fido_totp_entry_t;
 
 typedef struct {
-    uint8_t           master_seed[32];
-    uint32_t          global_sign_count;
-    uint8_t           pin_sha256_left16[16];
-    uint8_t           rk_count;
-    uint8_t           totp_count;
-    uint8_t           pad[2];
-    fido_rk_entry_t   rk[FIDO_VAULT_MAX_RK];
-    fido_totp_entry_t totp[FIDO_VAULT_MAX_TOTP];
+    uint8_t used;
+    char    label[32];
+    char    secret[65];
+    uint8_t secret_len;
+    uint8_t append_enter;
+} fido_static_slot_t;
+
+typedef struct {
+    uint8_t            master_seed[32];
+    uint32_t           global_sign_count;
+    uint8_t            pin_sha256_left16[16];
+    uint8_t            rk_count;
+    uint8_t            totp_count;
+    uint8_t            pad[2];
+    fido_rk_entry_t    rk[FIDO_VAULT_MAX_RK];
+    fido_totp_entry_t  totp[FIDO_VAULT_MAX_TOTP];
+    fido_static_slot_t static_slots[FIDO_MAX_STATIC_SLOTS];
 } fido_vault_plain_t;
 
 typedef struct {
@@ -164,15 +184,31 @@ int fido_vault_sign_p256_der(const fido_vault_t *vault,
                              uint8_t *out_der,
                              size_t *out_der_len);
 
-/* ---- Discoverable Passkey & TOTP Helpers ---- */
+/* ---- Discoverable Passkey, TOTP/HOTP, Static Passwords & hmac-secret ---- */
 int fido_vault_upsert_rk(fido_vault_t *vault, const fido_rk_entry_t *entry);
 int fido_vault_del_rk(fido_vault_t *vault, size_t idx);
 int fido_vault_find_rks_by_rp(const fido_vault_t *vault, const uint8_t rp_id_hash[32],
                               int *out_indices, int max_out);
 int fido_vault_add_totp(fido_vault_t *vault, const fido_totp_entry_t *entry);
 int fido_vault_del_totp(fido_vault_t *vault, size_t idx);
+int fido_vault_totp_next_hotp(fido_vault_t *vault, size_t idx, uint32_t *out_code);
 
-/* ---- RFC 6238 TOTP ---- */
+int fido_vault_static_generate(fido_vault_t *vault, size_t slot_idx,
+                               const char *label, size_t len_32_to_64, bool append_enter);
+int fido_vault_static_set(fido_vault_t *vault, size_t slot_idx,
+                          const char *label, const char *secret, bool append_enter);
+int fido_vault_static_delete(fido_vault_t *vault, size_t slot_idx);
+
+int fido_vault_derive_hmac_secret(const fido_vault_t *vault,
+                                  const uint8_t rp_id_hash[32],
+                                  const uint8_t cred_nonce[32],
+                                  const uint8_t salt32[32],
+                                  uint8_t out_hmac32[32]);
+
+/* ---- RFC 4226 HOTP & RFC 6238 TOTP ---- */
+int fido_hotp_compute(const uint8_t *secret, size_t secret_len,
+                      uint64_t counter, uint8_t digits, uint8_t algo,
+                      uint32_t *out_code);
 int fido_totp_compute(const uint8_t *secret, size_t secret_len,
                       uint64_t unix_time, uint32_t period,
                       uint8_t digits, uint8_t algo,

@@ -50,7 +50,9 @@ extern "C" {
 #define CTAP2_CMD_CLIENT_PIN           0x06U
 #define CTAP2_CMD_RESET                0x07U
 #define CTAP2_CMD_GET_NEXT_ASSERTION   0x08U
+#define CTAP2_CMD_CRED_MGMT            0x0AU
 #define CTAP2_CMD_SELECTION            0x0BU
+#define CTAP2_CMD_CRED_MGMT_PREVIEW    0x41U
 
 /* CTAP2 status codes */
 #define CTAP2_OK                       0x00U
@@ -117,9 +119,15 @@ typedef struct {
     bool     has_user;
     uint8_t  user_id[64];
     uint8_t  user_id_len;
+    uint8_t  cred_protect;
     char     user_name[64];
     char     user_display[64];
 } fido_ga_candidate_t;
+
+typedef struct {
+    char    rp_id[64];
+    uint8_t rp_id_hash[32];
+} fido_cm_rp_t;
 
 struct fido_ctap_s {
     fido_vault_t         *vault;
@@ -149,13 +157,25 @@ struct fido_ctap_s {
     bool                  pin_token_valid;
     uint8_t               pin_token[32];
 
-    /* GetNextAssertion cache */
+    /* GetNextAssertion & hmac-secret cache */
     uint8_t               ga_rp_hash[32];
     uint8_t               ga_cdh[32];
     bool                  ga_uv;
+    bool                  ga_has_hmac;
+    uint8_t               ga_hmac_shared[32];
+    uint8_t               ga_hmac_salts[64];
+    size_t                ga_hmac_salt_len;
     int                   ga_total;
     int                   ga_next_idx;
     fido_ga_candidate_t   ga_cands[FIDO_VAULT_MAX_RK];
+
+    /* CTAP2.1 CredentialManagement enumeration state */
+    int                   cm_rp_total;
+    int                   cm_rp_next;
+    fido_cm_rp_t          cm_rps[FIDO_VAULT_MAX_RK];
+    int                   cm_cred_total;
+    int                   cm_cred_next;
+    fido_rk_entry_t       cm_creds[FIDO_VAULT_MAX_RK];
 };
 
 void fido_ctap_init(fido_ctap_t *ctx, fido_vault_t *vault,

@@ -1,12 +1,23 @@
 #include <ctype.h>
 #include <stdarg.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "cli_shell.h"
 
-#ifndef EPASS_HOST_TEST
+#ifdef EPASS_HOST_TEST
+static bool s_cli_host_fido_lock = false;
+__attribute__((weak)) void fido_security_lock_set(bool active)
+{
+    s_cli_host_fido_lock = active;
+}
+__attribute__((weak)) bool fido_security_lock_is_active(void)
+{
+    return s_cli_host_fido_lock;
+}
+#else
 #include "FreeRTOS.h"
 #include "task.h"
 #include "bsp_ccu.h"
@@ -213,6 +224,10 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
     int argc;
 
     if (!line || !out) {
+        return;
+    }
+    if (fido_security_lock_is_active()) {
+        cli_printf(out, ctx, "[fido] CLI locked in hardware security mode (exit on device first)\n");
         return;
     }
     snprintf(work, sizeof(work), "%s", line);

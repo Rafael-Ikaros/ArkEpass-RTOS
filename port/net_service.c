@@ -15,6 +15,7 @@
 #include "bsp_timer.h"
 #include "cli_shell.h"
 #include "ff.h"
+#include "fido/fido_vault.h"
 #include "lwip/dhcp.h"
 #include "lwip/dns.h"
 #include "lwip/init.h"
@@ -932,6 +933,24 @@ static err_t http_recv_cb(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t
 
     s_http_requests++;
     s_last_http_us = bsp_timer_get_us64();
+
+    if (fido_security_lock_is_active()) {
+        tcp_recved(tpcb, p->tot_len);
+        pbuf_free(p);
+        const char *deny_body = "{\"ok\":false,\"error\":\"blocked in hardware security mode\"}\n";
+        char hdr[176];
+        int hlen = snprintf(hdr, sizeof(hdr),
+                            "HTTP/1.1 403 Forbidden\r\n"
+                            "Content-Type: application/json; charset=utf-8\r\n"
+                            "Content-Length: %u\r\n"
+                            "Connection: close\r\n\r\n",
+                            (unsigned)strlen(deny_body));
+        (void)tcp_write(tpcb, hdr, (u16_t)hlen, TCP_WRITE_FLAG_COPY);
+        (void)tcp_write(tpcb, deny_body, (u16_t)strlen(deny_body), TCP_WRITE_FLAG_COPY);
+        (void)tcp_output(tpcb);
+        (void)tcp_close(tpcb);
+        return ERR_OK;
+    }
 
     if (strncmp(req, "POST /api/ota/upload", 20) == 0) {
         if (http_start_ota_upload(tpcb, p)) {

@@ -30,6 +30,7 @@ int  usb_service_enter_temp_fido(usb_svc_mode_t *saved_mode);
 void usb_service_restore_temp_mode(usb_svc_mode_t saved_mode);
 bool usb_fido_rx_pop(uint8_t out_pkt[64], uint32_t timeout_ms);
 int  usb_fido_tx_packet(const uint8_t pkt[64], uint32_t timeout_ms);
+int  usb_fido_kbd_type_ascii(const char *str, bool press_enter);
 const char *usb_service_mode_name(usb_svc_mode_t mode);
 const char *usb_service_get_serial(void);
 const char *usb_service_get_factory_serial(void);

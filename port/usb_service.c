@@ -27,11 +27,12 @@
 #include "usb_mtp_responder.h"
 #include "vfs_storage.h"
 
-#define USB_EP_IN       0x81
-#define USB_EP_OUT      0x02
-#define USB_EP_INT      0x83
-#define USB_FIDO_EP_IN  0x81
-#define USB_FIDO_EP_OUT 0x01
+#define USB_EP_IN          0x81
+#define USB_EP_OUT         0x02
+#define USB_EP_INT         0x83
+#define USB_FIDO_EP_IN     0x81
+#define USB_FIDO_EP_OUT    0x01
+#define USB_FIDO_KBD_EP_IN 0x82
 
 #define EPASS_USB_VID   0x1D6B
 #define EPASS_PID_MTP   0x0101
@@ -190,7 +191,7 @@ static const uint8_t s_cfg_desc_epass[] = {
     USB_EP_OUT, USB_ENDPOINT_TYPE_BULK, WBVAL(EPASS_BULK_MPS), 0x00,
 };
 
-/* Pure FIDO2 CTAPHID (single HID interface, zero EPM/CDC/RNDIS/MTP exposure) */
+/* Pure Composite HID: Interface 0 = FIDO2 CTAPHID, Interface 1 = Boot Keyboard (zero EPM/CDC/RNDIS/MTP) */
 static const uint8_t s_fido_report_desc[34] = {
     0x06, 0xD0, 0xF1, /* Usage Page (FIDO Alliance 0xF1D0) */
     0x09, 0x01,       /* Usage (U2F/CTAP HID Authenticator) */
@@ -210,12 +211,48 @@ static const uint8_t s_fido_report_desc[34] = {
     0xC0              /* End Collection */
 };
 
+/* Standard 63-byte USB HID Boot Keyboard Report Descriptor */
+static const uint8_t s_kbd_report_desc[63] = {
+    0x05, 0x01,       /* Usage Page (Generic Desktop) */
+    0x09, 0x06,       /* Usage (Keyboard) */
+    0xA1, 0x01,       /* Collection (Application) */
+    0x05, 0x07,       /*   Usage Page (Key Codes) */
+    0x19, 0xE0,       /*   Usage Minimum (224) */
+    0x29, 0xE7,       /*   Usage Maximum (231) */
+    0x15, 0x00,       /*   Logical Minimum (0) */
+    0x25, 0x01,       /*   Logical Maximum (1) */
+    0x75, 0x01,       /*   Report Size (1) */
+    0x95, 0x08,       /*   Report Count (8) */
+    0x81, 0x02,       /*   Input (Data, Var, Abs) - Modifier byte */
+    0x95, 0x01,       /*   Report Count (1) */
+    0x75, 0x08,       /*   Report Size (8) */
+    0x81, 0x01,       /*   Input (Constant) - Reserved byte */
+    0x95, 0x05,       /*   Report Count (5) */
+    0x75, 0x01,       /*   Report Size (1) */
+    0x05, 0x08,       /*   Usage Page (LEDs) */
+    0x19, 0x01,       /*   Usage Minimum (1) */
+    0x29, 0x05,       /*   Usage Maximum (5) */
+    0x91, 0x02,       /*   Output (Data, Var, Abs) - LED report */
+    0x95, 0x01,       /*   Report Count (1) */
+    0x75, 0x03,       /*   Report Size (3) */
+    0x91, 0x01,       /*   Output (Constant) - LED padding */
+    0x95, 0x06,       /*   Report Count (6) */
+    0x75, 0x08,       /*   Report Size (8) */
+    0x15, 0x00,       /*   Logical Minimum (0) */
+    0x25, 0x65,       /*   Logical Maximum (101) */
+    0x05, 0x07,       /*   Usage Page (Key Codes) */
+    0x19, 0x00,       /*   Usage Minimum (0) */
+    0x29, 0x65,       /*   Usage Maximum (101) */
+    0x81, 0x00,       /*   Input (Data, Array) - 6 Keycodes */
+    0xC0              /* End Collection */
+};
+
 static const uint8_t s_dev_desc_fido[] = {
     USB_DEVICE_DESCRIPTOR_INIT(USB_2_0, 0x00, 0x00, 0x00, EPASS_USB_VID, EPASS_PID_FIDO, 0x0100, 0x01)
 };
 static const uint8_t s_cfg_desc_fido[] = {
-    USB_CONFIG_DESCRIPTOR_INIT(9 + 9 + 9 + 7 + 7, 0x01, 0x01, USB_CONFIG_BUS_POWERED, 250),
-    /* Interface 0: HID (0x03/0x00/0x00), 2 Interrupt endpoints */
+    USB_CONFIG_DESCRIPTOR_INIT(9 + (9 + 9 + 7 + 7) + (9 + 9 + 7), 0x02, 0x01, USB_CONFIG_BUS_POWERED, 250),
+    /* Interface 0: FIDO2 CTAPHID (0x03/0x00/0x00), 2 Interrupt endpoints */
     0x09, USB_DESCRIPTOR_TYPE_INTERFACE,
     0x00, 0x00, 0x02, 0x03, 0x00, 0x00, 0x04,
     /* HID Descriptor (9 bytes) */
@@ -228,6 +265,16 @@ static const uint8_t s_cfg_desc_fido[] = {
     /* Interrupt OUT 0x01 (64B MPS, 5ms interval) */
     0x07, USB_DESCRIPTOR_TYPE_ENDPOINT,
     USB_FIDO_EP_OUT, USB_ENDPOINT_TYPE_INTERRUPT, WBVAL(64), 0x05,
+    /* Interface 1: HID Boot Keyboard (0x03/0x01/0x01), 1 Interrupt IN endpoint */
+    0x09, USB_DESCRIPTOR_TYPE_INTERFACE,
+    0x01, 0x00, 0x01, 0x03, 0x01, 0x01, 0x05,
+    /* HID Descriptor (9 bytes) */
+    0x09, HID_DESCRIPTOR_TYPE_HID,
+    0x11, 0x01, 0x00, 0x01, HID_DESCRIPTOR_TYPE_HID_REPORT,
+    WBVAL(sizeof(s_kbd_report_desc)),
+    /* Interrupt IN 0x82 (8B MPS, 10ms interval) */
+    0x07, USB_DESCRIPTOR_TYPE_ENDPOINT,
+    USB_FIDO_KBD_EP_IN, USB_ENDPOINT_TYPE_INTERRUPT, WBVAL(8), 0x0A,
 };
 
 static const uint8_t s_dev_qual[] = {
@@ -241,7 +288,7 @@ static const char *s_str_msc[]   = { "\x09\x04", "Rhodes Island", "ArkEPass Disk
 static char s_epass_serial_buf[24] = "EPASS-RTOS-0203";
 static bool s_factory_serial_ready = false;
 static const char *s_str_epass[] = { "\x09\x04", "Rhodes Island", "ArkEpass RTOS",  s_epass_serial_buf, "ePass USB Responder" };
-static const char *s_str_fido[]  = { "\x09\x04", "Rhodes Island", "ArkEPass FIDO2 Key", s_epass_serial_buf, "CTAPHID" };
+static const char *s_str_fido[]  = { "\x09\x04", "Rhodes Island", "ArkEPass FIDO2 Key", s_epass_serial_buf, "CTAPHID", "FIDO Keyboard" };
 
 static uint32_t usb_fnv1a32(const uint8_t *data, size_t len)
 {
@@ -323,6 +370,9 @@ static const uint8_t *qual_desc_cb(uint8_t speed) { (void)speed; return s_dev_qu
 static const char *str_desc_cb(uint8_t speed, uint8_t idx)
 {
     (void)speed;
+    if (s_mode == USB_SVC_MODE_FIDO) {
+        return (idx < 6U) ? s_str_fido[idx] : NULL;
+    }
     if (idx >= 5U) return NULL;
     switch (s_mode) {
         case USB_SVC_MODE_MTP:    return s_str_mtp[idx];
@@ -330,7 +380,6 @@ static const char *str_desc_cb(uint8_t speed, uint8_t idx)
         case USB_SVC_MODE_RNDIS:  return s_str_rndis[idx];
         case USB_SVC_MODE_MSC:    return s_str_msc[idx];
         case USB_SVC_MODE_EPASS:  return s_str_epass[idx];
-        case USB_SVC_MODE_FIDO:   return s_str_fido[idx];
         default:                  return s_str_mtp[idx];
     }
 }
@@ -872,8 +921,10 @@ int usbd_msc_sector_write(uint8_t busid, uint8_t lun, uint32_t sector, uint8_t *
 
 static QueueHandle_t     s_fido_rx_q = NULL;
 static SemaphoreHandle_t s_fido_tx_sem = NULL;
+static SemaphoreHandle_t s_fido_kbd_tx_sem = NULL;
 static uint8_t           s_fido_rx_buf[64];
 static uint8_t           s_fido_tx_buf[64];
+static uint8_t           s_fido_kbd_tx_buf[8];
 
 static void fido_ep_out_cb(uint8_t busid, uint8_t ep, uint32_t nbytes)
 {
@@ -925,6 +976,121 @@ int usb_fido_tx_packet(const uint8_t pkt[64], uint32_t timeout_ms)
     return 0;
 }
 
+static void fido_kbd_ep_in_cb(uint8_t busid, uint8_t ep, uint32_t nbytes)
+{
+    (void)busid; (void)ep; (void)nbytes;
+    BaseType_t woken = pdFALSE;
+    if (s_fido_kbd_tx_sem) {
+        xSemaphoreGiveFromISR(s_fido_kbd_tx_sem, &woken);
+        portYIELD_FROM_ISR(woken);
+    }
+}
+
+static bool ascii_to_hid_key(char ch, uint8_t *out_mod, uint8_t *out_key)
+{
+    /* Standard US-QWERTY HID Usage Table (0x20..0x7E) */
+    uint8_t mod = 0;
+    uint8_t key = 0;
+    if (ch >= 'a' && ch <= 'z') {
+        key = (uint8_t)(0x04 + (ch - 'a'));
+    } else if (ch >= 'A' && ch <= 'Z') {
+        mod = 0x02; /* Left Shift */
+        key = (uint8_t)(0x04 + (ch - 'A'));
+    } else if (ch >= '1' && ch <= '9') {
+        key = (uint8_t)(0x1E + (ch - '1'));
+    } else if (ch == '0') {
+        key = 0x27;
+    } else {
+        switch (ch) {
+        case ' ':  key = 0x2C; break;
+        case '!':  mod = 0x02; key = 0x1E; break;
+        case '@':  mod = 0x02; key = 0x1F; break;
+        case '#':  mod = 0x02; key = 0x20; break;
+        case '$':  mod = 0x02; key = 0x21; break;
+        case '%':  mod = 0x02; key = 0x22; break;
+        case '^':  mod = 0x02; key = 0x23; break;
+        case '&':  mod = 0x02; key = 0x24; break;
+        case '*':  mod = 0x02; key = 0x25; break;
+        case '(':  mod = 0x02; key = 0x26; break;
+        case ')':  mod = 0x02; key = 0x27; break;
+        case '-':  key = 0x2D; break;
+        case '_':  mod = 0x02; key = 0x2D; break;
+        case '=':  key = 0x2E; break;
+        case '+':  mod = 0x02; key = 0x2E; break;
+        case '[':  key = 0x2F; break;
+        case '{':  mod = 0x02; key = 0x2F; break;
+        case ']':  key = 0x30; break;
+        case '}':  mod = 0x02; key = 0x30; break;
+        case '\\': key = 0x31; break;
+        case '|':  mod = 0x02; key = 0x31; break;
+        case ';':  key = 0x33; break;
+        case ':':  mod = 0x02; key = 0x33; break;
+        case '\'': key = 0x34; break;
+        case '"':  mod = 0x02; key = 0x34; break;
+        case '`':  key = 0x35; break;
+        case '~':  mod = 0x02; key = 0x35; break;
+        case ',':  key = 0x36; break;
+        case '<':  mod = 0x02; key = 0x36; break;
+        case '.':  key = 0x37; break;
+        case '>':  mod = 0x02; key = 0x37; break;
+        case '/':  key = 0x38; break;
+        case '?':  mod = 0x02; key = 0x38; break;
+        default:   return false;
+        }
+    }
+    *out_mod = mod;
+    *out_key = key;
+    return true;
+}
+
+static int fido_kbd_send_report(uint8_t mod, uint8_t key)
+{
+    if (!s_configured || s_mode != USB_SVC_MODE_FIDO || !s_fido_kbd_tx_sem) {
+        return -1;
+    }
+    memset(s_fido_kbd_tx_buf, 0, sizeof(s_fido_kbd_tx_buf));
+    s_fido_kbd_tx_buf[0] = mod;
+    s_fido_kbd_tx_buf[2] = key;
+    (void)xSemaphoreTake(s_fido_kbd_tx_sem, 0);
+    if (usbd_ep_start_write(0, USB_FIDO_KBD_EP_IN, s_fido_kbd_tx_buf, sizeof(s_fido_kbd_tx_buf)) != 0) {
+        return -1;
+    }
+    if (xSemaphoreTake(s_fido_kbd_tx_sem, pdMS_TO_TICKS(500)) != pdTRUE ||
+        !s_configured || s_mode != USB_SVC_MODE_FIDO) {
+        return -1;
+    }
+    return 0;
+}
+
+int usb_fido_kbd_type_ascii(const char *str, bool press_enter)
+{
+    if (!str || !s_configured || s_mode != USB_SVC_MODE_FIDO || !s_fido_kbd_tx_sem) {
+        return -1;
+    }
+    int rc = 0;
+    for (const char *p = str; *p; p++) {
+        uint8_t mod = 0, key = 0;
+        if (!ascii_to_hid_key(*p, &mod, &key)) {
+            continue;
+        }
+        if (fido_kbd_send_report(mod, key) != 0) { rc = -1; break; }
+        vTaskDelay(pdMS_TO_TICKS(8));
+        if (fido_kbd_send_report(0, 0) != 0) { rc = -1; break; }
+        vTaskDelay(pdMS_TO_TICKS(8));
+    }
+    if (rc == 0 && press_enter) {
+        if (fido_kbd_send_report(0, 0x28) != 0) {
+            rc = -1;
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(8));
+            if (fido_kbd_send_report(0, 0) != 0) rc = -1;
+            else vTaskDelay(pdMS_TO_TICKS(8));
+        }
+    }
+    memset(s_fido_kbd_tx_buf, 0, sizeof(s_fido_kbd_tx_buf));
+    return rc;
+}
+
 /* ============================================================================
  * Common USB event handler & mode switching
  * ============================================================================ */
@@ -933,6 +1099,7 @@ static struct usbd_interface s_intf0;
 static struct usbd_interface s_intf1;
 static struct usbd_endpoint  s_ep_out_desc;
 static struct usbd_endpoint  s_ep_in_desc;
+static struct usbd_endpoint  s_ep_kbd_in_desc;
 
 static void usb_event_cb(uint8_t busid, uint8_t event)
 {
@@ -1057,12 +1224,16 @@ static void start_mode_locked(usb_svc_mode_t mode)
         s_ep_out_desc.ep_cb = fido_ep_out_cb;
         s_ep_in_desc.ep_addr = USB_FIDO_EP_IN;
         s_ep_in_desc.ep_cb = fido_ep_in_cb;
+        s_ep_kbd_in_desc.ep_addr = USB_FIDO_KBD_EP_IN;
+        s_ep_kbd_in_desc.ep_cb = fido_kbd_ep_in_cb;
 
         usb_service_refresh_epass_serial();
         usbd_desc_register(0, &s_usb_desc_std);
         usbd_add_interface(0, usbd_hid_init_intf(0, &s_intf0, s_fido_report_desc, sizeof(s_fido_report_desc)));
+        usbd_add_interface(0, usbd_hid_init_intf(0, &s_intf1, s_kbd_report_desc, sizeof(s_kbd_report_desc)));
         usbd_add_endpoint(0, &s_ep_out_desc);
         usbd_add_endpoint(0, &s_ep_in_desc);
+        usbd_add_endpoint(0, &s_ep_kbd_in_desc);
     }
 
     (void)usbd_initialize(0, SUNIV_MUSB_BASE, usb_event_cb);
@@ -1103,6 +1274,7 @@ void usb_service_init(usb_svc_mode_t initial_mode, usb_dirty_notify_fn_t dirty_c
     if (!s_fido_rx_q) {
         s_fido_rx_q = xQueueCreate(USB_FIDO_RX_Q_DEPTH, 64U);
         s_fido_tx_sem = xSemaphoreCreateBinary();
+        s_fido_kbd_tx_sem = xSemaphoreCreateBinary();
     }
     (void)usb_service_set_mode(initial_mode);
 }
