@@ -234,7 +234,7 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             "  ls [path]     - List FatFs directory (e.g. ls 0:/ or ls /assets)\n"
             "  df            - Show mounted storage volume sizes & syscfg\n"
             "  syscfg [set k v|save] - View/update persistent config\n"
-            "  disp [init|test|swap|stat] - Init ST7701/TCON0/DEBE & draw test bars\n"
+            "  disp [init|test|swap|frm|pol|drv|g6cmd|dump|stat] - Display init & TCON0/GC9503 debug\n"
             "  bl <0..255>   - Set PWM0 backlight brightness\n"
             "  adc           - Read LRADC keys & GPADC battery ADC\n"
             "  bat           - Read calibrated GPADC battery voltage, OCV%% & charging\n"
@@ -864,6 +864,56 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             else if (strcmp(argv[2], "666") == 0) v = BIT(31);
             REG32(SUNIV_TCON_BASE + 0x10) = v;
             cli_printf(out, ctx, "TCON_FRM_CTL=0x%08lx\n", (unsigned long)v);
+        } else if (strcmp(argv[1], "pol") == 0) {
+            if (argc < 3) {
+                cli_printf(out, ctx, "TCON0_IO_POL=0x%08lx\n",
+                           (unsigned long)bsp_disp_get_io_pol());
+            } else {
+                uint32_t v;
+                if (strcmp(argv[2], "p0") == 0) {
+                    v = 0x00000000UL;
+                } else if (strcmp(argv[2], "negedge") == 0) {
+                    v = 0x04000000UL; /* BIT(26) */
+                } else if (strcmp(argv[2], "p1") == 0) {
+                    v = 0x10000000UL; /* 1 << 28 */
+                } else if (strcmp(argv[2], "p2") == 0) {
+                    v = 0x20000000UL; /* 2 << 28 */
+                } else {
+                    v = (uint32_t)strtoul(argv[2], NULL, 0);
+                }
+                bsp_disp_set_io_pol(v);
+                cli_printf(out, ctx, "TCON0_IO_POL=0x%08lx\n",
+                           (unsigned long)bsp_disp_get_io_pol());
+            }
+        } else if (strcmp(argv[1], "drv") == 0) {
+            if (argc < 3) {
+                cli_printf(out, ctx, "PIO_PD: DRV0=0x%08lx DRV1=0x%08lx (usage: disp drv <0..3>)\n",
+                           (unsigned long)REG32(SUNIV_PIO_BASE + 0x80),
+                           (unsigned long)REG32(SUNIV_PIO_BASE + 0x84));
+            } else {
+                uint32_t lvl = (uint32_t)strtoul(argv[2], NULL, 0);
+                if (lvl > 3U) lvl = 3U;
+                bsp_disp_set_lcd_drv(lvl);
+                cli_printf(out, ctx, "PIO_PD drv=%lu: DRV0=0x%08lx DRV1=0x%08lx\n",
+                           (unsigned long)lvl,
+                           (unsigned long)REG32(SUNIV_PIO_BASE + 0x80),
+                           (unsigned long)REG32(SUNIV_PIO_BASE + 0x84));
+            }
+        } else if (strcmp(argv[1], "g6cmd") == 0) {
+            if (argc < 3) {
+                cli_printf(out, ctx, "Usage: disp g6cmd <cmd_hex> [d0_hex ... max 16 bytes]\n");
+            } else {
+                uint8_t cmd = (uint8_t)strtoul(argv[2], NULL, 16);
+                uint8_t data[16];
+                size_t n = 0;
+                for (int i = 3; i < argc && n < sizeof(data); i++) {
+                    data[n++] = (uint8_t)strtoul(argv[i], NULL, 16);
+                }
+                bsp_disp_hg4274_send_cmd(c->board_rev, cmd, (n > 0U) ? data : NULL, n);
+                cli_printf(out, ctx, "HG4274 sent cmd=0x%02x len=%u (rev=%s)\n",
+                           (unsigned int)cmd, (unsigned int)n,
+                           syscfg_board_rev_name(c->board_rev));
+            }
         } else if (strcmp(argv[1], "dump") == 0) {
             cli_printf(out, ctx,
                 "CCU: PLL_CPU=%08lx PLL_VID=%08lx PLL_DDR=%08lx PLL_PER=%08lx AHB=%08lx DEBE=%08lx LCD=%08lx\n",

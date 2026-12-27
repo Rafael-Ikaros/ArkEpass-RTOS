@@ -40,6 +40,10 @@ typedef struct {
 int  bsp_disp_init(uint32_t board_rev, uint32_t screen_type, bool swap_br);
 bool bsp_disp_probe_ssd2828(void);
 void bsp_disp_set_swap_br(bool swap_br);
+void bsp_disp_set_io_pol(uint32_t io_pol);
+uint32_t bsp_disp_get_io_pol(void);
+void bsp_disp_set_lcd_drv(uint32_t level); /* 0..3 -> Port D LCD pin drive strength */
+void bsp_disp_hg4274_send_cmd(uint32_t board_rev, uint8_t cmd, const uint8_t *data, size_t len);
 void bsp_disp_set_yflip(bool enable);
 bool bsp_disp_get_yflip(void);
 void bsp_disp_get_panel_size(uint32_t *out_w, uint32_t *out_h);

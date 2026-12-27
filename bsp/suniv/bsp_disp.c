@@ -305,6 +305,8 @@ void bsp_disp_calc_cover_crop(uint32_t src_w, uint32_t src_h,
 #define PIO_PD_CFG1             (SUNIV_PIO_BASE + 0x6C + 0x04)
 #define PIO_PD_CFG2             (SUNIV_PIO_BASE + 0x6C + 0x08)
 #define PIO_PD_DAT              (SUNIV_PIO_BASE + 0x6C + 0x10)
+#define PIO_PD_DRV0             (SUNIV_PIO_BASE + 0x6C + 0x14) /* +0x80: PD0..PD15 */
+#define PIO_PD_DRV1             (SUNIV_PIO_BASE + 0x6C + 0x18) /* +0x84: PD16..PD21 */
 
 #define PIO_PE_CFG0             (SUNIV_PIO_BASE + 0x90 + 0x00)
 #define PIO_PE_CFG1             (SUNIV_PIO_BASE + 0x90 + 0x04)
@@ -797,14 +799,17 @@ static const uint8_t s_g6_gamma[52] = {
 
 static void g6_write_9bit(uint16_t word)
 {
+    spi_gpio_set_scl(0);
     spi_gpio_set_cs(0);
+    bsp_udelay(5);
     for (int bit = 8; bit >= 0; --bit) {
-        spi_gpio_set_sda((word >> bit) & 1);
-        bsp_udelay(5);
         spi_gpio_set_scl(0);
-        bsp_udelay(5);
+        spi_gpio_set_sda((word >> bit) & 1);
+        bsp_udelay(5); /* t_DS setup time */
         spi_gpio_set_scl(1);
+        bsp_udelay(5); /* t_DH hold time after rising edge */
     }
+    spi_gpio_set_scl(0);
     bsp_udelay(5);
     spi_gpio_set_cs(1);
     bsp_udelay(5);
@@ -865,9 +870,14 @@ static void g6_run_init_seq(void)
     static const uint8_t d_7b[] = {0x08, 0x13};
 
     spi_gpio_set_cs(1);
-    spi_gpio_set_scl(1);
+    spi_gpio_set_scl(0);
     spi_gpio_set_sda(0);
-    bsp_mdelay(150);
+    bsp_mdelay(10);
+
+    /* Ensure GC9503 exits active display state cleanly on hot re-init / BL->RTOS handoff */
+    g6_send_cmd(0x28, NULL, 0);
+    g6_send_cmd(0x10, NULL, 0);
+    bsp_mdelay(120);
 
     g6_send_cmd(0xF0, d_f0, sizeof(d_f0));
     g6_send_cmd(0xF6, d_f6, sizeof(d_f6));
@@ -901,7 +911,7 @@ static void g6_run_init_seq(void)
     bsp_mdelay(35);
 }
 
-static void st7701_run_init_seq(uint32_t board_rev, uint32_t screen_type)
+static void spi_3wire_cfg_gpios(uint32_t board_rev)
 {
     uint32_t val;
 
@@ -934,6 +944,11 @@ static void st7701_run_init_seq(uint32_t board_rev, uint32_t screen_type)
         val |= (0x1UL << 12);
         REG32(PIO_PE_CFG1) = val;
     }
+}
+
+static void st7701_run_init_seq(uint32_t board_rev, uint32_t screen_type)
+{
+    spi_3wire_cfg_gpios(board_rev);
 
     if (screen_type == EPASS_SCREEN_HG4274) {
         g6_run_init_seq();
@@ -1251,6 +1266,7 @@ int bsp_disp_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
     }
 
     bool is_lcd10 = (screen_type == EPASS_SCREEN_LCD10_SSD2828);
+    bool is_hg4274 = (screen_type == EPASS_SCREEN_HG4274);
 
     /* Match buildroot-epass-b01 srgn,live-scanout handover:
      * If Bootloader already brought up B0.1 SSD2828 + 800x1280 @ 76.2857 MHz TCON0 cleanly,
@@ -1304,15 +1320,18 @@ int bsp_disp_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
 
     /* 1. For B0.1 SSD2828 cold/full init, ensure TCON0 is OFF & RGB lines tristated BEFORE
      *    resetting SSD2828 so DSI PLL locks cleanly with zero spurious PCLK transitions
-     *    (exact U-Boot 0015 -> 0007/0023 sequence). */
-    if (is_lcd10) {
+     *    (exact U-Boot 0015 -> 0007/0023 sequence).
+     *    For HG4274 (GC9503), silence any live TCON0 before reset & SPI init too. */
+    if (is_lcd10 || is_hg4274) {
         if (REG32(CCU_BUS_CLK_GATING1) & BIT(4)) {
             REG32(TCON_GINT0) = 0U;
             REG32(TCON0_CTL) = 0U;
             REG32(TCON_GCTL) = 0U;
             REG32(TCON0_IO_TRI) = 0xFFFFFFFFUL;
         }
-        ssd2828_init_b01();
+        if (is_lcd10) {
+            ssd2828_init_b01();
+        }
     }
 
     /* 2. Reset & clock DEBE + TCON0 */
@@ -1403,6 +1422,17 @@ int bsp_disp_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
     REG32(TCON0_BASIC3) = ((hsync - 1U) << 16) | (vsync - 1U);
     REG32(TCON0_HV_IF) = 0;
     REG32(TCON0_IO_POL) = 0;
+
+    /* For HG4274 (GC9503), keep TCON0 disabled and RGB bus tristated while running
+     * 3-wire SPI init so 21 MHz RGB toggling cannot couple into CS/SCL/SDA and GC9503
+     * finishes gamma/timing setup before pixel scanout starts. */
+    if (is_hg4274) {
+        REG32(TCON0_CTL) = 0U;
+        REG32(TCON_GCTL) = 0U;
+        REG32(TCON0_IO_TRI) = 0xFFFFFFFFUL;
+        st7701_run_init_seq(board_rev, screen_type);
+    }
+
     REG32(TCON0_IO_TRI) = 0;
 
     uint32_t tcon0_ctl = BIT(31) | ((clk_delay & 0x1FU) << 4) | (swap_br ? BIT(23) : 0UL);
@@ -1415,8 +1445,8 @@ int bsp_disp_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
     bsp_intc_enable(SUNIV_IRQ_TCON0);
     REG32(TCON_GINT0) = BIT(31); /* VBLANK_ENABLE(0) */
 
-    /* 4. Run ST7701 SPI init sequence (SSD2828 already initialized before TCON0 above) */
-    if (!is_lcd10) {
+    /* 4. Run ST7701 SPI init sequence (SSD2828 & HG4274 already initialized before TCON0 above) */
+    if (!is_lcd10 && !is_hg4274) {
         st7701_run_init_seq(board_rev, screen_type);
     }
     return 0;
@@ -1431,6 +1461,50 @@ void bsp_disp_set_swap_br(bool swap_br)
         reg &= ~BIT(23);
     }
     REG32(TCON0_CTL) = reg;
+}
+
+void bsp_disp_set_io_pol(uint32_t io_pol)
+{
+    REG32(TCON0_IO_POL) = io_pol;
+}
+
+uint32_t bsp_disp_get_io_pol(void)
+{
+    return REG32(TCON0_IO_POL);
+}
+
+void bsp_disp_set_lcd_drv(uint32_t level)
+{
+    uint32_t lvl = level & 3UL;
+    uint32_t drv0 = REG32(PIO_PD_DRV0);
+    uint32_t drv1 = REG32(PIO_PD_DRV1);
+
+    /* PD1..PD11, PD13..PD15 (2 bits/pin, preserve PD0 and PD12) */
+    for (uint32_t pin = 1U; pin <= 15U; pin++) {
+        if (pin == 12U) {
+            continue;
+        }
+        uint32_t shift = pin * 2U;
+        drv0 &= ~(3UL << shift);
+        drv0 |= (lvl << shift);
+    }
+    /* PD16..PD18, PD20..PD21 (2 bits/pin, preserve PD19) */
+    for (uint32_t pin = 16U; pin <= 21U; pin++) {
+        if (pin == 19U) {
+            continue;
+        }
+        uint32_t shift = (pin - 16U) * 2U;
+        drv1 &= ~(3UL << shift);
+        drv1 |= (lvl << shift);
+    }
+    REG32(PIO_PD_DRV0) = drv0;
+    REG32(PIO_PD_DRV1) = drv1;
+}
+
+void bsp_disp_hg4274_send_cmd(uint32_t board_rev, uint8_t cmd, const uint8_t *data, size_t len)
+{
+    spi_3wire_cfg_gpios(board_rev);
+    g6_send_cmd(cmd, data, len);
 }
 
 void bsp_disp_get_panel_size(uint32_t *out_w, uint32_t *out_h)
