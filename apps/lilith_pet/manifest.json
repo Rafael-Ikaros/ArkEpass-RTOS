@@ -2,7 +2,7 @@
   "slug": "lilith_pet",
   "name": "莉莉丝桌宠",
   "desc": "60FPS SSAA-2× 互动桌宠（默认含基础版 60MB，支持 5 档作息与 13 套选装服装扩展包，扩展包推荐存 SD 卡）",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "entry": "app_lilith_pet_main",
   "needs_file": false,
   "needs_dma": true,

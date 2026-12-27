@@ -2,7 +2,7 @@
   "slug": "snake",
   "name": "贪吃蛇",
   "desc": "四键控制的经典贪吃蛇游戏，随分数逐步加速",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "entry": "app_snake_main",
   "needs_file": false,
   "needs_dma": false,
