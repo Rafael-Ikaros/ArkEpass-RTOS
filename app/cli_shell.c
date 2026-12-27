@@ -1045,8 +1045,43 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
         } else if (strcmp(argv[1], "warn") == 0) {
             ui_warning(UI_WARNING_NO_ASSETS);
             cli_printf(out, ctx, "UI warning -> NO_ASSETS\n");
+        } else if (strcmp(argv[1], "theme") == 0) {
+            extern int ui_backend_theme_get(void);
+            extern void ui_backend_theme_set(int id);
+            extern int ui_theme_count(void);
+            extern const char *ui_theme_id(int id);
+            extern const char *ui_theme_name(int id);
+            if (argc >= 3) {
+                int tid = atoi(argv[2]);
+                if (tid < 0 || tid >= ui_theme_count()) {
+                    cli_printf(out, ctx, "Invalid theme id %d (valid: 0..%d)\n", tid, ui_theme_count() - 1);
+                } else {
+                    ui_backend_theme_set(tid);
+                    cli_printf(out, ctx, "UI theme -> %d (%s: %s)\n", tid, ui_theme_id(tid), ui_theme_name(tid));
+                }
+            } else {
+                int cur = ui_backend_theme_get();
+                cli_printf(out, ctx, "UI theme: %d (%s: %s) [0..%d]\n",
+                           cur, ui_theme_id(cur), ui_theme_name(cur), ui_theme_count() - 1);
+            }
+        } else if (strcmp(argv[1], "launch_anim") == 0) {
+            if (fido_security_lock_is_active()) {
+                cli_printf(out, ctx, "[fido] blocked in hardware security mode\n");
+                return;
+            }
+            extern int ui_backend_theme_get(void);
+            extern int ui_theme_count(void);
+            extern const char *ui_theme_id(int id);
+            extern void epass_play_theme_launch_anim(uint8_t theme_id);
+            int tid = (argc >= 3) ? atoi(argv[2]) : ui_backend_theme_get();
+            if (tid < 0 || tid >= ui_theme_count()) {
+                cli_printf(out, ctx, "Invalid theme id %d (valid: 0..%d)\n", tid, ui_theme_count() - 1);
+            } else {
+                cli_printf(out, ctx, "UI launch_anim -> %d (%s)\n", tid, ui_theme_id(tid));
+                epass_play_theme_launch_anim((uint8_t)tid);
+            }
         } else {
-            cli_printf(out, ctx, "Usage: ui [start|status|scr <main|op|sys|sys2|set|app|file|img|shell|hide>|key <left|right|enter|esc|end>|warn]\n");
+            cli_printf(out, ctx, "Usage: ui [start|status|scr <main|op|sys|sys2|set|app|file|img|shell|hide>|key <left|right|enter|esc|end>|warn|theme [<0..5>]|launch_anim [<0..5>]]\n");
         }
     } else if (strcmp(argv[0], "prts") == 0) {
 #ifdef EPASS_BIGSCREEN_LITE

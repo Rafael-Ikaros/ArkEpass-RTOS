@@ -58,7 +58,8 @@ typedef struct {
     uint8_t  key_lock_enabled; /* 0 = off (default), 1 = on (main screen key lock) */
     uint8_t  auto_lock_idx;    /* 0=10s, 1=30s, 2=1m, 3=3m, 4=5m */
     uint8_t  unlock_hold_sec;  /* 0 or 3 = default 3s; 1..5 = 1..5s hold to unlock */
-    uint8_t  reserved[5];
+    uint8_t  first_boot_anim_done; /* 0 = pending one-shot startup ceremony after FEL + QuickStart; 1 = played */
+    uint8_t  reserved[4];
     uint32_t crc32;
 
     /* Appended v1.1 Wi-Fi auto-connect extension (offset 72..183, independent CRC32 so

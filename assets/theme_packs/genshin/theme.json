@@ -2,5 +2,6 @@
     "id": "genshin",
     "name": "原神 · Genshin",
     "theme_index": 5,
-    "easter_egg_name": "天理维系者"
+    "easter_egg_name": "天理维系者",
+    "launch_duration_ms": 9600
 }

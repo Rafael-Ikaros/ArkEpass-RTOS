@@ -2,5 +2,6 @@
     "id": "prts",
     "name": "明日方舟 · PRTS",
     "theme_index": 1,
-    "easter_egg_name": "普瑞赛斯"
+    "easter_egg_name": "普瑞赛斯",
+    "launch_duration_ms": 9600
 }

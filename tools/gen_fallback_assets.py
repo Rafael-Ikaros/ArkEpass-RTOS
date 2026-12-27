@@ -114,12 +114,20 @@ def write_epconfig(
     return p
 
 
-def write_theme_meta(out_dir: Path, theme_id: str, name: str, theme_index: int, egg_name: str) -> Path:
+def write_theme_meta(
+    out_dir: Path,
+    theme_id: str,
+    name: str,
+    theme_index: int,
+    egg_name: str,
+    launch_duration_ms: int = 9600,
+) -> Path:
     meta = {
         "id": theme_id,
         "name": name,
         "theme_index": theme_index,
         "easter_egg_name": egg_name,
+        "launch_duration_ms": launch_duration_ms,
     }
     p = out_dir / "theme.json"
     p.write_text(json.dumps(meta, ensure_ascii=False, indent=4) + "\n", encoding="utf-8")

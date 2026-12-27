@@ -2,5 +2,6 @@
     "id": "rhine",
     "name": "莱茵生命 · Rhine Lab",
     "theme_index": 0,
-    "easter_egg_name": "克丽斯腾"
+    "easter_egg_name": "克丽斯腾",
+    "launch_duration_ms": 9600
 }

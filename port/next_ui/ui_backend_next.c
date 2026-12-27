@@ -704,12 +704,46 @@ bool ui_backend_consume_theme_launch_anim(uint8_t *out_theme_id)
     return true;
 }
 
+#ifndef EPASS_BIGSCREEN_LITE
+static uint32_t theme_read_launch_duration_ms(const char *tid, uint32_t fallback_ms)
+{
+    if (!tid || !tid[0]) return fallback_ms;
+    char paths[2][128];
+    snprintf(paths[0], sizeof(paths[0]), "1:/themes/%s/theme.json", tid);
+    snprintf(paths[1], sizeof(paths[1]), "0:/themes/%s/theme.json", tid);
+
+    for (int i = 0; i < 2; i++) {
+        FIL fil;
+        if (f_open(&fil, paths[i], FA_READ) != FR_OK) continue;
+        char buf[1024];
+        UINT br = 0;
+        FRESULT fr = f_read(&fil, buf, sizeof(buf) - 1U, &br);
+        f_close(&fil);
+        if (fr != FR_OK || br == 0U) continue;
+        buf[br] = '\0';
+        const char *p = strstr(buf, "\"launch_duration_ms\"");
+        if (!p) continue;
+        p = strchr(p + 20, ':');
+        if (!p) continue;
+        p++;
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        char *endp = NULL;
+        unsigned long val = strtoul(p, &endp, 10);
+        if (endp != p && val >= 1500UL && val <= 20000UL) {
+            return (uint32_t)val;
+        }
+    }
+    return fallback_ms;
+}
+#endif
+
 void epass_play_theme_launch_anim(uint8_t theme_id)
 {
 #ifdef EPASS_BIGSCREEN_LITE
     (void)theme_id;
 #else
     extern mediaplayer_t g_mediaplayer;
+    extern overlay_t g_overlay;
     extern bool hal_freertos_stop_requested(void);
 
     /* Clear any pending flag so launch animation strictly plays once */
@@ -719,19 +753,21 @@ void epass_play_theme_launch_anim(uint8_t theme_id)
     char path_buf[128];
     char check[128];
     const char *path = "/root/res/fallback/intro.mp4";
-    uint32_t dur_ms = 5700U; /* Built-in PRTS intro duration */
+    uint32_t dur_ms = 9600U;
 
     snprintf(check, sizeof(check), "1:/themes/%s/intro.mp4", tid);
     if (theme_pack_file_exists(check)) {
         snprintf(path_buf, sizeof(path_buf), "/mnt/epass-data/themes/%s/intro.mp4", tid);
         path = path_buf;
-        dur_ms = (theme_id == 1U) ? 5700U : 2700U;
+        dur_ms = theme_read_launch_duration_ms(tid, 9600U);
     } else {
         snprintf(check, sizeof(check), "0:/themes/%s/intro.mp4", tid);
         if (theme_pack_file_exists(check)) {
             snprintf(path_buf, sizeof(path_buf), "/sd/themes/%s/intro.mp4", tid);
             path = path_buf;
-            dur_ms = (theme_id == 1U) ? 5700U : 2700U;
+            dur_ms = theme_read_launch_duration_ms(tid, 9600U);
+        } else {
+            dur_ms = theme_read_launch_duration_ms(tid, 9600U);
         }
     }
 
@@ -743,7 +779,8 @@ void epass_play_theme_launch_anim(uint8_t theme_id)
         }
     }
 
-    /* Hide LVGL & overlay planes so the hardware video plane plays edge-to-edge */
+    /* Acquire overlay ownership & hide LVGL/overlay planes so hardware video plays edge-to-edge */
+    (void)overlay_ui_acquire(&g_overlay);
     bsp_disp_layer_enable(1, false);
     bsp_disp_layer_enable(2, false);
     mediaplayer_set_background_covered(&g_mediaplayer, false);
@@ -759,7 +796,7 @@ void epass_play_theme_launch_anim(uint8_t theme_id)
         while (bsp_timer_get_us64() < end_us && !hal_freertos_stop_requested()) {
             epass_key_t k = bsp_lradc_poll_key(rev);
             if (!armed_skip) {
-                if (k == EPASS_KEY_NONE && (bsp_timer_get_us64() - start_us) >= 180000ULL) {
+                if (k == EPASS_KEY_NONE && (bsp_timer_get_us64() - start_us) >= 350000ULL) {
                     armed_skip = true;
                 }
             } else if (k != EPASS_KEY_NONE) {
@@ -769,6 +806,10 @@ void epass_play_theme_launch_anim(uint8_t theme_id)
         }
         mediaplayer_stop(&g_mediaplayer);
     }
+
+    (void)overlay_ui_release(&g_overlay);
+    bsp_disp_video_enable(true);
+    bsp_disp_commit();
 
     if (prts) {
         atomic_store(&prts->is_auto_switch_blocked, 0);
@@ -788,20 +829,13 @@ void ui_backend_theme_set(int id)
 {
     if (id < 0) id = 0;
     if (id >= ui_theme_count()) id = ui_theme_count() - 1;
-    uint8_t prev = cfg_ptr()->ui_theme;
     cfg_ptr()->ui_theme = (uint8_t)id;
     save_cfg_best_effort();
 #ifndef EPASS_BIGSCREEN_LITE
-    if ((uint8_t)id != prev) {
-        s_pending_theme_launch_anim = true;
-        s_pending_theme_launch_id = (uint8_t)id;
-    }
     prts_t *prts = s_prts ? s_prts : &g_prts;
     if (prts && prts->using_fallback) {
         prts_request_reload_assets(prts);
     }
-#else
-    (void)prev;
 #endif
 }
 

@@ -774,6 +774,7 @@ static void prts_reload_assets(prts_t* prts,bool is_first_load) {
     pthread_mutex_lock(&prts->catalog_lock);
 
     atomic_store(&prts->startup_no_assets_warning_pending, false);
+    bool was_using_fallback = prts->using_fallback;
     bool had_operator = prts->operator_index >= 0 && prts->operator_index < prts->operator_count;
     if (!is_first_load && had_operator) {
         operator_uuid_before = prts->operators[prts->operator_index]->uuid;
@@ -827,10 +828,14 @@ static void prts_reload_assets(prts_t* prts,bool is_first_load) {
         free_catalog_entries(prts);
         prts->operator_count = 0;
         prts->operator_index = -1;
-        if (load_fallback(prts) && is_first_load) {
-            bool intro = prts->operators[0]->intro_video.enabled && !g_settings.ctrl_word.no_intro_block;
-            atomic_store(&prts->startup_no_assets_warning_pending, intro);
-            warn_no_assets = !switch_to_playable(prts, 0, true, NULL) || !intro;
+        if (load_fallback(prts)) {
+            if (is_first_load) {
+                bool intro = prts->operators[0]->intro_video.enabled && !g_settings.ctrl_word.no_intro_block;
+                atomic_store(&prts->startup_no_assets_warning_pending, intro);
+                warn_no_assets = !switch_to_playable(prts, 0, true, NULL) || !intro;
+            } else if (!was_using_fallback) {
+                warn_no_assets = true;
+            }
         } else {
             warn_no_assets = true;
         }
@@ -853,7 +858,11 @@ static void prts_reload_assets(prts_t* prts,bool is_first_load) {
             }
         }
 
-        if(i == prts->operator_count
+        bool player_stopped = (mediaplayer_get_status(&g_mediaplayer) == MP_STATUS_STOPPED);
+        bool path_changed = (i < prts->operator_count &&
+                             prts->operators[i]->loop_video.path[0] != '\0' &&
+                             strcmp(g_mediaplayer.input_path, prts->operators[i]->loop_video.path) != 0);
+        if(i == prts->operator_count || player_stopped || path_changed
 #if PRTS_INDEXED
            || !same_playing_loop(prts, prts->operators[i])
 #endif

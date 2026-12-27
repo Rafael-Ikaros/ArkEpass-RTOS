@@ -2,5 +2,6 @@
     "id": "starrail",
     "name": "崩坏·星穹铁道 · Star Rail",
     "theme_index": 3,
-    "easter_egg_name": "开拓星神"
+    "easter_egg_name": "开拓星神",
+    "launch_duration_ms": 9600
 }

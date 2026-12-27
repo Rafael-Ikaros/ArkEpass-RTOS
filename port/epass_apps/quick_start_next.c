@@ -470,9 +470,9 @@ static void render_page(qs_ctx_t *ctx)
         add_lbl(ctx->body, "04 // 主题与安全密钥", qs_ftitle(20), RL_INK, cw);
 
         lv_obj_t *c1 = make_panel(ctx->body, cw, 14, 12, RL_CARD, RL_BORDER, RL_ORANGE);
-        add_section_head(c1, UI_ICON_IMAGES, "三套官方视觉主题", RL_ORANGE, cw - 28 * sc);
+        add_section_head(c1, UI_ICON_IMAGES, "六套官方视觉主题", RL_ORANGE, cw - 28 * sc);
         add_lbl(c1,
-                "内置「莱茵生命」「明日方舟 PRTS」「终末地」三套风格，可在「设置 - 显示 - 主题」中免重启即时切换。",
+                "支持「莱茵生命 / 明日方舟 PRTS / 终末地 / 星穹铁道 / 绝区零 / 原神」六套官方主题，可在刷机定制或「设置 - 显示 - 主题」中免重启即时切换。",
                 qs_fbody(13), RL_INK, cw - 28 * sc);
 
         lv_obj_t *c2 = make_panel(ctx->body, cw, 14, 12, RL_CARD, RL_BORDER, RL_STEEL);
@@ -536,12 +536,16 @@ static void finish_onboarding(qs_ctx_t *ctx)
 {
     syscfg_data_t *cfg = vfs_get_syscfg();
     uint8_t th = cfg ? cfg->ui_theme : 0U;
+    bool should_play_ceremony = (cfg != NULL && cfg->onboarding_done == 0U && cfg->first_boot_anim_done == 0U);
     if (cfg && cfg->onboarding_done == 0U) {
         cfg->onboarding_done = 1U;
+        cfg->first_boot_anim_done = 1U;
         (void)vfs_save_syscfg();
     }
-    extern void epass_play_theme_launch_anim(uint8_t theme_id);
-    epass_play_theme_launch_anim(th);
+    if (should_play_ceremony) {
+        extern void epass_play_theme_launch_anim(uint8_t theme_id);
+        epass_play_theme_launch_anim(th);
+    }
     ctx->running = false;
 }
 
