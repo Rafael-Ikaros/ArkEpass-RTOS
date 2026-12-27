@@ -26,6 +26,7 @@
 #include "syscfg.h"
 #include "vfs_storage.h"
 #include "epass_apps_rtos.h"
+#include "fido/fido_vault.h"
 
 #include "hal_display.h"
 #include "hal_input.h"
@@ -98,6 +99,10 @@ static bool map_epass_to_hal(epass_key_t ek, hal_key_t *out)
 
 void epass_apps_inject_key(uint32_t lv_key)
 {
+    if (fido_security_lock_is_active()) {
+        printf("[fido] blocked in hardware security mode\n");
+        return;
+    }
     hal_key_t hk;
     switch (lv_key) {
     case LV_KEY_LEFT:  hk = HAL_KEY_1; break;

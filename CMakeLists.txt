@@ -231,6 +231,33 @@ if(EPASS_BUILD_HOST_TESTS)
     )
     target_compile_options(test_next_operators PRIVATE -Wall -Wextra -Wno-unused-parameter)
     add_test(NAME test_next_operators COMMAND test_next_operators WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+    file(GLOB MBEDTLS_HOST_SRCS CONFIGURE_DEPENDS
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/library/*.c
+    )
+    add_executable(test_fido_key
+        tests/test_fido_key.c
+        port/fido/fido_cbor.c
+        port/fido/fido_vault.c
+        port/fido/fido_ctap.c
+        ${MBEDTLS_HOST_SRCS}
+    )
+    target_compile_definitions(test_fido_key PRIVATE
+        EPASS_HOST_TEST
+        "MBEDTLS_CONFIG_FILE=\"mbedtls_config_epass.h\""
+    )
+    target_include_directories(test_fido_key PRIVATE
+        port
+        port/fido
+        third_party/mbedtls/include
+        third_party/mbedtls/library
+    )
+    target_compile_options(test_fido_key PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
+    set_source_files_properties(
+        ${MBEDTLS_HOST_SRCS}
+        PROPERTIES COMPILE_OPTIONS "-Wno-sign-compare;-Wno-unused-function;-Wno-implicit-fallthrough;-Wno-error"
+    )
+    add_test(NAME test_fido_key COMMAND test_fido_key)
     return()
 endif()
 
@@ -333,13 +360,14 @@ target_compile_definitions(lwip_rtos PUBLIC
 )
 target_compile_options(lwip_rtos PRIVATE -Os -ffunction-sections -fdata-sections -Wno-unused-parameter -Wno-sign-compare -Wno-address)
 
-# ---- CherryUSB v1.6.1 (MUSB suniv + CDC + RNDIS + MSC + DHCP server) ----
+# ---- CherryUSB v1.6.1 (MUSB suniv + CDC + HID + RNDIS + MSC + DHCP server) ----
 set(CUSB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/CherryUSB")
 add_library(cherryusb_rtos STATIC
     ${CUSB_DIR}/core/usbd_core.c
     port/usb_dc_musb_suniv.c
     ${CUSB_DIR}/osal/usb_osal_freertos.c
     ${CUSB_DIR}/class/cdc/usbd_cdc_acm.c
+    ${CUSB_DIR}/class/hid/usbd_hid.c
     ${CUSB_DIR}/class/msc/usbd_msc.c
     ${CUSB_DIR}/class/wireless/usbd_rndis.c
 )
@@ -348,6 +376,7 @@ target_include_directories(cherryusb_rtos PUBLIC
     ${CUSB_DIR}/core
     ${CUSB_DIR}/osal
     ${CUSB_DIR}/class/cdc
+    ${CUSB_DIR}/class/hid
     ${CUSB_DIR}/class/msc
     ${CUSB_DIR}/class/mtp
     ${CUSB_DIR}/class/wireless
@@ -925,6 +954,9 @@ add_executable(epass-rtos.elf
     port/usb_epm_responder.c
     port/usb_mtp_responder.c
     port/usb_service.c
+    port/fido/fido_cbor.c
+    port/fido/fido_vault.c
+    port/fido/fido_ctap.c
     port/net_service.c
     port/wifi/xr819_hif.c
     port/wifi/wifi_sta.c
@@ -1040,6 +1072,7 @@ target_include_directories(epass-rtos.elf PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/arch/arm926
     ${CMAKE_CURRENT_SOURCE_DIR}/bsp/suniv
     ${CMAKE_CURRENT_SOURCE_DIR}/port
+    ${CMAKE_CURRENT_SOURCE_DIR}/port/fido
     ${CMAKE_CURRENT_SOURCE_DIR}/port/wifi
     ${CMAKE_CURRENT_SOURCE_DIR}/app
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/dhara/include

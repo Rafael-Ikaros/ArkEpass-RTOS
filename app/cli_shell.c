@@ -49,6 +49,7 @@
 #include "plat_soc.h"
 #include "power_gov.h"
 #include "epass_apps/epass_apps_rtos.h"
+#include "fido/fido_vault.h"
 
 extern bool firstboot_wizard_is_active(void);
 extern void firstboot_wizard_remote_set(int rev, int screen, int swap_br, bool preview, bool confirm);
@@ -1028,6 +1029,10 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             ui_host_show_screen(argv[2]);
             cli_printf(out, ctx, "UI switch -> %s\n", argv[2]);
         } else if (strcmp(argv[1], "key") == 0 && argc >= 3) {
+            if (fido_security_lock_is_active()) {
+                cli_printf(out, ctx, "[fido] blocked in hardware security mode\n");
+                return;
+            }
             ui_host_inject_key(argv[2]);
             cli_printf(out, ctx, "UI key -> %s\n", argv[2]);
         } else if (strcmp(argv[1], "warn") == 0) {
@@ -1739,6 +1744,10 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                        (unsigned)st, st ? "srgnboot BIOS" : "clean logo");
         }
     } else if (strcmp(argv[0], "screenshot") == 0) {
+        if (fido_security_lock_is_active()) {
+            cli_printf(out, ctx, "[fido] blocked in hardware security mode\n");
+            return;
+        }
         const char *path = (argc >= 2) ? argv[1] : "1:/screenshot.bmp";
         uint64_t t0 = bsp_timer_get_us64();
         int rc = screenshot_save_bmp(path);

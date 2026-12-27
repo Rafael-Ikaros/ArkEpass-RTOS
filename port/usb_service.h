@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-/* Matches ui_enums.h usb_mode_t (0..3) + optional MSC (4) + ePass WebUSB (5) */
+/* Matches ui_enums.h usb_mode_t (0..3) + MSC (4) + ePass WebUSB (5) + FIDO2 CTAPHID (6) */
 typedef enum {
     USB_SVC_MODE_MTP    = 0,
     USB_SVC_MODE_SERIAL = 1,
@@ -16,6 +16,7 @@ typedef enum {
     USB_SVC_MODE_NONE   = 3,
     USB_SVC_MODE_MSC    = 4,
     USB_SVC_MODE_EPASS  = 5,
+    USB_SVC_MODE_FIDO   = 6,
 } usb_svc_mode_t;
 
 typedef void (*usb_dirty_notify_fn_t)(void);
@@ -25,7 +26,10 @@ int  usb_service_set_mode(usb_svc_mode_t mode);
 int  usb_service_set_mode_async(usb_svc_mode_t mode, uint32_t delay_ms);
 usb_svc_mode_t usb_service_get_mode(void);
 int  usb_service_enter_temp_rndis(usb_svc_mode_t *saved_mode);
+int  usb_service_enter_temp_fido(usb_svc_mode_t *saved_mode);
 void usb_service_restore_temp_mode(usb_svc_mode_t saved_mode);
+bool usb_fido_rx_pop(uint8_t out_pkt[64], uint32_t timeout_ms);
+int  usb_fido_tx_packet(const uint8_t pkt[64], uint32_t timeout_ms);
 const char *usb_service_mode_name(usb_svc_mode_t mode);
 const char *usb_service_get_serial(void);
 const char *usb_service_get_factory_serial(void);

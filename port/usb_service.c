@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "FreeRTOS.h"
+#include "queue.h"
 #include "semphr.h"
 #include "task.h"
 
@@ -19,6 +20,7 @@
 #include "usbd_core.h"
 #include "usb_mtp.h"
 #include "usbd_cdc_acm.h"
+#include "usbd_hid.h"
 #include "usbd_msc.h"
 #include "usbd_rndis.h"
 #include "usb_epm_responder.h"
@@ -28,6 +30,8 @@
 #define USB_EP_IN       0x81
 #define USB_EP_OUT      0x02
 #define USB_EP_INT      0x83
+#define USB_FIDO_EP_IN  0x81
+#define USB_FIDO_EP_OUT 0x01
 
 #define EPASS_USB_VID   0x1D6B
 #define EPASS_PID_MTP   0x0101
@@ -35,6 +39,7 @@
 #define EPASS_PID_RNDIS 0x0103
 #define EPASS_PID_MSC   0x0104
 #define EPASS_PID_EPASS 0x0203
+#define EPASS_PID_FIDO  0x0204
 
 #ifdef CONFIG_USB_HS
 #define EPASS_BULK_MPS  512
@@ -185,6 +190,46 @@ static const uint8_t s_cfg_desc_epass[] = {
     USB_EP_OUT, USB_ENDPOINT_TYPE_BULK, WBVAL(EPASS_BULK_MPS), 0x00,
 };
 
+/* Pure FIDO2 CTAPHID (single HID interface, zero EPM/CDC/RNDIS/MTP exposure) */
+static const uint8_t s_fido_report_desc[34] = {
+    0x06, 0xD0, 0xF1, /* Usage Page (FIDO Alliance 0xF1D0) */
+    0x09, 0x01,       /* Usage (U2F/CTAP HID Authenticator) */
+    0xA1, 0x01,       /* Collection (Application) */
+    0x09, 0x20,       /*   Usage (Input Report Data) */
+    0x15, 0x00,       /*   Logical Minimum (0) */
+    0x26, 0xFF, 0x00, /*   Logical Maximum (255) */
+    0x75, 0x08,       /*   Report Size (8) */
+    0x95, 0x40,       /*   Report Count (64) */
+    0x81, 0x02,       /*   Input (Data, Var, Abs) */
+    0x09, 0x21,       /*   Usage (Output Report Data) */
+    0x15, 0x00,       /*   Logical Minimum (0) */
+    0x26, 0xFF, 0x00, /*   Logical Maximum (255) */
+    0x75, 0x08,       /*   Report Size (8) */
+    0x95, 0x40,       /*   Report Count (64) */
+    0x91, 0x02,       /*   Output (Data, Var, Abs) */
+    0xC0              /* End Collection */
+};
+
+static const uint8_t s_dev_desc_fido[] = {
+    USB_DEVICE_DESCRIPTOR_INIT(USB_2_0, 0x00, 0x00, 0x00, EPASS_USB_VID, EPASS_PID_FIDO, 0x0100, 0x01)
+};
+static const uint8_t s_cfg_desc_fido[] = {
+    USB_CONFIG_DESCRIPTOR_INIT(9 + 9 + 9 + 7 + 7, 0x01, 0x01, USB_CONFIG_BUS_POWERED, 250),
+    /* Interface 0: HID (0x03/0x00/0x00), 2 Interrupt endpoints */
+    0x09, USB_DESCRIPTOR_TYPE_INTERFACE,
+    0x00, 0x00, 0x02, 0x03, 0x00, 0x00, 0x04,
+    /* HID Descriptor (9 bytes) */
+    0x09, HID_DESCRIPTOR_TYPE_HID,
+    0x11, 0x01, 0x00, 0x01, HID_DESCRIPTOR_TYPE_HID_REPORT,
+    WBVAL(sizeof(s_fido_report_desc)),
+    /* Interrupt IN 0x81 (64B MPS, 5ms interval) */
+    0x07, USB_DESCRIPTOR_TYPE_ENDPOINT,
+    USB_FIDO_EP_IN, USB_ENDPOINT_TYPE_INTERRUPT, WBVAL(64), 0x05,
+    /* Interrupt OUT 0x01 (64B MPS, 5ms interval) */
+    0x07, USB_DESCRIPTOR_TYPE_ENDPOINT,
+    USB_FIDO_EP_OUT, USB_ENDPOINT_TYPE_INTERRUPT, WBVAL(64), 0x05,
+};
+
 static const uint8_t s_dev_qual[] = {
     0x0A, USB_DESCRIPTOR_TYPE_DEVICE_QUALIFIER, 0x00, 0x02, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00
 };
@@ -196,6 +241,7 @@ static const char *s_str_msc[]   = { "\x09\x04", "Rhodes Island", "ArkEPass Disk
 static char s_epass_serial_buf[24] = "EPASS-RTOS-0203";
 static bool s_factory_serial_ready = false;
 static const char *s_str_epass[] = { "\x09\x04", "Rhodes Island", "ArkEpass RTOS",  s_epass_serial_buf, "ePass USB Responder" };
+static const char *s_str_fido[]  = { "\x09\x04", "Rhodes Island", "ArkEPass FIDO2 Key", s_epass_serial_buf, "CTAPHID" };
 
 static uint32_t usb_fnv1a32(const uint8_t *data, size_t len)
 {
@@ -253,6 +299,7 @@ static const uint8_t *dev_desc_cb(uint8_t speed)
         case USB_SVC_MODE_RNDIS:  return s_dev_desc_rndis;
         case USB_SVC_MODE_MSC:    return s_dev_desc_msc;
         case USB_SVC_MODE_EPASS:  return s_dev_desc_epass;
+        case USB_SVC_MODE_FIDO:   return s_dev_desc_fido;
         default:                  return s_dev_desc_mtp;
     }
 }
@@ -266,6 +313,7 @@ static const uint8_t *cfg_desc_cb(uint8_t speed)
         case USB_SVC_MODE_RNDIS:  return s_cfg_desc_rndis;
         case USB_SVC_MODE_MSC:    return s_cfg_desc_msc;
         case USB_SVC_MODE_EPASS:  return s_cfg_desc_epass;
+        case USB_SVC_MODE_FIDO:   return s_cfg_desc_fido;
         default:                  return s_cfg_desc_mtp;
     }
 }
@@ -282,6 +330,7 @@ static const char *str_desc_cb(uint8_t speed, uint8_t idx)
         case USB_SVC_MODE_RNDIS:  return s_str_rndis[idx];
         case USB_SVC_MODE_MSC:    return s_str_msc[idx];
         case USB_SVC_MODE_EPASS:  return s_str_epass[idx];
+        case USB_SVC_MODE_FIDO:   return s_str_fido[idx];
         default:                  return s_str_mtp[idx];
     }
 }
@@ -816,6 +865,67 @@ int usbd_msc_sector_write(uint8_t busid, uint8_t lun, uint32_t sector, uint8_t *
 }
 
 /* ============================================================================
+ * FIDO2 CTAPHID transport (pure 64-byte HID Interrupt IN 0x81 / OUT 0x01)
+ * ============================================================================ */
+
+#define USB_FIDO_RX_Q_DEPTH 16U
+
+static QueueHandle_t     s_fido_rx_q = NULL;
+static SemaphoreHandle_t s_fido_tx_sem = NULL;
+static uint8_t           s_fido_rx_buf[64];
+static uint8_t           s_fido_tx_buf[64];
+
+static void fido_ep_out_cb(uint8_t busid, uint8_t ep, uint32_t nbytes)
+{
+    (void)busid; (void)ep;
+    BaseType_t woken = pdFALSE;
+    if (s_mode == USB_SVC_MODE_FIDO && s_fido_rx_q && nbytes > 0U) {
+        uint8_t pkt[64];
+        memset(pkt, 0, sizeof(pkt));
+        uint32_t cp = (nbytes > 64U) ? 64U : nbytes;
+        memcpy(pkt, s_fido_rx_buf, cp);
+        (void)xQueueSendFromISR(s_fido_rx_q, pkt, &woken);
+    }
+    if (s_mode == USB_SVC_MODE_FIDO && s_configured && s_stack_active) {
+        (void)usbd_ep_start_read(0, USB_FIDO_EP_OUT, s_fido_rx_buf, 64U);
+    }
+    portYIELD_FROM_ISR(woken);
+}
+
+static void fido_ep_in_cb(uint8_t busid, uint8_t ep, uint32_t nbytes)
+{
+    (void)busid; (void)ep; (void)nbytes;
+    BaseType_t woken = pdFALSE;
+    if (s_fido_tx_sem) {
+        xSemaphoreGiveFromISR(s_fido_tx_sem, &woken);
+        portYIELD_FROM_ISR(woken);
+    }
+}
+
+bool usb_fido_rx_pop(uint8_t out_pkt[64], uint32_t timeout_ms)
+{
+    if (!out_pkt || !s_fido_rx_q) return false;
+    return xQueueReceive(s_fido_rx_q, out_pkt, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
+}
+
+int usb_fido_tx_packet(const uint8_t pkt[64], uint32_t timeout_ms)
+{
+    if (!pkt || !s_configured || s_mode != USB_SVC_MODE_FIDO || !s_fido_tx_sem) {
+        return -1;
+    }
+    memcpy(s_fido_tx_buf, pkt, 64U);
+    (void)xSemaphoreTake(s_fido_tx_sem, 0);
+    if (usbd_ep_start_write(0, USB_FIDO_EP_IN, s_fido_tx_buf, 64U) != 0) {
+        return -1;
+    }
+    if (xSemaphoreTake(s_fido_tx_sem, pdMS_TO_TICKS(timeout_ms ? timeout_ms : 1000U)) != pdTRUE ||
+        !s_configured || s_mode != USB_SVC_MODE_FIDO) {
+        return -1;
+    }
+    return 0;
+}
+
+/* ============================================================================
  * Common USB event handler & mode switching
  * ============================================================================ */
 
@@ -843,6 +953,8 @@ static void usb_event_cb(uint8_t busid, uint8_t event)
                 (void)usbd_ep_start_read(0, USB_EP_OUT, s_cdc_rx_buf, sizeof(s_cdc_rx_buf));
             } else if (s_mode == USB_SVC_MODE_RNDIS) {
                 net_service_set_active(true);
+            } else if (s_mode == USB_SVC_MODE_FIDO) {
+                (void)usbd_ep_start_read(0, USB_FIDO_EP_OUT, s_fido_rx_buf, 64U);
             }
             break;
         default:
@@ -937,6 +1049,20 @@ static void start_mode_locked(usb_svc_mode_t mode)
         usbd_add_interface(0, &s_intf0);
         usbd_add_endpoint(0, &s_ep_out_desc);
         usbd_add_endpoint(0, &s_ep_in_desc);
+    } else if (mode == USB_SVC_MODE_FIDO) {
+        if (s_fido_rx_q) {
+            (void)xQueueReset(s_fido_rx_q);
+        }
+        s_ep_out_desc.ep_addr = USB_FIDO_EP_OUT;
+        s_ep_out_desc.ep_cb = fido_ep_out_cb;
+        s_ep_in_desc.ep_addr = USB_FIDO_EP_IN;
+        s_ep_in_desc.ep_cb = fido_ep_in_cb;
+
+        usb_service_refresh_epass_serial();
+        usbd_desc_register(0, &s_usb_desc_std);
+        usbd_add_interface(0, usbd_hid_init_intf(0, &s_intf0, s_fido_report_desc, sizeof(s_fido_report_desc)));
+        usbd_add_endpoint(0, &s_ep_out_desc);
+        usbd_add_endpoint(0, &s_ep_in_desc);
     }
 
     (void)usbd_initialize(0, SUNIV_MUSB_BASE, usb_event_cb);
@@ -946,7 +1072,8 @@ static void start_mode_locked(usb_svc_mode_t mode)
            mode == USB_SVC_MODE_MTP ? EPASS_PID_MTP :
            mode == USB_SVC_MODE_SERIAL ? EPASS_PID_CDC :
            mode == USB_SVC_MODE_RNDIS ? EPASS_PID_RNDIS :
-           mode == USB_SVC_MODE_EPASS ? EPASS_PID_EPASS : EPASS_PID_MSC,
+           mode == USB_SVC_MODE_EPASS ? EPASS_PID_EPASS :
+           mode == USB_SVC_MODE_FIDO ? EPASS_PID_FIDO : EPASS_PID_MSC,
            usb_service_get_serial());
 }
 
@@ -973,12 +1100,16 @@ void usb_service_init(usb_svc_mode_t initial_mode, usb_dirty_notify_fn_t dirty_c
         s_epm_tx_sem = xSemaphoreCreateBinary();
         (void)xTaskCreate(epm_worker_task, "usb_epm", 6144, NULL, 5, &s_epm_task);
     }
+    if (!s_fido_rx_q) {
+        s_fido_rx_q = xQueueCreate(USB_FIDO_RX_Q_DEPTH, 64U);
+        s_fido_tx_sem = xSemaphoreCreateBinary();
+    }
     (void)usb_service_set_mode(initial_mode);
 }
 
 int usb_service_set_mode(usb_svc_mode_t mode)
 {
-    if (mode > USB_SVC_MODE_EPASS) return -1;
+    if (mode > USB_SVC_MODE_FIDO) return -1;
     if (s_mode_mtx) xSemaphoreTake(s_mode_mtx, portMAX_DELAY);
 
     if (s_stack_active) {
@@ -1023,7 +1154,7 @@ static void usb_mode_async_task(void *arg)
 
 int usb_service_set_mode_async(usb_svc_mode_t mode, uint32_t delay_ms)
 {
-    if (mode > USB_SVC_MODE_EPASS) return -1;
+    if (mode > USB_SVC_MODE_FIDO) return -1;
     if (mode == s_mode && s_stack_active) return 0;
     if (s_async_switch_busy) return -2;
     usb_mode_async_req_t *req = (usb_mode_async_req_t *)malloc(sizeof(*req));
@@ -1056,13 +1187,29 @@ int usb_service_enter_temp_rndis(usb_svc_mode_t *saved_mode)
     return usb_service_set_mode(USB_SVC_MODE_RNDIS);
 }
 
+int usb_service_enter_temp_fido(usb_svc_mode_t *saved_mode)
+{
+    usb_svc_mode_t prev = usb_service_get_mode();
+    if (saved_mode) {
+        *saved_mode = prev;
+    }
+    if (prev == USB_SVC_MODE_FIDO) {
+        return 0;
+    }
+    printf("[usb] temp switch %s -> FIDO2 CTAPHID (air-gapped, will restore on exit)\n",
+           usb_service_mode_name(prev));
+    return usb_service_set_mode(USB_SVC_MODE_FIDO);
+}
+
 void usb_service_restore_temp_mode(usb_svc_mode_t saved_mode)
 {
-    if (saved_mode == USB_SVC_MODE_RNDIS || saved_mode > USB_SVC_MODE_EPASS) {
+    if (saved_mode > USB_SVC_MODE_FIDO) {
         return;
     }
-    if (usb_service_get_mode() == USB_SVC_MODE_RNDIS) {
-        printf("[usb] restore temp RNDIS -> %s\n", usb_service_mode_name(saved_mode));
+    usb_svc_mode_t cur = usb_service_get_mode();
+    if ((cur == USB_SVC_MODE_RNDIS || cur == USB_SVC_MODE_FIDO) && saved_mode != cur) {
+        printf("[usb] restore temp %s -> %s\n",
+               usb_service_mode_name(cur), usb_service_mode_name(saved_mode));
         (void)usb_service_set_mode(saved_mode);
     }
 }
@@ -1125,6 +1272,7 @@ const char *usb_service_get_serial(void)
         case USB_SVC_MODE_RNDIS:  return s_str_rndis[3];
         case USB_SVC_MODE_MSC:    return s_str_msc[3];
         case USB_SVC_MODE_EPASS:  return usb_service_get_factory_serial();
+        case USB_SVC_MODE_FIDO:   return usb_service_get_factory_serial();
         default:                  return "";
     }
 }
@@ -1146,6 +1294,7 @@ const char *usb_service_mode_name(usb_svc_mode_t mode)
         case USB_SVC_MODE_NONE:   return "NONE";
         case USB_SVC_MODE_MSC:    return "MSC";
         case USB_SVC_MODE_EPASS:  return "EPASS";
+        case USB_SVC_MODE_FIDO:   return "FIDO2";
         default:                  return "UNKNOWN";
     }
 }
