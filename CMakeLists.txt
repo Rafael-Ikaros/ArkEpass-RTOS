@@ -8,7 +8,7 @@ option(EPASS_BUILD_HOST_TESTS "Build host unit tests instead of ARM firmware" OF
 option(EPASS_EMBED_CJK_FONTS "Embed CJK OTF fonts inside firmware romfs" ON)
 option(EPASS_ENABLE_MICROPYTHON "Build embedded MicroPython runtime and host" ON)
 option(EPASS_BIGSCREEN_LITE "Build stripped big-screen firmware (Bambu Panel + USB Cast built-in, no PRTS/MPy/dynamic .epapp)" OFF)
-set(EPASS_VERSION_STR "1.4.0" CACHE STRING "ArkEPass RTOS firmware version string")
+set(EPASS_VERSION_STR "1.4.1" CACHE STRING "ArkEPass RTOS firmware version string")
 set(EPASS_FW_TAG "" CACHE STRING "Optional firmware build tag override embedded in EPFW/EPU (empty = auto from variant & EPASS_VERSION_STR)")
 
 if(EPASS_FW_TAG STREQUAL "" OR EPASS_FW_TAG STREQUAL "ArkEPass-RTOS-AB")
@@ -241,6 +241,7 @@ if(EPASS_BUILD_HOST_TESTS)
         port/fido/fido_cbor.c
         port/fido/fido_vault.c
         port/fido/fido_ctap.c
+        port/fido/fido_passvault.c
         ${MBEDTLS_HOST_SRCS}
     )
     target_compile_definitions(test_fido_key PRIVATE
@@ -997,6 +998,7 @@ add_executable(epass-rtos.elf
 if(NOT EPASS_BIGSCREEN_LITE)
     target_sources(epass-rtos.elf PRIVATE
         ${NEXT_UI_SRC}/ui_screens/screens/screen_lockhint.c
+        port/fido/fido_passvault.c
         port/epass_apps/fido_key_rtos.c
         port/operator_catalog.c
         port/mp4_demux_rtos.c

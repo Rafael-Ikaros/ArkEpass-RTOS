@@ -1062,6 +1062,23 @@ static int fido_kbd_send_report(uint8_t mod, uint8_t key)
     return 0;
 }
 
+static void fido_kbd_zeroize_buf(void)
+{
+    volatile uint8_t *vp = s_fido_kbd_tx_buf;
+    for (size_t i = 0; i < sizeof(s_fido_kbd_tx_buf); i++) {
+        vp[i] = 0U;
+    }
+}
+
+static int fido_kbd_tap_key(uint8_t mod, uint8_t key, uint32_t post_release_ms)
+{
+    if (fido_kbd_send_report(mod, key) != 0) return -1;
+    vTaskDelay(pdMS_TO_TICKS(8));
+    if (fido_kbd_send_report(0, 0) != 0) return -1;
+    vTaskDelay(pdMS_TO_TICKS(post_release_ms ? post_release_ms : 8U));
+    return 0;
+}
+
 int usb_fido_kbd_type_ascii(const char *str, bool press_enter)
 {
     if (!str || !s_configured || s_mode != USB_SVC_MODE_FIDO || !s_fido_kbd_tx_sem) {
@@ -1069,25 +1086,50 @@ int usb_fido_kbd_type_ascii(const char *str, bool press_enter)
     }
     int rc = 0;
     for (const char *p = str; *p; p++) {
+        if (*p == '\r') {
+            continue;
+        }
+        if (*p == '\t') {
+            if (fido_kbd_tap_key(0, 0x2B, 120U) != 0) { rc = -1; break; }
+            continue;
+        }
+        if (*p == '\n') {
+            if (fido_kbd_tap_key(0, 0x28, 8U) != 0) { rc = -1; break; }
+            continue;
+        }
         uint8_t mod = 0, key = 0;
         if (!ascii_to_hid_key(*p, &mod, &key)) {
             continue;
         }
-        if (fido_kbd_send_report(mod, key) != 0) { rc = -1; break; }
-        vTaskDelay(pdMS_TO_TICKS(8));
-        if (fido_kbd_send_report(0, 0) != 0) { rc = -1; break; }
-        vTaskDelay(pdMS_TO_TICKS(8));
+        if (fido_kbd_tap_key(mod, key, 8U) != 0) { rc = -1; break; }
     }
     if (rc == 0 && press_enter) {
-        if (fido_kbd_send_report(0, 0x28) != 0) {
+        if (fido_kbd_tap_key(0, 0x28, 8U) != 0) {
             rc = -1;
-        } else {
-            vTaskDelay(pdMS_TO_TICKS(8));
-            if (fido_kbd_send_report(0, 0) != 0) rc = -1;
-            else vTaskDelay(pdMS_TO_TICKS(8));
         }
     }
-    memset(s_fido_kbd_tx_buf, 0, sizeof(s_fido_kbd_tx_buf));
+    fido_kbd_zeroize_buf();
+    return rc;
+}
+
+int usb_fido_kbd_type_login(const char *username, const char *password, bool press_enter)
+{
+    if (!s_configured || s_mode != USB_SVC_MODE_FIDO || !s_fido_kbd_tx_sem) {
+        return -1;
+    }
+    int rc = 0;
+    if (username && username[0]) {
+        rc = usb_fido_kbd_type_ascii(username, false);
+    }
+    if (rc == 0) {
+        rc = fido_kbd_tap_key(0, 0x2B, 120U); /* KEY_TAB + 120 ms focus settle */
+    }
+    if (rc == 0 && password && password[0]) {
+        rc = usb_fido_kbd_type_ascii(password, press_enter);
+    } else if (rc == 0 && press_enter) {
+        rc = fido_kbd_tap_key(0, 0x28, 8U);
+    }
+    fido_kbd_zeroize_buf();
     return rc;
 }
 

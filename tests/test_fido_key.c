@@ -8,6 +8,7 @@
 #include "cli_shell.h"
 #include "fido_cbor.h"
 #include "fido_ctap.h"
+#include "fido_passvault.h"
 #include "fido_vault.h"
 
 #include "mbedtls/aes.h"
@@ -1390,6 +1391,133 @@ static void test_cli_hardware_security_lock(void)
     printf("[PASS] test_cli_hardware_security_lock\n");
 }
 
+/* ---- 12. Hardware Account Password Vault: Crypto, Bulk Import & Portable Backup ---- */
+static void test_passvault_crypto_import_and_backup(void)
+{
+    const char *vpath_a  = "/tmp/test_arkepass_pv_vault_a.bin";
+    const char *vpath_b  = "/tmp/test_arkepass_pv_vault_b.bin";
+    const char *pvpath_a = "/tmp/test_arkepass_passvault_a.bin";
+    const char *pvpath_b = "/tmp/test_arkepass_passvault_b.bin";
+    const char *enc_path = "/tmp/test_arkepass_passvault_backup.enc";
+
+    const uint8_t uid_a[16] = { 0x01,0x11,0x21,0x31,0x41,0x51,0x61,0x71,0x81,0x91,0xA1,0xB1,0xC1,0xD1,0xE1,0xF1 };
+    const uint8_t uid_b[16] = { 0xFE,0xEE,0xDE,0xCE,0xBE,0xAE,0x9E,0x8E,0x7E,0x6E,0x5E,0x4E,0x3E,0x2E,0x1E,0x0E };
+
+    fido_vault_t va, vb;
+    memset(&va, 0, sizeof(va));
+    memset(&vb, 0, sizeof(vb));
+    (void)fido_vault_wipe(&va, vpath_a);
+    (void)fido_vault_wipe(&vb, vpath_b);
+    (void)fido_passvault_wipe(NULL, pvpath_a);
+    (void)fido_passvault_wipe(NULL, pvpath_b);
+    (void)fido_passvault_wipe(NULL, enc_path);
+
+    /* Device A: create master vault & open/init passvault */
+    assert(fido_vault_create(&va, vpath_a, uid_a, "884422", 6, 1000, NULL) == FIDO_OK);
+
+    fido_passvault_t *pva = (fido_passvault_t *)calloc(1, sizeof(fido_passvault_t));
+    fido_passvault_t *pvb = (fido_passvault_t *)calloc(1, sizeof(fido_passvault_t));
+    assert(pva && pvb);
+
+    assert(fido_passvault_open_or_init(pva, &va, pvpath_a) == FIDO_OK);
+    assert(pva->loaded && pva->count == 0U);
+
+    /* Generate 20-char strong password & CRUD */
+    char gen_pw[32];
+    assert(fido_passvault_gen_password(gen_pw, 20) == FIDO_OK);
+    assert(strlen(gen_pw) == 20U);
+
+    assert(fido_passvault_add_or_update(pva, "NAS", "admin", gen_pw, "HomeLab", true) == FIDO_OK);
+    assert(pva->count == 1U && pva->entries[0].append_enter == 1U);
+    assert(fido_passvault_toggle_enter(pva, 0) == FIDO_OK);
+    assert(pva->entries[0].append_enter == 0U);
+
+    /* Bulk import: Pipe TXT + Chrome/Edge CSV + Bitwarden quoted CSV with dedup */
+    const char *pipe_txt =
+        "# comment line\n"
+        "\n"
+        "GitHub|ikaros@example.com|Gh!Pass#2026|Dev\n"
+        "NAS|admin|UpdatedNasPw99|HomeLab\n";
+    int added = 0;
+    assert(fido_passvault_import_text(pva, pipe_txt, &added) == FIDO_OK);
+    assert(added == 2 && pva->count == 2U); /* NAS updated in-place, GitHub added */
+    assert(strcmp(pva->entries[0].site, "NAS") == 0 && strcmp(pva->entries[0].password, "UpdatedNasPw99") == 0);
+    assert(strcmp(pva->entries[1].site, "GitHub") == 0 && strcmp(pva->entries[1].note, "Dev") == 0);
+
+    const char *chrome_csv =
+        "\xEF\xBB\xBF"
+        "name,url,username,password,note\r\n"
+        "Google,https://accounts.google.com,user@gmail.com,\"P@ss,with\"\"quote\",Main\r\n"
+        ",https://www.cloudflare.com/login,ops@cf.io,CfSecret!42,DNS\r\n";
+    added = 0;
+    assert(fido_passvault_import_text(pva, chrome_csv, &added) == FIDO_OK);
+    assert(added == 2 && pva->count == 4U);
+    assert(strcmp(pva->entries[2].site, "Google") == 0 && strcmp(pva->entries[2].password, "P@ss,with\"quote") == 0);
+    assert(strcmp(pva->entries[3].site, "cloudflare.com") == 0 && strcmp(pva->entries[3].username, "ops@cf.io") == 0);
+
+    /* Lock must zeroize key & entries in RAM */
+    fido_passvault_lock(pva);
+    uint8_t z32[32];
+    memset(z32, 0, sizeof(z32));
+    assert(!pva->loaded && pva->count == 0U);
+    assert(memcmp(pva->key, z32, 32) == 0);
+    assert(pva->entries[0].used == 0U && pva->entries[0].password[0] == '\0');
+
+    /* Reopen with same vault A -> restores all 4 entries */
+    assert(fido_passvault_open_or_init(pva, &va, pvpath_a) == FIDO_OK);
+    assert(pva->count == 4U && strcmp(pva->entries[2].password, "P@ss,with\"quote") == 0);
+
+    /* Device B (different UID & seed) MUST fail to open Device A's local passvault.bin */
+    assert(fido_vault_create(&vb, vpath_b, uid_b, "884422", 6, 1000, NULL) == FIDO_OK);
+    assert(fido_passvault_open_or_init(pvb, &vb, pvpath_a) == FIDO_ERR_CRYPTO);
+    assert(!pvb->loaded);
+
+    /* Tamper 1 bit in local passvault.bin -> GCM auth must reject */
+    FILE *fp = fopen(pvpath_a, "r+b");
+    assert(fp != NULL);
+    assert(fseek(fp, 64, SEEK_SET) == 0);
+    int ch = fgetc(fp);
+    assert(ch != EOF);
+    assert(fseek(fp, 64, SEEK_SET) == 0);
+    assert(fputc(ch ^ 0x01, fp) != EOF);
+    fclose(fp);
+    assert(fido_passvault_open_or_init(pvb, &va, pvpath_a) == FIDO_ERR_CRYPTO);
+
+    /* Re-save valid Device A passvault & export portable cross-device backup passvault.enc */
+    assert(fido_passvault_save(pva) == FIDO_OK);
+    assert(fido_passvault_export_backup(pva, enc_path, "884422", 6, 1000) == FIDO_OK);
+
+    /* Device B initializes its own local passvault, rejects wrong backup PIN, then restores with right PIN */
+    assert(fido_passvault_open_or_init(pvb, &vb, pvpath_b) == FIDO_OK);
+    assert(pvb->count == 0U);
+
+    assert(fido_passvault_import_backup(pvb, enc_path, "000000", 6, &added) == FIDO_ERR_BAD_PIN);
+    assert(pvb->count == 0U);
+
+    added = 0;
+    assert(fido_passvault_import_backup(pvb, enc_path, "884422", 6, &added) == FIDO_OK);
+    assert(added == 4 && pvb->count == 4U);
+    assert(strcmp(pvb->entries[1].site, "GitHub") == 0 && strcmp(pvb->entries[1].password, "Gh!Pass#2026") == 0);
+    assert(strcmp(pvb->entries[2].password, "P@ss,with\"quote") == 0);
+
+    /* Delete entry on Device B & verify persistence */
+    assert(fido_passvault_delete(pvb, 0) == FIDO_OK);
+    assert(pvb->count == 3U && strcmp(pvb->entries[0].site, "GitHub") == 0);
+    fido_passvault_lock(pvb);
+    assert(fido_passvault_open_or_init(pvb, &vb, pvpath_b) == FIDO_OK);
+    assert(pvb->count == 3U && strcmp(pvb->entries[0].site, "GitHub") == 0);
+
+    /* Cleanup */
+    (void)fido_passvault_wipe(pva, pvpath_a);
+    (void)fido_passvault_wipe(pvb, pvpath_b);
+    (void)fido_passvault_wipe(NULL, enc_path);
+    (void)fido_vault_wipe(&va, vpath_a);
+    (void)fido_vault_wipe(&vb, vpath_b);
+    free(pva);
+    free(pvb);
+    printf("[PASS] test_passvault_crypto_import_and_backup\n");
+}
+
 int main(void)
 {
     test_cbor();
@@ -1400,6 +1528,7 @@ int main(void)
     test_static_password_slots();
     test_ctap21_extensions_and_cred_mgmt();
     test_cli_hardware_security_lock();
-    printf("ALL FIDO2/CTAP2.1/U2F/TOTP/HOTP/STATIC/LOCK TESTS PASSED!\n");
+    test_passvault_crypto_import_and_backup();
+    printf("ALL FIDO2/CTAP2.1/U2F/TOTP/HOTP/STATIC/PASSVAULT/LOCK TESTS PASSED!\n");
     return 0;
 }

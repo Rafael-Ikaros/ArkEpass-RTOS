@@ -2,6 +2,26 @@
 
 本项目遵循语义化版本号规则，从 **`1.0.0`** 起依次递增发布。GitHub Actions 会自动识别本文件顶部最新版本号与对应日志内容并发布正式版 GitHub Release。
 
+## [1.4.1] - 2026-12-27
+
+### 新增特性
+- **内置隔离式物理安全密钥（类 YubiKey 5 + 离线硬件账户密码库）**：
+  - **纯 HID 复合设备与双协议栈**：新增独立内置应用「安全密钥」（`port/epass_apps/fido_key_rtos.c`），进入后自动切换为纯双接口 USB HID 复合设备（Interface 0 为 FIDO2 `CTAPHID`，Interface 1 为标准 HID Boot 键盘，零 EPM/CDC/RNDIS/MTP 暴露）；完整实现 FIDO2 / Passkey（CTAP2.1 `hmac-secret`、`credProtect`、`CredentialManagement 0x0A/0x41`）与 `U2F_V2` 兼容协议，支持 Chrome / Edge 原生通行密钥管理与 RFC 6979 确定性 P-256 签名。
+  - **零信任加密保险库与防暴力破解**：采用 `PBKDF2-HMAC-SHA256`（60,000 轮）+ 16 字节芯片 SPI-NAND UID 绑定 + `AES-256-GCM` 认证加密存储 `vault.bin`（Vault v2 自动平滑兼容旧 v1 库）；内置 8 次错误 PIN 自动全零覆写销毁与 Base32 + CRC16 离线纸质恢复码机制。
+  - **64 组离线硬件账户密码库与免插件自动填表**：新增 `port/fido/fido_passvault.{h,c}`（独立密文 `1:/fido/passvault.bin`），支持「账号 → Tab（120 ms 焦点切换）→ 密码 → 回车」一键自动填表登录、5 秒防肩窥屏幕明文查看（超时或按任意键立即清屏擦除）、Chrome / Edge / Bitwarden / KeePass CSV 与管道符 TXT 一次性批量导入（导入后立即全零覆写 + `f_sync` + `f_unlink` 销毁明文文件），以及不绑本机 UID 的跨设备主 PIN 加密备份/恢复（`passvault.enc`）。
+  - **8 组静态高熵密码槽与 TOTP / HOTP 双模验证码**：支持基于多源硬件熵池无偏拒采样生成 32~64 位静态高熵密码并通过 USB HID 键盘一键键入；统一支持 RFC 6238 TOTP（30s 彩色倒计时条）与 RFC 4226 HOTP（计数器自增加密落盘），均支持一键键盘键入与 `totp_import.txt` 导入后自动销毁明文。
+  - **360×640 满屏硬件钱包 UI 与全量硬件安全锁**：采用硬件钱包美学满屏布局（顶部 40px 隔离状态栏、底部常驻 4 键胶囊导航条、Hero 盾牌卡 + `WINK` 寻呼青色闪烁、全屏 3×4 超大乱序防肩窥 PIN 拨号盘与全屏置顶 25s 防钓鱼域名确认弹窗）；激活硬件安全模式期间通过强符号全局锁死 `UART0` 串口 CLI、全部 LwIP HTTP 接口与远程按键注入，退出或 3 分钟无操作自动锁屏时彻底 `zeroize` 全部 RAM 敏感缓存并恢复原 USB 模式。
+- **60 FPS 莉莉丝互动桌宠与云端商店选装扩展包 (`data_packs`)**：
+  - 新增基于 Cedrus 硬解的 60 FPS 互动桌宠应用 **`lilith_pet`**，接入 `_gettimeofday` → `soft_clock` 实现 5 档自动作息切换；支持「基础核心包 + 13 套主题穿搭扩展包」按需切换。
+  - 桌面端、Android 端及 WebUSB 在线管理台应用商店统一新增 **`data_packs`** 选装扩展包架构（默认包含基础核心包，13 套主题服装扩展包按需勾选递归下载、SHA-256 校验并推荐存放至 TF / SD 卡，同步提供存储空间提示）。
+
+### 修复与优化
+- **HG4274 (GC9503) 屏幕噪点与偶发闪烁修复**：
+  - 修复 `g6_write_9bit()` 缺少 9-bit SPI 数据保持时间 `t_DH` 导致的初始化寄存器位错，优化热重入切换时静默 `TCON0` + `0x28/0x10` 清场与初始化时序；新增 `disp pol`、`disp drv`、`disp g6cmd` 现场诊断调试命令。
+- **干员素材库真分页与性能大幅优化**：
+  - 将 `/api/state` 心跳中的商店状态瘦身为 `SnapshotLite`（移除 1,180 条干员数组的重复序列化，改以 `operators_rev`、`theme_total`、`bootanim_total` 与 `installed_ops_sig` 同步变更）；新增后端真分页接口 `GET /api/store/operators/page`（支持 `all / theme / bootanim`、`faction` 与关键词过滤、24/48 每页切换、200 ms 搜索防抖与顶/底分页条）。
+  - 干员/主题/开机动画预览图全面接入 `loading="lazy" decoding="async"` 懒加载、DOM `renderKey` 防重绘、上游 6 路并发信号量限流、同 ID 单飞去重与 `Cache-Control: public, max-age=86400` 24 小时浏览器长缓存，彻底消除 1,180 干员打开卡顿与上游镜像并发压力。
+
 ## [1.4.0] - 2026-12-27
 
 ### 新增特性

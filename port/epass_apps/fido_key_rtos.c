@@ -37,6 +37,7 @@
 #include "bsp_timer.h"
 #include "ff.h"
 #include "fido_ctap.h"
+#include "fido_passvault.h"
 #include "fido_vault.h"
 #include "hal_input.h"
 #include "soft_clock.h"
@@ -85,6 +86,9 @@ typedef enum {
     FK_VIEW_RECOVERY_INPUT,
     FK_VIEW_DASHBOARD,
     FK_VIEW_STANDBY,
+    FK_VIEW_PASSVAULT,
+    FK_VIEW_PW_ACTIONS,
+    FK_VIEW_PW_REVEAL,
     FK_VIEW_TOTP,
     FK_VIEW_STATIC,
     FK_VIEW_STATIC_MENU,
@@ -110,6 +114,7 @@ typedef enum {
     FK_LOCAL_ACT_DEL_TOTP,
     FK_LOCAL_ACT_DEL_RK,
     FK_LOCAL_ACT_DEL_STATIC,
+    FK_LOCAL_ACT_DEL_PW,
     FK_LOCAL_ACT_VIEW_RECOVERY,
     FK_LOCAL_ACT_WIPE_VAULT,
 } fk_local_act_t;
@@ -123,12 +128,17 @@ typedef struct {
 
     uint8_t              uid16[16];
     fido_vault_t         vault;
+    fido_passvault_t    *pv; /* Heap-allocated offline account password vault */
     fido_ctap_t          ctap;
     SemaphoreHandle_t    vault_mtx;
     SemaphoreHandle_t    confirm_mtx;
     TaskHandle_t         ctap_task;
     volatile bool        stop_req;
     usb_svc_mode_t       saved_usb;
+
+    /* Unlocked session PIN cache (for portable passvault.enc backup; zeroized on lock/wipe/exit) */
+    char                 session_pin[FK_PIN_MAX_LEN + 1];
+    size_t               session_pin_len;
 
     /* Idle auto-lock, WINK glow & Toast */
     uint64_t             last_activity_us;
@@ -185,6 +195,10 @@ typedef struct {
     int                  static_idx;      /* 0..7 static password slot */
     int                  static_menu_idx; /* 0..3 action modal for configured static slot */
     int                  rk_idx;          /* 0..rk_count-1 resident passkey */
+    int                  pw_cursor;       /* 0..pv->count-1 accounts, +0..+3 actions */
+    int                  pw_active_idx;   /* Currently selected account index */
+    int                  pw_act_idx;      /* 0..5 account action menu index */
+    uint64_t             reveal_until_us; /* 5-second anti-shoulder-surfing plaintext reveal deadline */
 
     /* Local confirm & message pages */
     fk_local_act_t       local_act;
@@ -216,6 +230,11 @@ typedef struct {
     lv_obj_t            *standby_usb_lbl;
     lv_obj_t            *standby_rp_lbl;
     lv_obj_t            *pin_status_lbl;
+    lv_obj_t            *reveal_user_lbl;
+    lv_obj_t            *reveal_pw_lbl;
+    lv_obj_t            *reveal_cd_lbl;
+    lv_obj_t            *reveal_cd_fill;
+    int                  reveal_cd_max_w;
 
     /* Toast banner */
     lv_obj_t            *toast_box;
@@ -1166,6 +1185,7 @@ static void fk_render_dashboard(fido_ui_ctx_t *c, int inner_w, int sc)
     uint8_t rk_n = c->vault.plain.rk_count;
     uint8_t totp_n = c->vault.plain.totp_count;
     int static_n = fk_count_used_static_slots(&c->vault);
+    uint32_t pv_n = (c->pv && c->pv->loaded) ? c->pv->count : 0U;
     uint32_t signs = c->vault.plain.global_sign_count;
     xSemaphoreGive(c->vault_mtx);
 
@@ -1191,7 +1211,7 @@ static void fk_render_dashboard(fido_ui_ctx_t *c, int inner_w, int sc)
     fk_pill(brow, "HID键盘", FK_GREEN_BG, FK_GREEN, sc);
     fk_pill(brow, "串口已锁", FK_AMBER_BG, FK_AMBER, sc);
 
-    /* 3 equal-width live metric tiles */
+    /* 3 equal-width live metric tiles: Passkeys / Account Passwords / OTP */
     lv_obj_t *mrow = lv_obj_create(hero);
     lv_obj_remove_style_all(mrow);
     lv_obj_set_size(mrow, inner_w - 24 * sc, 52 * sc);
@@ -1202,10 +1222,10 @@ static void fk_render_dashboard(fido_ui_ctx_t *c, int inner_w, int sc)
     int tile_w = (inner_w - 24 * sc - 14 * sc) / 3;
     char m_val[3][16];
     snprintf(m_val[0], sizeof(m_val[0]), "%u/%u", (unsigned)rk_n, (unsigned)FIDO_VAULT_MAX_RK);
-    snprintf(m_val[1], sizeof(m_val[1]), "%u/%u", (unsigned)totp_n, (unsigned)FIDO_VAULT_MAX_TOTP);
-    snprintf(m_val[2], sizeof(m_val[2]), "%d/%u", static_n, (unsigned)FIDO_MAX_STATIC_SLOTS);
-    const char *m_lbl[3] = { "通行密钥", "验证码", "密码槽" };
-    const uint32_t m_col[3] = { FK_ACCENT, FK_GREEN, FK_PURPLE };
+    snprintf(m_val[1], sizeof(m_val[1]), "%lu/%u", (unsigned long)pv_n, (unsigned)FIDO_PASSVAULT_MAX);
+    snprintf(m_val[2], sizeof(m_val[2]), "%u/%u", (unsigned)totp_n, (unsigned)FIDO_VAULT_MAX_TOTP);
+    const char *m_lbl[3] = { "通行密钥", "账户密码", "验证码" };
+    const uint32_t m_col[3] = { FK_ACCENT, FK_CYAN, FK_GREEN };
 
     for (int i = 0; i < 3; i++) {
         lv_obj_t *t = fk_box(mrow, tile_w, 50 * sc, FK_BG_HDR, FK_BORDER, sc, 8 * sc);
@@ -1216,28 +1236,33 @@ static void fk_render_dashboard(fido_ui_ctx_t *c, int inner_w, int sc)
         fk_lbl(t, m_lbl[i], fk_fbody(10), FK_TEXT_SEC, 0);
     }
 
-    /* 2. Five full-width 74px action cards (5*74 + 4*7 = 398px; 136+8+398 = 542px) */
-    char sub0[128], sub1[96], sub2[96], sub3[96];
+    /* 2. Six full-width 74px action cards (sliding window of 5 visible cards = 398px) */
+    char sub0[144], sub1[112], sub2[112], sub3[112], sub4[112];
     snprintf(sub0, sizeof(sub0), "累计签名 %lu 次 · 上次: %s · Chrome 原生管理",
              (unsigned long)signs, c->last_rp_id[0] ? c->last_rp_id : "待命");
-    snprintf(sub1, sizeof(sub1), "已存 %u 个账户 · 支持 USB 键盘一键自动键入", (unsigned)totp_n);
-    snprintf(sub2, sizeof(sub2), "已启用 %d/8 槽 · 32 位高熵密码一键键入", static_n);
-    snprintf(sub3, sizeof(sub3), "已存 %u/16 条 · 查看 credProtect 与单独删除", (unsigned)rk_n);
+    snprintf(sub1, sizeof(sub1), "已存 %lu/64 个账号 · 账号→Tab→密码→回车", (unsigned long)pv_n);
+    snprintf(sub2, sizeof(sub2), "已存 %u 个账户 · 支持 USB 键盘一键自动键入", (unsigned)totp_n);
+    snprintf(sub3, sizeof(sub3), "已启用 %d/8 槽 · 32 位高熵密码一键键入", static_n);
+    snprintf(sub4, sizeof(sub4), "已存 %u/16 条 · 查看 credProtect 与单独删除", (unsigned)rk_n);
 
-    const char *titles[5] = {
+    const char *titles[6] = {
         "FIDO2 / Passkey 待命状态",
+        "账户密码库 (一键自动填表登录)",
         "动态验证码 (TOTP / HOTP)",
         "静态高熵密码槽 (8 槽位)",
         "常驻通行密钥管理 (Passkeys)",
-        "安全中心与离线备份",
+        "安全中心与加密备份",
     };
-    const char *subs[5] = {
-        sub0, sub1, sub2, sub3,
+    const char *subs[6] = {
+        sub0, sub1, sub2, sub3, sub4,
         "修改主 PIN · 查看纸质恢复码 · 彻底销毁重置",
     };
-    const uint32_t accs[5] = { FK_GREEN, FK_ACCENT, FK_PURPLE, FK_CYAN, FK_AMBER };
+    const uint32_t accs[6] = { FK_GREEN, FK_CYAN, FK_ACCENT, FK_PURPLE, FK_CYAN, FK_AMBER };
 
-    for (int i = 0; i < 5; i++) {
+    if (c->menu_idx < 0) c->menu_idx = 0;
+    if (c->menu_idx >= 6) c->menu_idx = 5;
+    int win_start = (c->menu_idx >= 5) ? 1 : 0;
+    for (int i = win_start; i < win_start + 5; i++) {
         fk_menu_card(c->body, inner_w, 74 * sc, sc,
                      (i == c->menu_idx), accs[i],
                      titles[i], subs[i], "▸",
@@ -1245,6 +1270,256 @@ static void fk_render_dashboard(fido_ui_ctx_t *c, int inner_w, int sc)
     }
 
     fk_set_nav(c, "1 ↑", "2 ↓", "3 进入", FK_CYAN_BG, FK_CYAN, "4 锁屏", FK_RED_BG, FK_RED);
+}
+
+static void fk_render_passvault_page(fido_ui_ctx_t *c, int inner_w, int sc)
+{
+    xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+    int cnt = (c->pv && c->pv->loaded) ? (int)c->pv->count : 0;
+    if (cnt > (int)FIDO_PASSVAULT_MAX) cnt = (int)FIDO_PASSVAULT_MAX;
+    fido_pw_entry_t *snap = NULL;
+    if (cnt > 0) {
+        snap = (fido_pw_entry_t *)malloc((size_t)cnt * sizeof(fido_pw_entry_t));
+        if (snap) memcpy(snap, c->pv->entries, (size_t)cnt * sizeof(fido_pw_entry_t));
+        else cnt = 0;
+    }
+    xSemaphoreGive(c->vault_mtx);
+
+    int total_rows = cnt + 4; /* [0..cnt-1] accounts, +0 Import, +1 New, +2 Export, +3 Restore */
+    if (c->pw_cursor < 0) c->pw_cursor = 0;
+    if (c->pw_cursor >= total_rows) c->pw_cursor = total_rows - 1;
+    if (cnt > 0) {
+        if (c->pw_cursor < cnt) c->pw_active_idx = c->pw_cursor;
+        if (c->pw_active_idx >= cnt) c->pw_active_idx = cnt - 1;
+        if (c->pw_active_idx < 0) c->pw_active_idx = 0;
+    } else {
+        c->pw_active_idx = -1;
+    }
+
+    /* 1. Top 156px Focused Account Card */
+    lv_obj_t *hero = fk_box(c->body, inner_w, 156 * sc, FK_BG_CARD_ALT, FK_CYAN, 2 * sc, 12 * sc);
+    lv_obj_set_flex_flow(hero, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_hor(hero, 14 * sc, 0);
+    lv_obj_set_style_pad_ver(hero, 10 * sc, 0);
+    lv_obj_set_style_pad_row(hero, 6 * sc, 0);
+
+    if (cnt == 0 || c->pw_active_idx < 0) {
+        fk_lbl(hero, "离线硬件账户密码库 (0/64)", fk_ftitle(18), FK_CYAN, inner_w - 28 * sc);
+        fk_lbl(hero,
+               "免插件自动填表登录（账号 → Tab → 密码 → 回车）。\n"
+               "支持导入 Chrome/Edge/Bitwarden CSV 或管道符 TXT（导入后自动全零覆写销毁明文），并支持跨设备加密备份。",
+               fk_fbody(12), FK_TEXT_SEC, inner_w - 28 * sc);
+    } else {
+        const fido_pw_entry_t *cur = &snap[c->pw_active_idx];
+        lv_obj_t *trow = lv_obj_create(hero);
+        lv_obj_remove_style_all(trow);
+        lv_obj_set_size(trow, inner_w - 28 * sc, 28 * sc);
+        lv_obj_set_flex_flow(trow, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(trow, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_scrollable(trow, false);
+
+        lv_obj_t *sl = fk_lbl(trow, cur->site, fk_ftitle(20), FK_TEXT_PRI, inner_w - 118 * sc);
+        lv_label_set_long_mode(sl, LV_LABEL_LONG_DOT);
+        lv_obj_set_height(sl, 26 * sc);
+
+        if (cur->note[0]) {
+            fk_pill(trow, cur->note, FK_PURPLE_BG, FK_PURPLE, sc);
+        } else {
+            char idx_pill[32];
+            snprintf(idx_pill, sizeof(idx_pill), "#%d/%d", c->pw_active_idx + 1, cnt);
+            fk_pill(trow, idx_pill, FK_CYAN_BG, FK_CYAN, sc);
+        }
+
+        char uline[96];
+        snprintf(uline, sizeof(uline), "账号：%s", cur->username[0] ? cur->username : "(无用户名)");
+        lv_obj_t *ul = fk_lbl(hero, uline, fk_ftitle(13), FK_CYAN, inner_w - 28 * sc);
+        lv_label_set_long_mode(ul, LV_LABEL_LONG_DOT);
+        lv_obj_set_height(ul, 18 * sc);
+
+        char mline[96];
+        snprintf(mline, sizeof(mline), "密码：•••••••••••• (%u 位 · 回车:%s)",
+                 (unsigned)strlen(cur->password), cur->append_enter ? "开" : "关");
+        fk_lbl(hero, mline, fk_fbody(12), FK_TEXT_SEC, inner_w - 28 * sc);
+
+        lv_obj_t *hint = fk_box(hero, inner_w - 28 * sc, 30 * sc, FK_GREEN_BG, FK_GREEN, sc, 6 * sc);
+        lv_obj_set_flex_flow(hint, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(hint, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        fk_lbl(hint, "KEY3 打开自动填表 / 查看菜单", fk_ftitle(12), FK_GREEN, 0);
+    }
+
+    /* 2. Lower 374px Account & Action List (sliding window of 5 rows x 60px + 4*7px = 328px) */
+    const int win_cap = 5;
+    int win_start = 0;
+    if (total_rows > win_cap) {
+        win_start = c->pw_cursor - 2;
+        if (win_start < 0) win_start = 0;
+        if (win_start > total_rows - win_cap) win_start = total_rows - win_cap;
+    }
+    int win_end = win_start + win_cap;
+    if (win_end > total_rows) win_end = total_rows;
+
+    for (int i = win_start; i < win_end; i++) {
+        bool sel = (i == c->pw_cursor);
+        if (i < cnt) {
+            char rs[160];
+            snprintf(rs, sizeof(rs), "%s · %u 位 · 回车:%s",
+                     snap[i].username[0] ? snap[i].username : "(无用户名)",
+                     (unsigned)strlen(snap[i].password),
+                     snap[i].append_enter ? "开" : "关");
+            fk_menu_card(c->body, inner_w, 60 * sc, sc, sel, FK_CYAN,
+                         snap[i].site, rs, "▸", sel ? FK_CYAN : FK_TEXT_MUTED);
+        } else if (i == cnt) {
+            fk_menu_card(c->body, inner_w, 60 * sc, sc, sel, FK_GREEN,
+                         "加密导入并销毁 pw_import.txt / .csv",
+                         "兼容 Chrome/Edge/Bitwarden CSV 与管道 TXT · 自动覆写销毁",
+                         "导入", FK_GREEN);
+        } else if (i == cnt + 1) {
+            fk_menu_card(c->body, inner_w, 60 * sc, sc, sel, FK_ACCENT,
+                         "新建 20 位强密码账号",
+                         "使用硬件熵池生成无偏 20 位强密码并存入 passvault.bin",
+                         "+新建", FK_ACCENT);
+        } else if (i == cnt + 2) {
+            fk_menu_card(c->body, inner_w, 60 * sc, sc, sel, FK_PURPLE,
+                         "导出跨设备加密备份 passvault.enc",
+                         "优先写入 TF 卡 · PBKDF2 60K + AES-256-GCM（不绑本机 UID）",
+                         "备份", FK_PURPLE);
+        } else {
+            fk_menu_card(c->body, inner_w, 60 * sc, sc, sel, FK_AMBER,
+                         "从加密备份恢复 passvault.enc",
+                         "查找 TF/Flash 备份 · 用当前主 PIN 解密合并导入",
+                         "恢复", FK_AMBER);
+        }
+    }
+
+    if (snap) {
+        mbedtls_platform_zeroize(snap, (size_t)cnt * sizeof(fido_pw_entry_t));
+        free(snap);
+    }
+
+    const char *k3_lbl = (c->pw_cursor < cnt) ? "3 操作"
+                       : (c->pw_cursor == cnt) ? "3 导入"
+                       : (c->pw_cursor == cnt + 1) ? "3 新建"
+                       : (c->pw_cursor == cnt + 2) ? "3 备份" : "3 恢复";
+    fk_set_nav(c, "1 ↑", "2 ↓", k3_lbl, FK_CYAN_BG, FK_CYAN, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
+}
+
+static void fk_render_pw_actions_page(fido_ui_ctx_t *c, int inner_w, int sc)
+{
+    fido_pw_entry_t cur;
+    memset(&cur, 0, sizeof(cur));
+    bool ok = false;
+    xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+    if (c->pv && c->pv->loaded && c->pw_active_idx >= 0 && (uint32_t)c->pw_active_idx < c->pv->count) {
+        cur = c->pv->entries[c->pw_active_idx];
+        ok = true;
+    }
+    xSemaphoreGive(c->vault_mtx);
+    if (!ok) {
+        c->view = FK_VIEW_PASSVAULT;
+        fk_render_passvault_page(c, inner_w, sc);
+        return;
+    }
+
+    /* Compact 74px summary header + 6 full-width 72px action cards (74 + 6 + 6*72 + 5*6 = 542px) */
+    lv_obj_t *top = fk_box(c->body, inner_w, 74 * sc, FK_BG_CARD_ALT, FK_CYAN, 2 * sc, 10 * sc);
+    lv_obj_set_flex_flow(top, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(top, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_set_style_pad_hor(top, 12 * sc, 0);
+    lv_obj_set_style_pad_row(top, 3 * sc, 0);
+    fk_lbl(top, cur.site, fk_ftitle(17), FK_CYAN, inner_w - 24 * sc);
+    char tsub[160];
+    snprintf(tsub, sizeof(tsub), "账号：%s · %u 位 · 回车:%s",
+             cur.username[0] ? cur.username : "(无)",
+             (unsigned)strlen(cur.password),
+             cur.append_enter ? "开" : "关");
+    lv_obj_t *tsl = fk_lbl(top, tsub, fk_fbody(11), FK_TEXT_SEC, inner_w - 24 * sc);
+    lv_label_set_long_mode(tsl, LV_LABEL_LONG_DOT);
+    lv_obj_set_height(tsl, 16 * sc);
+
+    const char *acts[6] = {
+        "1. 一键自动登录（账号→Tab→密码→回车）",
+        "2. 仅通过 USB 键盘键入账号",
+        "3. 仅通过 USB 键盘键入密码",
+        "4. 屏幕明文查看（5 秒自动隐藏）",
+        cur.append_enter ? "5. 切换末尾回车（当前：开启）" : "5. 切换末尾回车（当前：关闭）",
+        "6. 删除此账号（需二次确认）",
+    };
+    const char *asubs[6] = {
+        "将电脑光标点入账号输入框后按 KEY3 自动完成登录",
+        "仅发送用户名字符串（不发 Tab 与回车）",
+        cur.append_enter ? "仅发送密码字符串并自动按 Enter" : "仅发送密码字符串（不回车）",
+        "防肩窥限时 5 秒显示，超时或按任意键立即擦除",
+        "切换一键登录及键入密码后是否自动按下 Enter",
+        "从加密 passvault.bin 中永久移除此账号记录",
+    };
+    const uint32_t acols[6] = { FK_GREEN, FK_CYAN, FK_ACCENT, FK_AMBER, FK_PURPLE, FK_RED };
+
+    if (c->pw_act_idx < 0) c->pw_act_idx = 0;
+    if (c->pw_act_idx >= 6) c->pw_act_idx = 5;
+    for (int i = 0; i < 6; i++) {
+        fk_menu_card(c->body, inner_w, 72 * sc, sc, i == c->pw_act_idx, acols[i],
+                     acts[i], asubs[i], "▸", i == c->pw_act_idx ? acols[i] : FK_TEXT_MUTED);
+    }
+    mbedtls_platform_zeroize(&cur, sizeof(cur));
+    fk_set_nav(c, "1 ↑", "2 ↓", "3 执行", FK_GREEN_BG, FK_GREEN, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
+}
+
+static void fk_render_pw_reveal_page(fido_ui_ctx_t *c, int inner_w, int sc)
+{
+    fido_pw_entry_t cur;
+    memset(&cur, 0, sizeof(cur));
+    bool ok = false;
+    xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+    if (c->pv && c->pv->loaded && c->pw_active_idx >= 0 && (uint32_t)c->pw_active_idx < c->pv->count) {
+        cur = c->pv->entries[c->pw_active_idx];
+        ok = true;
+    }
+    xSemaphoreGive(c->vault_mtx);
+    if (!ok) {
+        c->view = FK_VIEW_PASSVAULT;
+        fk_render_passvault_page(c, inner_w, sc);
+        return;
+    }
+
+    lv_obj_t *warn = fk_box(c->body, inner_w, 90 * sc, FK_AMBER_BG, FK_AMBER, 2 * sc, 12 * sc);
+    lv_obj_set_flex_flow(warn, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(warn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_set_style_pad_hor(warn, 14 * sc, 0);
+    lv_obj_set_style_pad_row(warn, 4 * sc, 0);
+    fk_lbl(warn, "👁 防肩窥临时明文查看", fk_ftitle(17), FK_AMBER, inner_w - 28 * sc);
+    fk_lbl(warn, "5 秒倒计时结束或按任意实体键将立即清空屏幕并擦除缓存！", fk_fbody(12), FK_TEXT_PRI, inner_w - 28 * sc);
+
+    lv_obj_t *card = fk_box(c->body, inner_w, 336 * sc, FK_BG_CARD_ALT, FK_CYAN, 2 * sc, 12 * sc);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(card, LV_FLEX_ALIGN_SPACE_AROUND, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_set_style_pad_hor(card, 16 * sc, 0);
+    lv_obj_set_style_pad_ver(card, 14 * sc, 0);
+
+    fk_lbl(card, cur.site, fk_ftitle(20), FK_CYAN, inner_w - 32 * sc);
+
+    fk_lbl(card, "账号 / 用户名", fk_fbody(11), FK_TEXT_MUTED, 0);
+    c->reveal_user_lbl = fk_lbl(card, cur.username[0] ? cur.username : "(无)",
+                                fk_ftitle(15), FK_TEXT_PRI, inner_w - 32 * sc);
+
+    fk_lbl(card, "明文密码", fk_fbody(11), FK_TEXT_MUTED, 0);
+    lv_obj_t *pwbox = fk_box(card, inner_w - 32 * sc, 108 * sc, FK_BG_HDR, FK_AMBER, sc, 10 * sc);
+    lv_obj_set_flex_flow(pwbox, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(pwbox, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_hor(pwbox, 10 * sc, 0);
+    c->reveal_pw_lbl = fk_lbl(pwbox, cur.password, fk_ftitle(17), FK_GREEN, inner_w - 52 * sc);
+
+    c->reveal_cd_lbl = fk_lbl(card, "自动隐藏倒计时：5 秒", fk_fbody(12), FK_AMBER, inner_w - 32 * sc);
+    c->reveal_cd_max_w = inner_w - 32 * sc;
+    lv_obj_t *tr = fk_box(card, c->reveal_cd_max_w, 10 * sc, FK_BG_MAIN, 0, 0, 5 * sc);
+    c->reveal_cd_fill = fk_box(tr, c->reveal_cd_max_w, 10 * sc, FK_AMBER, 0, 0, 5 * sc);
+
+    lv_obj_t *hide_btn = fk_box(c->body, inner_w, 96 * sc, FK_RED_BG, FK_RED, 2 * sc, 10 * sc);
+    lv_obj_set_flex_flow(hide_btn, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(hide_btn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    fk_lbl(hide_btn, "按任意实体键立即隐藏并清屏", fk_ftitle(15), FK_RED, 0);
+
+    mbedtls_platform_zeroize(&cur, sizeof(cur));
+    fk_set_nav(c, "1 隐藏", "2 隐藏", "3 隐藏", FK_RED_BG, FK_RED, "4 隐藏", FK_RED_BG, FK_RED);
 }
 
 static void fk_render_totp_page(fido_ui_ctx_t *c, int inner_w, int sc)
@@ -1467,6 +1742,10 @@ static void fk_render_view(fido_ui_ctx_t *c)
     c->standby_usb_lbl = NULL;
     c->standby_rp_lbl = NULL;
     c->pin_status_lbl = NULL;
+    c->reveal_user_lbl = NULL;
+    c->reveal_pw_lbl = NULL;
+    c->reveal_cd_lbl = NULL;
+    c->reveal_cd_fill = NULL;
 
     lv_obj_clean(c->body);
     fk_update_header(c);
@@ -1667,6 +1946,15 @@ static void fk_render_view(fido_ui_ctx_t *c)
     } else if (c->view == FK_VIEW_DASHBOARD) {
         fk_render_dashboard(c, inner_w, sc);
 
+    } else if (c->view == FK_VIEW_PASSVAULT) {
+        fk_render_passvault_page(c, inner_w, sc);
+
+    } else if (c->view == FK_VIEW_PW_ACTIONS) {
+        fk_render_pw_actions_page(c, inner_w, sc);
+
+    } else if (c->view == FK_VIEW_PW_REVEAL) {
+        fk_render_pw_reveal_page(c, inner_w, sc);
+
     } else if (c->view == FK_VIEW_STANDBY) {
         lv_obj_t *hero = fk_box(c->body, inner_w, 168 * sc, FK_BG_CARD_ALT, FK_GREEN, 2 * sc, 12 * sc);
         lv_obj_set_flex_flow(hero, LV_FLEX_FLOW_COLUMN);
@@ -1858,6 +2146,10 @@ static void fk_render_view(fido_ui_ctx_t *c)
             title = "确认清空静态密码槽";
             desc = "清空后该槽位 32 位高熵密码将被全零擦除且无法找回，确定继续？";
             accent = FK_RED; bg = FK_RED_BG;
+        } else if (c->local_act == FK_LOCAL_ACT_DEL_PW) {
+            title = "确认删除账号密码";
+            desc = "删除后该站点的用户名与密码将从加密 passvault.bin 中永久清除，确定继续？";
+            accent = FK_RED; bg = FK_RED_BG;
         } else if (c->local_act == FK_LOCAL_ACT_VIEW_RECOVERY) {
             title = "确认查看纸质恢复码";
             desc = "请确认周围无人窥屏或录像！屏幕将明文显示主种子纸质恢复码。";
@@ -1922,6 +2214,15 @@ static void fk_submit_pin(fido_ui_ctx_t *c)
         xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
         int rc = fido_vault_unlock(&c->vault, FIDO_VAULT_DEFAULT_PATH, c->uid16,
                                    c->pin_buf, c->pin_len, &rem);
+        if (rc == FIDO_OK && c->pv) {
+            (void)fido_passvault_open_or_init(c->pv, &c->vault, FIDO_PASSVAULT_DEFAULT_PATH);
+            memcpy(c->session_pin, c->pin_buf, c->pin_len + 1U);
+            c->session_pin_len = c->pin_len;
+        } else if (rc == FIDO_ERR_WIPED) {
+            if (c->pv) (void)fido_passvault_wipe(c->pv, FIDO_PASSVAULT_DEFAULT_PATH);
+            mbedtls_platform_zeroize(c->session_pin, sizeof(c->session_pin));
+            c->session_pin_len = 0;
+        }
         xSemaphoreGive(c->vault_mtx);
         fk_clear_pin_input(c);
 
@@ -1933,8 +2234,8 @@ static void fk_submit_pin(fido_ui_ctx_t *c)
         } else if (rc == FIDO_ERR_WIPED) {
             c->menu_idx = 0;
             fk_show_msg(c, "密钥库已安全自毁",
-                        "连续 8 次输入错误 PIN，设备已自动全零覆写并彻底删除 vault.bin。\n"
-                        "您可使用离线纸质恢复码重建全部确定性密钥。",
+                        "连续 8 次输入错误 PIN，设备已自动全零覆写并彻底删除 vault.bin 与 passvault.bin。\n"
+                        "您可使用离线纸质恢复码重建确定性密钥，并凭 passvault.enc 恢复账户密码。",
                         FK_RED, FK_RED_BG, FK_VIEW_ONBOARD);
             fk_render_view(c);
         } else {
@@ -1995,6 +2296,10 @@ static void fk_submit_pin(fido_ui_ctx_t *c)
         int rc = fido_vault_change_pin_len(&c->vault,
                                            c->pin_old, c->pin_old_len,
                                            c->pin_buf, c->pin_len);
+        if (rc == FIDO_OK) {
+            memcpy(c->session_pin, c->pin_buf, c->pin_len + 1U);
+            c->session_pin_len = c->pin_len;
+        }
         xSemaphoreGive(c->vault_mtx);
         fk_clear_all_pin_drafts(c);
         if (rc == FIDO_OK) {
@@ -2015,6 +2320,9 @@ static void fk_submit_pin(fido_ui_ctx_t *c)
                                c->pin_buf, c->pin_len, FIDO_VAULT_DEFAULT_ITERS, seed_ptr);
     if (rc == FIDO_OK) {
         (void)fido_vault_export_recovery(c->vault.plain.master_seed, c->rec_text, sizeof(c->rec_text));
+        if (c->pv) (void)fido_passvault_open_or_init(c->pv, &c->vault, FIDO_PASSVAULT_DEFAULT_PATH);
+        memcpy(c->session_pin, c->pin_buf, c->pin_len + 1U);
+        c->session_pin_len = c->pin_len;
     }
     xSemaphoreGive(c->vault_mtx);
     fk_clear_all_pin_drafts(c);
@@ -2075,6 +2383,20 @@ static void fk_exec_local_action(fido_ui_ctx_t *c)
             return;
         }
         fk_show_msg(c, "清空失败", "无法更新保险库文件。", FK_RED, FK_RED_BG, FK_VIEW_STATIC);
+    } else if (c->local_act == FK_LOCAL_ACT_DEL_PW) {
+        xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+        int rc = (c->pv && c->pv->loaded) ? fido_passvault_delete(c->pv, (size_t)c->local_target_idx) : FIDO_ERR_LOCKED;
+        xSemaphoreGive(c->vault_mtx);
+        if (rc == FIDO_OK) {
+            if (c->pw_active_idx > 0) c->pw_active_idx--;
+            if (c->pw_cursor > 0) c->pw_cursor--;
+            c->view = FK_VIEW_PASSVAULT;
+            fk_render_view(c);
+            fk_show_toast(c, "已永久删除该账号密码", FK_AMBER, FK_AMBER_BG);
+            c->local_act = FK_LOCAL_ACT_NONE;
+            return;
+        }
+        fk_show_msg(c, "删除失败", "无法更新 passvault.bin。", FK_RED, FK_RED_BG, FK_VIEW_PASSVAULT);
     } else if (c->local_act == FK_LOCAL_ACT_VIEW_RECOVERY) {
         xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
         int rc = fido_vault_export_recovery(c->vault.plain.master_seed, c->rec_text, sizeof(c->rec_text));
@@ -2088,14 +2410,189 @@ static void fk_exec_local_action(fido_ui_ctx_t *c)
     } else if (c->local_act == FK_LOCAL_ACT_WIPE_VAULT) {
         xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
         (void)fido_vault_wipe(&c->vault, FIDO_VAULT_DEFAULT_PATH);
+        if (c->pv) (void)fido_passvault_wipe(c->pv, FIDO_PASSVAULT_DEFAULT_PATH);
+        mbedtls_platform_zeroize(c->session_pin, sizeof(c->session_pin));
+        c->session_pin_len = 0;
         xSemaphoreGive(c->vault_mtx);
         c->last_rp_id[0] = '\0';
         c->menu_idx = 0;
-        fk_show_msg(c, "密钥库已彻底销毁", "vault.bin 已全零覆写删除，RAM 敏感缓存已清零。",
+        fk_show_msg(c, "密钥库已彻底销毁", "vault.bin 与 passvault.bin 均已全零覆写删除，RAM 敏感缓存已清零。",
                     FK_AMBER, FK_AMBER_BG, FK_VIEW_ONBOARD);
     }
     c->local_act = FK_LOCAL_ACT_NONE;
     fk_render_view(c);
+}
+
+/* ---- PassVault Import / Export / Restore / Auto-Fill Helpers ---- */
+
+static void fk_import_pw_files(fido_ui_ctx_t *c)
+{
+    static const char *const k_paths[4] = {
+        "1:/fido/pw_import.txt",
+        "0:/fido/pw_import.txt",
+        "1:/fido/pw_import.csv",
+        "0:/fido/pw_import.csv",
+    };
+    int total_added = 0;
+    bool found = false;
+
+    for (int pi = 0; pi < 4; pi++) {
+        FIL fil;
+        if (f_open(&fil, k_paths[pi], FA_READ) != FR_OK) continue;
+        found = true;
+        FSIZE_t sz = f_size(&fil);
+        if (sz > 0 && sz <= 32768U) {
+            char *buf = (char *)malloc((size_t)sz + 1U);
+            if (buf) {
+                UINT br = 0;
+                if (f_read(&fil, buf, (UINT)sz, &br) == FR_OK) {
+                    buf[br] = '\0';
+                    int added = 0;
+                    xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+                    if (c->pv && c->pv->loaded) {
+                        (void)fido_passvault_import_text(c->pv, buf, &added);
+                    }
+                    xSemaphoreGive(c->vault_mtx);
+                    total_added += added;
+                }
+                mbedtls_platform_zeroize(buf, (size_t)sz + 1U);
+                free(buf);
+            }
+        }
+        f_close(&fil);
+        /* Immediately zero-overwrite + f_sync + f_unlink plaintext file */
+        fk_shred_and_unlink_file(k_paths[pi]);
+    }
+
+    if (!found) {
+        fk_show_toast(c, "未找到 pw_import.txt / .csv", FK_AMBER, FK_AMBER_BG);
+    } else {
+        c->pw_cursor = 0;
+        c->pw_active_idx = 0;
+        fk_render_view(c);
+        char tbuf[96];
+        snprintf(tbuf, sizeof(tbuf), "已加密导入 %d 条账号并销毁明文", total_added);
+        fk_show_toast(c, tbuf, FK_GREEN, FK_GREEN_BG);
+    }
+}
+
+static void fk_export_pw_backup(fido_ui_ctx_t *c)
+{
+    if (!c->pv || !c->pv->loaded || c->session_pin_len == 0U) {
+        fk_show_toast(c, "密码库未解锁，无法导出备份", FK_RED, FK_RED_BG);
+        return;
+    }
+    const mmc_card_info_t *mmc = bsp_mmc_get_info();
+    const char *dst = (mmc && mmc->present) ? "0:/fido/passvault.enc" : "1:/fido/passvault.enc";
+
+    fk_show_toast(c, "正在 PBKDF2 60K 加密导出备份...", FK_CYAN, FK_CYAN_BG);
+    lv_timer_handler();
+
+    xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+    int rc = fido_passvault_export_backup(c->pv, dst, c->session_pin, c->session_pin_len,
+                                          FIDO_VAULT_DEFAULT_ITERS);
+    xSemaphoreGive(c->vault_mtx);
+
+    if (rc == FIDO_OK) {
+        char msg[160];
+        snprintf(msg, sizeof(msg), "已导出 %s\n由主 PIN AES-256-GCM 加密，可跨设备恢复。", dst);
+        fk_show_msg(c, "加密备份导出成功", msg, FK_GREEN, FK_GREEN_BG, FK_VIEW_PASSVAULT);
+        fk_render_view(c);
+    } else {
+        fk_show_toast(c, "导出 passvault.enc 失败", FK_RED, FK_RED_BG);
+    }
+}
+
+static void fk_restore_pw_backup(fido_ui_ctx_t *c)
+{
+    if (!c->pv || !c->pv->loaded || c->session_pin_len == 0U) {
+        fk_show_toast(c, "密码库未解锁，无法恢复备份", FK_RED, FK_RED_BG);
+        return;
+    }
+    static const char *const k_bpaths[2] = {
+        "0:/fido/passvault.enc",
+        "1:/fido/passvault.enc",
+    };
+    const char *found_path = NULL;
+    for (int i = 0; i < 2; i++) {
+        FILINFO fno;
+        if (f_stat(k_bpaths[i], &fno) == FR_OK && fno.fsize > 0) {
+            found_path = k_bpaths[i];
+            break;
+        }
+    }
+    if (!found_path) {
+        fk_show_toast(c, "未找到 TF/Flash 中的 passvault.enc", FK_AMBER, FK_AMBER_BG);
+        return;
+    }
+
+    fk_show_toast(c, "正在用主 PIN 解密合并备份...", FK_CYAN, FK_CYAN_BG);
+    lv_timer_handler();
+
+    int added = 0;
+    xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+    int rc = fido_passvault_import_backup(c->pv, found_path, c->session_pin, c->session_pin_len, &added);
+    xSemaphoreGive(c->vault_mtx);
+
+    if (rc == FIDO_OK) {
+        c->pw_cursor = 0;
+        c->pw_active_idx = 0;
+        fk_render_view(c);
+        char tbuf[96];
+        snprintf(tbuf, sizeof(tbuf), "已从加密备份合并恢复 %d 条账号", added);
+        fk_show_toast(c, tbuf, FK_GREEN, FK_GREEN_BG);
+    } else if (rc == FIDO_ERR_BAD_PIN) {
+        fk_show_toast(c, "备份解密失败：当前主 PIN 不匹配", FK_RED, FK_RED_BG);
+    } else {
+        fk_show_toast(c, "备份文件损坏或读取失败", FK_RED, FK_RED_BG);
+    }
+}
+
+static void fk_close_pw_reveal(fido_ui_ctx_t *c)
+{
+    if (c->reveal_user_lbl) lv_label_set_text(c->reveal_user_lbl, "");
+    if (c->reveal_pw_lbl)   lv_label_set_text(c->reveal_pw_lbl, "");
+    c->reveal_until_us = 0ULL;
+    c->view = FK_VIEW_PW_ACTIONS;
+    fk_render_view(c);
+}
+
+static void fk_type_pw_action(fido_ui_ctx_t *c, int mode)
+{
+    if (!usb_service_is_configured()) {
+        fk_show_toast(c, "USB 未连接主机，请先插入电脑", FK_AMBER, FK_AMBER_BG);
+        return;
+    }
+    fido_pw_entry_t cur;
+    memset(&cur, 0, sizeof(cur));
+    bool ok = false;
+    xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+    if (c->pv && c->pv->loaded && c->pw_active_idx >= 0 && (uint32_t)c->pw_active_idx < c->pv->count) {
+        cur = c->pv->entries[c->pw_active_idx];
+        ok = true;
+    }
+    xSemaphoreGive(c->vault_mtx);
+    if (!ok) return;
+
+    int rc = -1;
+    const char *ok_msg = "已通过 USB 键盘完成键入";
+    if (mode == 0) {
+        rc = usb_fido_kbd_type_login(cur.username, cur.password, cur.append_enter != 0U);
+        ok_msg = cur.append_enter ? "已自动填表（账号→Tab→密码→回车）" : "已自动填表（账号→Tab→密码）";
+    } else if (mode == 1) {
+        rc = usb_fido_kbd_type_ascii(cur.username, false);
+        ok_msg = "已通过 USB 键盘键入账号";
+    } else if (mode == 2) {
+        rc = usb_fido_kbd_type_ascii(cur.password, cur.append_enter != 0U);
+        ok_msg = cur.append_enter ? "已键入密码并回车" : "已通过 USB 键盘键入密码";
+    }
+    mbedtls_platform_zeroize(&cur, sizeof(cur));
+
+    if (rc == 0) {
+        fk_show_toast(c, ok_msg, FK_GREEN, FK_GREEN_BG);
+    } else {
+        fk_show_toast(c, "USB 键盘发送失败，请检查连接", FK_RED, FK_RED_BG);
+    }
 }
 
 /* ---- USB HID Keyboard Typing Actions ---- */
@@ -2353,19 +2850,23 @@ static void fk_handle_key(fido_ui_ctx_t *c, hal_key_t k)
     }
 
     case FK_VIEW_DASHBOARD:
-        if (k == HAL_KEY_1) { c->menu_idx = (c->menu_idx + 4) % 5; fk_render_view(c); }
-        else if (k == HAL_KEY_2) { c->menu_idx = (c->menu_idx + 1) % 5; fk_render_view(c); }
+        if (k == HAL_KEY_1) { c->menu_idx = (c->menu_idx + 5) % 6; fk_render_view(c); }
+        else if (k == HAL_KEY_2) { c->menu_idx = (c->menu_idx + 1) % 6; fk_render_view(c); }
         else if (k == HAL_KEY_3) {
             if (c->menu_idx == 0) {
                 c->view = FK_VIEW_STANDBY;
             } else if (c->menu_idx == 1) {
+                c->pw_cursor = 0;
+                c->pw_active_idx = 0;
+                c->view = FK_VIEW_PASSVAULT;
+            } else if (c->menu_idx == 2) {
                 c->totp_cursor = 0;
                 c->totp_active_idx = 0;
                 c->view = FK_VIEW_TOTP;
-            } else if (c->menu_idx == 2) {
+            } else if (c->menu_idx == 3) {
                 c->static_idx = 0;
                 c->view = FK_VIEW_STATIC;
-            } else if (c->menu_idx == 3) {
+            } else if (c->menu_idx == 4) {
                 c->rk_idx = 0;
                 c->view = FK_VIEW_PASSKEYS;
             } else {
@@ -2376,6 +2877,109 @@ static void fk_handle_key(fido_ui_ctx_t *c, hal_key_t k)
         } else if (k == HAL_KEY_4) {
             c->running = false; /* Lock, zeroize RAM & exit */
         }
+        break;
+
+    case FK_VIEW_PASSVAULT: {
+        xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+        int cnt = (c->pv && c->pv->loaded) ? (int)c->pv->count : 0;
+        xSemaphoreGive(c->vault_mtx);
+        int total_rows = cnt + 4;
+
+        if (k == HAL_KEY_4) {
+            c->menu_idx = 1;
+            c->view = FK_VIEW_DASHBOARD;
+            fk_render_view(c);
+        } else if (k == HAL_KEY_1) {
+            c->pw_cursor = (c->pw_cursor + total_rows - 1) % total_rows;
+            fk_render_view(c);
+        } else if (k == HAL_KEY_2) {
+            c->pw_cursor = (c->pw_cursor + 1) % total_rows;
+            fk_render_view(c);
+        } else if (k == HAL_KEY_3) {
+            if (c->pw_cursor < cnt) {
+                c->pw_active_idx = c->pw_cursor;
+                c->pw_act_idx = 0;
+                c->view = FK_VIEW_PW_ACTIONS;
+                fk_render_view(c);
+            } else if (c->pw_cursor == cnt) {
+                fk_import_pw_files(c);
+            } else if (c->pw_cursor == cnt + 1) {
+                char gen_pw[32];
+                char site_name[40];
+                if (fido_passvault_gen_password(gen_pw, FIDO_PASSVAULT_GEN_DEFAULT) == FIDO_OK) {
+                    xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+                    uint32_t next_id = (c->pv && c->pv->loaded) ? (c->pv->count + 1U) : 1U;
+                    snprintf(site_name, sizeof(site_name), "账号 #%lu", (unsigned long)next_id);
+                    int rc = (c->pv && c->pv->loaded)
+                             ? fido_passvault_add_or_update(c->pv, site_name, "user", gen_pw, "20位强密", true)
+                             : FIDO_ERR_LOCKED;
+                    int new_idx = (c->pv && c->pv->count > 0U) ? (int)(c->pv->count - 1U) : 0;
+                    xSemaphoreGive(c->vault_mtx);
+                    mbedtls_platform_zeroize(gen_pw, sizeof(gen_pw));
+                    if (rc == FIDO_OK) {
+                        c->pw_cursor = new_idx;
+                        c->pw_active_idx = new_idx;
+                        fk_render_view(c);
+                        fk_show_toast(c, "已新建 20 位高熵强密码账号", FK_GREEN, FK_GREEN_BG);
+                    } else if (rc == FIDO_ERR_FULL) {
+                        fk_show_toast(c, "密码库已满 (最多 64 个账号)", FK_AMBER, FK_AMBER_BG);
+                    } else {
+                        fk_show_toast(c, "保存 passvault.bin 失败", FK_RED, FK_RED_BG);
+                    }
+                }
+            } else if (c->pw_cursor == cnt + 2) {
+                fk_export_pw_backup(c);
+            } else {
+                fk_restore_pw_backup(c);
+            }
+        }
+        break;
+    }
+
+    case FK_VIEW_PW_ACTIONS:
+        if (k == HAL_KEY_4) {
+            c->view = FK_VIEW_PASSVAULT;
+            fk_render_view(c);
+        } else if (k == HAL_KEY_1) {
+            c->pw_act_idx = (c->pw_act_idx + 5) % 6;
+            fk_render_view(c);
+        } else if (k == HAL_KEY_2) {
+            c->pw_act_idx = (c->pw_act_idx + 1) % 6;
+            fk_render_view(c);
+        } else if (k == HAL_KEY_3) {
+            if (c->pw_act_idx == 0) {
+                fk_type_pw_action(c, 0);
+            } else if (c->pw_act_idx == 1) {
+                fk_type_pw_action(c, 1);
+            } else if (c->pw_act_idx == 2) {
+                fk_type_pw_action(c, 2);
+            } else if (c->pw_act_idx == 3) {
+                c->reveal_until_us = bsp_timer_get_us64() + 5000000ULL;
+                c->view = FK_VIEW_PW_REVEAL;
+                fk_render_view(c);
+            } else if (c->pw_act_idx == 4) {
+                xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+                int rc = (c->pv && c->pv->loaded) ? fido_passvault_toggle_enter(c->pv, (size_t)c->pw_active_idx) : FIDO_ERR_LOCKED;
+                bool ent = (rc == FIDO_OK && c->pv->entries[c->pw_active_idx].append_enter != 0U);
+                xSemaphoreGive(c->vault_mtx);
+                fk_render_view(c);
+                if (rc == FIDO_OK) {
+                    fk_show_toast(c, ent ? "已开启末尾自动回车" : "已关闭末尾自动回车", FK_CYAN, FK_CYAN_BG);
+                }
+            } else {
+                c->local_act = FK_LOCAL_ACT_DEL_PW;
+                c->local_target_idx = c->pw_active_idx;
+                c->local_confirm_focus = 0;
+                c->local_ret_view = FK_VIEW_PW_ACTIONS;
+                c->view = FK_VIEW_CONFIRM_LOCAL;
+                fk_render_view(c);
+            }
+        }
+        break;
+
+    case FK_VIEW_PW_REVEAL:
+        /* Any key immediately clears plaintext & exits anti-shoulder-surfing view */
+        fk_close_pw_reveal(c);
         break;
 
     case FK_VIEW_STANDBY:
@@ -2393,7 +2997,7 @@ static void fk_handle_key(fido_ui_ctx_t *c, hal_key_t k)
         int total_rows = cnt + 2;
 
         if (k == HAL_KEY_4) {
-            c->menu_idx = 1;
+            c->menu_idx = 2;
             c->view = FK_VIEW_DASHBOARD;
             fk_render_view(c);
         } else if (k == HAL_KEY_1) {
@@ -2442,7 +3046,7 @@ static void fk_handle_key(fido_ui_ctx_t *c, hal_key_t k)
 
     case FK_VIEW_STATIC:
         if (k == HAL_KEY_4) {
-            c->menu_idx = 2;
+            c->menu_idx = 3;
             c->view = FK_VIEW_DASHBOARD;
             fk_render_view(c);
         } else if (k == HAL_KEY_1) {
@@ -2527,7 +3131,7 @@ static void fk_handle_key(fido_ui_ctx_t *c, hal_key_t k)
         xSemaphoreGive(c->vault_mtx);
 
         if (k == HAL_KEY_4) {
-            c->menu_idx = 3;
+            c->menu_idx = 4;
             c->view = FK_VIEW_DASHBOARD;
             fk_render_view(c);
         } else if (cnt > 0) {
@@ -2567,7 +3171,7 @@ static void fk_handle_key(fido_ui_ctx_t *c, hal_key_t k)
                 fk_render_view(c);
             }
         } else if (k == HAL_KEY_4) {
-            c->menu_idx = 4;
+            c->menu_idx = 5;
             c->view = FK_VIEW_DASHBOARD;
             fk_render_view(c);
         }
@@ -2616,9 +3220,11 @@ int app_fido_key_main(void)
 
     c->running = true;
     c->confirm_result = -1;
+    c->pv = (fido_passvault_t *)calloc(1, sizeof(fido_passvault_t));
     c->vault_mtx = xSemaphoreCreateMutex();
     c->confirm_mtx = xSemaphoreCreateMutex();
-    if (!c->vault_mtx || !c->confirm_mtx) {
+    if (!c->pv || !c->vault_mtx || !c->confirm_mtx) {
+        if (c->pv) free(c->pv);
         if (c->vault_mtx) vSemaphoreDelete(c->vault_mtx);
         if (c->confirm_mtx) vSemaphoreDelete(c->confirm_mtx);
         usb_service_restore_temp_mode(c->saved_usb);
@@ -2821,8 +3427,16 @@ int app_fido_key_main(void)
             /* 3-minute idle auto-lock */
             if (c->vault.unlocked && !c->confirm_active &&
                 (now - c->last_activity_us) >= FK_IDLE_LOCK_US) {
+                if (c->view == FK_VIEW_PW_REVEAL) {
+                    if (c->reveal_user_lbl) lv_label_set_text(c->reveal_user_lbl, "");
+                    if (c->reveal_pw_lbl)   lv_label_set_text(c->reveal_pw_lbl, "");
+                    c->reveal_until_us = 0ULL;
+                }
                 xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
                 fido_vault_lock(&c->vault);
+                if (c->pv) fido_passvault_lock(c->pv);
+                mbedtls_platform_zeroize(c->session_pin, sizeof(c->session_pin));
+                c->session_pin_len = 0;
                 xSemaphoreGive(c->vault_mtx);
                 mbedtls_platform_zeroize(c->rec_text, sizeof(c->rec_text));
                 fk_clear_all_pin_drafts(c);
@@ -2831,7 +3445,24 @@ int app_fido_key_main(void)
                 fk_render_view(c);
             }
 
-            if (c->view == FK_VIEW_TOTP) {
+            if (c->view == FK_VIEW_PW_REVEAL && c->reveal_until_us != 0ULL) {
+                if (now >= c->reveal_until_us) {
+                    fk_close_pw_reveal(c);
+                } else {
+                    uint64_t rem_us = c->reveal_until_us - now;
+                    uint32_t rem_s = (uint32_t)((rem_us + 999999ULL) / 1000000ULL);
+                    if (c->reveal_cd_lbl) {
+                        char cdbuf[48];
+                        snprintf(cdbuf, sizeof(cdbuf), "自动隐藏倒计时：%lu 秒", (unsigned long)rem_s);
+                        lv_label_set_text(c->reveal_cd_lbl, cdbuf);
+                    }
+                    if (c->reveal_cd_fill) {
+                        int rw = (int)(((uint64_t)c->reveal_cd_max_w * rem_us) / 5000000ULL);
+                        if (rw < 0) rw = 0;
+                        lv_obj_set_width(c->reveal_cd_fill, rw);
+                    }
+                }
+            } else if (c->view == FK_VIEW_TOTP) {
                 fk_update_totp_live(c);
             } else if (c->view == FK_VIEW_STANDBY && c->standby_usb_lbl) {
                 bool uok = usb_service_is_configured();
@@ -2865,6 +3496,14 @@ int app_fido_key_main(void)
     xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
     fido_ctap_deinit(&c->ctap);
     fido_vault_lock(&c->vault);
+    if (c->pv) {
+        fido_passvault_lock(c->pv);
+        mbedtls_platform_zeroize(c->pv, sizeof(*c->pv));
+        free(c->pv);
+        c->pv = NULL;
+    }
+    mbedtls_platform_zeroize(c->session_pin, sizeof(c->session_pin));
+    c->session_pin_len = 0;
     xSemaphoreGive(c->vault_mtx);
 
     hal_input_destroy(&input);
