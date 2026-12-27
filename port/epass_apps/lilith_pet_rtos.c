@@ -300,6 +300,7 @@ typedef struct {
     lp_special_mode_t    special_mode;
     int                  last_interact_clip;
     int                  last_sched_stage;
+    int                  manual_override_stage; /* Temporary user override within current schedule stage */
     uint64_t             bubble_until_us;
     uint64_t             last_key_us;
     uint64_t             last_ambient_us;
@@ -389,6 +390,42 @@ static bool lp_get_local_hm(int *out_hour, int *out_min)
     if (out_hour) *out_hour = (int)(sod / 3600LL);
     if (out_min)  *out_min  = (int)((sod % 3600LL) / 60LL);
     return true;
+}
+
+static int lp_schedule_stage(int hh, int mm, lp_posture_t *out_posture, const char **out_name)
+{
+    int mins = hh * 60 + mm;
+    if (mins >= 7 * 60 && mins < 8 * 60 + 30) {
+        if (out_posture) *out_posture = LP_POSTURE_PAJAMA_STAND;
+        if (out_name) *out_name = "早安睡衣";
+        return 0;
+    }
+    if (mins >= 8 * 60 + 30 && mins < 19 * 60) {
+        if (out_posture) *out_posture = LP_POSTURE_STAND;
+        if (out_name) *out_name = "日间便服";
+        return 1;
+    }
+    if (mins >= 19 * 60 && mins < 22 * 60) {
+        if (out_posture) *out_posture = LP_POSTURE_SIT;
+        if (out_name) *out_name = "晚间沙发";
+        return 2;
+    }
+    if (mins >= 22 * 60 && mins < 23 * 60) {
+        if (out_posture) *out_posture = LP_POSTURE_LIE;
+        if (out_name) *out_name = "睡前被窝";
+        return 3;
+    }
+    if (out_posture) *out_posture = LP_POSTURE_SLEEP;
+    if (out_name) *out_name = "深夜晚安";
+    return 4;
+}
+
+static void lp_mark_manual_posture_override(lilith_ctx_t *c)
+{
+    int hh = 0, mm = 0;
+    if (lp_get_local_hm(&hh, &mm)) {
+        c->manual_override_stage = lp_schedule_stage(hh, mm, NULL, NULL);
+    }
 }
 
 static const char *lp_affection_rank(int aff)
@@ -1844,6 +1881,15 @@ static void lp_build_menu_page(lilith_ctx_t *c, lp_menu_page_t page)
     } else if (page == LP_MENU_POSTURE) {
         lv_label_set_text(c->menu_title, "姿态切换与作息");
         lv_label_set_text(c->menu_hint, "1/2 选择 · 3 切换 · 4 返回");
+        int hh = 0, mm = 0;
+        if (lp_get_local_hm(&hh, &mm)) {
+            const char *sname = "日间便服";
+            (void)lp_schedule_stage(hh, mm, NULL, &sname);
+            snprintf(buf, sizeof(buf), "立即同步作息 (%02d:%02d %s)", hh, mm, sname);
+            lp_menu_add(c, buf, 41, 0, 0);
+        } else {
+            lp_menu_add(c, "设备未校时 (--:--) 请连工具箱/Wi-Fi", 0, 0, 0);
+        }
         static const char *const k_pnames[LP_POSTURE_COUNT] = {
             "便服站立", "沙发坐姿", "睡衣站立", "被窝趴卧", "睡衣睡眠"
         };
@@ -1960,15 +2006,35 @@ static void lp_check_auto_schedule(lilith_ctx_t *c, bool force)
     if (!force && (now - c->last_sched_us) < 15000000ULL) return;
     c->last_sched_us = now;
 
-    int hh = 12, mm = 0;
+    int hh = 0, mm = 0;
     if (!lp_get_local_hm(&hh, &mm)) return;
-    lp_posture_t stage = LP_POSTURE_STAND;
-    if (hh >= 19 && hh < 23) stage = LP_POSTURE_SIT;
-    else if (hh >= 23 || hh < 7) stage = LP_POSTURE_SLEEP;
 
-    if ((int)stage != c->last_sched_stage) {
-        c->last_sched_stage = (int)stage;
-        lp_switch_posture(c, stage, !force);
+    lp_posture_t target_p = LP_POSTURE_STAND;
+    int stage = lp_schedule_stage(hh, mm, &target_p, NULL);
+
+    if (!force && c->manual_override_stage >= 0) {
+        if (stage == c->manual_override_stage) {
+            return;
+        }
+        /* Entered a new schedule stage: automatically clear temporary override */
+        c->manual_override_stage = -1;
+    }
+    if (force) {
+        c->manual_override_stage = -1;
+    }
+
+    if (force || stage != c->last_sched_stage) {
+        c->last_sched_stage = stage;
+        if (c->dec_task == NULL) {
+            /* Boot-time pre-decoder init: land straight on scheduled posture with zero flash */
+            c->posture = target_p;
+            int tidle = lp_resolve_idle_for_posture(c, target_p);
+            atomic_store(&c->idle_clip_idx, tidle);
+            snprintf(c->save.active_idle_id, sizeof(c->save.active_idle_id),
+                     "%s", c->clips[tidle].entry.id);
+        } else {
+            lp_switch_posture(c, target_p, !force);
+        }
     }
 }
 
@@ -2037,7 +2103,7 @@ static void lp_handle_menu_confirm(lilith_ctx_t *c)
             } else {
                 dst_p = LP_POSTURE_STAND;
             }
-            c->save.auto_schedule = 0;
+            lp_mark_manual_posture_override(c);
             c->posture = dst_p;
             atomic_store(&c->idle_clip_idx, ci);
             snprintf(c->save.active_idle_id, sizeof(c->save.active_idle_id), "%s", cid);
@@ -2071,12 +2137,30 @@ static void lp_handle_menu_confirm(lilith_ctx_t *c)
         else lp_trigger_posture_interact(c);
         lp_refresh_hud(c);
     } else if (it.action == 40) {
-        c->save.auto_schedule = 0;
+        lp_mark_manual_posture_override(c);
         c->save_dirty = true;
         lp_close_menu(c);
         lp_switch_posture(c, (lp_posture_t)it.param, true);
         lp_save_flush(c);
         lp_refresh_hud(c);
+    } else if (it.action == 41) {
+        int hh = 0, mm = 0;
+        if (lp_get_local_hm(&hh, &mm)) {
+            lp_posture_t target_p = LP_POSTURE_STAND;
+            const char *sname = "日间便服";
+            int stage = lp_schedule_stage(hh, mm, &target_p, &sname);
+            c->manual_override_stage = -1;
+            c->last_sched_stage = stage;
+            c->special_mode = LP_MODE_NONE;
+            lp_close_menu(c);
+            lp_switch_posture(c, target_p, false);
+            char msg[72];
+            snprintf(msg, sizeof(msg), "已同步当前作息：%02d:%02d %s~", hh, mm, sname);
+            lp_show_bubble(c, msg);
+            lp_refresh_hud(c);
+        } else {
+            lp_show_bubble(c, "设备尚未校时，请先连接桌面工具箱或 Wi-Fi 校时。");
+        }
     } else if (it.action == 50) {
         c->save.unlock_all = c->save.unlock_all ? 0U : 1U;
         c->save_dirty = true;
@@ -2089,6 +2173,7 @@ static void lp_handle_menu_confirm(lilith_ctx_t *c)
         if (it.param == 0) {
             c->save.auto_schedule = c->save.auto_schedule ? 0U : 1U;
             if (c->save.auto_schedule) {
+                c->manual_override_stage = -1;
                 c->last_sched_stage = -1;
                 lp_check_auto_schedule(c, true);
             }
@@ -2280,6 +2365,7 @@ int app_lilith_pet_main(void)
     c->sc = (c->scr_w >= 640U) ? 2 : 1;
     c->last_interact_clip = -1;
     c->last_sched_stage = -1;
+    c->manual_override_stage = -1;
     c->active_outfit_idx = -1;
     c->posture = LP_POSTURE_STAND;
     c->special_mode = LP_MODE_NONE;
@@ -2347,8 +2433,9 @@ int app_lilith_pet_main(void)
     }
     atomic_store(&c->idle_clip_idx, init_idle);
 
-    lp_build_pet_ui(c);
+    /* Apply device-time schedule BEFORE starting decoder task so boot never flashes wrong posture */
     lp_check_auto_schedule(c, true);
+    lp_build_pet_ui(c);
     lp_show_bubble(c, "欢迎回来！KEY1 互动 · KEY2 换姿态 · KEY3 完整菜单");
 
     uint64_t t_boot = bsp_timer_get_us64();
@@ -2429,7 +2516,7 @@ int app_lilith_pet_main(void)
                     }
                     lp_refresh_hud(c);
                 } else if (ev.key == HAL_KEY_2) {
-                    c->save.auto_schedule = 0;
+                    lp_mark_manual_posture_override(c);
                     c->special_mode = LP_MODE_NONE;
                     lp_posture_t nxt = (lp_posture_t)(((int)c->posture + 1) % LP_POSTURE_COUNT);
                     lp_switch_posture(c, nxt, true);

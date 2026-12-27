@@ -188,7 +188,7 @@ void _exit(int status)
     }
 }
 
-int _gettimeofday(struct timeval *tv, void *tz)
+__attribute__((weak)) int _gettimeofday(struct timeval *tv, void *tz)
 {
     uint64_t us;
 

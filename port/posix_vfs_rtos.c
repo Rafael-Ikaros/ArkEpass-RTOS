@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -18,6 +19,7 @@
 #include "bsp_wdt.h"
 #include "ffconf.h"
 #include "romfs_assets.h"
+#include "soft_clock.h"
 
 extern int vfs_storage_sync_nand(void);
 extern void epass_safe_reboot(void);
@@ -467,16 +469,38 @@ int usleep(useconds_t usec)
     return 0;
 }
 
+int _gettimeofday(struct timeval *tv, void *tz)
+{
+    (void)tz;
+    if (!tv) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (soft_clock_is_set()) {
+        uint64_t now_us = bsp_timer_get_us64();
+        tv->tv_sec = (time_t)soft_clock_get_epoch_at(now_us);
+        tv->tv_usec = (suseconds_t)(now_us % 1000000ULL);
+    } else {
+        tv->tv_sec = 0;
+        tv->tv_usec = 0;
+    }
+    return 0;
+}
+
 int clock_gettime(clockid_t clk_id, struct timespec *tp)
 {
-    (void)clk_id;
     if (!tp) {
         errno = EINVAL;
         return -1;
     }
-    uint64_t us = bsp_timer_get_us64();
-    tp->tv_sec = (time_t)(us / 1000000ULL);
-    tp->tv_nsec = (long)((us % 1000000ULL) * 1000ULL);
+    uint64_t now_us = bsp_timer_get_us64();
+    if (clk_id == CLOCK_REALTIME && soft_clock_is_set()) {
+        tp->tv_sec = (time_t)soft_clock_get_epoch_at(now_us);
+        tp->tv_nsec = (long)((now_us % 1000000ULL) * 1000ULL);
+        return 0;
+    }
+    tp->tv_sec = (time_t)(now_us / 1000000ULL);
+    tp->tv_nsec = (long)((now_us % 1000000ULL) * 1000ULL);
     return 0;
 }
 

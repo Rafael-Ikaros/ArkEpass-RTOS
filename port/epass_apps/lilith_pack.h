@@ -33,7 +33,7 @@ extern "C" {
 #define LPK_VERSION                 1U
 #define LPK_MAX_CLIPS               256U         /* Single-pack clip limit */
 #define LPK_MAX_PACKS               16U          /* Max modular .lpack files mounted */
-#define LPK_MAX_OUTFITS             16U          /* Max native outfit packs in outfits/*.lpack */
+#define LPK_MAX_OUTFITS             32U          /* Max native outfit packs in outfits/*.lpack */
 #define LPK_MAX_TOTAL_CLIPS         256U         /* Max total active clips */
 #define LPK_SAVE_MAGIC              0x3156534CUL /* "LSV1" LE */
 #define LPK_SAVE_VERSION            3U
