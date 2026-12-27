@@ -1,4 +1,5 @@
 #include "fido_passvault.h"
+#include "fido_argon2.h"
 
 #include <ctype.h>
 #include <stddef.h>
@@ -674,11 +675,11 @@ int fido_passvault_import_text(fido_passvault_t *pv, const char *text, int *out_
     return FIDO_OK;
 }
 
-/* ---- Portable Cross-Device Encrypted Backup (EPPB, PBKDF2(pin, salt), NO UID) ---- */
+/* ---- Portable Cross-Device Encrypted Backup (EPPB v2 Argon2id / v1 PBKDF2, NO UID) ---- */
 
-static int pv_derive_backup_key(const char *pin, size_t pin_len,
-                                const uint8_t salt[32], uint32_t kdf_iters,
-                                uint8_t out_key[32])
+static int pv_derive_backup_key_pbkdf2(const char *pin, size_t pin_len,
+                                       const uint8_t salt[32], uint32_t kdf_iters,
+                                       uint8_t out_key[32])
 {
     if (!pin || pin_len == 0U || pin_len > 128U || kdf_iters == 0U) return FIDO_ERR_INVALID;
     const mbedtls_md_info_t *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
@@ -699,21 +700,42 @@ int fido_passvault_export_backup(const fido_passvault_t *pv, const char *backup_
 {
     if (!pv || !pv->loaded) return FIDO_ERR_LOCKED;
     if (!backup_path || !backup_path[0] || !pin || pin_len == 0U) return FIDO_ERR_INVALID;
-    if (kdf_iters == 0U) kdf_iters = FIDO_VAULT_DEFAULT_ITERS;
 
     pv_backup_hdr_t hdr;
     memset(&hdr, 0, sizeof(hdr));
     memcpy(hdr.magic, FIDO_PASSVAULT_BACKUP_MAGIC, 4);
     hdr.version = FIDO_PASSVAULT_BACKUP_VERSION;
-    hdr.flags = 0;
-    hdr.kdf_iters = kdf_iters;
     hdr.count = pv->count;
     fido_entropy_read(hdr.salt, sizeof(hdr.salt));
     fido_entropy_read(hdr.iv, sizeof(hdr.iv));
 
+    /* kdf_iters in 1..8 -> fast 64 KiB Argon2id (host tests); 0 or >8 -> production 8 MiB x 3 (fallback 4 MiB x 4) */
+    uint32_t mem_mib = FIDO_VAULT_ARGON2_DEFAULT_MIB;
+    uint32_t mem_kib = mem_mib * 1024U;
+    uint32_t iters   = FIDO_VAULT_ARGON2_DEFAULT_ITERS;
+    if (kdf_iters >= 1U && kdf_iters <= 8U) {
+        mem_mib = 0U;
+        mem_kib = FIDO_VAULT_ARGON2_TEST_KIB;
+        iters   = kdf_iters;
+    }
+
     uint8_t bkey[32];
-    int rc = pv_derive_backup_key(pin, pin_len, hdr.salt, kdf_iters, bkey);
-    if (rc != FIDO_OK) return rc;
+    int arc = fido_argon2id_raw((const uint8_t *)pin, pin_len, hdr.salt, sizeof(hdr.salt),
+                                iters, mem_kib, 1U, bkey, sizeof(bkey));
+    if (arc == FIDO_ARGON2_ERR_MEMORY && mem_mib > FIDO_VAULT_ARGON2_FALLBACK_MIB) {
+        mem_mib = FIDO_VAULT_ARGON2_FALLBACK_MIB;
+        mem_kib = mem_mib * 1024U;
+        iters   = FIDO_VAULT_ARGON2_FALLBACK_ITERS;
+        arc = fido_argon2id_raw((const uint8_t *)pin, pin_len, hdr.salt, sizeof(hdr.salt),
+                                iters, mem_kib, 1U, bkey, sizeof(bkey));
+    }
+    if (arc != FIDO_ARGON2_OK) {
+        mbedtls_platform_zeroize(bkey, sizeof(bkey));
+        return (arc == FIDO_ARGON2_ERR_MEMORY) ? FIDO_ERR_IO : FIDO_ERR_CRYPTO;
+    }
+
+    hdr.flags = (uint16_t)(FIDO_VAULT_FLAG_KDF_ARGON2ID | ((mem_mib & 0xFFU) << FIDO_VAULT_MEM_MIB_SHIFT));
+    hdr.kdf_iters = iters;
 
     uint8_t *disk = (uint8_t *)malloc(PV_BACKUP_DISK_BYTES);
     if (!disk) {
@@ -760,15 +782,27 @@ int fido_passvault_import_backup(fido_passvault_t *pv, const char *backup_path,
     pv_backup_hdr_t hdr;
     memcpy(&hdr, disk, sizeof(hdr));
     if (memcmp(hdr.magic, FIDO_PASSVAULT_BACKUP_MAGIC, 4) != 0 ||
-        hdr.version != FIDO_PASSVAULT_BACKUP_VERSION ||
+        (hdr.version != FIDO_PASSVAULT_BACKUP_VERSION &&
+         hdr.version != FIDO_PASSVAULT_BACKUP_VERSION_V1) ||
         hdr.kdf_iters == 0U) {
         free(disk);
         return FIDO_ERR_CORRUPT;
     }
 
     uint8_t bkey[32];
-    rc = pv_derive_backup_key(pin, pin_len, hdr.salt, hdr.kdf_iters, bkey);
+    if (hdr.version == FIDO_PASSVAULT_BACKUP_VERSION &&
+        (hdr.flags & FIDO_VAULT_FLAG_KDF_ARGON2ID) != 0U) {
+        uint32_t mib = (uint32_t)(hdr.flags >> FIDO_VAULT_MEM_MIB_SHIFT) & 0xFFU;
+        uint32_t mem_kib = (mib == 0U) ? FIDO_VAULT_ARGON2_TEST_KIB : (mib * 1024U);
+        int arc = fido_argon2id_raw((const uint8_t *)pin, pin_len, hdr.salt, sizeof(hdr.salt),
+                                    hdr.kdf_iters, mem_kib, 1U, bkey, sizeof(bkey));
+        rc = (arc == FIDO_ARGON2_OK) ? FIDO_OK
+           : ((arc == FIDO_ARGON2_ERR_MEMORY) ? FIDO_ERR_IO : FIDO_ERR_CRYPTO);
+    } else {
+        rc = pv_derive_backup_key_pbkdf2(pin, pin_len, hdr.salt, hdr.kdf_iters, bkey);
+    }
     if (rc != FIDO_OK) {
+        mbedtls_platform_zeroize(bkey, sizeof(bkey));
         free(disk);
         return rc;
     }

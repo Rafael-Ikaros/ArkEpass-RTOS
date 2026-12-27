@@ -1,4 +1,5 @@
 #include "fido_vault.h"
+#include "fido_argon2.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -468,11 +469,11 @@ static int vault_compute_retries_mac(const uint8_t uid16[16],
     return FIDO_OK;
 }
 
-static int vault_derive_kek(const char *pin, size_t pin_len,
-                            const uint8_t uid16[16],
-                            const uint8_t salt[32],
-                            uint32_t iters,
-                            uint8_t out_kek[32])
+static int vault_derive_kek_pbkdf2(const char *pin, size_t pin_len,
+                                   const uint8_t uid16[16],
+                                   const uint8_t salt[32],
+                                   uint32_t iters,
+                                   uint8_t out_kek[32])
 {
     if (!pin || pin_len == 0U || pin_len > 128U || iters == 0U) {
         return FIDO_ERR_INVALID;
@@ -492,6 +493,81 @@ static int vault_derive_kek(const char *pin, size_t pin_len,
     mbedtls_md_free(&ctx);
     mbedtls_platform_zeroize(pwd, sizeof(pwd));
     return (rc == 0) ? FIDO_OK : FIDO_ERR_CRYPTO;
+}
+
+static int vault_derive_kek_argon2_exact(const char *pin, size_t pin_len,
+                                         const uint8_t uid16[16],
+                                         const uint8_t salt[32],
+                                         uint32_t mem_kib,
+                                         uint32_t iters,
+                                         uint8_t out_kek[32])
+{
+    if (!pin || pin_len == 0U || pin_len > 128U || iters == 0U || mem_kib < 8U) {
+        return FIDO_ERR_INVALID;
+    }
+    uint8_t pwd[144];
+    memcpy(pwd, pin, pin_len);
+    memcpy(pwd + pin_len, uid16, 16);
+
+#ifndef EPASS_HOST_TEST
+    uint64_t t0 = bsp_timer_get_us64();
+#endif
+    int rc = fido_argon2id_raw(pwd, pin_len + 16U, salt, 32U, iters, mem_kib, 1U, out_kek, 32U);
+#ifndef EPASS_HOST_TEST
+    uint64_t dt_ms = (bsp_timer_get_us64() - t0) / 1000ULL;
+    printf("[fido] Argon2id (%lu KiB x %lu) rc=%d took %llu ms\n",
+           (unsigned long)mem_kib, (unsigned long)iters, rc, (unsigned long long)dt_ms);
+#endif
+    mbedtls_platform_zeroize(pwd, sizeof(pwd));
+    if (rc == FIDO_ARGON2_OK) return FIDO_OK;
+    return (rc == FIDO_ARGON2_ERR_MEMORY) ? FIDO_ERR_IO : FIDO_ERR_CRYPTO;
+}
+
+static int vault_derive_kek_for_hdr(const char *pin, size_t pin_len,
+                                    const uint8_t uid16[16],
+                                    const fido_vault_header_t *hdr,
+                                    uint8_t out_kek[32])
+{
+    if ((hdr->flags & FIDO_VAULT_FLAG_KDF_ARGON2ID) != 0U) {
+        uint32_t mib = (uint32_t)(hdr->flags >> FIDO_VAULT_MEM_MIB_SHIFT) & 0xFFU;
+        uint32_t mem_kib = (mib == 0U) ? FIDO_VAULT_ARGON2_TEST_KIB : (mib * 1024U);
+        return vault_derive_kek_argon2_exact(pin, pin_len, uid16, hdr->salt,
+                                             mem_kib, hdr->kdf_iters, out_kek);
+    }
+    return vault_derive_kek_pbkdf2(pin, pin_len, uid16, hdr->salt, hdr->kdf_iters, out_kek);
+}
+
+static int vault_derive_kek_argon2_adaptive(const char *pin, size_t pin_len,
+                                            const uint8_t uid16[16],
+                                            const uint8_t salt[32],
+                                            uint32_t req_mem_kib,
+                                            uint32_t req_iters,
+                                            bool passphrase_mode,
+                                            uint16_t *out_flags,
+                                            uint32_t *out_iters,
+                                            uint8_t out_kek[32])
+{
+    uint32_t mem_kib = req_mem_kib ? req_mem_kib : (FIDO_VAULT_ARGON2_DEFAULT_MIB * 1024U);
+    uint32_t iters   = req_iters ? req_iters : FIDO_VAULT_ARGON2_DEFAULT_ITERS;
+    uint32_t mib_enc = (mem_kib >= 1024U) ? (mem_kib / 1024U) : 0U;
+    if (mib_enc > 0U) mem_kib = mib_enc * 1024U;
+    else              mem_kib = FIDO_VAULT_ARGON2_TEST_KIB;
+
+    int rc = vault_derive_kek_argon2_exact(pin, pin_len, uid16, salt, mem_kib, iters, out_kek);
+    if (rc == FIDO_ERR_IO && mib_enc > FIDO_VAULT_ARGON2_FALLBACK_MIB) {
+        /* Fallback to 4 MiB x 4 passes on memory-constrained boards (e.g. 32 MiB F1C100s) */
+        mib_enc = FIDO_VAULT_ARGON2_FALLBACK_MIB;
+        mem_kib = mib_enc * 1024U;
+        iters   = FIDO_VAULT_ARGON2_FALLBACK_ITERS;
+        rc = vault_derive_kek_argon2_exact(pin, pin_len, uid16, salt, mem_kib, iters, out_kek);
+    }
+    if (rc != FIDO_OK) return rc;
+
+    *out_flags = (uint16_t)(FIDO_VAULT_FLAG_KDF_ARGON2ID |
+                            (passphrase_mode ? FIDO_VAULT_FLAG_PASSPHRASE : 0U) |
+                            ((mib_enc & 0xFFU) << FIDO_VAULT_MEM_MIB_SHIFT));
+    *out_iters = iters;
+    return FIDO_OK;
 }
 
 static void vault_hash_pin_left16(const char *pin, size_t pin_len, uint8_t out16[16])
@@ -542,7 +618,10 @@ static int vault_encrypt_and_persist(fido_vault_t *vault)
 static bool vault_disk_header_valid(const fido_vault_header_t *hdr, size_t file_len)
 {
     if (memcmp(hdr->magic, FIDO_VAULT_MAGIC, 4) != 0) return false;
-    if (hdr->version == FIDO_VAULT_VERSION && file_len == VAULT_DISK_LEN) return true;
+    if ((hdr->version == FIDO_VAULT_VERSION || hdr->version == FIDO_VAULT_VERSION_V2) &&
+        file_len == VAULT_DISK_LEN) {
+        return true;
+    }
     if (hdr->version == FIDO_VAULT_VERSION_V1 && file_len == VAULT_DISK_LEN_V1) return true;
     return false;
 }
@@ -576,6 +655,90 @@ int fido_vault_get_retries(const char *path, const uint8_t uid16[16], int *out_r
     return FIDO_OK;
 }
 
+bool fido_vault_peek_is_passphrase(const char *path, const uint8_t uid16[16])
+{
+    if (!path || !path[0]) path = FIDO_VAULT_DEFAULT_PATH;
+    if (!uid16) return false;
+
+    uint8_t *disk = NULL;
+    size_t disk_len = 0;
+    if (vault_read_file_buf(path, &disk, &disk_len) != FIDO_OK) return false;
+    if (disk_len < sizeof(fido_vault_header_t)) {
+        free(disk);
+        return false;
+    }
+    fido_vault_header_t hdr;
+    memcpy(&hdr, disk, sizeof(hdr));
+    free(disk);
+
+    if (!vault_disk_header_valid(&hdr, disk_len)) return false;
+    uint8_t want_mac[16];
+    if (vault_compute_retries_mac(uid16, hdr.salt, hdr.pin_retries, want_mac) != FIDO_OK ||
+        !ct_equal(want_mac, hdr.pin_retries_mac, 16)) {
+        return false;
+    }
+    return (hdr.flags & FIDO_VAULT_FLAG_PASSPHRASE) != 0U;
+}
+
+uint32_t fido_vault_get_argon2_mem_mib(const fido_vault_t *vault)
+{
+    if (!vault || !vault->unlocked) return FIDO_VAULT_ARGON2_DEFAULT_MIB;
+    if ((vault->hdr.flags & FIDO_VAULT_FLAG_KDF_ARGON2ID) == 0U) return 0U;
+    uint32_t mib = (uint32_t)(vault->hdr.flags >> FIDO_VAULT_MEM_MIB_SHIFT) & 0xFFU;
+    return mib;
+}
+
+int fido_vault_create_argon2(fido_vault_t *vault, const char *path,
+                             const uint8_t uid16[16],
+                             const char *pin, size_t pin_len,
+                             uint32_t mem_kib, uint32_t iters,
+                             bool passphrase_mode,
+                             const uint8_t *optional_seed32)
+{
+    if (!vault || !uid16 || !pin || pin_len < 4U || pin_len > 63U) {
+        return FIDO_ERR_INVALID;
+    }
+    if (!path || !path[0]) path = FIDO_VAULT_DEFAULT_PATH;
+
+    fido_vault_lock(vault);
+    snprintf(vault->path, sizeof(vault->path), "%s", path);
+    memcpy(vault->uid16, uid16, 16);
+
+    memcpy(vault->hdr.magic, FIDO_VAULT_MAGIC, 4);
+    vault->hdr.version = FIDO_VAULT_VERSION;
+    fido_entropy_read(vault->hdr.salt, sizeof(vault->hdr.salt));
+    vault->hdr.pin_retries = FIDO_VAULT_MAX_RETRIES;
+
+    uint16_t flags = 0;
+    uint32_t actual_iters = 0;
+    int rc = vault_derive_kek_argon2_adaptive(pin, pin_len, uid16, vault->hdr.salt,
+                                              mem_kib, iters, passphrase_mode,
+                                              &flags, &actual_iters, vault->kek);
+    if (rc != FIDO_OK) {
+        fido_vault_lock(vault);
+        return rc;
+    }
+    vault->hdr.flags = flags;
+    vault->hdr.kdf_iters = actual_iters;
+
+    if (optional_seed32) {
+        memcpy(vault->plain.master_seed, optional_seed32, 32);
+    } else {
+        fido_entropy_read(vault->plain.master_seed, 32);
+    }
+    vault->plain.global_sign_count = 1U;
+    vault_hash_pin_left16(pin, pin_len, vault->plain.pin_sha256_left16);
+    vault->plain.rk_count = 0;
+    vault->plain.totp_count = 0;
+    vault->unlocked = true;
+
+    rc = vault_encrypt_and_persist(vault);
+    if (rc != FIDO_OK) {
+        fido_vault_lock(vault);
+    }
+    return rc;
+}
+
 int fido_vault_create(fido_vault_t *vault, const char *path,
                       const uint8_t uid16[16],
                       const char *pin, size_t pin_len,
@@ -585,21 +748,26 @@ int fido_vault_create(fido_vault_t *vault, const char *path,
     if (!vault || !uid16 || !pin || pin_len < 4U || pin_len > 63U) {
         return FIDO_ERR_INVALID;
     }
+    /* kdf_iters == 0 -> default production Argon2id (8 MiB x 3, fallback 4 MiB x 4) */
+    if (kdf_iters == 0U) {
+        return fido_vault_create_argon2(vault, path, uid16, pin, pin_len,
+                                        0U, 0U, false, optional_seed32);
+    }
+    /* Explicit non-zero kdf_iters -> legacy PBKDF2 v2 creation (backwards-compat & migration tests) */
     if (!path || !path[0]) path = FIDO_VAULT_DEFAULT_PATH;
-    if (kdf_iters == 0U) kdf_iters = FIDO_VAULT_DEFAULT_ITERS;
 
     fido_vault_lock(vault);
     snprintf(vault->path, sizeof(vault->path), "%s", path);
     memcpy(vault->uid16, uid16, 16);
 
     memcpy(vault->hdr.magic, FIDO_VAULT_MAGIC, 4);
-    vault->hdr.version = FIDO_VAULT_VERSION;
+    vault->hdr.version = FIDO_VAULT_VERSION_V2;
     vault->hdr.flags = 0;
     vault->hdr.kdf_iters = kdf_iters;
     fido_entropy_read(vault->hdr.salt, sizeof(vault->hdr.salt));
     vault->hdr.pin_retries = FIDO_VAULT_MAX_RETRIES;
 
-    int rc = vault_derive_kek(pin, pin_len, uid16, vault->hdr.salt, kdf_iters, vault->kek);
+    int rc = vault_derive_kek_pbkdf2(pin, pin_len, uid16, vault->hdr.salt, kdf_iters, vault->kek);
     if (rc != FIDO_OK) {
         fido_vault_lock(vault);
         return rc;
@@ -662,7 +830,7 @@ int fido_vault_unlock(fido_vault_t *vault, const char *path,
     }
 
     uint8_t try_kek[32];
-    rc = vault_derive_kek(pin, pin_len, uid16, hdr.salt, hdr.kdf_iters, try_kek);
+    rc = vault_derive_kek_for_hdr(pin, pin_len, uid16, &hdr, try_kek);
     if (rc != FIDO_OK) {
         free(disk);
         return rc;
@@ -671,13 +839,13 @@ int fido_vault_unlock(fido_vault_t *vault, const char *path,
     fido_vault_plain_t dec_plain;
     memset(&dec_plain, 0, sizeof(dec_plain));
     const uint8_t *ct = disk + sizeof(hdr);
-    bool migrated_from_v1 = false;
+    bool migrated = false;
     int grc = -1;
 
     mbedtls_gcm_context gcm;
     mbedtls_gcm_init(&gcm);
     if (mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, try_kek, 256) == 0) {
-        if (hdr.version == FIDO_VAULT_VERSION) {
+        if (hdr.version == FIDO_VAULT_VERSION || hdr.version == FIDO_VAULT_VERSION_V2) {
             const uint8_t *tag = ct + sizeof(dec_plain);
             grc = mbedtls_gcm_auth_decrypt(&gcm, sizeof(dec_plain),
                                            hdr.iv, sizeof(hdr.iv),
@@ -723,7 +891,7 @@ int fido_vault_unlock(fido_vault_t *vault, const char *path,
                     dec_plain.totp[i].period = v1.totp[i].period;
                     dec_plain.totp[i].counter = 0;
                 }
-                migrated_from_v1 = true;
+                migrated = true;
             }
             mbedtls_platform_zeroize(&v1, sizeof(v1));
         }
@@ -757,15 +925,36 @@ int fido_vault_unlock(fido_vault_t *vault, const char *path,
     memcpy(vault->uid16, uid16, 16);
     memcpy(vault->kek, try_kek, 32);
     vault->hdr = hdr;
-    vault->hdr.version = FIDO_VAULT_VERSION;
     vault->plain = dec_plain;
     vault->unlocked = true;
 
     mbedtls_platform_zeroize(try_kek, sizeof(try_kek));
     mbedtls_platform_zeroize(&dec_plain, sizeof(dec_plain));
 
-    /* Reset retry counter to 8 and/or persist v1 -> v2 upgrade upon successful unlock */
-    if (vault->hdr.pin_retries != FIDO_VAULT_MAX_RETRIES || migrated_from_v1) {
+    /* Transparently upgrade legacy PBKDF2 (v1/v2) vaults to Argon2id v3 on unlock */
+    if ((vault->hdr.flags & FIDO_VAULT_FLAG_KDF_ARGON2ID) == 0U ||
+        vault->hdr.version < FIDO_VAULT_VERSION) {
+        uint8_t new_salt[32];
+        uint8_t new_kek[32];
+        uint16_t new_flags = 0;
+        uint32_t new_iters = 0;
+        bool is_pp = (vault->hdr.flags & FIDO_VAULT_FLAG_PASSPHRASE) != 0U;
+        fido_entropy_read(new_salt, sizeof(new_salt));
+        if (vault_derive_kek_argon2_adaptive(pin, pin_len, uid16, new_salt,
+                                             0U, 0U, is_pp,
+                                             &new_flags, &new_iters, new_kek) == FIDO_OK) {
+            memcpy(vault->hdr.salt, new_salt, sizeof(new_salt));
+            memcpy(vault->kek, new_kek, sizeof(new_kek));
+            vault->hdr.version = FIDO_VAULT_VERSION;
+            vault->hdr.flags = new_flags;
+            vault->hdr.kdf_iters = new_iters;
+            migrated = true;
+        }
+        mbedtls_platform_zeroize(new_kek, sizeof(new_kek));
+    }
+
+    /* Reset retry counter to 8 and/or persist upgrade upon successful unlock */
+    if (vault->hdr.pin_retries != FIDO_VAULT_MAX_RETRIES || migrated) {
         vault->hdr.pin_retries = FIDO_VAULT_MAX_RETRIES;
         (void)vault_encrypt_and_persist(vault);
     }
@@ -778,9 +967,10 @@ int fido_vault_save(fido_vault_t *vault)
     return vault_encrypt_and_persist(vault);
 }
 
-int fido_vault_change_pin_len(fido_vault_t *vault,
-                              const char *old_pin, size_t old_pin_len,
-                              const char *new_pin, size_t new_pin_len)
+int fido_vault_change_pin_ex(fido_vault_t *vault,
+                             const char *old_pin, size_t old_pin_len,
+                             const char *new_pin, size_t new_pin_len,
+                             bool passphrase_mode)
 {
     if (!vault || !vault->unlocked) return FIDO_ERR_LOCKED;
     if (!old_pin || !new_pin || old_pin_len == 0U || new_pin_len < 4U || new_pin_len > 63U) {
@@ -797,8 +987,23 @@ int fido_vault_change_pin_len(fido_vault_t *vault,
 
     uint8_t new_salt[32];
     uint8_t new_kek[32];
+    uint16_t new_flags = 0;
+    uint32_t new_iters = 0;
     fido_entropy_read(new_salt, sizeof(new_salt));
-    int rc = vault_derive_kek(new_pin, new_pin_len, vault->uid16, new_salt, vault->hdr.kdf_iters, new_kek);
+
+    uint32_t req_mem_kib = 0U;
+    uint32_t req_iters = 0U;
+    if ((vault->hdr.flags & FIDO_VAULT_FLAG_KDF_ARGON2ID) != 0U) {
+        uint32_t cur_mib = (uint32_t)(vault->hdr.flags >> FIDO_VAULT_MEM_MIB_SHIFT) & 0xFFU;
+        if (cur_mib == 0U) {
+            req_mem_kib = FIDO_VAULT_ARGON2_TEST_KIB;
+            req_iters = vault->hdr.kdf_iters ? vault->hdr.kdf_iters : 1U;
+        }
+    }
+
+    int rc = vault_derive_kek_argon2_adaptive(new_pin, new_pin_len, vault->uid16, new_salt,
+                                              req_mem_kib, req_iters, passphrase_mode,
+                                              &new_flags, &new_iters, new_kek);
     if (rc != FIDO_OK) {
         mbedtls_platform_zeroize(new_kek, sizeof(new_kek));
         return rc;
@@ -806,11 +1011,22 @@ int fido_vault_change_pin_len(fido_vault_t *vault,
 
     memcpy(vault->hdr.salt, new_salt, sizeof(new_salt));
     memcpy(vault->kek, new_kek, sizeof(new_kek));
+    vault->hdr.version = FIDO_VAULT_VERSION;
+    vault->hdr.flags = new_flags;
+    vault->hdr.kdf_iters = new_iters;
     vault->hdr.pin_retries = FIDO_VAULT_MAX_RETRIES;
     vault_hash_pin_left16(new_pin, new_pin_len, vault->plain.pin_sha256_left16);
     mbedtls_platform_zeroize(new_kek, sizeof(new_kek));
 
     return vault_encrypt_and_persist(vault);
+}
+
+int fido_vault_change_pin_len(fido_vault_t *vault,
+                              const char *old_pin, size_t old_pin_len,
+                              const char *new_pin, size_t new_pin_len)
+{
+    bool cur_pp = vault ? ((vault->hdr.flags & FIDO_VAULT_FLAG_PASSPHRASE) != 0U) : false;
+    return fido_vault_change_pin_ex(vault, old_pin, old_pin_len, new_pin, new_pin_len, cur_pp);
 }
 
 int fido_vault_change_pin(fido_vault_t *vault, const char *old_pin, const char *new_pin)

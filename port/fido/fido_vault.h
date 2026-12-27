@@ -22,7 +22,8 @@ extern "C" {
 
 #define FIDO_VAULT_MAGIC          "EPFK"
 #define FIDO_VAULT_VERSION_V1     1U
-#define FIDO_VAULT_VERSION        2U
+#define FIDO_VAULT_VERSION_V2     2U
+#define FIDO_VAULT_VERSION        3U
 #define FIDO_VAULT_DEFAULT_ITERS  60000U
 #define FIDO_VAULT_MAX_RETRIES    8U
 #define FIDO_VAULT_MAX_RK         16U
@@ -33,6 +34,16 @@ extern "C" {
 #define FIDO_VAULT_DEFAULT_PATH   "1:/fido/vault.bin"
 #define FIDO_CRED_ID_LEN          64U  /* magic(4) + iv(12) + ct(32) + tag(16) */
 #define FIDO_RECOVERY_STR_MIN_CAP 80U
+
+/* Vault header flags (stored in fido_vault_header_t.flags, covered by AES-GCM AAD) */
+#define FIDO_VAULT_FLAG_KDF_ARGON2ID     (1U << 0)
+#define FIDO_VAULT_FLAG_PASSPHRASE       (1U << 1)
+#define FIDO_VAULT_MEM_MIB_SHIFT         8U
+#define FIDO_VAULT_ARGON2_DEFAULT_MIB    8U
+#define FIDO_VAULT_ARGON2_DEFAULT_ITERS  3U
+#define FIDO_VAULT_ARGON2_FALLBACK_MIB   4U
+#define FIDO_VAULT_ARGON2_FALLBACK_ITERS 4U
+#define FIDO_VAULT_ARGON2_TEST_KIB       64U
 
 #define FIDO_CRED_PROTECT_OPTIONAL           1U
 #define FIDO_CRED_PROTECT_OPTIONAL_WITH_LIST 2U
@@ -137,24 +148,36 @@ int fido_hkdf_sha256(const uint8_t *salt, size_t salt_len,
                      uint8_t *okm, size_t okm_len);
 
 /* ---- Vault Lifecycle ---- */
-bool fido_vault_exists(const char *path);
-int  fido_vault_get_retries(const char *path, const uint8_t uid16[16], int *out_retries);
-int  fido_vault_create(fido_vault_t *vault, const char *path,
-                       const uint8_t uid16[16],
-                       const char *pin, size_t pin_len,
-                       uint32_t kdf_iters,
-                       const uint8_t *optional_seed32);
-int  fido_vault_unlock(fido_vault_t *vault, const char *path,
-                       const uint8_t uid16[16],
-                       const char *pin, size_t pin_len,
-                       int *out_retries_left);
-int  fido_vault_save(fido_vault_t *vault);
-int  fido_vault_change_pin(fido_vault_t *vault, const char *old_pin, const char *new_pin);
-int  fido_vault_change_pin_len(fido_vault_t *vault,
-                               const char *old_pin, size_t old_pin_len,
-                               const char *new_pin, size_t new_pin_len);
-void fido_vault_lock(fido_vault_t *vault);
-int  fido_vault_wipe(fido_vault_t *vault, const char *path);
+bool     fido_vault_exists(const char *path);
+int      fido_vault_get_retries(const char *path, const uint8_t uid16[16], int *out_retries);
+bool     fido_vault_peek_is_passphrase(const char *path, const uint8_t uid16[16]);
+uint32_t fido_vault_get_argon2_mem_mib(const fido_vault_t *vault);
+int      fido_vault_create_argon2(fido_vault_t *vault, const char *path,
+                                  const uint8_t uid16[16],
+                                  const char *pin, size_t pin_len,
+                                  uint32_t mem_kib, uint32_t iters,
+                                  bool passphrase_mode,
+                                  const uint8_t *optional_seed32);
+int      fido_vault_create(fido_vault_t *vault, const char *path,
+                           const uint8_t uid16[16],
+                           const char *pin, size_t pin_len,
+                           uint32_t kdf_iters,
+                           const uint8_t *optional_seed32);
+int      fido_vault_unlock(fido_vault_t *vault, const char *path,
+                           const uint8_t uid16[16],
+                           const char *pin, size_t pin_len,
+                           int *out_retries_left);
+int      fido_vault_save(fido_vault_t *vault);
+int      fido_vault_change_pin(fido_vault_t *vault, const char *old_pin, const char *new_pin);
+int      fido_vault_change_pin_len(fido_vault_t *vault,
+                                   const char *old_pin, size_t old_pin_len,
+                                   const char *new_pin, size_t new_pin_len);
+int      fido_vault_change_pin_ex(fido_vault_t *vault,
+                                  const char *old_pin, size_t old_pin_len,
+                                  const char *new_pin, size_t new_pin_len,
+                                  bool passphrase_mode);
+void     fido_vault_lock(fido_vault_t *vault);
+int      fido_vault_wipe(fido_vault_t *vault, const char *path);
 
 /* ---- Offline Paper Recovery Code (Base32 + CRC16) ---- */
 int fido_vault_export_recovery(const uint8_t seed32[32], char *out_str, size_t cap);

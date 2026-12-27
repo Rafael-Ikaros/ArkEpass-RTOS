@@ -15,16 +15,19 @@
 - **独立常驻中文 Bootloader（Stage-1.5）与防变砖 A/B 双槽 OTA**：
   - 位于独立 `512 KiB` 分区（`0x080000`，内置 14/19px 及 800×1280 28/38px 抗锯齿中文字库），支持**零驱动 USB 虚拟 U 盘 (`EPASS-BOOT`) 拖入 `.epu` 刷机**、TF/本机 `update/` 刷机、手动选择 `Slot A / B / SD` 启动、主板版本与屏驱实时热切换，以及**软件一键直跳全志 FEL (`0xFFFF0020`)**。
   - 采用 `SPL A/B` + `bootctrl A/B` + `Bootloader` + `Slot A (8 MiB)` + `Slot B (8 MiB)` 架构；支持屏内或工具箱一键免拆机 OTA 写入非活动槽，3 秒自动确认、3 次试启失败自动回滚。
-- **解耦式动态 `.epapp` 应用生态（12 款官方应用 + 社区 SDK）**：
-  - 标准版固件仅内置「快速上手」与「系统维护」2 款核心应用（支持最多 `32` 个动态应用槽位），其余 **12 款**可重定位 `.epapp` 应用全部托管在 `store-apps` 分支（发版 CI 自动同步），包括：**`bilibili`** 手机风硬解客户端、**`usb_cast`** 60 FPS H.264 副屏投屏、**`pc_monitor`** 横竖屏电脑性能监控、**`bambu_panel`** 拓竹 3D 打印机副屏与 1080p RTSPS 硬解监控、**`video_player`**、**`image_viewer`**、**`ebook_reader`**，以及基于 `epass_game` 60 FPS 双缓冲 SDK 移植的 **`flappy_bird`**、**`game_2048`**、**`snake`**（贪吃蛇）、**`tetris`**（俄罗斯方块）与自包含内嵌 `scene1.bin` 的 **`epniccc`**（ST-NICCC 3D 多边形演示）。
-- **四端全平台管理工具 + 云端 1,180 个干员素材库**：
-  - **Windows 轻量桌面工具箱（`ArkEPass-Desktop-Win64-*.zip`）**：纯 Go (`CGO_ENABLED=0`) 单文件 WebView2 工具箱，内置更新中心与一键自更新、按需下载缓存双版固件、**云端 12 款应用商店**与 **1,180 个双清晰度干员素材库（`store-operators`）**、8 秒 RAM 辅助极速烧录、产测批量连刷、TF 卡写卡、ADB 免拆进 FEL、全通路免 FEL A/B OTA、**连接自动校时 / 手动校时**、Wi-Fi 配网、60 FPS 副屏投屏与反向网络隧道。
+- **内置隔离式物理安全密钥（类 YubiKey 5 + 离线硬件账户密码库）**：
+  - 标准版固件内置独立「安全密钥」应用（`fido_key`），进入后自动切换为纯双接口 USB HID 复合设备（FIDO2 `CTAPHID` + HID Boot 键盘，零 EPM/CDC/RNDIS/MTP 暴露），并全局硬锁死 `UART0` 串口 CLI 与全部 HTTP 远程接口，退出或 3 分钟无操作自动锁屏时全零擦除 RAM 并恢复原 USB 模式。
+  - 完整支持 FIDO2 / Passkey（CTAP2.1 `hmac-secret`、`credProtect`、`CredentialManagement 0x0A/0x41` + `U2F_V2`、RFC 6979 确定性 P-256 签名）、**RFC 9106 Argon2id v1.3**（8 MiB × 3 轮抗 GPU，旧 PBKDF2 库自动无感迁移）、**可选 6~24 位字母+数字+符号增强口令与乱序数字 PIN**、8 次错 PIN 自动销毁 + Base32/CRC16 纸质恢复码、**64 组离线加密账户密码库**（`账号→Tab→密码→回车` 免插件一键自动填表、5 秒防肩窥明文查看、Chrome/Bitwarden CSV & TXT 一次性导入并覆写销毁、跨设备 PIN 加密备份 `passvault.enc`）、8 组 32 位静态高熵密码槽及 TOTP/HOTP 双模验证码。
+- **解耦式动态 `.epapp` 应用生态（13 款官方应用 + 选装扩展包 `data_packs` + 社区 SDK）**：
+  - 标准版固件内置「快速上手」「系统维护」「安全密钥」3 款核心应用（支持最多 `32` 个动态应用槽位），其余 **13 款**可重定位 `.epapp` 应用全部托管在 `store-apps` 分支（发版 CI 自动同步），新增基于 Cedrus 硬解的 60 FPS 互动桌宠 **`lilith_pet`**（支持 `soft_clock` 5 档作息及「基础核心包 + 13 套主题穿搭」`data_packs` 按需选装），并包含 **`bilibili`**、**`usb_cast`**、**`pc_monitor`**、**`bambu_panel`**、**`video_player`**、**`image_viewer`**、**`ebook_reader`**，以及基于 `epass_game` 60 FPS 双缓冲 SDK 移植的 **`flappy_bird`**、**`game_2048`**、**`snake`**、**`tetris`** 与 **`epniccc`**。
+- **四端全平台管理工具 + 干员素材库真分页提速**：
+  - **Windows 轻量桌面工具箱（`ArkEPass-Desktop-Win64-*.zip`）**：纯 Go (`CGO_ENABLED=0`) 单文件 WebView2 工具箱，内置更新中心与一键自更新、按需下载缓存双版固件、**云端 13 款应用商店（支持 `data_packs` 选装扩展包）**与 **1,180 个双清晰度干员素材库（`store-operators`，后端 `/api/store/operators/page` 真分页 + 24/48 每页 + 200 ms 搜索防抖 + 6 路并发限流与 24h 缩略图缓存）**、8 秒 RAM 辅助极速烧录、产测批量连刷、TF 卡写卡、ADB 免拆进 FEL、全通路免 FEL A/B OTA、连接自动/手动校时、Wi-Fi 配网、60 FPS 副屏投屏与反向网络隧道。
   - **Linux 纯 Go 免 CGO 桌面工具箱（`ArkEPass-Desktop-Linux-amd64-*.tar.gz`）**：零 CGO / 零 `libusb` 依赖，通过 Linux `usbfs` ioctl 原生支持 **USB EPM 管理与 USB FEL 极速线刷**，随附 `99-arkepass.rules` 与一键安装脚本 `install-udev.sh`。
-  - **WebUSB 在线管理页（GitHub Pages，`web/`）**：面向 **macOS / Linux / Chromebook / Windows（Chrome / Edge）** 用户**零安装即开即用**，完整实现 WebUSB EPM 二进制协议，支持连接自动/手动校时、四向虚拟遥控、12 款云端应用商店、1,180 个干员库（内置纯 JS ZIP 解压直推）、双盘符文件管理、本地 `.epu` 免拆机 A/B OTA 与交互式 CLI 终端。
-  - **Android 配套端（EP设备管理器，`ArkEPass-Android-*.apk`）**：基于 `gomobile` 复用同一套 Go 核心与响应式 WebUI，支持 Android 8.0+ 通过 USB OTG（EPM / FEL）或局域网 Wi-Fi/RNDIS 管理通行证、自动/手动校时及内置 APK 更新下载器。
+  - **WebUSB 在线管理页（GitHub Pages，`web/`）**：面向 **macOS / Linux / Chromebook / Windows（Chrome / Edge）** 用户**零安装即开即用**，完整实现 WebUSB EPM 二进制协议，支持连接自动/手动校时、四向虚拟遥控、13 款云端应用商店（含 `data_packs` 选装）、1,180 个干员库（内置纯 JS ZIP 解压直推）、双盘符文件管理、本地 `.epu` 免拆机 A/B OTA 与交互式 CLI 终端。
+  - **Android 配套端（EP设备管理器，`ArkEPass-Android-*.apk`）**：基于 `gomobile` 复用同一套 Go 核心与响应式 WebUI，支持 Android 8.0+ 通过 USB OTG（EPM / FEL）或局域网 Wi-Fi/RNDIS 管理通行证、真分页浏览干员库、自动/手动校时及内置 APK 更新下载器。
 - **硬件显示优化、主界面按键锁与 XR819 Wi-Fi / 多模式 USB**：
-  - 移植全志 F1C **DEBE 帧末 1px 白线硬件怪癖规避补丁**（`bsp_disp_pin_debe_lastline_argb32`，同时覆盖正装与倒装屏）及**主界面按键锁**（系统设置开关、单击 KEY1 提示、再次长按 KEY1 圆环进度条解锁、中途松手中断与 10s~5m 自动回锁）。
-  - 支持 XR819 SDIO Wi-Fi STA / DHCP / 持久化自动重连与局域网无线控制；USB 支持 **ePass 管理 (默认，WinUSB/WebUSB EPM，出厂硬件 UID 派生唯一序列号并在设备端显示)**、**MTP**、**RNDIS（DHCP 自动分配 IP）** 与 **USB CDC Shell** 实时热切换。
+  - 修复 **HG4274 (GC9503)** 9-bit SPI 保持时间 `t_DH` 导致的屏幕噪点与偶发闪烁并新增 `disp pol / drv / g6cmd` 现场调试命令；移植全志 F1C **DEBE 帧末 1px 白线硬件怪癖规避补丁**（`bsp_disp_pin_debe_lastline_argb32`，同时覆盖正装与倒装屏）及**主界面按键锁**（系统设置开关、单击 KEY1 提示、再次长按 KEY1 圆环进度条解锁、中途松手中断与 10s~5m 自动回锁）。
+  - 支持 XR819 SDIO Wi-Fi STA / DHCP / 持久化自动重连与局域网无线控制；USB 支持 **ePass 管理 (默认，WinUSB/WebUSB EPM，出厂硬件 UID 派生唯一序列号并在设备端显示)**、**MTP**、**RNDIS（DHCP 自动分配 IP）**、**USB CDC Shell** 以及进入安全密钥时的 **纯双接口 FIDO2 + HID Boot 键盘** 实时热切换。
 
 ---
 
@@ -76,7 +79,7 @@ sudo apt-get install -y \
   build-essential cmake ninja-build python3 python3-pil libdrm-dev
 ```
 
-### 3. 运行主机单元测试（16 项）
+### 3. 运行主机单元测试（17 项）
 
 ```bash
 cmake -S . -B build-host -G Ninja -DEPASS_BUILD_HOST_TESTS=ON
@@ -126,7 +129,7 @@ python3 tools/package_release.py \
 ├── include/              # EPFW v2 / bootctrl / EPU1 容器协议与多主控抽象头文件
 ├── port/                 # 存储 VFS、A/B OTA、动态功耗治理、XR819 Wi-Fi、USB 协议栈、Next UI 与动态 .epapp 应用
 ├── spl/                  # 16 KiB eGON.BT0 二级引导（SD0 + SPI-NAND A/B 试启与自动回滚）
-├── tests/                # 16 项主机单元测试（bootctrl、power_gov、OTA 容器、存储、MTP/EPM、视频解复用等）
+├── tests/                # 17 项主机单元测试（含 FIDO2/Argon2id/PassVault/安全锁、bootctrl、power_gov、OTA 容器、存储等）
 ├── third_party/          # FreeRTOS / LVGL / FreeType / CherryUSB / LwIP / mbedTLS / FatFs / Dhara / MicroPython 等
 ├── tools/                # 镜像打包、多主控封装、.epapp 链接打包、Linux udev 规则与 Go 跨平台桌面工具箱（flasher_gui/）
 └── web/                  # 零依赖纯静态 WebUSB 在线设备管理台（自动部署至 GitHub Pages）

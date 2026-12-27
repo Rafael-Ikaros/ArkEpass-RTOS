@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "cli_shell.h"
+#include "fido_argon2.h"
 #include "fido_cbor.h"
 #include "fido_ctap.h"
 #include "fido_passvault.h"
@@ -1518,6 +1519,221 @@ static void test_passvault_crypto_import_and_backup(void)
     printf("[PASS] test_passvault_crypto_import_and_backup\n");
 }
 
+/* ---- 13. RFC 9106 §5.3 Argon2id v1.3 Vector, Passphrase Mode & v2->v3 Migration ---- */
+static void test_argon2id_rfc9106_and_passphrase_migration(void)
+{
+    /* 1. RFC 9106 Section 5.3 Official Argon2id v1.3 Test Vector:
+     *    p=4, T=32, m=32, t=3, v=0x13, P=0x01*32, S=0x02*16, K=0x03*8, X=0x04*12
+     */
+    uint8_t pwd[32], salt[16], secret[8], ad[12], tag[32];
+    memset(pwd,    0x01, sizeof(pwd));
+    memset(salt,   0x02, sizeof(salt));
+    memset(secret, 0x03, sizeof(secret));
+    memset(ad,     0x04, sizeof(ad));
+
+    const uint8_t expected_rfc9106[32] = {
+        0x0d, 0x64, 0x0d, 0xf5, 0x8d, 0x78, 0x76, 0x6c,
+        0x08, 0xc0, 0x37, 0xa3, 0x4a, 0x8b, 0x53, 0xc9,
+        0xd0, 0x1e, 0xf0, 0x45, 0x2d, 0x75, 0xb6, 0x5e,
+        0xb5, 0x25, 0x20, 0xe9, 0x6b, 0x01, 0xe6, 0x59
+    };
+
+    assert(fido_argon2id_raw_ext(pwd, sizeof(pwd), salt, sizeof(salt),
+                                 secret, sizeof(secret), ad, sizeof(ad),
+                                 3U, 32U, 4U, tag, sizeof(tag)) == FIDO_ARGON2_OK);
+    assert(memcmp(tag, expected_rfc9106, sizeof(expected_rfc9106)) == 0);
+
+    /* 2. Argon2id vault with alphanumeric + symbol passphrase ("Ark@2026#Fido!") + CTAP2 ClientPIN */
+    const char *vpath_pp = "/tmp/test_arkepass_argon2_pp.bin";
+    const char *vpath_pb = "/tmp/test_arkepass_pbkdf2_mig.bin";
+    const char *vpath_b  = "/tmp/test_arkepass_argon2_devb.bin";
+    const char *pvp_a    = "/tmp/test_arkepass_argon2_pva.bin";
+    const char *pvp_b    = "/tmp/test_arkepass_argon2_pvb.bin";
+    const char *enc_a2   = "/tmp/test_arkepass_argon2_bak.enc";
+    const uint8_t uid_a[16] = { 0x10,0x20,0x30,0x40,0x50,0x60,0x70,0x80,0x11,0x22,0x33,0x44,0x55,0x66,0x77,0x88 };
+    const uint8_t uid_b[16] = { 0xAA,0xBB,0xCC,0xDD,0xEE,0xFF,0x01,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0A };
+    const char *passphrase = "Ark@2026#Fido!";
+    const size_t pp_len = strlen(passphrase);
+
+    fido_vault_t v, vb;
+    memset(&v, 0, sizeof(v));
+    memset(&vb, 0, sizeof(vb));
+    (void)fido_vault_wipe(&v, vpath_pp);
+    (void)fido_vault_wipe(&v, vpath_pb);
+    (void)fido_vault_wipe(&vb, vpath_b);
+    (void)fido_passvault_wipe(NULL, pvp_a);
+    (void)fido_passvault_wipe(NULL, pvp_b);
+    (void)fido_passvault_wipe(NULL, enc_a2);
+
+    assert(fido_vault_create_argon2(&v, vpath_pp, uid_a, passphrase, pp_len,
+                                    FIDO_VAULT_ARGON2_TEST_KIB, 2U, true, NULL) == FIDO_OK);
+    assert(v.hdr.version == FIDO_VAULT_VERSION);
+    assert((v.hdr.flags & FIDO_VAULT_FLAG_KDF_ARGON2ID) != 0U);
+    assert((v.hdr.flags & FIDO_VAULT_FLAG_PASSPHRASE) != 0U);
+    assert(fido_vault_peek_is_passphrase(vpath_pp, uid_a) == true);
+
+    fido_vault_lock(&v);
+    int retries = 0;
+    assert(fido_vault_unlock(&v, vpath_pp, uid_a, "wrong-pass!", 11, &retries) == FIDO_ERR_BAD_PIN);
+    assert(retries == 7);
+    assert(fido_vault_unlock(&v, vpath_pp, uid_a, passphrase, pp_len, &retries) == FIDO_OK);
+    assert(retries == 8);
+
+    /* Verify CTAP2 ClientPIN getPinToken works with alphanumeric+symbol passphrase */
+    mock_hid_bus_t bus;
+    memset(&bus, 0, sizeof(bus));
+    bus.next_confirm = FIDO_CONFIRM_ACCEPT;
+    fido_ctap_callbacks_t cbs = {
+        .tx_packet = mock_tx_packet,
+        .request_user_confirm = mock_confirm,
+        .on_wink = mock_wink,
+        .now_ms = mock_now_ms,
+        .user = &bus,
+    };
+    fido_ctap_t ctap;
+    fido_ctap_init(&ctap, &v, vpath_pp, uid_a, 1000, &cbs);
+
+    uint8_t rcmd = 0, rbuf[1024], req_buf[256];
+    size_t rlen = sizeof(rbuf);
+    const uint8_t n8[8] = { 9,8,7,6,5,4,3,2 };
+    send_hid_cmd(&ctap, &bus, FIDO_CTAPHID_BROADCAST_CID, FIDO_HID_CMD_INIT, n8, 8, &rcmd, rbuf, &rlen);
+    assert(rcmd == FIDO_HID_CMD_INIT && rlen == 17U);
+    uint32_t cid = ((uint32_t)rbuf[8] << 24) | ((uint32_t)rbuf[9] << 16) |
+                   ((uint32_t)rbuf[10] << 8) | rbuf[11];
+
+    fido_cbor_enc_t e;
+    fido_cbor_dec_t d;
+    req_buf[0] = CTAP2_CMD_CLIENT_PIN;
+    fido_cbor_enc_init(&e, req_buf + 1, sizeof(req_buf) - 1);
+    assert(fido_cbor_enc_map(&e, 2) &&
+           fido_cbor_enc_uint(&e, 1) && fido_cbor_enc_uint(&e, 1) &&
+           fido_cbor_enc_uint(&e, 2) && fido_cbor_enc_uint(&e, 2));
+    rlen = sizeof(rbuf);
+    send_hid_cmd(&ctap, &bus, cid, FIDO_HID_CMD_CBOR, req_buf, 1 + e.len, &rcmd, rbuf, &rlen);
+    assert(rcmd == FIDO_HID_CMD_CBOR && rbuf[0] == CTAP2_OK);
+
+    uint8_t ax[32], ay[32];
+    size_t mcnt = 0, ccnt = 0; uint64_t mk = 0;
+    fido_cbor_dec_init(&d, rbuf + 1, rlen - 1U);
+    assert(fido_cbor_dec_map(&d, &mcnt) && fido_cbor_dec_uint(&d, &mk) && mk == 1);
+    assert(fido_cbor_dec_map(&d, &ccnt) && ccnt == 5);
+    for (size_t i = 0; i < ccnt; i++) {
+        int64_t ck = 0;
+        assert(fido_cbor_dec_int(&d, &ck));
+        if (ck == -2) { const uint8_t *p = NULL; size_t n = 0; assert(fido_cbor_dec_bytes(&d, &p, &n) && n == 32); memcpy(ax, p, 32); }
+        else if (ck == -3) { const uint8_t *p = NULL; size_t n = 0; assert(fido_cbor_dec_bytes(&d, &p, &n) && n == 32); memcpy(ay, p, 32); }
+        else assert(fido_cbor_dec_skip(&d));
+    }
+
+    mbedtls_ecp_group grp;
+    mbedtls_mpi hd, hz;
+    mbedtls_ecp_point hQ, aQ;
+    mbedtls_ecp_group_init(&grp); mbedtls_mpi_init(&hd); mbedtls_mpi_init(&hz);
+    mbedtls_ecp_point_init(&hQ); mbedtls_ecp_point_init(&aQ);
+    assert(mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1) == 0);
+    assert(mbedtls_ecdh_gen_public(&grp, &hd, &hQ, test_rng_cb, NULL) == 0);
+    assert(mbedtls_mpi_read_binary(&aQ.X, ax, 32) == 0 && mbedtls_mpi_read_binary(&aQ.Y, ay, 32) == 0);
+    assert(mbedtls_mpi_lset(&aQ.Z, 1) == 0);
+    assert(mbedtls_ecdh_compute_shared(&grp, &hz, &aQ, &hd, test_rng_cb, NULL) == 0);
+    uint8_t hx[32], hy[32], zr[32], sh[32], psha[32], phenc[16];
+    assert(mbedtls_mpi_write_binary(&hQ.X, hx, 32) == 0 && mbedtls_mpi_write_binary(&hQ.Y, hy, 32) == 0);
+    assert(mbedtls_mpi_write_binary(&hz, zr, 32) == 0);
+    (void)mbedtls_sha256_ret(zr, 32, sh, 0);
+    mbedtls_ecp_point_free(&aQ); mbedtls_ecp_point_free(&hQ);
+    mbedtls_mpi_free(&hz); mbedtls_mpi_free(&hd); mbedtls_ecp_group_free(&grp);
+
+    (void)mbedtls_sha256_ret((const uint8_t *)passphrase, pp_len, psha, 0);
+    host_aes256_cbc_zero(true, sh, psha, phenc, 16);
+    req_buf[0] = CTAP2_CMD_CLIENT_PIN;
+    fido_cbor_enc_init(&e, req_buf + 1, sizeof(req_buf) - 1);
+    assert(fido_cbor_enc_map(&e, 4) &&
+           fido_cbor_enc_uint(&e, 1) && fido_cbor_enc_uint(&e, 1) &&
+           fido_cbor_enc_uint(&e, 2) && fido_cbor_enc_uint(&e, 5) &&
+           fido_cbor_enc_uint(&e, 3) && fido_cbor_enc_map(&e, 5) &&
+           fido_cbor_enc_int(&e, 1) && fido_cbor_enc_int(&e, 2) &&
+           fido_cbor_enc_int(&e, 3) && fido_cbor_enc_int(&e, -25) &&
+           fido_cbor_enc_int(&e, -1) && fido_cbor_enc_int(&e, 1) &&
+           fido_cbor_enc_int(&e, -2) && fido_cbor_enc_bytes(&e, hx, 32) &&
+           fido_cbor_enc_int(&e, -3) && fido_cbor_enc_bytes(&e, hy, 32) &&
+           fido_cbor_enc_uint(&e, 6) && fido_cbor_enc_bytes(&e, phenc, 16));
+    rlen = sizeof(rbuf);
+    send_hid_cmd(&ctap, &bus, cid, FIDO_HID_CMD_CBOR, req_buf, 1 + e.len, &rcmd, rbuf, &rlen);
+    assert(rcmd == FIDO_HID_CMD_CBOR && rbuf[0] == CTAP2_OK);
+    fido_ctap_deinit(&ctap);
+
+    /* 3. Legacy PBKDF2 v2 vault transparent auto-migration to Argon2id v3 on unlock */
+    fido_vault_t vm;
+    memset(&vm, 0, sizeof(vm));
+    assert(fido_vault_create(&vm, vpath_pb, uid_a, "741852", 6, 1000, NULL) == FIDO_OK);
+    assert(vm.hdr.version == FIDO_VAULT_VERSION_V2 && (vm.hdr.flags & FIDO_VAULT_FLAG_KDF_ARGON2ID) == 0U);
+
+    fido_rk_entry_t rk;
+    memset(&rk, 0, sizeof(rk));
+    snprintf(rk.rp_id, sizeof(rk.rp_id), "migrate.example");
+    memset(rk.rp_id_hash, 0x5A, 32);
+    memcpy(rk.user_id, "mig", 3); rk.user_id_len = 3;
+    snprintf(rk.user_name, sizeof(rk.user_name), "miguser");
+    memset(rk.cred_nonce, 0x33, 32);
+    assert(fido_vault_upsert_rk(&vm, &rk) == FIDO_OK);
+
+    fido_totp_entry_t te;
+    memset(&te, 0, sizeof(te));
+    snprintf(te.issuer, sizeof(te.issuer), "MigOTP");
+    snprintf(te.account, sizeof(te.account), "mig@ex");
+    memcpy(te.secret, "12345678901234567890", 20);
+    te.secret_len = 20; te.digits = 6; te.period = 30;
+    assert(fido_vault_add_totp(&vm, &te) == FIDO_OK);
+    fido_vault_lock(&vm);
+
+    /* Unlock triggers seamless v2 PBKDF2 -> v3 Argon2id re-encryption on disk */
+    assert(fido_vault_unlock(&vm, vpath_pb, uid_a, "741852", 6, &retries) == FIDO_OK);
+    assert(vm.hdr.version == FIDO_VAULT_VERSION);
+    assert((vm.hdr.flags & FIDO_VAULT_FLAG_KDF_ARGON2ID) != 0U);
+    assert(fido_vault_get_argon2_mem_mib(&vm) == FIDO_VAULT_ARGON2_DEFAULT_MIB);
+    assert(vm.plain.rk_count == 1U && strcmp(vm.plain.rk[0].rp_id, "migrate.example") == 0);
+    assert(vm.plain.totp_count == 1U && strcmp(vm.plain.totp[0].issuer, "MigOTP") == 0);
+
+    /* Verify persisted disk header is actually v3 Argon2id and unlocks cleanly again */
+    FILE *dfp = fopen(vpath_pb, "rb");
+    assert(dfp != NULL);
+    fido_vault_header_t disk_hdr;
+    assert(fread(&disk_hdr, 1, sizeof(disk_hdr), dfp) == sizeof(disk_hdr));
+    fclose(dfp);
+    assert(disk_hdr.version == FIDO_VAULT_VERSION);
+    assert((disk_hdr.flags & FIDO_VAULT_FLAG_KDF_ARGON2ID) != 0U);
+    fido_vault_lock(&vm);
+    assert(fido_vault_unlock(&vm, vpath_pb, uid_a, "741852", 6, &retries) == FIDO_OK);
+    assert(vm.plain.rk_count == 1U && vm.plain.totp_count == 1U);
+
+    /* 4. Portable passvault.enc backup using Argon2id + passphrase restored on Device B (different UID) */
+    fido_passvault_t *pva = (fido_passvault_t *)calloc(1, sizeof(fido_passvault_t));
+    fido_passvault_t *pvb = (fido_passvault_t *)calloc(1, sizeof(fido_passvault_t));
+    assert(pva && pvb);
+
+    assert(fido_passvault_open_or_init(pva, &v, pvp_a) == FIDO_OK);
+    assert(fido_passvault_add_or_update(pva, "Proton", "ikaros@pm.me", "Argon2!Strong#Pw", "Mail", true) == FIDO_OK);
+    assert(fido_passvault_export_backup(pva, enc_a2, passphrase, pp_len, 2U) == FIDO_OK);
+
+    assert(fido_vault_create_argon2(&vb, vpath_b, uid_b, passphrase, pp_len,
+                                    FIDO_VAULT_ARGON2_TEST_KIB, 2U, true, NULL) == FIDO_OK);
+    assert(fido_passvault_open_or_init(pvb, &vb, pvp_b) == FIDO_OK);
+    int added = 0;
+    assert(fido_passvault_import_backup(pvb, enc_a2, "Wrong@Pass!", 11, &added) == FIDO_ERR_BAD_PIN);
+    assert(fido_passvault_import_backup(pvb, enc_a2, passphrase, pp_len, &added) == FIDO_OK);
+    assert(added == 1 && pvb->count == 1U);
+    assert(strcmp(pvb->entries[0].site, "Proton") == 0 && strcmp(pvb->entries[0].password, "Argon2!Strong#Pw") == 0);
+
+    (void)fido_passvault_wipe(pva, pvp_a);
+    (void)fido_passvault_wipe(pvb, pvp_b);
+    (void)fido_passvault_wipe(NULL, enc_a2);
+    (void)fido_vault_wipe(&v, vpath_pp);
+    (void)fido_vault_wipe(&vm, vpath_pb);
+    (void)fido_vault_wipe(&vb, vpath_b);
+    free(pva);
+    free(pvb);
+    printf("[PASS] test_argon2id_rfc9106_and_passphrase_migration\n");
+}
+
 int main(void)
 {
     test_cbor();
@@ -1529,6 +1745,7 @@ int main(void)
     test_ctap21_extensions_and_cred_mgmt();
     test_cli_hardware_security_lock();
     test_passvault_crypto_import_and_backup();
-    printf("ALL FIDO2/CTAP2.1/U2F/TOTP/HOTP/STATIC/PASSVAULT/LOCK TESTS PASSED!\n");
+    test_argon2id_rfc9106_and_passphrase_migration();
+    printf("ALL FIDO2/CTAP2.1/U2F/TOTP/HOTP/STATIC/PASSVAULT/ARGON2ID/LOCK TESTS PASSED!\n");
     return 0;
 }

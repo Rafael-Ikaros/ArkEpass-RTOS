@@ -7,7 +7,8 @@
 ### 新增特性
 - **内置隔离式物理安全密钥（类 YubiKey 5 + 离线硬件账户密码库）**：
   - **纯 HID 复合设备与双协议栈**：新增独立内置应用「安全密钥」（`port/epass_apps/fido_key_rtos.c`），进入后自动切换为纯双接口 USB HID 复合设备（Interface 0 为 FIDO2 `CTAPHID`，Interface 1 为标准 HID Boot 键盘，零 EPM/CDC/RNDIS/MTP 暴露）；完整实现 FIDO2 / Passkey（CTAP2.1 `hmac-secret`、`credProtect`、`CredentialManagement 0x0A/0x41`）与 `U2F_V2` 兼容协议，支持 Chrome / Edge 原生通行密钥管理与 RFC 6979 确定性 P-256 签名。
-  - **零信任加密保险库与防暴力破解**：采用 `PBKDF2-HMAC-SHA256`（60,000 轮）+ 16 字节芯片 SPI-NAND UID 绑定 + `AES-256-GCM` 认证加密存储 `vault.bin`（Vault v2 自动平滑兼容旧 v1 库）；内置 8 次错误 PIN 自动全零覆写销毁与 Base32 + CRC16 离线纸质恢复码机制。
+  - **RFC 9106 Argon2id v1.3 内存硬抗 GPU 密钥派生与零信任保险库**：内置零依赖纯 C **RFC 9106 Argon2id v1.3**（通过 §5.3 官方测试向量，工作块全堆分配且栈占用 `< 512 B`），64 MiB 设备默认 `8 MiB × 3 轮`（600 MHz ARM926 实测解锁 `< 1 秒`），32 MiB 设备内存紧张时自动降级 `4 MiB × 4 轮`；结合 16 字节芯片 SPI-NAND UID 与 `AES-256-GCM` 认证加密存储 `vault.bin`（Vault v3）与跨设备备份 `passvault.enc`（v2），旧版 PBKDF2 库首次解锁自动无感迁移升级且数据零丢失；内置 8 次错误口令自动全零覆写销毁与 Base32 + CRC16 离线纸质恢复码机制。
+  - **可选「字母 + 数字 + 符号」增强口令模式（6~24 位）**：保留默认 3×4 乱序防肩窥纯数字拨号盘的同时，支持一键切换全屏 6 列字母/数字/符号触控感键盘（6~24 位）；口令类型自动记忆于密文头并在下次解锁直达对应键盘，100% 兼容 Windows Hello / Chrome CTAP2 UTF-8 PIN 弹窗。
   - **64 组离线硬件账户密码库与免插件自动填表**：新增 `port/fido/fido_passvault.{h,c}`（独立密文 `1:/fido/passvault.bin`），支持「账号 → Tab（120 ms 焦点切换）→ 密码 → 回车」一键自动填表登录、5 秒防肩窥屏幕明文查看（超时或按任意键立即清屏擦除）、Chrome / Edge / Bitwarden / KeePass CSV 与管道符 TXT 一次性批量导入（导入后立即全零覆写 + `f_sync` + `f_unlink` 销毁明文文件），以及不绑本机 UID 的跨设备主 PIN 加密备份/恢复（`passvault.enc`）。
   - **8 组静态高熵密码槽与 TOTP / HOTP 双模验证码**：支持基于多源硬件熵池无偏拒采样生成 32~64 位静态高熵密码并通过 USB HID 键盘一键键入；统一支持 RFC 6238 TOTP（30s 彩色倒计时条）与 RFC 4226 HOTP（计数器自增加密落盘），均支持一键键盘键入与 `totp_import.txt` 导入后自动销毁明文。
   - **360×640 满屏硬件钱包 UI 与全量硬件安全锁**：采用硬件钱包美学满屏布局（顶部 40px 隔离状态栏、底部常驻 4 键胶囊导航条、Hero 盾牌卡 + `WINK` 寻呼青色闪烁、全屏 3×4 超大乱序防肩窥 PIN 拨号盘与全屏置顶 25s 防钓鱼域名确认弹窗）；激活硬件安全模式期间通过强符号全局锁死 `UART0` 串口 CLI、全部 LwIP HTTP 接口与远程按键注入，退出或 3 分钟无操作自动锁屏时彻底 `zeroize` 全部 RAM 敏感缓存并恢复原 USB 模式。

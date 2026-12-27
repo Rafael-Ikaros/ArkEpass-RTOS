@@ -71,7 +71,9 @@ extern bool hal_freertos_stop_requested(void);
 #define FK_TEXT_MUTED   0x64748BU
 
 #define FK_PIN_MIN_LEN         6U
-#define FK_PIN_MAX_LEN         12U
+#define FK_PIN_NUM_MAX_LEN     12U
+#define FK_PASSPHRASE_MAX_LEN  24U
+#define FK_PIN_MAX_LEN         FK_PASSPHRASE_MAX_LEN
 #define FK_ENTROPY_TARGET_TAPS 16
 #define FK_IDLE_LOCK_US        (180ULL * 1000000ULL) /* 3 minutes auto-lock */
 #define FK_CONFIRM_TIMEOUT_MS  25000U
@@ -166,8 +168,10 @@ typedef struct {
     uint64_t             entropy_last_dt;
     uint32_t             entropy_mix_hash;
 
-    /* Shuffled 0-9 PIN pad state (0..9 digits, 10=DEL, 11=OK) */
+    /* Dual-mode PIN / Passphrase keyboard state */
     fk_pin_mode_t        pin_mode;
+    bool                 pin_use_passphrase;
+    int                  pin_charset_tab; /* 0:a-z, 1:A-Z, 2:0-9, 3:!@# */
     uint8_t              pin_map[10];
     int                  pin_cursor;
     char                 pin_buf[FK_PIN_MAX_LEN + 1];
@@ -463,12 +467,25 @@ static void fk_show_msg(fido_ui_ctx_t *c, const char *title, const char *body,
     c->view = FK_VIEW_MESSAGE;
 }
 
+static const char *const k_fk_pp_sets[4] = {
+    "abcdefghijklmnopqrstuvwxyz",
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "0123456789",
+    "!@#$%^&*_-+=?",
+};
+
+static size_t fk_pin_active_max_len(const fido_ui_ctx_t *c)
+{
+    return c->pin_use_passphrase ? FK_PASSPHRASE_MAX_LEN : FK_PIN_NUM_MAX_LEN;
+}
+
 static void fk_enter_pin_view(fido_ui_ctx_t *c, fk_pin_mode_t mode)
 {
     c->pin_mode = mode;
     fk_clear_pin_input(c);
     c->pin_err[0] = '\0';
     fk_shuffle_pin_pad(c);
+    c->pin_charset_tab = 0;
     if (mode == FK_PIN_UNLOCK) {
         int r = FIDO_VAULT_MAX_RETRIES;
         if (fido_vault_get_retries(FIDO_VAULT_DEFAULT_PATH, c->uid16, &r) == FIDO_OK) {
@@ -476,6 +493,17 @@ static void fk_enter_pin_view(fido_ui_ctx_t *c, fk_pin_mode_t mode)
         } else {
             c->unlock_retries = FIDO_VAULT_MAX_RETRIES;
         }
+        c->pin_use_passphrase = fido_vault_peek_is_passphrase(FIDO_VAULT_DEFAULT_PATH, c->uid16);
+        c->pin_cursor = c->pin_use_passphrase ? 5 : 0;
+    } else if (mode == FK_PIN_CHANGE_OLD) {
+        c->pin_use_passphrase = ((c->vault.hdr.flags & FIDO_VAULT_FLAG_PASSPHRASE) != 0U);
+        c->pin_cursor = c->pin_use_passphrase ? 5 : 0;
+    } else if (mode == FK_PIN_CREATE_1 || mode == FK_PIN_RESTORE_1 || mode == FK_PIN_CHANGE_NEW_1) {
+        c->pin_use_passphrase = false;
+        c->pin_cursor = 0;
+    } else {
+        /* Confirmation step inherits current mode */
+        c->pin_cursor = c->pin_use_passphrase ? 5 : 0;
     }
     c->view = FK_VIEW_PIN;
 }
@@ -1040,142 +1068,239 @@ static void fk_render_view(fido_ui_ctx_t *c);
 
 static void fk_render_pin_page(fido_ui_ctx_t *c, int inner_w, int sc)
 {
-    const char *title = "输入主 PIN 解锁";
+    const bool pp = c->pin_use_passphrase;
+    const size_t max_len = fk_pin_active_max_len(c);
+    const char *title = pp ? "输入增强口令解锁" : "输入主 PIN 解锁";
     char sub[128];
     sub[0] = '\0';
     bool show_retry_bar = (c->pin_mode == FK_PIN_UNLOCK);
 
     switch (c->pin_mode) {
     case FK_PIN_UNLOCK:
-        title = "输入主 PIN 解锁";
+        title = pp ? "输入增强口令解锁" : "输入主 PIN 解锁";
         snprintf(sub, sizeof(sub), "剩余 %d/8 次 · 归零自动销毁密钥库", c->unlock_retries);
         break;
     case FK_PIN_CREATE_1:
-        title = "设置 6~12 位主 PIN (1/2)";
-        snprintf(sub, sizeof(sub), "将结合硬件 UID 与 PBKDF2 60,000 轮加密");
+        title = pp ? "设置增强口令 (1/2)" : "设置 6~12 位主 PIN (1/2)";
+        snprintf(sub, sizeof(sub), "Argon2id (8 MiB × 3 轮 · 抗GPU) + 芯片 UID 加密");
         break;
     case FK_PIN_CREATE_2:
-        title = "再次输入主 PIN 确认 (2/2)";
-        snprintf(sub, sizeof(sub), "请确认与第一次输入的数字 PIN 完全一致");
+        title = pp ? "再次输入增强口令确认 (2/2)" : "再次输入主 PIN 确认 (2/2)";
+        snprintf(sub, sizeof(sub), "请确认与第一次输入的口令完全一致");
         break;
     case FK_PIN_RESTORE_1:
-        title = "恢复密钥库：设新 PIN (1/2)";
-        snprintf(sub, sizeof(sub), "纸质恢复码已校验通过，请设 6~12 位新 PIN");
+        title = pp ? "恢复库：设增强口令 (1/2)" : "恢复密钥库：设新 PIN (1/2)";
+        snprintf(sub, sizeof(sub), "纸质恢复码已校验通过 · Argon2id 8 MiB 加密");
         break;
     case FK_PIN_RESTORE_2:
-        title = "恢复密钥库：确认新 PIN (2/2)";
-        snprintf(sub, sizeof(sub), "请再次输入新 PIN 以重建加密保险库");
+        title = pp ? "恢复库：确认增强口令 (2/2)" : "恢复密钥库：确认新 PIN (2/2)";
+        snprintf(sub, sizeof(sub), "请再次输入口令以重建加密保险库");
         break;
     case FK_PIN_CHANGE_OLD:
-        title = "修改主 PIN：验证原 PIN";
-        snprintf(sub, sizeof(sub), "请先输入当前正在使用的解锁 PIN");
+        title = pp ? "修改口令：验证原口令" : "修改主 PIN：验证原 PIN";
+        snprintf(sub, sizeof(sub), "请先输入当前正在使用的解锁口令");
         break;
     case FK_PIN_CHANGE_NEW_1:
-        title = "修改主 PIN：输入新 PIN (1/2)";
-        snprintf(sub, sizeof(sub), "请输入 6~12 位新数字 PIN");
+        title = pp ? "修改口令：输入新口令 (1/2)" : "修改主 PIN：输入新 PIN (1/2)";
+        snprintf(sub, sizeof(sub), pp ? "支持 6~24 位字母+数字+符号增强口令" : "请输入 6~12 位数字 PIN（可切增强口令）");
         break;
     case FK_PIN_CHANGE_NEW_2:
-        title = "修改主 PIN：确认新 PIN (2/2)";
-        snprintf(sub, sizeof(sub), "请再次输入新 PIN 完成重新加密");
+        title = pp ? "修改口令：确认新口令 (2/2)" : "修改主 PIN：确认新 PIN (2/2)";
+        snprintf(sub, sizeof(sub), "请再次输入新口令完成 Argon2id 重新加密");
         break;
     }
 
-    /* 1. Top security info card (94px) */
-    lv_obj_t *top = fk_box(c->body, inner_w, 94 * sc, FK_BG_CARD,
+    /* 1. Top security info card (80px) */
+    lv_obj_t *top = fk_box(c->body, inner_w, 80 * sc, FK_BG_CARD,
                            (show_retry_bar && c->unlock_retries <= 3) ? FK_RED : FK_BORDER, sc, 10 * sc);
     lv_obj_set_flex_flow(top, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_hor(top, 12 * sc, 0);
-    lv_obj_set_style_pad_ver(top, 10 * sc, 0);
-    lv_obj_set_style_pad_row(top, 6 * sc, 0);
+    lv_obj_set_style_pad_ver(top, 8 * sc, 0);
+    lv_obj_set_style_pad_row(top, 4 * sc, 0);
 
-    fk_lbl(top, title, fk_ftitle(17), FK_ACCENT, inner_w - 24 * sc);
+    fk_lbl(top, title, fk_ftitle(16), pp ? FK_PURPLE : FK_ACCENT, inner_w - 24 * sc);
     uint32_t scol = (show_retry_bar && c->unlock_retries <= 3) ? FK_RED : FK_AMBER;
-    fk_lbl(top, sub, fk_fbody(12), scol, inner_w - 24 * sc);
+    fk_lbl(top, sub, fk_fbody(11), scol, inner_w - 24 * sc);
 
-    /* Remaining retries bar (or KDF security bar on create/change) */
     int bar_w = inner_w - 24 * sc;
-    lv_obj_t *tr = fk_box(top, bar_w, 8 * sc, FK_BG_MAIN, 0, 0, 4 * sc);
+    lv_obj_t *tr = fk_box(top, bar_w, 7 * sc, FK_BG_MAIN, 0, 0, 4 * sc);
     int fill_w = show_retry_bar ? ((bar_w * c->unlock_retries) / (int)FIDO_VAULT_MAX_RETRIES) : bar_w;
     if (fill_w < 0) fill_w = 0;
     uint32_t bar_col = show_retry_bar
                        ? (c->unlock_retries <= 2 ? FK_RED : (c->unlock_retries <= 5 ? FK_AMBER : FK_GREEN))
-                       : FK_ACCENT;
-    (void)fk_box(tr, fill_w, 8 * sc, bar_col, 0, 0, 4 * sc);
+                       : (pp ? FK_PURPLE : FK_ACCENT);
+    (void)fk_box(tr, fill_w, 7 * sc, bar_col, 0, 0, 4 * sc);
 
-    /* 2. Large masked PIN display slot (70px) */
-    lv_obj_t *slot = fk_box(c->body, inner_w, 70 * sc, FK_BG_HDR, FK_ACCENT, sc, 10 * sc);
+    /* 2. Large masked PIN / Passphrase display slot (58px) */
+    lv_obj_t *slot = fk_box(c->body, inner_w, 58 * sc, FK_BG_HDR, pp ? FK_PURPLE : FK_ACCENT, sc, 10 * sc);
     lv_obj_set_flex_flow(slot, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(slot, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_hor(slot, 12 * sc, 0);
-    lv_obj_set_style_pad_row(slot, 4 * sc, 0);
+    lv_obj_set_style_pad_row(slot, 2 * sc, 0);
 
     lv_obj_t *drow = lv_obj_create(slot);
     lv_obj_remove_style_all(drow);
-    lv_obj_set_size(drow, inner_w - 24 * sc, 34 * sc);
+    lv_obj_set_size(drow, inner_w - 24 * sc, 28 * sc);
     lv_obj_set_flex_flow(drow, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(drow, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_scrollable(drow, false);
 
-    char dots[96];
+    char dots[128];
     dots[0] = '\0';
-    size_t show_n = (c->pin_len > 6U) ? c->pin_len : 6U;
+    size_t disp_n = (c->pin_len > 6U) ? c->pin_len : 6U;
+    if (disp_n > 14U) disp_n = 14U;
     size_t dp = 0;
-    for (size_t i = 0; i < show_n && dp + 5U < sizeof(dots); i++) {
+    for (size_t i = 0; i < disp_n && dp + 5U < sizeof(dots); i++) {
         const char *sym = (i < c->pin_len) ? "●" : "○";
         if (i > 0) dots[dp++] = ' ';
         size_t sl = strlen(sym);
         memcpy(dots + dp, sym, sl);
         dp += sl;
     }
+    if (c->pin_len > 14U && dp + 4U < sizeof(dots)) {
+        dots[dp++] = '+';
+    }
     dots[dp] = '\0';
-    fk_lbl(drow, dots, fk_ftitle(22), c->pin_len > 0U ? FK_TEXT_PRI : FK_TEXT_MUTED, 0);
+    fk_lbl(drow, dots, fk_ftitle(c->pin_len > 10U ? 16 : 20),
+           c->pin_len > 0U ? FK_TEXT_PRI : FK_TEXT_MUTED, 0);
 
-    char cnt_txt[16];
-    snprintf(cnt_txt, sizeof(cnt_txt), "%u/%u", (unsigned)c->pin_len, (unsigned)FK_PIN_MAX_LEN);
-    fk_lbl(drow, cnt_txt, fk_ftitle(13), FK_ACCENT, 0);
+    char cnt_txt[20];
+    snprintf(cnt_txt, sizeof(cnt_txt), "%u/%u", (unsigned)c->pin_len, (unsigned)max_len);
+    fk_lbl(drow, cnt_txt, fk_ftitle(13), pp ? FK_PURPLE : FK_ACCENT, 0);
 
     c->pin_status_lbl = fk_lbl(slot,
-                               c->pin_err[0] ? c->pin_err : "防肩窥乱序拨号盘 · 每次进入随机洗牌",
+                               c->pin_err[0] ? c->pin_err
+                                             : (pp ? "增强口令模式 · 6~24 位字母/数字/符号"
+                                                   : "防肩窥乱序数字盘 · 可切字母+符号增强口令"),
                                fk_fbody(11), c->pin_err[0] ? FK_RED : FK_TEXT_SEC,
                                inner_w - 24 * sc);
 
-    /* 3. Full-screen 3x4 giant keypad (4 rows x 82px + 3x9px gaps = 355px) */
-    lv_obj_t *grid = lv_obj_create(c->body);
-    lv_obj_remove_style_all(grid);
-    lv_obj_set_size(grid, inner_w, 358 * sc);
-    lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
-    lv_obj_set_style_pad_row(grid, 9 * sc, 0);
-    lv_obj_set_style_pad_column(grid, 9 * sc, 0);
-    lv_obj_set_scrollable(grid, false);
+    if (!pp) {
+        /* 3A. Mode switch toggle bar (cursor 12, height 34px) */
+        bool sw_sel = (c->pin_cursor == 12);
+        lv_obj_t *sw = fk_box(c->body, inner_w, 34 * sc,
+                              sw_sel ? FK_PURPLE_BG : FK_BG_CARD_ALT,
+                              sw_sel ? FK_PURPLE : FK_BORDER, sw_sel ? (2 * sc) : sc, 8 * sc);
+        lv_obj_set_flex_flow(sw, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(sw, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        fk_lbl(sw, "⇄ 切换：字母+数字+符号增强口令 (6~24位)", fk_ftitle(12),
+               sw_sel ? FK_PURPLE : FK_TEXT_SEC, 0);
 
-    int cell_w = (inner_w - 18 * sc) / 3;
-    int cell_h = 82 * sc;
-    for (int i = 0; i < 12; i++) {
-        bool sel = (i == c->pin_cursor);
-        uint32_t bg = sel ? FK_BG_SEL_CYAN : FK_BG_CARD;
-        uint32_t bd = sel ? FK_CYAN : FK_BORDER;
-        uint32_t tc = FK_TEXT_PRI;
-        char ktxt[16];
-        if (i < 10) {
-            snprintf(ktxt, sizeof(ktxt), "%u", (unsigned)c->pin_map[i]);
-        } else if (i == 10) {
-            snprintf(ktxt, sizeof(ktxt), "退格");
-            if (!sel) bg = FK_AMBER_BG;
-            tc = FK_AMBER;
-            if (!sel) bd = 0x5C4018U;
-        } else {
-            snprintf(ktxt, sizeof(ktxt), "确认");
-            if (!sel) bg = FK_GREEN_BG;
-            tc = FK_GREEN;
-            if (!sel) bd = 0x1D5C3AU;
+        /* 4A. Full-screen 3x4 giant shuffled keypad (4 rows x 79px + 3x8px gaps = 340px) */
+        lv_obj_t *grid = lv_obj_create(c->body);
+        lv_obj_remove_style_all(grid);
+        lv_obj_set_size(grid, inner_w, 344 * sc);
+        lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
+        lv_obj_set_style_pad_row(grid, 8 * sc, 0);
+        lv_obj_set_style_pad_column(grid, 9 * sc, 0);
+        lv_obj_set_scrollable(grid, false);
+
+        int cell_w = (inner_w - 18 * sc) / 3;
+        int cell_h = 79 * sc;
+        for (int i = 0; i < 12; i++) {
+            bool sel = (i == c->pin_cursor);
+            uint32_t bg = sel ? FK_BG_SEL_CYAN : FK_BG_CARD;
+            uint32_t bd = sel ? FK_CYAN : FK_BORDER;
+            uint32_t tc = FK_TEXT_PRI;
+            char ktxt[16];
+            if (i < 10) {
+                snprintf(ktxt, sizeof(ktxt), "%u", (unsigned)c->pin_map[i]);
+            } else if (i == 10) {
+                snprintf(ktxt, sizeof(ktxt), "退格");
+                if (!sel) bg = FK_AMBER_BG;
+                tc = FK_AMBER;
+                if (!sel) bd = 0x5C4018U;
+            } else {
+                snprintf(ktxt, sizeof(ktxt), "确认");
+                if (!sel) bg = FK_GREEN_BG;
+                tc = FK_GREEN;
+                if (!sel) bd = 0x1D5C3AU;
+            }
+            lv_obj_t *btn = fk_box(grid, cell_w, cell_h, bg, bd, sel ? (2 * sc) : sc, 12 * sc);
+            lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_ROW);
+            lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+            fk_lbl(btn, ktxt, (i < 10) ? fk_ftitle(28) : fk_ftitle(18), tc, 0);
         }
-        lv_obj_t *btn = fk_box(grid, cell_w, cell_h, bg, bd, sel ? (2 * sc) : sc, 12 * sc);
-        lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        fk_lbl(btn, ktxt, (i < 10) ? fk_ftitle(28) : fk_ftitle(18), tc, 0);
+    } else {
+        /* 3B. Charset tab switcher row + [数字盘] toggle (cursor 0..4, height 36px) */
+        static const char *const k_tab_lbl[5] = { "a-z", "A-Z", "0-9", "!@#", "数字盘" };
+        lv_obj_t *trow = lv_obj_create(c->body);
+        lv_obj_remove_style_all(trow);
+        lv_obj_set_size(trow, inner_w, 36 * sc);
+        lv_obj_set_flex_flow(trow, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(trow, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_scrollable(trow, false);
+
+        int tw = (inner_w - 20 * sc) / 5;
+        for (int ti = 0; ti < 5; ti++) {
+            bool cur_sel = (c->pin_cursor == ti);
+            bool tab_act = (ti < 4 && ti == c->pin_charset_tab);
+            uint32_t bg = cur_sel ? FK_BG_SEL_CYAN : (tab_act ? FK_PURPLE_BG : FK_BG_CARD);
+            uint32_t bd = cur_sel ? FK_CYAN : (tab_act ? FK_PURPLE : FK_BORDER);
+            uint32_t tc = (ti == 4) ? FK_ACCENT : (tab_act ? FK_PURPLE : FK_TEXT_PRI);
+            lv_obj_t *tb = fk_box(trow, tw, 34 * sc, bg, bd, (cur_sel || tab_act) ? (2 * sc) : sc, 8 * sc);
+            lv_obj_set_flex_flow(tb, LV_FLEX_FLOW_ROW);
+            lv_obj_set_flex_align(tb, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+            fk_lbl(tb, k_tab_lbl[ti], fk_ftitle(12), tc, 0);
+        }
+
+        /* 4B. High-density 6-column tactile keyboard grid (height 280px, 52x52px+ cells) */
+        const char *charset = k_fk_pp_sets[c->pin_charset_tab & 3];
+        int nchars = (int)strlen(charset);
+        lv_obj_t *grid = lv_obj_create(c->body);
+        lv_obj_remove_style_all(grid);
+        lv_obj_set_size(grid, inner_w, 280 * sc);
+        lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
+        lv_obj_set_style_pad_row(grid, 5 * sc, 0);
+        lv_obj_set_style_pad_column(grid, 4 * sc, 0);
+        lv_obj_set_scrollable(grid, false);
+
+        int cols = (nchars <= 13) ? 5 : 6;
+        int cell_w = (inner_w - (cols - 1) * 4 * sc) / cols; /* 52px for 6 cols, 64px for 5 cols */
+        int rows = (nchars + cols - 1) / cols;
+        int cell_h = (280 * sc - (rows - 1) * 5 * sc) / rows;
+        if (cell_h < 52 * sc) cell_h = 52 * sc;
+        if (cell_h > 88 * sc) cell_h = 88 * sc;
+
+        for (int i = 0; i < nchars; i++) {
+            bool sel = (c->pin_cursor == 5 + i);
+            char sym[2] = { charset[i], '\0' };
+            lv_obj_t *btn = fk_box(grid, cell_w, cell_h,
+                                   sel ? FK_BG_SEL_CYAN : FK_BG_CARD,
+                                   sel ? FK_CYAN : FK_BORDER,
+                                   sel ? (2 * sc) : sc, 9 * sc);
+            lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_ROW);
+            lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+            fk_lbl(btn, sym, fk_ftitle(nchars <= 13 ? 22 : 18), sel ? FK_CYAN : FK_TEXT_PRI, 0);
+        }
+
+        /* 5B. Bottom full-width oversized [退格] & [确认] action bar (height 58px) */
+        lv_obj_t *arow = lv_obj_create(c->body);
+        lv_obj_remove_style_all(arow);
+        lv_obj_set_size(arow, inner_w, 58 * sc);
+        lv_obj_set_flex_flow(arow, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(arow, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_scrollable(arow, false);
+
+        int aw = (inner_w - 8 * sc) / 2;
+        bool del_sel = (c->pin_cursor == 5 + nchars);
+        bool ok_sel  = (c->pin_cursor == 5 + nchars + 1);
+        lv_obj_t *db = fk_box(arow, aw, 56 * sc,
+                              del_sel ? FK_BG_SEL_CYAN : FK_AMBER_BG,
+                              del_sel ? FK_CYAN : FK_AMBER, 2 * sc, 10 * sc);
+        lv_obj_set_flex_flow(db, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(db, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        fk_lbl(db, "退格删除", fk_ftitle(16), FK_AMBER, 0);
+
+        lv_obj_t *ob = fk_box(arow, aw, 56 * sc,
+                              ok_sel ? FK_BG_SEL_CYAN : FK_GREEN_BG,
+                              ok_sel ? FK_CYAN : FK_GREEN, 2 * sc, 10 * sc);
+        lv_obj_set_flex_flow(ob, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(ob, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        fk_lbl(ob, "确认提交", fk_ftitle(16), FK_GREEN, 0);
     }
 
-    fk_set_nav(c, "1 ←", "2 →", "3 输入", FK_CYAN_BG, FK_CYAN,
+    fk_set_nav(c, "1 ←", "2 →", "3 选择", FK_CYAN_BG, FK_CYAN,
                c->pin_len > 0U ? "4 退格" : "4 返回", FK_BG_CARD, FK_TEXT_SEC);
 }
 
@@ -1764,13 +1889,13 @@ static void fk_render_view(fido_ui_ctx_t *c)
         lv_obj_set_flex_flow(pr, LV_FLEX_FLOW_ROW);
         lv_obj_set_style_pad_column(pr, 5 * sc, 0);
         lv_obj_set_scrollable(pr, false);
-        fk_pill(pr, "PBKDF2 60K", FK_CYAN_BG, FK_CYAN, sc);
+        fk_pill(pr, "Argon2id 8M", FK_CYAN_BG, FK_CYAN, sc);
         fk_pill(pr, "AES-256-GCM", FK_GREEN_BG, FK_GREEN, sc);
         fk_pill(pr, "UID 绑定", FK_PURPLE_BG, FK_PURPLE, sc);
         fk_pill(pr, "串口硬隔离", FK_AMBER_BG, FK_AMBER, sc);
         fk_lbl(hero,
-               "尚未初始化本地加密保险库。\n"
-               "支持 CTAP2.1 Passkey、hmac-secret、U2F、TOTP/HOTP 与 8 槽静态高熵密码，私钥永不出设备。",
+               "KDF: Argon2id (8 MiB × 3 轮 · 抗GPU)，支持纯数字与字母符号增强口令。\n"
+               "集成 CTAP2.1 Passkey、64 账户密码库、TOTP/HOTP 与 8 槽静态高熵密码。",
                fk_fbody(12), FK_TEXT_SEC, inner_w - 28 * sc);
 
         /* 3 large 114px onboarding cards */
@@ -2107,18 +2232,24 @@ static void fk_render_view(fido_ui_ctx_t *c)
         lv_obj_set_style_pad_ver(top, 12 * sc, 0);
         lv_obj_set_style_pad_row(top, 6 * sc, 0);
         fk_lbl(top, "安全中心与离线备份", fk_ftitle(18), FK_AMBER, inner_w - 28 * sc);
-        fk_lbl(top,
-               "Vault v2 · PBKDF2-HMAC-SHA256 (60,000 轮) + AES-256-GCM\n"
-               "连续输错 8 次 PIN 将自动全零覆写删除 vault.bin；退出时自动清零 RAM 并恢复原 USB。",
-               fk_fbody(12), FK_TEXT_SEC, inner_w - 28 * sc);
+        uint32_t a2_mib = fido_vault_get_argon2_mem_mib(&c->vault);
+        uint32_t a2_it  = c->vault.hdr.kdf_iters ? c->vault.hdr.kdf_iters : FIDO_VAULT_ARGON2_DEFAULT_ITERS;
+        char kdf_desc[224];
+        snprintf(kdf_desc, sizeof(kdf_desc),
+                 "KDF: Argon2id (%lu MiB × %lu 轮 · 抗GPU) + AES-256-GCM\n"
+                 "当前口令模式：%s · 8 次错 PIN 自动覆写销毁 vault.bin。",
+                 (unsigned long)(a2_mib ? a2_mib : FIDO_VAULT_ARGON2_DEFAULT_MIB),
+                 (unsigned long)a2_it,
+                 (c->vault.hdr.flags & FIDO_VAULT_FLAG_PASSPHRASE) ? "增强口令" : "乱序数字 PIN");
+        fk_lbl(top, kdf_desc, fk_fbody(12), FK_TEXT_SEC, inner_w - 28 * sc);
 
         const char *st[3] = {
-            "1. 修改主解锁 PIN",
+            "1. 修改主 PIN / 切换增强口令",
             "2. 查看离线纸质恢复码",
             "3. 彻底销毁并重置密钥库",
         };
         const char *ss[3] = {
-            "验证原 PIN 后以全新随机盐值重新加密整个保险库",
+            "支持自由切换纯数字 PIN 与 6~24 位字母符号增强口令 (Argon2id)",
             "二次确认后分 4 行大字显示 55 位 Base32+CRC16 恢复码",
             "高危：全零覆写删除 vault.bin 并清空全部 Passkey/OTP/密码槽",
         };
@@ -2206,7 +2337,7 @@ static void fk_submit_pin(fido_ui_ctx_t *c)
             return;
         }
         if (c->pin_status_lbl) {
-            lv_label_set_text(c->pin_status_lbl, "正在 PBKDF2 60,000 轮派生密钥...");
+            lv_label_set_text(c->pin_status_lbl, "正在运行 Argon2id (8MB 抗GPU)...");
             lv_obj_set_style_text_color(c->pin_status_lbl, lv_color_hex(FK_CYAN), 0);
             lv_timer_handler();
         }
@@ -2248,8 +2379,11 @@ static void fk_submit_pin(fido_ui_ctx_t *c)
     }
 
     if (c->pin_mode == FK_PIN_CREATE_1 || c->pin_mode == FK_PIN_RESTORE_1 || c->pin_mode == FK_PIN_CHANGE_NEW_1) {
-        if (c->pin_len < FK_PIN_MIN_LEN || c->pin_len > FK_PIN_MAX_LEN) {
-            snprintf(c->pin_err, sizeof(c->pin_err), "PIN 需为 %u~%u 位数字", FK_PIN_MIN_LEN, FK_PIN_MAX_LEN);
+        size_t lim = fk_pin_active_max_len(c);
+        if (c->pin_len < FK_PIN_MIN_LEN || c->pin_len > lim) {
+            snprintf(c->pin_err, sizeof(c->pin_err),
+                     c->pin_use_passphrase ? "增强口令需为 %u~%u 位字符" : "PIN 需为 %u~%u 位数字",
+                     FK_PIN_MIN_LEN, (unsigned)lim);
             fk_render_view(c);
             return;
         }
@@ -2265,7 +2399,7 @@ static void fk_submit_pin(fido_ui_ctx_t *c)
 
     if (c->pin_mode == FK_PIN_CHANGE_OLD) {
         if (c->pin_len < 4U) {
-            fk_str_copy(c->pin_err, sizeof(c->pin_err), "请输入当前有效 PIN");
+            fk_str_copy(c->pin_err, sizeof(c->pin_err), "请输入当前有效口令");
             fk_render_view(c);
             return;
         }
@@ -2280,22 +2414,23 @@ static void fk_submit_pin(fido_ui_ctx_t *c)
     if (c->pin_len != c->pin_first_len || memcmp(c->pin_buf, c->pin_first, c->pin_len) != 0) {
         fk_clear_pin_input(c);
         fk_shuffle_pin_pad(c);
-        fk_str_copy(c->pin_err, sizeof(c->pin_err), "两次输入的 PIN 不一致，请重新输入");
+        fk_str_copy(c->pin_err, sizeof(c->pin_err), "两次输入的口令不一致，请重新输入");
         fk_render_view(c);
         return;
     }
 
     if (c->pin_status_lbl) {
-        lv_label_set_text(c->pin_status_lbl, "正在 PBKDF2 60,000 轮加密保存...");
+        lv_label_set_text(c->pin_status_lbl, "正在运行 Argon2id (8MB 抗GPU)...");
         lv_obj_set_style_text_color(c->pin_status_lbl, lv_color_hex(FK_CYAN), 0);
         lv_timer_handler();
     }
 
     if (c->pin_mode == FK_PIN_CHANGE_NEW_2) {
         xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
-        int rc = fido_vault_change_pin_len(&c->vault,
-                                           c->pin_old, c->pin_old_len,
-                                           c->pin_buf, c->pin_len);
+        int rc = fido_vault_change_pin_ex(&c->vault,
+                                          c->pin_old, c->pin_old_len,
+                                          c->pin_buf, c->pin_len,
+                                          c->pin_use_passphrase);
         if (rc == FIDO_OK) {
             memcpy(c->session_pin, c->pin_buf, c->pin_len + 1U);
             c->session_pin_len = c->pin_len;
@@ -2303,11 +2438,11 @@ static void fk_submit_pin(fido_ui_ctx_t *c)
         xSemaphoreGive(c->vault_mtx);
         fk_clear_all_pin_drafts(c);
         if (rc == FIDO_OK) {
-            fk_show_msg(c, "主 PIN 修改成功", "已使用全新随机盐值与 PBKDF2 60,000 轮重新加密保存保险库。",
+            fk_show_msg(c, "主口令修改成功", "已使用全新随机盐值与 Argon2id (抗GPU) 重新加密保存保险库。",
                         FK_GREEN, FK_GREEN_BG, FK_VIEW_SETTINGS);
         } else {
-            fk_show_msg(c, "主 PIN 修改失败",
-                        (rc == FIDO_ERR_BAD_PIN) ? "原 PIN 验证不通过，请核对后重试。" : "写入加密保险库失败。",
+            fk_show_msg(c, "主口令修改失败",
+                        (rc == FIDO_ERR_BAD_PIN) ? "原口令验证不通过，请核对后重试。" : "写入加密保险库失败。",
                         FK_RED, FK_RED_BG, FK_VIEW_SETTINGS);
         }
         fk_render_view(c);
@@ -2316,8 +2451,9 @@ static void fk_submit_pin(fido_ui_ctx_t *c)
 
     const uint8_t *seed_ptr = (c->pin_mode == FK_PIN_RESTORE_2 && c->rec_has_seed) ? c->rec_seed : NULL;
     xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
-    int rc = fido_vault_create(&c->vault, FIDO_VAULT_DEFAULT_PATH, c->uid16,
-                               c->pin_buf, c->pin_len, FIDO_VAULT_DEFAULT_ITERS, seed_ptr);
+    int rc = fido_vault_create_argon2(&c->vault, FIDO_VAULT_DEFAULT_PATH, c->uid16,
+                                      c->pin_buf, c->pin_len, 0U, 0U,
+                                      c->pin_use_passphrase, seed_ptr);
     if (rc == FIDO_OK) {
         (void)fido_vault_export_recovery(c->vault.plain.master_seed, c->rec_text, sizeof(c->rec_text));
         if (c->pv) (void)fido_passvault_open_or_init(c->pv, &c->vault, FIDO_PASSVAULT_DEFAULT_PATH);
@@ -2485,17 +2621,16 @@ static void fk_export_pw_backup(fido_ui_ctx_t *c)
     const mmc_card_info_t *mmc = bsp_mmc_get_info();
     const char *dst = (mmc && mmc->present) ? "0:/fido/passvault.enc" : "1:/fido/passvault.enc";
 
-    fk_show_toast(c, "正在 PBKDF2 60K 加密导出备份...", FK_CYAN, FK_CYAN_BG);
+    fk_show_toast(c, "正在运行 Argon2id (8MB 抗GPU)...", FK_CYAN, FK_CYAN_BG);
     lv_timer_handler();
 
     xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
-    int rc = fido_passvault_export_backup(c->pv, dst, c->session_pin, c->session_pin_len,
-                                          FIDO_VAULT_DEFAULT_ITERS);
+    int rc = fido_passvault_export_backup(c->pv, dst, c->session_pin, c->session_pin_len, 0U);
     xSemaphoreGive(c->vault_mtx);
 
     if (rc == FIDO_OK) {
-        char msg[160];
-        snprintf(msg, sizeof(msg), "已导出 %s\n由主 PIN AES-256-GCM 加密，可跨设备恢复。", dst);
+        char msg[176];
+        snprintf(msg, sizeof(msg), "已导出 %s\n由主口令 Argon2id (抗GPU) + AES-256-GCM 加密，可跨设备恢复。", dst);
         fk_show_msg(c, "加密备份导出成功", msg, FK_GREEN, FK_GREEN_BG, FK_VIEW_PASSVAULT);
         fk_render_view(c);
     } else {
@@ -2746,43 +2881,107 @@ static void fk_handle_key(fido_ui_ctx_t *c, hal_key_t k)
         break;
 
     case FK_VIEW_PIN:
-        if (k == HAL_KEY_1) {
-            c->pin_cursor = (c->pin_cursor + 11) % 12;
-            fk_render_view(c);
-        } else if (k == HAL_KEY_2) {
-            c->pin_cursor = (c->pin_cursor + 1) % 12;
-            fk_render_view(c);
-        } else if (k == HAL_KEY_3) {
-            if (c->pin_cursor < 10) {
-                if (c->pin_len < FK_PIN_MAX_LEN) {
-                    c->pin_buf[c->pin_len++] = (char)('0' + c->pin_map[c->pin_cursor]);
-                    c->pin_buf[c->pin_len] = '\0';
+        if (!c->pin_use_passphrase) {
+            if (k == HAL_KEY_1) {
+                c->pin_cursor = (c->pin_cursor + 12) % 13;
+                fk_render_view(c);
+            } else if (k == HAL_KEY_2) {
+                c->pin_cursor = (c->pin_cursor + 1) % 13;
+                fk_render_view(c);
+            } else if (k == HAL_KEY_3) {
+                if (c->pin_cursor < 10) {
+                    if (c->pin_len < FK_PIN_NUM_MAX_LEN) {
+                        c->pin_buf[c->pin_len++] = (char)('0' + c->pin_map[c->pin_cursor]);
+                        c->pin_buf[c->pin_len] = '\0';
+                        c->pin_err[0] = '\0';
+                    }
+                    fk_render_view(c);
+                } else if (c->pin_cursor == 10) {
+                    if (c->pin_len > 0U) c->pin_buf[--c->pin_len] = '\0';
+                    fk_render_view(c);
+                } else if (c->pin_cursor == 11) {
+                    fk_submit_pin(c);
+                } else {
+                    c->pin_use_passphrase = true;
+                    c->pin_charset_tab = 0;
+                    c->pin_cursor = 5;
                     c->pin_err[0] = '\0';
+                    fk_render_view(c);
                 }
-                fk_render_view(c);
-            } else if (c->pin_cursor == 10) {
-                if (c->pin_len > 0U) c->pin_buf[--c->pin_len] = '\0';
-                fk_render_view(c);
-            } else {
-                fk_submit_pin(c);
-            }
-        } else if (k == HAL_KEY_4) {
-            if (c->pin_len > 0U) {
-                c->pin_buf[--c->pin_len] = '\0';
-                fk_render_view(c);
-            } else {
-                fk_clear_all_pin_drafts(c);
-                if (c->pin_mode == FK_PIN_UNLOCK) {
-                    c->running = false;
-                } else if (c->pin_mode == FK_PIN_CHANGE_OLD ||
-                           c->pin_mode == FK_PIN_CHANGE_NEW_1 ||
-                           c->pin_mode == FK_PIN_CHANGE_NEW_2) {
-                    c->view = FK_VIEW_SETTINGS;
+            } else if (k == HAL_KEY_4) {
+                if (c->pin_len > 0U) {
+                    c->pin_buf[--c->pin_len] = '\0';
                     fk_render_view(c);
                 } else {
-                    c->menu_idx = 0;
-                    c->view = FK_VIEW_ONBOARD;
+                    fk_clear_all_pin_drafts(c);
+                    if (c->pin_mode == FK_PIN_UNLOCK) {
+                        c->running = false;
+                    } else if (c->pin_mode == FK_PIN_CHANGE_OLD ||
+                               c->pin_mode == FK_PIN_CHANGE_NEW_1 ||
+                               c->pin_mode == FK_PIN_CHANGE_NEW_2) {
+                        c->view = FK_VIEW_SETTINGS;
+                        fk_render_view(c);
+                    } else {
+                        c->menu_idx = 0;
+                        c->view = FK_VIEW_ONBOARD;
+                        fk_render_view(c);
+                    }
+                }
+            }
+        } else {
+            const char *charset = k_fk_pp_sets[c->pin_charset_tab & 3];
+            int nchars = (int)strlen(charset);
+            int total_cells = 5 + nchars + 2; /* 0..4 tabs/numpad, 5..5+n-1 chars, +0 DEL, +1 OK */
+            if (k == HAL_KEY_1) {
+                c->pin_cursor = (c->pin_cursor + total_cells - 1) % total_cells;
+                fk_render_view(c);
+            } else if (k == HAL_KEY_2) {
+                c->pin_cursor = (c->pin_cursor + 1) % total_cells;
+                fk_render_view(c);
+            } else if (k == HAL_KEY_3) {
+                if (c->pin_cursor < 4) {
+                    c->pin_charset_tab = c->pin_cursor;
+                    c->pin_cursor = 5;
                     fk_render_view(c);
+                } else if (c->pin_cursor == 4) {
+                    c->pin_use_passphrase = false;
+                    if (c->pin_len > FK_PIN_NUM_MAX_LEN) {
+                        fk_clear_pin_input(c);
+                    }
+                    fk_shuffle_pin_pad(c);
+                    c->pin_err[0] = '\0';
+                    fk_render_view(c);
+                } else if (c->pin_cursor < 5 + nchars) {
+                    if (c->pin_len < FK_PASSPHRASE_MAX_LEN) {
+                        c->pin_buf[c->pin_len++] = charset[c->pin_cursor - 5];
+                        c->pin_buf[c->pin_len] = '\0';
+                        c->pin_err[0] = '\0';
+                    }
+                    fk_render_view(c);
+                } else if (c->pin_cursor == 5 + nchars) {
+                    if (c->pin_len > 0U) c->pin_buf[--c->pin_len] = '\0';
+                    fk_render_view(c);
+                } else {
+                    fk_submit_pin(c);
+                }
+            } else if (k == HAL_KEY_4) {
+                if (c->pin_len > 0U) {
+                    c->pin_buf[--c->pin_len] = '\0';
+                    fk_render_view(c);
+                } else {
+                    fk_clear_all_pin_drafts(c);
+                    if (c->pin_mode == FK_PIN_UNLOCK) {
+                        c->running = false;
+                    } else if (c->pin_mode == FK_PIN_CHANGE_OLD ||
+                               c->pin_mode == FK_PIN_CHANGE_NEW_1 ||
+                               c->pin_mode == FK_PIN_CHANGE_NEW_2) {
+                        c->view = FK_VIEW_SETTINGS;
+                        fk_render_view(c);
+                    } else {
+                        c->menu_idx = 0;
+                        c->view = FK_VIEW_ONBOARD;
+                        fk_render_view(c);
+                    }
                 }
             }
         }

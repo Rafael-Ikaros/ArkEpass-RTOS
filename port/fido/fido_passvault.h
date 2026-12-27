@@ -20,13 +20,14 @@ extern "C" {
  *  - Unbiased CSPRNG strong password generator
  */
 
-#define FIDO_PASSVAULT_MAX            64U
-#define FIDO_PASSVAULT_DEFAULT_PATH   "1:/fido/passvault.bin"
-#define FIDO_PASSVAULT_MAGIC          "EPPW"
-#define FIDO_PASSVAULT_VERSION        1U
-#define FIDO_PASSVAULT_BACKUP_MAGIC   "EPPB"
-#define FIDO_PASSVAULT_BACKUP_VERSION 1U
-#define FIDO_PASSVAULT_GEN_DEFAULT    20U
+#define FIDO_PASSVAULT_MAX               64U
+#define FIDO_PASSVAULT_DEFAULT_PATH      "1:/fido/passvault.bin"
+#define FIDO_PASSVAULT_MAGIC             "EPPW"
+#define FIDO_PASSVAULT_VERSION           1U
+#define FIDO_PASSVAULT_BACKUP_MAGIC      "EPPB"
+#define FIDO_PASSVAULT_BACKUP_VERSION_V1 1U
+#define FIDO_PASSVAULT_BACKUP_VERSION    2U
+#define FIDO_PASSVAULT_GEN_DEFAULT       20U
 
 typedef struct {
     uint8_t used;

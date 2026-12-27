@@ -81,6 +81,7 @@ Allwinner BROM
 | `USB_SVC_MODE_SERIAL` | `1D6B:0102` | CDC 虚拟串口调试 Shell |
 | `USB_SVC_MODE_RNDIS` | `1D6B:0103` | 虚拟网卡（DHCP / 内置 Web / 投屏） |
 | `USB_SVC_MODE_MSC` | `1D6B:0104` | 大容量存储模式 |
+| `USB_SVC_MODE_FIDO` | `1D6B:0204` | 物理安全密钥纯双接口复合 HID（Interface 0 `CTAPHID` `0x81/0x01` + Interface 1 Boot Keyboard `0x82`，零 EPM/CDC/RNDIS/MTP 暴露） |
 
 <details>
 <summary>查看 EPM 24 字节二进制协议头与全部 Opcode（点击展开）</summary>
@@ -105,7 +106,18 @@ Bulk OUT `0x02` / Bulk IN `0x81`，实现于 `port/usb_epm_responder.c`、`tools
 </details>
 
 ### XR819 SDIO Wi-Fi 与 LwIP
-- 位于 `port/wifi/` 与 `port/net_service.c`，提供 5 ms 低抖动 HIF 轮询、`BSS_LOST` 防误杀与 `need_wsm_reset` 硬复位自愈；接入 LwIP 提供 DHCP、内置 HTTP 控制台（`/api/cmd`、`/api/time`、`/api/ota`）、反向网络隧道与无线投屏。
+- 位于 `port/wifi/` 与 `port/net_service.c`，提供 5 ms 低抖动 HIF 轮询、`BSS_LOST` 防误杀与 `need_wsm_reset` 硬复位自愈；接入 LwIP 提供 DHCP、内置 HTTP 控制台（`/api/cmd`、`/api/time`、`/api/ota`）、反向网络隧道与无线投屏（当 `fido_security_lock_is_active()` 为真时，HTTP 入口统一返回 `403 Forbidden`）。
+
+### 隔离式物理安全密钥子系统（`port/fido/`）
+- **`fido_cbor.{h,c}`**：零动态内存 CBOR 编解码器，供 CTAP2 / CTAP2.1 报文收发使用。
+- **`fido_argon2.{h,c}`**：纯 C 零外部依赖 **RFC 7693 BLAKE2b + RFC 9106 Argon2id v1.3** 引擎；工作矩阵与 7 个临时块通过单次 `malloc` 分配（调用栈 `< 512 B`），退出前无条件 `mbedtls_platform_zeroize` 后释放；通过 RFC 9106 §5.3 官方测试向量。
+- **`fido_vault.{h,c}`**：零信任加密主保险库（`1:/fido/vault.bin`，`EPFK` v3，76 B 头部含 `FIDO_VAULT_FLAG_KDF_ARGON2ID` / `FIDO_VAULT_FLAG_PASSPHRASE` 与内存 MiB 编码，受 AES-256-GCM AAD 保护）；支持 8 MiB × 3 轮自适应降级 4 MiB × 4 轮、旧版 PBKDF2 v1/v2 解锁自动无感升级 v3、8 次错口令自毁、Base32+CRC16 纸质恢复码、HKDF-SHA256 + RFC 6979 确定性 P-256 签名、`hmac-secret` 派生、16 条常驻 Passkey、16 条 TOTP/HOTP、8 组静态高熵密码槽，以及全局强符号安全锁 `fido_security_lock_set/is_active()`（同步封锁 `app/cli_shell.c`、`port/net_service.c` 与远程按键注入）。
+- **`fido_passvault.{h,c}`**：独立 64 组离线账户密码库（`1:/fido/passvault.bin`，`EPPW` v1，本地密钥由主库 `master_seed` + 16B UID 经 HKDF 派生）；支持管道 TXT 与 Chrome/Edge/Bitwarden CSV 批量解析，以及不绑本机 UID 的跨设备 Argon2id 加密备份 `passvault.enc`（`EPPB` v2，向后兼容读取 v1 PBKDF2 备份）。
+- **`fido_ctap.{h,c}`**：CTAPHID 分帧重组、`KEEPALIVE(UPNEEDED)` 保活、CTAP2.1（`GetInfo`、`ClientPIN`、`MakeCredential`、`GetAssertion`、`GetNextAssertion`、`hmac-secret`、`credProtect`、`CredentialManagement 0x0A/0x41`、`Reset`、`Selection`）与 `U2F_V2` 完整状态机。
+
+### 云端商店扩展包与客户端分页接口（`tools/flasher_gui/core/`）
+- **`store-apps` `data_packs` 架构**：`index.json` 中每个应用条目支持可选 `data_packs` 数组（区分默认必装基础包与按需勾选扩展包，如 `lilith_pet` 的 13 套主题穿搭），客户端按依赖递归下载、校验 SHA-256 并向用户提示目标存储盘空间。
+- **干员素材库真分页与限流**：`cloud_store.go` 提供 `SnapshotLite`（移除 `/api/state` 心跳中的全量 1,180 条干员数组，改为 `operators_rev` / `installed_ops_sig` 修订号驱动）、`QueryOperatorsPage` 与 6 路预览图并发信号量 + 同 ID 单飞去重；`webui_server.go` 暴露 `GET /api/store/operators/page?kind=&faction=&q=&page=&page_size=` 并将预览图缓存头设为 `Cache-Control: public, max-age=86400`。
 
 ---
 
@@ -113,13 +125,13 @@ Bulk OUT `0x02` / Bulk IN `0x81`，实现于 `port/usb_epm_responder.c`、`tools
 
 | 特性 | 标准版 (`LITE=OFF`) | 精简版 (`LITE=ON`) |
 | --- | --- | --- |
-| 内置应用 | `quick_start`、`system_maintenance` | `bambu_panel`、`usb_cast`、`system_maintenance` |
+| 内置应用 | `quick_start`、`system_maintenance`、`fido_key`（3 款） | `bambu_panel`、`usb_cast`、`system_maintenance`（3 款） |
 | PRTS / MicroPython | 启用 | 裁剪 |
 | `.epapp` 动态应用 | 启用（上限 `32`） | 裁剪 |
 | 主界面按键锁 | 启用 | 裁剪（无物理按键） |
 
 ```bash
-# 1. 宿主单元测试（16 项 ctest）
+# 1. 宿主单元测试（17 项 ctest，含 test_fido_key 10 组 FIDO2/Argon2id/PassVault/安全锁单测）
 cmake -S . -B build-host -G Ninja -DEPASS_BUILD_HOST_TESTS=ON
 cmake --build build-host -j && ctest --test-dir build-host --output-on-failure
 
