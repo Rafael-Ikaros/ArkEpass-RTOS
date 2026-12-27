@@ -40,35 +40,111 @@
 #include "fido_passvault.h"
 #include "fido_vault.h"
 #include "hal_input.h"
+#include "icons.h"
 #include "soft_clock.h"
 #include "ui/font_registry.h"
+#include "ui/ui_theme.h"
 #include "usb_service.h"
 
 extern bool hal_freertos_stop_requested(void);
 
-/* ---- Hardware-Wallet High-Contrast Palette ---- */
-#define FK_BG_MAIN      0x070C14U
-#define FK_BG_HDR       0x0B1220U
-#define FK_BG_CARD      0x111A2AU
-#define FK_BG_CARD_ALT  0x162236U
-#define FK_BG_SEL       0x15364EU
-#define FK_BG_SEL_CYAN  0x133B54U
-#define FK_BORDER       0x24364FU
-#define FK_BORDER_DIM   0x1C2B40U
-#define FK_ACCENT       0x38BDF8U
-#define FK_CYAN         0x22D3EEU
-#define FK_CYAN_BG      0x0D3342U
-#define FK_PURPLE       0xC084FCU
-#define FK_PURPLE_BG    0x2B1844U
-#define FK_GREEN        0x4ADE80U
-#define FK_GREEN_BG     0x113322U
-#define FK_AMBER        0xFBBF24U
-#define FK_AMBER_BG     0x38270DU
-#define FK_RED          0xF87171U
-#define FK_RED_BG       0x3D151AU
-#define FK_TEXT_PRI     0xF8FAFCU
-#define FK_TEXT_SEC     0x94A3B8U
-#define FK_TEXT_MUTED   0x64748BU
+/* ---- Dynamic Theme-Linked Tactical Palette (follows active ui_theme) ---- */
+typedef struct {
+    uint32_t bg_main;
+    uint32_t bg_hdr;
+    uint32_t bg_card;
+    uint32_t bg_card_alt;
+    uint32_t bg_sel;
+    uint32_t bg_sel_cyan;
+    uint32_t border;
+    uint32_t border_dim;
+    uint32_t accent;
+    uint32_t cyan;
+    uint32_t cyan_bg;
+    uint32_t purple;
+    uint32_t purple_bg;
+    uint32_t green;
+    uint32_t green_bg;
+    uint32_t amber;
+    uint32_t amber_bg;
+    uint32_t red;
+    uint32_t red_bg;
+    uint32_t text_pri;
+    uint32_t text_sec;
+    uint32_t text_muted;
+} fk_theme_pal_t;
+
+static fk_theme_pal_t s_fk_pal;
+
+static uint32_t fk_mix_rgb(uint32_t a, uint32_t b, uint32_t pct_b)
+{
+    uint32_t inv = 100U - pct_b;
+    uint32_t r = (((a >> 16) & 0xFFU) * inv + ((b >> 16) & 0xFFU) * pct_b) / 100U;
+    uint32_t g = (((a >> 8)  & 0xFFU) * inv + ((b >> 8)  & 0xFFU) * pct_b) / 100U;
+    uint32_t bl = ((a & 0xFFU) * inv + (b & 0xFFU) * pct_b) / 100U;
+    return (r << 16) | (g << 8) | bl;
+}
+
+static void fk_sync_theme_palette(void)
+{
+    const ui_theme_preset_t *th = ui_theme_current_preset();
+    uint32_t bg   = th->pal[UI_C_BG];
+    uint32_t surf = th->pal[UI_C_SURFACE];
+    uint32_t acc  = th->pal[UI_C_ACCENT];
+    uint32_t sec  = th->accent_secondary ? th->accent_secondary : th->pal[UI_C_INFO];
+    uint32_t grn  = th->pal[UI_C_SUCCESS];
+    uint32_t amb  = th->pal[UI_C_WARNING];
+    uint32_t red  = th->pal[UI_C_DANGER];
+    uint32_t txt  = th->pal[UI_C_TEXT];
+    uint32_t mut  = th->pal[UI_C_MUTED];
+    uint32_t bdr  = th->pal[UI_C_NEUTRAL];
+
+    s_fk_pal.bg_main     = bg;
+    s_fk_pal.bg_hdr      = surf;
+    s_fk_pal.bg_card     = surf;
+    s_fk_pal.bg_card_alt = fk_mix_rgb(surf, bg, th->is_dark ? 35U : 55U);
+    s_fk_pal.bg_sel      = fk_mix_rgb(surf, acc, th->is_dark ? 22U : 16U);
+    s_fk_pal.bg_sel_cyan = fk_mix_rgb(surf, acc, th->is_dark ? 28U : 20U);
+    s_fk_pal.border      = bdr;
+    s_fk_pal.border_dim  = fk_mix_rgb(surf, bdr, 55U);
+    s_fk_pal.accent      = acc;
+    s_fk_pal.cyan        = acc;
+    s_fk_pal.cyan_bg     = fk_mix_rgb(surf, acc, th->is_dark ? 18U : 14U);
+    s_fk_pal.purple      = sec;
+    s_fk_pal.purple_bg   = fk_mix_rgb(surf, sec, th->is_dark ? 18U : 14U);
+    s_fk_pal.green       = grn;
+    s_fk_pal.green_bg    = fk_mix_rgb(surf, grn, th->is_dark ? 18U : 14U);
+    s_fk_pal.amber       = amb;
+    s_fk_pal.amber_bg    = fk_mix_rgb(surf, amb, th->is_dark ? 20U : 15U);
+    s_fk_pal.red         = red;
+    s_fk_pal.red_bg      = fk_mix_rgb(surf, red, th->is_dark ? 20U : 15U);
+    s_fk_pal.text_pri    = txt;
+    s_fk_pal.text_sec    = mut;
+    s_fk_pal.text_muted  = mut;
+}
+
+#define FK_BG_MAIN      (s_fk_pal.bg_main)
+#define FK_BG_HDR       (s_fk_pal.bg_hdr)
+#define FK_BG_CARD      (s_fk_pal.bg_card)
+#define FK_BG_CARD_ALT  (s_fk_pal.bg_card_alt)
+#define FK_BG_SEL       (s_fk_pal.bg_sel)
+#define FK_BG_SEL_CYAN  (s_fk_pal.bg_sel_cyan)
+#define FK_BORDER       (s_fk_pal.border)
+#define FK_BORDER_DIM   (s_fk_pal.border_dim)
+#define FK_ACCENT       (s_fk_pal.accent)
+#define FK_CYAN         (s_fk_pal.cyan)
+#define FK_CYAN_BG      (s_fk_pal.cyan_bg)
+#define FK_PURPLE       (s_fk_pal.purple)
+#define FK_PURPLE_BG    (s_fk_pal.purple_bg)
+#define FK_GREEN        (s_fk_pal.green)
+#define FK_GREEN_BG     (s_fk_pal.green_bg)
+#define FK_AMBER        (s_fk_pal.amber)
+#define FK_AMBER_BG     (s_fk_pal.amber_bg)
+#define FK_RED          (s_fk_pal.red)
+#define FK_RED_BG       (s_fk_pal.red_bg)
+#define FK_TEXT_PRI     (s_fk_pal.text_pri)
+#define FK_TEXT_SEC     (s_fk_pal.text_sec)
+#define FK_TEXT_MUTED   (s_fk_pal.text_muted)
 
 #define FK_PIN_MIN_LEN         6U
 #define FK_PIN_NUM_MAX_LEN     12U
@@ -258,6 +334,18 @@ typedef struct {
 
 static int s_fk_scale = 1;
 
+static const lv_font_t *fk_fdisplay(int sz)
+{
+    const lv_font_t *f = font_get(FONT_DISPLAY, sz * s_fk_scale);
+    return f ? f : lv_font_get_default();
+}
+
+static const lv_font_t *fk_ficon(int sz)
+{
+    const lv_font_t *f = font_get(FONT_ICON, sz * s_fk_scale);
+    return f ? f : lv_font_get_default();
+}
+
 static const lv_font_t *fk_ftitle(int sz)
 {
     const lv_font_t *f = font_get(FONT_TITLE, sz * s_fk_scale);
@@ -300,6 +388,7 @@ static lv_obj_t *fk_lbl(lv_obj_t *parent, const char *txt, const lv_font_t *font
 static lv_obj_t *fk_box(lv_obj_t *parent, int32_t w, int32_t h,
                         uint32_t bg, uint32_t border, int border_w, int radius)
 {
+    (void)radius;
     lv_obj_t *o = lv_obj_create(parent);
     lv_obj_remove_style_all(o);
     lv_obj_set_size(o, w, h);
@@ -309,23 +398,22 @@ static lv_obj_t *fk_box(lv_obj_t *parent, int32_t w, int32_t h,
         lv_obj_set_style_border_color(o, lv_color_hex(border), 0);
         lv_obj_set_style_border_width(o, border_w, 0);
     }
-    if (radius > 0) {
-        lv_obj_set_style_radius(o, radius, 0);
-    }
+    /* Sharp 0px industrial tactical geometry (no bubble corners) */
+    lv_obj_set_style_radius(o, 0, 0);
     lv_obj_set_scrollable(o, false);
     return o;
 }
 
 static lv_obj_t *fk_pill(lv_obj_t *parent, const char *txt, uint32_t bg, uint32_t fg, int sc)
 {
-    lv_obj_t *p = fk_box(parent, LV_SIZE_CONTENT, LV_SIZE_CONTENT, bg, fg, sc, 6 * sc);
-    lv_obj_set_style_pad_hor(p, 7 * sc, 0);
+    lv_obj_t *p = fk_box(parent, LV_SIZE_CONTENT, LV_SIZE_CONTENT, bg, fg, sc, 0);
+    lv_obj_set_style_pad_hor(p, 6 * sc, 0);
     lv_obj_set_style_pad_ver(p, 2 * sc, 0);
     fk_lbl(p, txt, fk_fbody(10), fg, 0);
     return p;
 }
 
-/* Full-width selectable row card with 4px left accent bar + title + subtitle + right badge/arrow */
+/* Full-width sharp tactical row card with 3px left accent bar + title + subtitle + right tag */
 static lv_obj_t *fk_menu_card(lv_obj_t *parent, int w, int h, int sc,
                               bool selected, uint32_t accent,
                               const char *title, const char *sub,
@@ -333,15 +421,15 @@ static lv_obj_t *fk_menu_card(lv_obj_t *parent, int w, int h, int sc,
 {
     uint32_t bg = selected ? FK_BG_SEL : FK_BG_CARD;
     uint32_t bd = selected ? accent : FK_BORDER;
-    lv_obj_t *card = fk_box(parent, w, h, bg, bd, selected ? (2 * sc) : sc, 10 * sc);
+    lv_obj_t *card = fk_box(parent, w, h, bg, bd, selected ? (2 * sc) : sc, 0);
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_left(card, 0, 0);
     lv_obj_set_style_pad_right(card, 10 * sc, 0);
     lv_obj_set_style_pad_column(card, 10 * sc, 0);
 
-    /* Left 4px highlight bar */
-    lv_obj_t *bar = fk_box(card, 4 * sc, h - 14 * sc, selected ? accent : FK_BORDER_DIM, 0, 0, 2 * sc);
+    /* Left 3px tactical accent stripe */
+    lv_obj_t *bar = fk_box(card, 3 * sc, h - 10 * sc, selected ? accent : FK_BORDER_DIM, 0, 0, 0);
     lv_obj_set_style_margin_left(bar, 4 * sc, 0);
 
     /* Center text column */
@@ -353,9 +441,9 @@ static lv_obj_t *fk_menu_card(lv_obj_t *parent, int w, int h, int sc,
     lv_obj_set_style_pad_row(col, 3 * sc, 0);
     lv_obj_set_scrollable(col, false);
 
-    lv_obj_t *tl = fk_lbl(col, title, fk_ftitle(15), selected ? FK_TEXT_PRI : 0xCBD5E1U, txt_w);
+    lv_obj_t *tl = fk_lbl(col, title, fk_ftitle(14), FK_TEXT_PRI, txt_w);
     lv_label_set_long_mode(tl, LV_LABEL_LONG_DOT);
-    lv_obj_set_height(tl, 20 * sc);
+    lv_obj_set_height(tl, 19 * sc);
 
     if (sub && sub[0]) {
         lv_obj_t *sl = fk_lbl(col, sub, fk_fbody(11), selected ? accent : FK_TEXT_SEC, txt_w);
@@ -365,7 +453,7 @@ static lv_obj_t *fk_menu_card(lv_obj_t *parent, int w, int h, int sc,
 
     /* Right indicator */
     if (right_txt && right_txt[0]) {
-        lv_obj_t *rl = fk_lbl(card, right_txt, fk_ftitle(13), right_col, 0);
+        lv_obj_t *rl = fk_lbl(card, right_txt, fk_fbody(12), right_col, 0);
         lv_obj_set_style_margin_left(rl, LV_PCT(0), 0);
     }
     return card;
@@ -871,11 +959,11 @@ static void fk_update_header(fido_ui_ctx_t *c)
 
     if (wink) {
         lv_obj_set_style_bg_color(c->hdr, lv_color_hex(FK_CYAN_BG), 0);
-        lv_label_set_text(c->hdr_left, "⚡ 收到主机寻呼 (WINK)");
+        lv_label_set_text(c->hdr_left, "[WINK] 收到主机寻呼");
         lv_obj_set_style_text_color(c->hdr_left, lv_color_hex(FK_CYAN), 0);
     } else {
         lv_obj_set_style_bg_color(c->hdr, lv_color_hex(FK_BG_HDR), 0);
-        lv_label_set_text(c->hdr_left, "🔒 FIDO2+HID 隔离");
+        lv_label_set_text(c->hdr_left, "FIDO2 // HID 隔离");
         lv_obj_set_style_text_color(c->hdr_left, lv_color_hex(FK_ACCENT), 0);
     }
 
@@ -883,7 +971,7 @@ static void fk_update_header(fido_ui_ctx_t *c)
         if (wink) {
             lv_obj_set_style_border_color(c->hero_card, lv_color_hex(FK_CYAN), 0);
             lv_obj_set_style_bg_color(c->hero_card, lv_color_hex(FK_CYAN_BG), 0);
-            lv_label_set_text(c->hero_title_lbl, "⚡ 收到主机寻呼 (WINK)");
+            lv_label_set_text(c->hero_title_lbl, "[WINK] 收到主机寻呼");
             lv_obj_set_style_text_color(c->hero_title_lbl, lv_color_hex(FK_CYAN), 0);
         } else {
             lv_obj_set_style_border_color(c->hero_card, lv_color_hex(FK_ACCENT), 0);
@@ -1183,7 +1271,7 @@ static void fk_render_pin_page(fido_ui_ctx_t *c, int inner_w, int sc)
                               sw_sel ? FK_PURPLE : FK_BORDER, sw_sel ? (2 * sc) : sc, 8 * sc);
         lv_obj_set_flex_flow(sw, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(sw, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        fk_lbl(sw, "⇄ 切换：字母+数字+符号增强口令 (6~24位)", fk_ftitle(12),
+        fk_lbl(sw, "[切换] 字母+数字+符号增强口令 (6~24位)", fk_fbody(12),
                sw_sel ? FK_PURPLE : FK_TEXT_SEC, 0);
 
         /* 4A. Full-screen 3x4 giant shuffled keypad (4 rows x 79px + 3x8px gaps = 340px) */
@@ -1216,10 +1304,10 @@ static void fk_render_pin_page(fido_ui_ctx_t *c, int inner_w, int sc)
                 tc = FK_GREEN;
                 if (!sel) bd = 0x1D5C3AU;
             }
-            lv_obj_t *btn = fk_box(grid, cell_w, cell_h, bg, bd, sel ? (2 * sc) : sc, 12 * sc);
+            lv_obj_t *btn = fk_box(grid, cell_w, cell_h, bg, bd, sel ? (2 * sc) : sc, 0);
             lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_ROW);
             lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-            fk_lbl(btn, ktxt, (i < 10) ? fk_ftitle(28) : fk_ftitle(18), tc, 0);
+            fk_lbl(btn, ktxt, (i < 10) ? fk_fdisplay(28) : fk_ftitle(16), tc, 0);
         }
     } else {
         /* 3B. Charset tab switcher row + [数字盘] toggle (cursor 0..4, height 36px) */
@@ -1300,7 +1388,7 @@ static void fk_render_pin_page(fido_ui_ctx_t *c, int inner_w, int sc)
         fk_lbl(ob, "确认提交", fk_ftitle(16), FK_GREEN, 0);
     }
 
-    fk_set_nav(c, "1 ←", "2 →", "3 选择", FK_CYAN_BG, FK_CYAN,
+    fk_set_nav(c, "1 <", "2 >", "3 选择", FK_CYAN_BG, FK_CYAN,
                c->pin_len > 0U ? "4 退格" : "4 返回", FK_BG_CARD, FK_TEXT_SEC);
 }
 
@@ -1353,34 +1441,34 @@ static void fk_render_dashboard(fido_ui_ctx_t *c, int inner_w, int sc)
     const uint32_t m_col[3] = { FK_ACCENT, FK_CYAN, FK_GREEN };
 
     for (int i = 0; i < 3; i++) {
-        lv_obj_t *t = fk_box(mrow, tile_w, 50 * sc, FK_BG_HDR, FK_BORDER, sc, 8 * sc);
+        lv_obj_t *t = fk_box(mrow, tile_w, 50 * sc, FK_BG_HDR, FK_BORDER, sc, 0);
         lv_obj_set_flex_flow(t, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(t, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_set_style_pad_row(t, 2 * sc, 0);
-        fk_lbl(t, m_val[i], fk_ftitle(15), m_col[i], 0);
+        fk_lbl(t, m_val[i], fk_fdisplay(18), m_col[i], 0);
         fk_lbl(t, m_lbl[i], fk_fbody(10), FK_TEXT_SEC, 0);
     }
 
     /* 2. Six full-width 74px action cards (sliding window of 5 visible cards = 398px) */
     char sub0[144], sub1[112], sub2[112], sub3[112], sub4[112];
-    snprintf(sub0, sizeof(sub0), "累计签名 %lu 次 · 上次: %s · Chrome 原生管理",
+    snprintf(sub0, sizeof(sub0), "签名 %lu 次 · 上次: %s",
              (unsigned long)signs, c->last_rp_id[0] ? c->last_rp_id : "待命");
-    snprintf(sub1, sizeof(sub1), "已存 %lu/64 个账号 · 账号→Tab→密码→回车", (unsigned long)pv_n);
-    snprintf(sub2, sizeof(sub2), "已存 %u 个账户 · 支持 USB 键盘一键自动键入", (unsigned)totp_n);
-    snprintf(sub3, sizeof(sub3), "已启用 %d/8 槽 · 32 位高熵密码一键键入", static_n);
-    snprintf(sub4, sizeof(sub4), "已存 %u/16 条 · 查看 credProtect 与单独删除", (unsigned)rk_n);
+    snprintf(sub1, sizeof(sub1), "已存 %lu/64 账号 · 账号->Tab->密码->回车", (unsigned long)pv_n);
+    snprintf(sub2, sizeof(sub2), "已存 %u 账户 · USB 键盘一键键入", (unsigned)totp_n);
+    snprintf(sub3, sizeof(sub3), "已启用 %d/8 槽 · 32 位高熵密码", static_n);
+    snprintf(sub4, sizeof(sub4), "已存 %u/16 条 · credProtect 与删除", (unsigned)rk_n);
 
     const char *titles[6] = {
-        "FIDO2 / Passkey 待命状态",
-        "账户密码库 (一键自动填表登录)",
-        "动态验证码 (TOTP / HOTP)",
-        "静态高熵密码槽 (8 槽位)",
-        "常驻通行密钥管理 (Passkeys)",
-        "安全中心与加密备份",
+        "01 // FIDO2 待命状态",
+        "02 // 账户密码库",
+        "03 // TOTP · HOTP",
+        "04 // 静态密码槽",
+        "05 // FIDO2 通行密钥",
+        "06 // 安全中心与备份",
     };
     const char *subs[6] = {
         sub0, sub1, sub2, sub3, sub4,
-        "修改主 PIN · 查看纸质恢复码 · 彻底销毁重置",
+        "修改口令 · 纸质恢复码 · 销毁重置",
     };
     const uint32_t accs[6] = { FK_GREEN, FK_CYAN, FK_ACCENT, FK_PURPLE, FK_CYAN, FK_AMBER };
 
@@ -1390,11 +1478,11 @@ static void fk_render_dashboard(fido_ui_ctx_t *c, int inner_w, int sc)
     for (int i = win_start; i < win_start + 5; i++) {
         fk_menu_card(c->body, inner_w, 74 * sc, sc,
                      (i == c->menu_idx), accs[i],
-                     titles[i], subs[i], "▸",
+                     titles[i], subs[i], ">",
                      (i == c->menu_idx) ? accs[i] : FK_TEXT_MUTED);
     }
 
-    fk_set_nav(c, "1 ↑", "2 ↓", "3 进入", FK_CYAN_BG, FK_CYAN, "4 锁屏", FK_RED_BG, FK_RED);
+    fk_set_nav(c, "1 UP", "2 DN", "3 进入", FK_CYAN_BG, FK_CYAN, "4 锁屏", FK_RED_BG, FK_RED);
 }
 
 static void fk_render_passvault_page(fido_ui_ctx_t *c, int inner_w, int sc)
@@ -1431,7 +1519,7 @@ static void fk_render_passvault_page(fido_ui_ctx_t *c, int inner_w, int sc)
     if (cnt == 0 || c->pw_active_idx < 0) {
         fk_lbl(hero, "离线硬件账户密码库 (0/64)", fk_ftitle(18), FK_CYAN, inner_w - 28 * sc);
         fk_lbl(hero,
-               "免插件自动填表登录（账号 → Tab → 密码 → 回车）。\n"
+               "免插件自动填表登录（账号 -> Tab -> 密码 -> 回车）。\n"
                "支持导入 Chrome/Edge/Bitwarden CSV 或管道符 TXT（导入后自动全零覆写销毁明文），并支持跨设备加密备份。",
                fk_fbody(12), FK_TEXT_SEC, inner_w - 28 * sc);
     } else {
@@ -1492,7 +1580,7 @@ static void fk_render_passvault_page(fido_ui_ctx_t *c, int inner_w, int sc)
                      (unsigned)strlen(snap[i].password),
                      snap[i].append_enter ? "开" : "关");
             fk_menu_card(c->body, inner_w, 60 * sc, sc, sel, FK_CYAN,
-                         snap[i].site, rs, "▸", sel ? FK_CYAN : FK_TEXT_MUTED);
+                         snap[i].site, rs, ">", sel ? FK_CYAN : FK_TEXT_MUTED);
         } else if (i == cnt) {
             fk_menu_card(c->body, inner_w, 60 * sc, sc, sel, FK_GREEN,
                          "加密导入并销毁 pw_import.txt / .csv",
@@ -1506,7 +1594,7 @@ static void fk_render_passvault_page(fido_ui_ctx_t *c, int inner_w, int sc)
         } else if (i == cnt + 2) {
             fk_menu_card(c->body, inner_w, 60 * sc, sc, sel, FK_PURPLE,
                          "导出跨设备加密备份 passvault.enc",
-                         "优先写入 TF 卡 · PBKDF2 60K + AES-256-GCM（不绑本机 UID）",
+                         "优先写入 TF 卡 · Argon2id + AES-256-GCM（不绑本机 UID）",
                          "备份", FK_PURPLE);
         } else {
             fk_menu_card(c->body, inner_w, 60 * sc, sc, sel, FK_AMBER,
@@ -1525,7 +1613,7 @@ static void fk_render_passvault_page(fido_ui_ctx_t *c, int inner_w, int sc)
                        : (c->pw_cursor == cnt) ? "3 导入"
                        : (c->pw_cursor == cnt + 1) ? "3 新建"
                        : (c->pw_cursor == cnt + 2) ? "3 备份" : "3 恢复";
-    fk_set_nav(c, "1 ↑", "2 ↓", k3_lbl, FK_CYAN_BG, FK_CYAN, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
+    fk_set_nav(c, "1 UP", "2 DN", k3_lbl, FK_CYAN_BG, FK_CYAN, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
 }
 
 static void fk_render_pw_actions_page(fido_ui_ctx_t *c, int inner_w, int sc)
@@ -1545,13 +1633,13 @@ static void fk_render_pw_actions_page(fido_ui_ctx_t *c, int inner_w, int sc)
         return;
     }
 
-    /* Compact 74px summary header + 6 full-width 72px action cards (74 + 6 + 6*72 + 5*6 = 542px) */
-    lv_obj_t *top = fk_box(c->body, inner_w, 74 * sc, FK_BG_CARD_ALT, FK_CYAN, 2 * sc, 10 * sc);
+    /* Compact 66px summary header + 6 full-width 69px action cards (66 + 6*69 + 6*7 = 522px <= 546px) */
+    lv_obj_t *top = fk_box(c->body, inner_w, 66 * sc, FK_BG_CARD_ALT, FK_CYAN, 2 * sc, 0);
     lv_obj_set_flex_flow(top, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(top, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_hor(top, 12 * sc, 0);
     lv_obj_set_style_pad_row(top, 3 * sc, 0);
-    fk_lbl(top, cur.site, fk_ftitle(17), FK_CYAN, inner_w - 24 * sc);
+    fk_lbl(top, cur.site, fk_ftitle(16), FK_CYAN, inner_w - 24 * sc);
     char tsub[160];
     snprintf(tsub, sizeof(tsub), "账号：%s · %u 位 · 回车:%s",
              cur.username[0] ? cur.username : "(无)",
@@ -1562,12 +1650,12 @@ static void fk_render_pw_actions_page(fido_ui_ctx_t *c, int inner_w, int sc)
     lv_obj_set_height(tsl, 16 * sc);
 
     const char *acts[6] = {
-        "1. 一键自动登录（账号→Tab→密码→回车）",
-        "2. 仅通过 USB 键盘键入账号",
-        "3. 仅通过 USB 键盘键入密码",
-        "4. 屏幕明文查看（5 秒自动隐藏）",
-        cur.append_enter ? "5. 切换末尾回车（当前：开启）" : "5. 切换末尾回车（当前：关闭）",
-        "6. 删除此账号（需二次确认）",
+        "01 // 一键自动登录（账号->Tab->密码->回车）",
+        "02 // 仅通过 USB 键盘键入账号",
+        "03 // 仅通过 USB 键盘键入密码",
+        "04 // 屏幕明文查看（5 秒自动隐藏）",
+        cur.append_enter ? "05 // 切换末尾回车（当前：开启）" : "05 // 切换末尾回车（当前：关闭）",
+        "06 // 删除此账号（需二次确认）",
     };
     const char *asubs[6] = {
         "将电脑光标点入账号输入框后按 KEY3 自动完成登录",
@@ -1582,11 +1670,11 @@ static void fk_render_pw_actions_page(fido_ui_ctx_t *c, int inner_w, int sc)
     if (c->pw_act_idx < 0) c->pw_act_idx = 0;
     if (c->pw_act_idx >= 6) c->pw_act_idx = 5;
     for (int i = 0; i < 6; i++) {
-        fk_menu_card(c->body, inner_w, 72 * sc, sc, i == c->pw_act_idx, acols[i],
-                     acts[i], asubs[i], "▸", i == c->pw_act_idx ? acols[i] : FK_TEXT_MUTED);
+        fk_menu_card(c->body, inner_w, 69 * sc, sc, i == c->pw_act_idx, acols[i],
+                     acts[i], asubs[i], ">", i == c->pw_act_idx ? acols[i] : FK_TEXT_MUTED);
     }
     mbedtls_platform_zeroize(&cur, sizeof(cur));
-    fk_set_nav(c, "1 ↑", "2 ↓", "3 执行", FK_GREEN_BG, FK_GREEN, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
+    fk_set_nav(c, "1 UP", "2 DN", "3 执行", FK_GREEN_BG, FK_GREEN, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
 }
 
 static void fk_render_pw_reveal_page(fido_ui_ctx_t *c, int inner_w, int sc)
@@ -1611,7 +1699,15 @@ static void fk_render_pw_reveal_page(fido_ui_ctx_t *c, int inner_w, int sc)
     lv_obj_set_flex_align(warn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_hor(warn, 14 * sc, 0);
     lv_obj_set_style_pad_row(warn, 4 * sc, 0);
-    fk_lbl(warn, "👁 防肩窥临时明文查看", fk_ftitle(17), FK_AMBER, inner_w - 28 * sc);
+    lv_obj_t *whdr = lv_obj_create(warn);
+    lv_obj_remove_style_all(whdr);
+    lv_obj_set_size(whdr, inner_w - 28 * sc, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(whdr, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(whdr, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(whdr, 6 * sc, 0);
+    lv_obj_set_scrollable(whdr, false);
+    fk_lbl(whdr, UI_ICON_SHIELD, fk_ficon(14), FK_AMBER, 0);
+    fk_lbl(whdr, "防肩窥临时明文查看", fk_ftitle(16), FK_AMBER, inner_w - 52 * sc);
     fk_lbl(warn, "5 秒倒计时结束或按任意实体键将立即清空屏幕并擦除缓存！", fk_fbody(12), FK_TEXT_PRI, inner_w - 28 * sc);
 
     lv_obj_t *card = fk_box(c->body, inner_w, 336 * sc, FK_BG_CARD_ALT, FK_CYAN, 2 * sc, 12 * sc);
@@ -1706,7 +1802,7 @@ static void fk_render_totp_page(fido_ui_ctx_t *c, int inner_w, int sc)
             fk_pill(trow, mtag, FK_CYAN_BG, FK_ACCENT, sc);
         }
 
-        c->totp_code_lbl = fk_lbl(hero, "000 000", fk_ftitle(38), FK_GREEN, inner_w - 28 * sc);
+        c->totp_code_lbl = fk_lbl(hero, "000 000", fk_fdisplay(38), FK_GREEN, inner_w - 28 * sc);
         c->totp_rem_lbl = fk_lbl(hero, "正在计算...", fk_fbody(11), FK_TEXT_SEC, inner_w - 28 * sc);
 
         c->totp_bar_max_w = inner_w - 28 * sc;
@@ -1772,7 +1868,7 @@ static void fk_render_totp_page(fido_ui_ctx_t *c, int inner_w, int sc)
                        : (c->totp_cursor == cnt) ? "3 导入" : "3 删除";
     uint32_t k3_bg = (c->totp_cursor == cnt + 1) ? FK_RED_BG : FK_GREEN_BG;
     uint32_t k3_fg = (c->totp_cursor == cnt + 1) ? FK_RED : FK_GREEN;
-    fk_set_nav(c, "1 ↑", "2 ↓", k3_lbl, k3_bg, k3_fg, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
+    fk_set_nav(c, "1 UP", "2 DN", k3_lbl, k3_bg, k3_fg, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
 }
 
 static void fk_render_static_page(fido_ui_ctx_t *c, int inner_w, int sc)
@@ -1849,7 +1945,7 @@ static void fk_render_static_page(fido_ui_ctx_t *c, int inner_w, int sc)
     }
 
     mbedtls_platform_zeroize(slots, sizeof(slots));
-    fk_set_nav(c, "1 ↑", "2 ↓", cur->used ? "3 操作" : "3 生成",
+    fk_set_nav(c, "1 UP", "2 DN", cur->used ? "3 操作" : "3 生成",
                FK_PURPLE_BG, FK_PURPLE, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
 }
 
@@ -1905,16 +2001,16 @@ static void fk_render_view(fido_ui_ctx_t *c)
             "3. 暂不创建并退出",
         };
         const char *s[3] = {
-            "16 次物理按键熵采集 → 设主 PIN → 导出纸质备份",
+            "16 次物理按键熵采集 -> 设主 PIN -> 导出纸质备份",
             "输入 55 位 Base32+CRC16 纸质恢复码重建确定性密钥",
             "解锁串口/HTTP 隔离并恢复原 USB 工作模式",
         };
         const uint32_t ac[3] = { FK_GREEN, FK_ACCENT, FK_TEXT_SEC };
         for (int i = 0; i < 3; i++) {
             fk_menu_card(c->body, inner_w, 114 * sc, sc, i == c->menu_idx, ac[i],
-                         t[i], s[i], "▸", i == c->menu_idx ? ac[i] : FK_TEXT_MUTED);
+                         t[i], s[i], ">", i == c->menu_idx ? ac[i] : FK_TEXT_MUTED);
         }
-        fk_set_nav(c, "1 ↑", "2 ↓", "3 选择", FK_GREEN_BG, FK_GREEN, "4 退出", FK_BG_CARD, FK_TEXT_SEC);
+        fk_set_nav(c, "1 UP", "2 DN", "3 选择", FK_GREEN_BG, FK_GREEN, "4 退出", FK_BG_CARD, FK_TEXT_SEC);
 
     } else if (c->view == FK_VIEW_ENTROPY) {
         lv_obj_t *top = fk_box(c->body, inner_w, 134 * sc, FK_BG_CARD_ALT, FK_ACCENT, 2 * sc, 12 * sc);
@@ -1937,11 +2033,11 @@ static void fk_render_view(fido_ui_ctx_t *c)
 
         char cnt_s[40];
         snprintf(cnt_s, sizeof(cnt_s), "%d / %d", c->entropy_taps, FK_ENTROPY_TARGET_TAPS);
-        fk_lbl(mid, cnt_s, fk_ftitle(38), FK_GREEN, 0);
+        fk_lbl(mid, cnt_s, fk_fdisplay(38), FK_GREEN, 0);
 
         int bar_w = inner_w - 36 * sc;
-        lv_obj_t *tr = fk_box(mid, bar_w, 20 * sc, FK_BG_MAIN, FK_BORDER, sc, 10 * sc);
-        (void)fk_box(tr, (bar_w * c->entropy_taps) / FK_ENTROPY_TARGET_TAPS, 20 * sc, FK_GREEN, 0, 0, 10 * sc);
+        lv_obj_t *tr = fk_box(mid, bar_w, 20 * sc, FK_BG_MAIN, FK_BORDER, sc, 0);
+        (void)fk_box(tr, (bar_w * c->entropy_taps) / FK_ENTROPY_TARGET_TAPS, 20 * sc, FK_GREEN, 0, 0, 0);
 
         char jit[96];
         snprintf(jit, sizeof(jit), "实时抖动: %llu us  ·  熵指纹: 0x%08lX",
@@ -1950,11 +2046,15 @@ static void fk_render_view(fido_ui_ctx_t *c)
 
         lv_obj_t *pulse = fk_box(mid, bar_w, 42 * sc,
                                  (c->entropy_taps % 2) ? FK_CYAN_BG : FK_GREEN_BG,
-                                 (c->entropy_taps % 2) ? FK_CYAN : FK_GREEN, sc, 8 * sc);
+                                 (c->entropy_taps % 2) ? FK_CYAN : FK_GREEN, sc, 0);
         lv_obj_set_flex_flow(pulse, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(pulse, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        fk_lbl(pulse, c->entropy_taps > 0 ? "⚡ 已捕获微秒级真随机脉冲，继续按压..." : "等待首次按键脉冲...",
-               fk_ftitle(13), (c->entropy_taps % 2) ? FK_CYAN : FK_GREEN, 0);
+        lv_obj_set_style_pad_column(pulse, 6 * sc, 0);
+        if (c->entropy_taps > 0) {
+            fk_lbl(pulse, UI_ICON_BOLT, fk_ficon(13), (c->entropy_taps % 2) ? FK_CYAN : FK_GREEN, 0);
+        }
+        fk_lbl(pulse, c->entropy_taps > 0 ? "已捕获微秒级真随机脉冲，继续按压..." : "等待首次按键脉冲...",
+               fk_fbody(12), (c->entropy_taps % 2) ? FK_CYAN : FK_GREEN, 0);
 
         lv_obj_t *bot = fk_box(c->body, inner_w, 120 * sc, FK_BG_HDR, FK_BORDER, sc, 10 * sc);
         lv_obj_set_flex_flow(bot, LV_FLEX_FLOW_COLUMN);
@@ -2065,7 +2165,7 @@ static void fk_render_view(fido_ui_ctx_t *c)
             lv_obj_set_flex_align(cell, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
             fk_lbl(cell, sym, fk_ftitle(18), tc, 0);
         }
-        fk_set_nav(c, "1 ←", "2 →", "3 输入", FK_CYAN_BG, FK_CYAN,
+        fk_set_nav(c, "1 <", "2 >", "3 输入", FK_CYAN_BG, FK_CYAN,
                    c->rec_in_len > 0U ? "4 退格" : "4 返回", FK_BG_CARD, FK_TEXT_SEC);
 
     } else if (c->view == FK_VIEW_DASHBOARD) {
@@ -2163,10 +2263,10 @@ static void fk_render_view(fido_ui_ctx_t *c)
         const uint32_t acols[4] = { FK_GREEN, FK_ACCENT, FK_AMBER, FK_RED };
         for (int i = 0; i < 4; i++) {
             fk_menu_card(c->body, inner_w, 92 * sc, sc, i == c->static_menu_idx, acols[i],
-                         acts[i], asubs[i], "▸", i == c->static_menu_idx ? acols[i] : FK_TEXT_MUTED);
+                         acts[i], asubs[i], ">", i == c->static_menu_idx ? acols[i] : FK_TEXT_MUTED);
         }
         mbedtls_platform_zeroize(&slot, sizeof(slot));
-        fk_set_nav(c, "1 ↑", "2 ↓", "3 执行", FK_GREEN_BG, FK_GREEN, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
+        fk_set_nav(c, "1 UP", "2 DN", "3 执行", FK_GREEN_BG, FK_GREEN, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
 
     } else if (c->view == FK_VIEW_PASSKEYS) {
         xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
@@ -2221,7 +2321,7 @@ static void fk_render_view(fido_ui_ctx_t *c)
                              list[i].rp_id[0] ? list[i].rp_id : "(unknown rp)",
                              rsub, "删", sel ? FK_RED : FK_TEXT_MUTED);
             }
-            fk_set_nav(c, "1 ↑", "2 ↓", "3 删除", FK_RED_BG, FK_RED, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
+            fk_set_nav(c, "1 UP", "2 DN", "3 删除", FK_RED_BG, FK_RED, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
         }
         mbedtls_platform_zeroize(list, sizeof(list));
 
@@ -2256,9 +2356,9 @@ static void fk_render_view(fido_ui_ctx_t *c)
         const uint32_t scols[3] = { FK_ACCENT, FK_AMBER, FK_RED };
         for (int i = 0; i < 3; i++) {
             fk_menu_card(c->body, inner_w, 124 * sc, sc, i == c->menu_idx, scols[i],
-                         st[i], ss[i], "▸", i == c->menu_idx ? scols[i] : FK_TEXT_MUTED);
+                         st[i], ss[i], ">", i == c->menu_idx ? scols[i] : FK_TEXT_MUTED);
         }
-        fk_set_nav(c, "1 ↑", "2 ↓", "3 确认", FK_AMBER_BG, FK_AMBER, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
+        fk_set_nav(c, "1 UP", "2 DN", "3 确认", FK_AMBER_BG, FK_AMBER, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
 
     } else if (c->view == FK_VIEW_CONFIRM_LOCAL) {
         const char *title = "二次安全确认";
@@ -2303,7 +2403,7 @@ static void fk_render_view(fido_ui_ctx_t *c)
         fk_menu_card(c->body, inner_w, 128 * sc, sc, c->local_confirm_focus == 1, accent,
                      "确认执行此操作", "按 KEY3 实体键立即生效", "确认", accent);
 
-        fk_set_nav(c, "1 ↑", "2 ↓", "3 确认",
+        fk_set_nav(c, "1 UP", "2 DN", "3 确认",
                    c->local_confirm_focus == 1 ? bg : FK_CYAN_BG,
                    c->local_confirm_focus == 1 ? accent : FK_CYAN,
                    "4 取消", FK_BG_CARD, FK_TEXT_SEC);
@@ -2713,7 +2813,7 @@ static void fk_type_pw_action(fido_ui_ctx_t *c, int mode)
     const char *ok_msg = "已通过 USB 键盘完成键入";
     if (mode == 0) {
         rc = usb_fido_kbd_type_login(cur.username, cur.password, cur.append_enter != 0U);
-        ok_msg = cur.append_enter ? "已自动填表（账号→Tab→密码→回车）" : "已自动填表（账号→Tab→密码）";
+        ok_msg = cur.append_enter ? "已自动填表（账号->Tab->密码->回车）" : "已自动填表（账号->Tab->密码）";
     } else if (mode == 1) {
         rc = usb_fido_kbd_type_ascii(cur.username, false);
         ok_msg = "已通过 USB 键盘键入账号";
@@ -3457,6 +3557,7 @@ int app_fido_key_main(void)
     bsp_disp_get_safe_size(&c->scr_w, &c->scr_h);
     c->sc = (c->scr_w >= 640U) ? 2 : 1;
     s_fk_scale = c->sc;
+    fk_sync_theme_palette();
 
     const int sc = c->sc;
     const int W = (int)c->scr_w;
@@ -3482,7 +3583,7 @@ int app_fido_key_main(void)
     lv_obj_set_style_border_width(c->hdr, sc, 0);
     lv_obj_set_style_border_side(c->hdr, LV_BORDER_SIDE_BOTTOM, 0);
 
-    c->hdr_left = fk_lbl(c->hdr, "🔒 FIDO2+HID 隔离", fk_ftitle(12), FK_ACCENT, 0);
+    c->hdr_left = fk_lbl(c->hdr, "FIDO2 // HID 隔离", fk_fdisplay(15), FK_ACCENT, 0);
     lv_obj_align(c->hdr_left, LV_ALIGN_LEFT_MID, pad_x, 0);
 
     c->hdr_right = fk_lbl(c->hdr, "", fk_fbody(11), FK_AMBER, 0);
@@ -3527,7 +3628,7 @@ int app_fido_key_main(void)
     lv_obj_set_hidden(c->toast_box, true);
 
     /* Full-Screen Top-most Anti-Phishing Physical Confirmation Modal (0..640px) */
-    c->confirm_overlay = fk_box(c->root, W, H, 0x040810U, 0, 0, 0);
+    c->confirm_overlay = fk_box(c->root, W, H, FK_BG_MAIN, 0, 0, 0);
     lv_obj_set_pos(c->confirm_overlay, 0, 0);
     lv_obj_set_style_bg_opa(c->confirm_overlay, 246, 0);
     lv_obj_set_flex_flow(c->confirm_overlay, LV_FLEX_FLOW_COLUMN);
@@ -3538,13 +3639,21 @@ int app_fido_key_main(void)
     lv_obj_set_hidden(c->confirm_overlay, true);
 
     int cw = W - pad_x * 2;
-    c->confirm_card = fk_box(c->confirm_overlay, cw, 432 * sc, FK_BG_CARD_ALT, FK_AMBER, 3 * sc, 16 * sc);
+    c->confirm_card = fk_box(c->confirm_overlay, cw, 432 * sc, FK_BG_CARD_ALT, FK_AMBER, 2 * sc, 0);
     lv_obj_set_flex_flow(c->confirm_card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(c->confirm_card, LV_FLEX_ALIGN_SPACE_AROUND, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_hor(c->confirm_card, 16 * sc, 0);
     lv_obj_set_style_pad_ver(c->confirm_card, 18 * sc, 0);
 
-    fk_lbl(c->confirm_card, "🔒 硬件防钓鱼物理确认", fk_ftitle(14), FK_CYAN, 0);
+    lv_obj_t *chdr = lv_obj_create(c->confirm_card);
+    lv_obj_remove_style_all(chdr);
+    lv_obj_set_size(chdr, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(chdr, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(chdr, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(chdr, 6 * sc, 0);
+    lv_obj_set_scrollable(chdr, false);
+    fk_lbl(chdr, UI_ICON_SHIELD, fk_ficon(13), FK_CYAN, 0);
+    fk_lbl(chdr, "硬件防钓鱼物理确认", fk_ftitle(14), FK_CYAN, 0);
     c->confirm_op_lbl = fk_lbl(c->confirm_card, "网站登录验证", fk_ftitle(22), FK_AMBER, cw - 32 * sc);
 
     /* Standalone large domain verification box (24px bold rp_id) */
@@ -3580,18 +3689,18 @@ int app_fido_key_main(void)
     lv_obj_set_scrollable(brow, false);
 
     int b_w = (cw - 12 * sc) / 2;
-    lv_obj_t *ok_b = fk_box(brow, b_w, 114 * sc, FK_GREEN_BG, FK_GREEN, 2 * sc, 14 * sc);
+    lv_obj_t *ok_b = fk_box(brow, b_w, 114 * sc, FK_GREEN_BG, FK_GREEN, 2 * sc, 0);
     lv_obj_set_flex_flow(ok_b, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(ok_b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(ok_b, 6 * sc, 0);
-    fk_lbl(ok_b, "KEY3", fk_ftitle(22), FK_GREEN, 0);
+    fk_lbl(ok_b, "KEY3", fk_fdisplay(26), FK_GREEN, 0);
     fk_lbl(ok_b, "确认放行", fk_ftitle(15), FK_TEXT_PRI, 0);
 
-    lv_obj_t *no_b = fk_box(brow, b_w, 114 * sc, FK_RED_BG, FK_RED, 2 * sc, 14 * sc);
+    lv_obj_t *no_b = fk_box(brow, b_w, 114 * sc, FK_RED_BG, FK_RED, 2 * sc, 0);
     lv_obj_set_flex_flow(no_b, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(no_b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(no_b, 6 * sc, 0);
-    fk_lbl(no_b, "KEY4", fk_ftitle(22), FK_RED, 0);
+    fk_lbl(no_b, "KEY4", fk_fdisplay(26), FK_RED, 0);
     fk_lbl(no_b, "拒绝取消", fk_ftitle(15), FK_TEXT_PRI, 0);
 
     /* Initial view: Unlock PIN Pad if vault exists, else First-Boot Setup Wizard */

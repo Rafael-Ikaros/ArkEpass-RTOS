@@ -165,8 +165,7 @@ void styles_apply_palette(void)
     // 都叠了 bg_color_primary(primary 底 + 白字)，白字在浅色方案的浅灰中性底上几乎看不清。
     // 用 LVGL 主题标题/正文同款 color_text 覆盖 —— 与顶部 "干员列表" 标题完全一致
     // (深色: 亮浅灰 / 浅色: 深灰)，两套方案都可读。聚焦态底是 accent 高亮，保持白字。
-    lv_color_t list_text = ui_theme_is_dark() ? lv_palette_lighten(LV_PALETTE_GREY, 5)
-                                              : lv_palette_darken(LV_PALETTE_GREY, 4);
+    lv_color_t list_text = ui_color(UI_C_TEXT);
     lv_style_set_text_color(&s_op_btn_def, list_text);
     lv_style_set_text_color(&s_op_btn_foc, ui_color(UI_C_ON_ACCENT));
 

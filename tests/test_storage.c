@@ -255,6 +255,16 @@ static void test_syscfg_ab_recovery(void)
     assert(syscfg_default_swap_br(EPASS_SCREEN_BOE) == 0U);
     assert(syscfg_default_swap_br(EPASS_SCREEN_HG4274) == 0U);
     assert(syscfg_default_swap_br(EPASS_SCREEN_LCD10_SSD2828) == 1U);
+
+    /* Verify 3 built-in theme splash color profiles (0=Rhine Lab, 1=PRTS, 2=Endfield) */
+    uint16_t sp_bg = 0, sp_acc = 0, sp_txt = 0;
+    const char *sp_tag = NULL;
+    syscfg_theme_splash_colors(0U, &sp_bg, &sp_acc, &sp_txt, &sp_tag);
+    assert(sp_bg > 0x8000U && strcmp(sp_tag, "RHINE LAB // 01") == 0);
+    syscfg_theme_splash_colors(1U, &sp_bg, &sp_acc, &sp_txt, &sp_tag);
+    assert(sp_bg < 0x2000U && strcmp(sp_tag, "PRTS // TERMINAL") == 0);
+    syscfg_theme_splash_colors(2U, &sp_bg, &sp_acc, &sp_txt, &sp_tag);
+    assert(sp_bg < 0x2000U && strcmp(sp_tag, "ENDFIELD // IND") == 0);
     cfg.brightness = 42;
     cfg.board_rev = EPASS_BOARD_REV_0_6;
     cfg.screen_type = EPASS_SCREEN_HG4274;

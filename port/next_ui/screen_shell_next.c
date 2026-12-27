@@ -136,7 +136,7 @@ lv_obj_t *screen_shell_create(void)
         s_ui.return_screen = SCREEN_SYSINFO;
     }
 
-    lv_obj_t *panel = hf_panel(s_ui.root, 12, 56, 336, 568, ui_theme_is_dark() ? 240 : 248);
+    lv_obj_t *panel = hf_panel(s_ui.root, 12, 56, 336, 568, ui_theme_glass_opa());
     hf_label_unclipped(panel, 12, 10, 160, UI_FONT_HEAD, "维护终端");
     s_ui.status = hf_label_unclipped(panel, 148, 15, 174, UI_FONT_META, "");
     lv_obj_set_style_text_align(s_ui.status, LV_TEXT_ALIGN_RIGHT, 0);

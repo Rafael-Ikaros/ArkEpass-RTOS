@@ -120,7 +120,8 @@ static void draw_focus(lv_event_t *event)
     lv_draw_rect_dsc_init(&border);
     border.bg_opa = LV_OPA_TRANSP;
     border.border_width = S(FOCUS_BORDER);
-    border.border_color = ui_color(ui_theme_is_dark() ? UI_C_ACCENT : UI_C_TEXT);
+    const ui_theme_preset_t *th = ui_theme_current_preset();
+    border.border_color = ui_color(th->is_dark ? UI_C_ACCENT : UI_C_TEXT);
     lv_area_t area = focus_area(lv_event_get_target_obj(event), focus_y);
     lv_draw_rect(lv_event_get_layer(event), &border, &area);
 }
@@ -171,13 +172,14 @@ lv_obj_t *screen_mainmenu_create(void)
         rows[i] = items[i].row;
         if (entries[i].page == SCREEN_STREETPASS) create_unread_badge(rows[i]);
     }
-    lv_obj_t *brief = hf_panel(root, 152, 392, 196, 122, 224);
+    const ui_theme_preset_t *th = ui_theme_current_preset();
+    lv_obj_t *brief = hf_panel(root, 152, 392, 196, 122, ui_theme_glass_opa());
     title = hf_label_unclipped(brief, 15, 10, 162, UI_FONT_HEAD, "");
     detail = hf_label_unclipped(brief, 15, 43, 162, UI_FONT_BODY, "");
     counter = hf_label_unclipped(brief, 15, 95, 162, UI_FONT_META, "");
     lv_obj_set_style_text_align(counter, LV_TEXT_ALIGN_RIGHT, 0);
     menu_row_cache_bind(root, window, track, rows, COUNT, &current, &focus_y,
-                        S(FOCUS_BORDER), ui_color(ui_theme_is_dark() ? UI_C_ACCENT : UI_C_TEXT));
+                        S(FOCUS_BORDER), ui_color(th->is_dark ? UI_C_ACCENT : UI_C_TEXT));
     select_entry(current, false);
     return root;
 }

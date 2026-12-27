@@ -323,7 +323,7 @@ static void open_brightness(void)
 {
     lv_obj_set_hidden(ui.panel, true);
     ui.preview = true;
-    ui.editor = hf_panel(ui.root, 12, 524, 336, 104, ui_theme_is_dark() ? 225 : 245);
+    ui.editor = hf_panel(ui.root, 12, 524, 336, 104, ui_theme_glass_opa());
     hf_label_unclipped(ui.editor, 14, 12, 180, UI_FONT_BODY, "屏幕亮度");
     ui.number = hf_label_unclipped(ui.editor, 180, 12, 142, UI_FONT_BODY, "");
     lv_obj_set_style_text_align(ui.number, LV_TEXT_ALIGN_RIGHT, 0);
@@ -393,7 +393,10 @@ static void save(void)
     case BRIGHTNESS: ui_backend_brightness_set(ui.draft); break;
     case MODE: ui_backend_sw_mode_set(ui.draft); break;
     case INTERVAL: ui_backend_sw_interval_set(ui.draft); break;
-    case THEME: ui_backend_theme_set(ui.draft); break;
+    case THEME:
+        ui_backend_theme_set(ui.draft);
+        screen_show(SCREEN_SETTINGS);
+        break;
 #ifndef EPASS_BIGSCREEN_LITE
     case AUTO_LOCK: ui_backend_auto_lock_set(ui.draft); break;
     case UNLOCK_HOLD: ui_backend_unlock_hold_set(ui.draft); break;
@@ -495,7 +498,7 @@ lv_obj_t *screen_settings_create(void)
 {
     ui.root = ui_screen_root_bare();
     lv_obj_set_style_bg_opa(ui.root, LV_OPA_TRANSP, 0);
-    ui.panel = hf_panel(ui.root, 16, 90, 328, 460, ui_theme_is_dark() ? 235 : 245);
+    ui.panel = hf_panel(ui.root, 16, 90, 328, 460, ui_theme_glass_opa());
     ui.heading = hf_label_unclipped(ui.panel, 50, 0, 250, UI_FONT_HEAD, "");
     ui.heading_icon = settings_icon(ui.panel, 16, "");
     ui.editor = NULL;

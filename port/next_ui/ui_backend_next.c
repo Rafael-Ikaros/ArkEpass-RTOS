@@ -654,6 +654,17 @@ void ui_backend_no_overlay_set(bool v)
     settings_unlock(&g_settings);
     save_cfg_best_effort();
 }
+const char *prts_get_fallback_dir(void)
+{
+    uint8_t th = cfg_ptr()->ui_theme;
+    switch (th) {
+    case 1U:  return "/root/res/fallback_prts";
+    case 2U:  return "/root/res/fallback_endfield";
+    case 0U:
+    default:  return "/root/res/fallback_rhine";
+    }
+}
+
 int  ui_backend_theme_get(void)        { return (int)cfg_ptr()->ui_theme; }
 void ui_backend_theme_set(int id)
 {
@@ -661,6 +672,12 @@ void ui_backend_theme_set(int id)
     if (id >= ui_theme_count()) id = ui_theme_count() - 1;
     cfg_ptr()->ui_theme = (uint8_t)id;
     save_cfg_best_effort();
+#ifndef EPASS_BIGSCREEN_LITE
+    prts_t *prts = s_prts ? s_prts : &g_prts;
+    if (prts && prts->using_fallback) {
+        prts_request_reload_assets(prts);
+    }
+#endif
 }
 
 bool ui_backend_key_lock_get(void)

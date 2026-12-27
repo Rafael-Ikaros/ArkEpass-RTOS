@@ -1,0 +1,21 @@
+{
+    "version": 1,
+    "uuid": "3de46ad7-11a1-4eda-bb64-a692f5873a03",
+    "name": "待机 · 终末地",
+    "description": "终末地主题高清待机空素材",
+    "screen": "360x640",
+    "intro": {
+        "enabled": false
+    },
+    "loop": {
+        "file": "loop.mp4"
+    },
+    "transition_in": {
+        "type": "fade",
+        "options": {
+            "duration": 180000,
+            "background_color": "#111215",
+            "image": "intro.png"
+        }
+    }
+}

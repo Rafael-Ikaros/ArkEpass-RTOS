@@ -615,13 +615,20 @@ static void __attribute__((unused)) start_first_match(prts_t *prts, prts_operato
     }
 }
 
+__attribute__((weak)) const char *prts_get_fallback_dir(void)
+{
+    return respath(PRTS_FALLBACK_ASSET_SUBDIR);
+}
+
 static bool load_fallback(prts_t *prts){
     prts_operator_entry_t *entry = calloc(1, sizeof(*entry));
     if(!entry) return false;
 #if PRTS_INDEXED
     int result = prts_load_builtin_operator(prts, entry);
 #else
-    int result = prts_operator_try_load(prts, entry, (char *)respath(PRTS_FALLBACK_ASSET_SUBDIR),
+    const char *fb_dir = prts_get_fallback_dir();
+    if (!fb_dir || !fb_dir[0]) fb_dir = respath(PRTS_FALLBACK_ASSET_SUBDIR);
+    int result = prts_operator_try_load(prts, entry, (char *)fb_dir,
                                         PRTS_SOURCE_NAND, 0);
 #endif
     if(result != 0){

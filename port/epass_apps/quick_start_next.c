@@ -1,18 +1,15 @@
 /*
- * ArkEPass FreeRTOS Next — Rewritten "快速上手" (Quick Start & First-Boot Onboarding)
+ * ArkEPass FreeRTOS Next — Rhine Lab Edition "快速上手" (5-Page Onboarding Guide)
  *
- * Pure vector LVGL 9.6 Next-styled 7-page interactive tutorial tailored to
- * F1C200s v0.6 + FreeRTOS Next (zero legacy Buildroot JPG screenshots).
- *
- * Supports:
- *  - Automatic first-boot launch when syscfg.onboarding_done == 0
- *  - Manual re-launch anytime from the Apps list
- *  - Interactive 5-key hardware test mode (Page 2)
- *  - Live USB mode / connection status (Page 5)
- *  - Live hardware self-test: NAND, RAM, DMA pool, Battery, Cedrus VE (Page 6)
+ * Visual language:
+ *  - Warm archival lab paper (#F3EDE2), sharp 0px ivory panels (#FBF8F2)
+ *  - 1px drafting borders (#D4C9B8), Rhine Solar Orange (#E8722A) accent bar
+ *  - Steel Blue (#3A6A8C) secondary highlight, Ink Black (#14130F) primary text
+ *  - FONT_DISPLAY (BebasNeue) for page numbers & tags, FONT_ICON (FontAwesome 7)
+ *    for crisp vector glyphs, FONT_TITLE for page headers, FONT_BODY for body copy.
+ *  - Zero missing Unicode emojis or arrows.
  */
 
-#include <malloc.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -23,12 +20,10 @@
 
 #include "lvgl.h"
 #include "bsp_disp.h"
-#include "bsp_dma_pool.h"
 #include "bsp_lradc.h"
-#include "bsp_spinand.h"
 #include "bsp_timer.h"
 #include "hal_input.h"
-#include "hal_run.h"
+#include "icons.h"
 #include "plat_soc.h"
 #include "prts/prts.h"
 #include "syscfg.h"
@@ -39,63 +34,62 @@
 extern prts_t g_prts;
 extern bool hal_freertos_stop_requested(void);
 
-#define QS_PAGE_COUNT 7
-#define QS_DOWNLOAD_URL "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases"
+#define QS_PAGE_COUNT   5
+#define QS_WEBUSB_URL   "https:" "//" "rafael-ikaros." "github.io/" "ArkEpass-RTOS/"
 
-/* Sable Ops Next palette */
-#define QS_BG_MAIN      0x0B1018U
-#define QS_BG_CARD      0x141E2DU
-#define QS_BG_CARD_ALT  0x1A2638U
-#define QS_BG_PILL      0x1E2D42U
-#define QS_BORDER       0x2A3B52U
-#define QS_ACCENT       0x29B6F6U
-#define QS_ACCENT_DIM   0x123850U
-#define QS_AMBER        0xFFB74DU
-#define QS_GREEN        0x66BB6AU
-#define QS_GREEN_BG     0x153620U
-#define QS_TEXT_PRI     0xF1F5F9U
-#define QS_TEXT_SEC     0x94A3B8U
-#define QS_TEXT_MUTED   0x64748BU
+#ifndef EPASS_VERSION_STR
+#define EPASS_VERSION_STR "1.4.1"
+#endif
+
+/* Rhine Lab industrial drafting palette */
+#define RL_PAPER        0xF3EDE2U
+#define RL_CARD         0xFBF8F2U
+#define RL_CARD_SUB     0xEFE7D8U
+#define RL_BORDER       0xD4C9B8U
+#define RL_ORANGE       0xE8722AU
+#define RL_ORANGE_SOFT  0xF8E3D4U
+#define RL_STEEL        0x3A6A8CU
+#define RL_STEEL_SOFT   0xDCE7EEU
+#define RL_GREEN        0x367756U
+#define RL_GREEN_SOFT   0xDCEBE2U
+#define RL_INK          0x14130FU
+#define RL_MUTED        0x5B554BU
+#define RL_TRACK        0xDED5C5U
 
 typedef struct {
-    int  page;
-    bool first_boot;
-    bool running;
-    bool key_test_mode;
-    uint8_t tested_mask; /* bits 0..4 => KEY0..KEY4 */
-    int  last_key_id;    /* -1 or 0..4 */
-    int  finish_focus;   /* 0 = Start Pass, 1 = Restart Tutorial */
+    int      page;
+    bool     first_boot;
+    bool     running;
+    bool     key_test_mode;
+    uint8_t  tested_mask;   /* bits 0..4 => KEY0..KEY4 */
+    int      last_key_id;   /* -1 or 0..4 */
+    bool     k4_exit_armed; /* First KEY4 lights KEY4; second KEY4 exits test */
+    int      finish_focus;  /* 0 = Start Pass, 1 = Replay */
 
     lv_obj_t *root;
-    lv_obj_t *hdr_badge;
-    lv_obj_t *hdr_step;
+    lv_obj_t *hdr_num;
+    lv_obj_t *hdr_tag;
     lv_obj_t *prog_bars[QS_PAGE_COUNT];
     lv_obj_t *body;
     lv_obj_t *footer_lbl;
 
-    /* Page 2 live key widgets */
-    lv_obj_t *key_badges[5];
-    lv_obj_t *key_test_banner;
+    /* Page 2 live key test widgets */
+    lv_obj_t *key_cells[5];
     lv_obj_t *key_test_status;
 
-    /* Page 5 live USB widget */
-    lv_obj_t *usb_status_lbl;
-    lv_obj_t *usb_status_pill;
+    /* Page 3 live USB status widgets */
+    lv_obj_t *usb_pill;
+    lv_obj_t *usb_lbl;
 
-    /* Page 6 live diag widgets */
-    lv_obj_t *diag_bat_lbl;
-    lv_obj_t *diag_mem_lbl;
-
-    /* Page 7 buttons */
+    /* Page 5 action buttons */
     lv_obj_t *btn_start;
     lv_obj_t *btn_replay;
 
-    uint64_t last_refresh_us;
+    uint64_t    last_refresh_us;
     epass_key_t prev_raw_key;
-    uint64_t key3_test_hold_us;
-    uint32_t scr_w;
-    uint32_t scr_h;
-    int      sc;
+    uint32_t    scr_w;
+    uint32_t    scr_h;
+    int         sc;
 } qs_ctx_t;
 
 static bool s_next_launch_first_boot = false;
@@ -106,52 +100,35 @@ void quick_start_set_first_boot_mode(bool is_first_boot)
     s_next_launch_first_boot = is_first_boot;
 }
 
-static const lv_font_t *qs_font_title(int sz)
+static const lv_font_t *qs_fdisplay(int sz)
+{
+    const lv_font_t *f = font_get(FONT_DISPLAY, sz * s_qs_scale);
+    return f ? f : lv_font_get_default();
+}
+
+static const lv_font_t *qs_ftitle(int sz)
 {
     const lv_font_t *f = font_get(FONT_TITLE, sz * s_qs_scale);
     return f ? f : lv_font_get_default();
 }
 
-static const lv_font_t *qs_font_body(int sz)
+static const lv_font_t *qs_fbody(int sz)
 {
     const lv_font_t *f = font_get(FONT_BODY, sz * s_qs_scale);
     return f ? f : lv_font_get_default();
 }
 
-static void qs_mark_onboarding_done(qs_ctx_t *ctx)
+static const lv_font_t *qs_ficon(int sz)
 {
-    syscfg_data_t *cfg = vfs_get_syscfg();
-    if (cfg && cfg->onboarding_done == 0U) {
-        cfg->onboarding_done = 1U;
-        (void)vfs_save_syscfg();
-        printf("[quick_start] onboarding_done saved = 1\n");
-    }
-    (void)ctx;
-}
-
-static lv_obj_t *make_card(lv_obj_t *parent, int w, int pad_x, int pad_y, uint32_t bg, uint32_t border)
-{
-    lv_obj_t *c = lv_obj_create(parent);
-    lv_obj_remove_style_all(c);
-    lv_obj_set_size(c, w, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_color(c, lv_color_hex(bg), 0);
-    lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(c, lv_color_hex(border), 0);
-    lv_obj_set_style_border_width(c, s_qs_scale, 0);
-    lv_obj_set_style_radius(c, 12 * s_qs_scale, 0);
-    lv_obj_set_style_pad_hor(c, pad_x * s_qs_scale, 0);
-    lv_obj_set_style_pad_ver(c, pad_y * s_qs_scale, 0);
-    lv_obj_set_style_pad_row(c, 6 * s_qs_scale, 0);
-    lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_scrollable(c, false);
-    return c;
+    const lv_font_t *f = font_get(FONT_ICON, sz * s_qs_scale);
+    return f ? f : lv_font_get_default();
 }
 
 static lv_obj_t *add_lbl(lv_obj_t *parent, const char *txt, const lv_font_t *font,
                          uint32_t color, int max_w)
 {
     lv_obj_t *l = lv_label_create(parent);
-    lv_label_set_text(l, txt);
+    lv_label_set_text(l, txt ? txt : "");
     lv_obj_set_style_text_font(l, font, 0);
     lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
     if (max_w > 0) {
@@ -161,532 +138,490 @@ static lv_obj_t *add_lbl(lv_obj_t *parent, const char *txt, const lv_font_t *fon
     return l;
 }
 
-static void add_kv_row(lv_obj_t *parent, const char *k, const char *v, uint32_t vcolor)
+/* Sharp 0px Rhine Lab drafting panel with optional left accent stripe */
+static lv_obj_t *make_panel(lv_obj_t *parent, int w, int px, int py,
+                            uint32_t bg, uint32_t border, uint32_t left_accent)
+{
+    int sc = s_qs_scale;
+    lv_obj_t *p = lv_obj_create(parent);
+    lv_obj_remove_style_all(p);
+    lv_obj_set_size(p, w, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_color(p, lv_color_hex(bg), 0);
+    lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(p, 0, 0);
+    lv_obj_set_style_border_color(p, lv_color_hex(border), 0);
+    lv_obj_set_style_border_width(p, sc, 0);
+    lv_obj_set_style_pad_hor(p, px * sc, 0);
+    lv_obj_set_style_pad_ver(p, py * sc, 0);
+    lv_obj_set_style_pad_row(p, 6 * sc, 0);
+    lv_obj_set_flex_flow(p, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_scrollable(p, false);
+    if (left_accent != 0U) {
+        lv_obj_t *bar = lv_obj_create(p);
+        lv_obj_remove_style_all(bar);
+        lv_obj_set_ignore_layout(bar, true);
+        lv_obj_set_pos(bar, -px * sc, -py * sc);
+        lv_obj_set_size(bar, 4 * sc, LV_PCT(100));
+        lv_obj_set_style_bg_color(bar, lv_color_hex(left_accent), 0);
+        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+    }
+    return p;
+}
+
+static void add_section_head(lv_obj_t *parent, const char *icon_glyph,
+                             const char *title, uint32_t accent, int max_w)
+{
+    int sc = s_qs_scale;
+    lv_obj_t *row = lv_obj_create(parent);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, max_w, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(row, 8 * sc, 0);
+    lv_obj_set_scrollable(row, false);
+
+    if (icon_glyph && icon_glyph[0]) {
+        add_lbl(row, icon_glyph, qs_ficon(14), accent, 0);
+    }
+    add_lbl(row, title, qs_ftitle(15), RL_INK, max_w - 24 * sc);
+}
+
+static void add_kv_row(lv_obj_t *parent, const char *k, const char *v, uint32_t vcol)
 {
     lv_obj_t *row = lv_obj_create(parent);
     lv_obj_remove_style_all(row);
     lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(row, 8 * s_qs_scale, 0);
-
-    (void)add_lbl(row, k, qs_font_body(13), QS_TEXT_SEC, 0);
-    lv_obj_t *vl = add_lbl(row, v, qs_font_body(13), vcolor, 0);
-    lv_obj_set_flex_grow(vl, 1);
-    lv_obj_set_style_text_align(vl, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_label_set_long_mode(vl, LV_LABEL_LONG_DOT);
-}
-
-static void update_finish_buttons(qs_ctx_t *ctx)
-{
-    if (!ctx->btn_start || !ctx->btn_replay) return;
-    bool sel0 = (ctx->finish_focus == 0);
-    lv_obj_set_style_bg_color(ctx->btn_start, lv_color_hex(sel0 ? QS_ACCENT : QS_BG_CARD), 0);
-    lv_obj_set_style_border_color(ctx->btn_start, lv_color_hex(sel0 ? 0x81D4FAU : QS_BORDER), 0);
-    lv_obj_set_style_border_width(ctx->btn_start, (sel0 ? 2 : 1) * s_qs_scale, 0);
-    lv_obj_t *l0 = lv_obj_get_child(ctx->btn_start, 0);
-    if (l0) lv_obj_set_style_text_color(l0, lv_color_hex(sel0 ? 0x06101AU : QS_TEXT_PRI), 0);
-
-    lv_obj_set_style_bg_color(ctx->btn_replay, lv_color_hex(!sel0 ? QS_ACCENT_DIM : QS_BG_CARD), 0);
-    lv_obj_set_style_border_color(ctx->btn_replay, lv_color_hex(!sel0 ? QS_ACCENT : QS_BORDER), 0);
-    lv_obj_set_style_border_width(ctx->btn_replay, (!sel0 ? 2 : 1) * s_qs_scale, 0);
-    lv_obj_t *l1 = lv_obj_get_child(ctx->btn_replay, 0);
-    if (l1) lv_obj_set_style_text_color(l1, lv_color_hex(!sel0 ? QS_TEXT_PRI : QS_TEXT_SEC), 0);
+    lv_obj_set_scrollable(row, false);
+    add_lbl(row, k, qs_fbody(13), RL_MUTED, 0);
+    add_lbl(row, v, qs_fbody(13), vcol, 0);
 }
 
 static void update_key_test_visuals(qs_ctx_t *ctx)
 {
-    static const char *const k_names[5] = {
-        "KEY0  电源键（长按 0.8 秒弹出电源菜单）",
-        "KEY1  左 / 上翻 · 切干员列表",
-        "KEY2  右 / 下翻 · 切干员列表",
-        "KEY3  确认 / 打开主菜单",
-        "KEY4  返回 / 取消",
-    };
-    int tested = 0;
+    if (ctx->page != 1) return;
+    int sc = ctx->sc;
     for (int i = 0; i < 5; i++) {
-        bool ok = (ctx->tested_mask & (1U << i)) != 0U;
-        if (ok) tested++;
-        if (!ctx->key_badges[i]) continue;
+        if (!ctx->key_cells[i]) continue;
         bool active = (ctx->last_key_id == i);
-        uint32_t bg = active ? 0x1D4D2DU : (ok ? QS_GREEN_BG : QS_BG_CARD);
-        uint32_t bd = active ? QS_GREEN : (ok ? 0x2E7D32U : QS_BORDER);
-        lv_obj_set_style_bg_color(ctx->key_badges[i], lv_color_hex(bg), 0);
-        lv_obj_set_style_border_color(ctx->key_badges[i], lv_color_hex(bd), 0);
-        lv_obj_set_style_border_width(ctx->key_badges[i], (active ? 2 : 1) * s_qs_scale, 0);
-        lv_obj_t *st = lv_obj_get_child(ctx->key_badges[i], 1);
-        if (st) {
-            lv_label_set_text(st, ok ? "OK" : "--");
-            lv_obj_set_style_text_color(st, lv_color_hex(ok ? QS_GREEN : QS_TEXT_MUTED), 0);
-        }
-    }
-    if (ctx->key_test_banner) {
-        if (ctx->key_test_mode) {
-            lv_label_set_text(ctx->key_test_banner, "自由测键中：任意按 KEY0~4 测试 · 再次按 KEY3 退出测键");
-            lv_obj_set_style_text_color(ctx->key_test_banner, lv_color_hex(QS_AMBER), 0);
-        } else {
-            lv_label_set_text(ctx->key_test_banner, "按 KEY3 进入 5 键实测模式 · KEY1/2 正常翻页");
-            lv_obj_set_style_text_color(ctx->key_test_banner, lv_color_hex(QS_ACCENT), 0);
-        }
+        bool tested = ((ctx->tested_mask & (1U << i)) != 0U);
+        uint32_t bg = active ? RL_ORANGE : (tested ? RL_GREEN_SOFT : RL_CARD_SUB);
+        uint32_t bd = active ? RL_ORANGE : (tested ? RL_GREEN : RL_BORDER);
+        uint32_t fg = active ? RL_CARD   : (tested ? RL_GREEN : RL_INK);
+        lv_obj_set_style_bg_color(ctx->key_cells[i], lv_color_hex(bg), 0);
+        lv_obj_set_style_border_color(ctx->key_cells[i], lv_color_hex(bd), 0);
+        lv_obj_set_style_border_width(ctx->key_cells[i], (active ? 2 : 1) * sc, 0);
+        lv_obj_t *lbl = lv_obj_get_child(ctx->key_cells[i], 0);
+        if (lbl) lv_obj_set_style_text_color(lbl, lv_color_hex(fg), 0);
     }
     if (ctx->key_test_status) {
-        char buf[96];
-        if (ctx->last_key_id >= 0 && ctx->last_key_id < 5) {
-            snprintf(buf, sizeof(buf), "最近触发: %s  (%d/5)", k_names[ctx->last_key_id], tested);
+        if (!ctx->key_test_mode) {
+            lv_label_set_text(ctx->key_test_status, "按 KEY3 开始 5 键实测");
+            lv_obj_set_style_text_color(ctx->key_test_status, lv_color_hex(RL_STEEL), 0);
         } else {
-            snprintf(buf, sizeof(buf), "已响应按键: %d / 5", tested);
+            int cnt = 0;
+            for (int i = 0; i < 5; i++) {
+                if (ctx->tested_mask & (1U << i)) cnt++;
+            }
+            char buf[96];
+            if (ctx->k4_exit_armed) {
+                snprintf(buf, sizeof(buf), "已点亮 %d/5 键 · 再按 KEY4 退出实测", cnt);
+            } else if (ctx->last_key_id >= 0) {
+                snprintf(buf, sizeof(buf), "刚按下 KEY%d (%d/5) · 按 KEY4 退出", ctx->last_key_id, cnt);
+            } else {
+                snprintf(buf, sizeof(buf), "实测中 (%d/5) · 任意按键点亮 / KEY4 退出", cnt);
+            }
+            lv_label_set_text(ctx->key_test_status, buf);
+            lv_obj_set_style_text_color(ctx->key_test_status,
+                                        lv_color_hex(cnt >= 5 ? RL_GREEN : RL_ORANGE), 0);
         }
-        lv_label_set_text(ctx->key_test_status, buf);
     }
 }
 
 static void update_live_page_data(qs_ctx_t *ctx)
 {
-    if (ctx->page == 4 && ctx->usb_status_lbl && ctx->usb_status_pill) {
-        const char *mname = usb_service_mode_name(usb_service_get_mode());
-        bool conn = usb_service_is_configured();
-        char buf[64];
-        snprintf(buf, sizeof(buf), "当前 USB: %s  (%s)", mname, conn ? "已连接电脑" : "未连接");
-        lv_label_set_text(ctx->usb_status_lbl, buf);
-        lv_obj_set_style_bg_color(ctx->usb_status_pill,
-                                  lv_color_hex(conn ? QS_GREEN_BG : QS_BG_PILL), 0);
-        lv_obj_set_style_border_color(ctx->usb_status_pill,
-                                      lv_color_hex(conn ? QS_GREEN : QS_BORDER), 0);
-        lv_obj_set_style_text_color(ctx->usb_status_lbl,
-                                    lv_color_hex(conn ? QS_GREEN : QS_TEXT_PRI), 0);
+    if (ctx->page == 2 && ctx->usb_lbl && ctx->usb_pill) {
+        bool cfg_ok = usb_service_is_configured();
+        const char *mode = usb_service_mode_name(usb_service_get_mode());
+        char buf[80];
+        snprintf(buf, sizeof(buf), "USB: %s (%s)", mode ? mode : "EPASS",
+                 cfg_ok ? "已连主机" : "未插数据线");
+        lv_label_set_text(ctx->usb_lbl, buf);
+        lv_obj_set_style_bg_color(ctx->usb_pill, lv_color_hex(cfg_ok ? RL_GREEN_SOFT : RL_ORANGE_SOFT), 0);
+        lv_obj_set_style_border_color(ctx->usb_pill, lv_color_hex(cfg_ok ? RL_GREEN : RL_ORANGE), 0);
+        lv_obj_set_style_text_color(ctx->usb_lbl, lv_color_hex(cfg_ok ? RL_GREEN : RL_ORANGE), 0);
     }
-    if (ctx->page == 5) {
-        if (ctx->diag_bat_lbl) {
-            bsp_battery_info_t bat;
-            char bbuf[48];
-            if (bsp_battery_read(&bat) && bat.present) {
-                snprintf(bbuf, sizeof(bbuf), "%u.%02u V (%d%%%s)",
-                         (unsigned)(bat.voltage_mv / 1000U),
-                         (unsigned)((bat.voltage_mv % 1000U) / 10U),
-                         bat.percent,
-                         bat.charging ? " 充电" : "");
-            } else {
-                snprintf(bbuf, sizeof(bbuf), "USB 供电中");
-            }
-            lv_label_set_text(ctx->diag_bat_lbl, bbuf);
-        }
-        if (ctx->diag_mem_lbl) {
-            struct mallinfo mi = mallinfo();
-            size_t heap_used_mb = (size_t)mi.uordblks / (1024U * 1024U);
-            size_t dma_free_mb = (bsp_dma_pool_total() - bsp_dma_pool_used()) / (1024U * 1024U);
-            char mbuf[48];
-            snprintf(mbuf, sizeof(mbuf), "Heap用%uM / DMA剩%uM",
-                     (unsigned)heap_used_mb, (unsigned)dma_free_mb);
-            lv_label_set_text(ctx->diag_mem_lbl, mbuf);
-        }
+}
+
+static void update_finish_buttons(qs_ctx_t *ctx)
+{
+    if (ctx->page != 4) return;
+    int sc = ctx->sc;
+    if (ctx->btn_start) {
+        bool sel = (ctx->finish_focus == 0);
+        lv_obj_set_style_bg_color(ctx->btn_start, lv_color_hex(sel ? RL_ORANGE : RL_CARD), 0);
+        lv_obj_set_style_border_color(ctx->btn_start, lv_color_hex(sel ? RL_ORANGE : RL_BORDER), 0);
+        lv_obj_set_style_border_width(ctx->btn_start, (sel ? 2 : 1) * sc, 0);
+        lv_obj_t *l = lv_obj_get_child(ctx->btn_start, 0);
+        if (l) lv_obj_set_style_text_color(l, lv_color_hex(sel ? RL_CARD : RL_INK), 0);
+    }
+    if (ctx->btn_replay) {
+        bool sel = (ctx->finish_focus == 1);
+        lv_obj_set_style_bg_color(ctx->btn_replay, lv_color_hex(sel ? RL_STEEL : RL_CARD), 0);
+        lv_obj_set_style_border_color(ctx->btn_replay, lv_color_hex(sel ? RL_STEEL : RL_BORDER), 0);
+        lv_obj_set_style_border_width(ctx->btn_replay, (sel ? 2 : 1) * sc, 0);
+        lv_obj_t *l = lv_obj_get_child(ctx->btn_replay, 0);
+        if (l) lv_obj_set_style_text_color(l, lv_color_hex(sel ? RL_CARD : RL_INK), 0);
     }
 }
 
 static void render_page(qs_ctx_t *ctx)
 {
-    if (!ctx || !ctx->body) return;
+    const int sc = ctx->sc;
+    const int pad_x = (sc > 1) ? 36 : 16;
+    const int cw = (int)ctx->scr_w - pad_x * 2;
 
-    ctx->key_test_mode = false;
-    ctx->key_test_banner = NULL;
+    lv_obj_clean(ctx->body);
+    lv_obj_scroll_to_y(ctx->body, 0, LV_ANIM_OFF);
+    for (int i = 0; i < 5; i++) ctx->key_cells[i] = NULL;
     ctx->key_test_status = NULL;
-    for (int i = 0; i < 5; i++) ctx->key_badges[i] = NULL;
-    ctx->usb_status_lbl = NULL;
-    ctx->usb_status_pill = NULL;
-    ctx->diag_bat_lbl = NULL;
-    ctx->diag_mem_lbl = NULL;
+    ctx->usb_pill = NULL;
+    ctx->usb_lbl = NULL;
     ctx->btn_start = NULL;
     ctx->btn_replay = NULL;
 
-    lv_obj_clean(ctx->body);
+    static const char *const k_page_tags[QS_PAGE_COUNT] = {
+        "WELCOME // 01",
+        "INPUT CHECK // 02",
+        "SYNC & APPS // 03",
+        "THEME & KEY // 04",
+        "RECOVERY // 05",
+    };
 
-    /* Update header step & progress capsules */
-    char step_buf[24];
-    snprintf(step_buf, sizeof(step_buf), "%d / %d", ctx->page + 1, QS_PAGE_COUNT);
-    lv_label_set_text(ctx->hdr_step, step_buf);
+    char nbuf[16];
+    snprintf(nbuf, sizeof(nbuf), "%02d / %02d", ctx->page + 1, QS_PAGE_COUNT);
+    lv_label_set_text(ctx->hdr_num, nbuf);
+    lv_label_set_text(ctx->hdr_tag, k_page_tags[ctx->page]);
+
     for (int i = 0; i < QS_PAGE_COUNT; i++) {
-        uint32_t c = (i == ctx->page) ? QS_ACCENT : (i < ctx->page ? 0x1E6C93U : 0x1E293BU);
-        lv_obj_set_style_bg_color(ctx->prog_bars[i], lv_color_hex(c), 0);
+        uint32_t col = (i < ctx->page) ? RL_STEEL : (i == ctx->page ? RL_ORANGE : RL_TRACK);
+        lv_obj_set_style_bg_color(ctx->prog_bars[i], lv_color_hex(col), 0);
     }
-
-    const int sc = (ctx->sc > 0) ? ctx->sc : 1;
-    const int pad_x = (sc > 1) ? 36 : 16;
-    const int cw = ((ctx->scr_w > 0U) ? (int)ctx->scr_w : 360) - pad_x * 2;
-    syscfg_data_t *cfg = vfs_get_syscfg();
 
     switch (ctx->page) {
     case 0: {
-        /* Page 1: Welcome + Live Hardware Identity */
-        lv_obj_t *hero = make_card(ctx->body, cw, 16, 16, QS_ACCENT_DIM, QS_ACCENT);
-        add_lbl(hero, "WELCOME // RHODES ISLAND", qs_font_body(12), QS_ACCENT, cw - 32 * sc);
-        add_lbl(hero, "欢迎使用 ArkEPass RTOS", qs_font_title(22), QS_TEXT_PRI, cw - 32 * sc);
-        add_lbl(hero, "全新 FreeRTOS 实时内核 · 60fps 硬件视频解码 · RTOS 玻璃态交互界面",
-                qs_font_body(14), 0xCBD5E1U, cw - 32 * sc);
+        /* Page 1: 01 // 欢迎接入 */
+        add_lbl(ctx->body, "01 // 欢迎接入", qs_ftitle(20), RL_INK, cw);
+        add_lbl(ctx->body, "ArkEPass RTOS 已就绪。以下为当前设备的硬件与存储概况：",
+                qs_fbody(13), RL_MUTED, cw);
 
-        lv_obj_t *hw = make_card(ctx->body, cw, 14, 12, QS_BG_CARD, QS_BORDER);
-        add_lbl(hw, "本机硬件识别", qs_font_title(15), QS_ACCENT, cw - 28 * sc);
+        syscfg_data_t *cfg = vfs_get_syscfg();
         const plat_soc_info_t *soc = plat_soc_get_info();
-        const char *soc_short = (soc && soc->soc_id == EPASS_SOC_SUNIV_F1C100S) ? "F1C100s" : "F1C200s";
-        unsigned dram_mb = (soc && soc->dram_mib >= 32U) ? (unsigned)soc->dram_mib : 64U;
-        char rev_s[40], scr_s[40], sto_s[48];
-        uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
-        bsp_disp_get_safe_size(&sw, &sh);
-        snprintf(rev_s, sizeof(rev_s), "%s (%uM) Rev %s",
-                 soc_short, dram_mb,
-                 syscfg_board_rev_name(cfg ? cfg->board_rev : EPASS_BOARD_REV_0_6));
-        snprintf(scr_s, sizeof(scr_s), "%s (%lux%lu)",
-                 syscfg_screen_name(cfg ? cfg->screen_type : EPASS_SCREEN_LAOWU),
-                 (unsigned long)sw, (unsigned long)sh);
         vfs_status_t vst;
         vfs_storage_get_status(&vst);
+
+        lv_obj_t *c1 = make_panel(ctx->body, cw, 14, 12, RL_CARD, RL_BORDER, RL_ORANGE);
+        add_section_head(c1, UI_ICON_SHIELD, "设备概况", RL_ORANGE, cw - 28 * sc);
+
+        char rev_s[32], scr_s[32], sto_s[48], fw_s[32];
+        snprintf(rev_s, sizeof(rev_s), "v%s (%s)",
+                 syscfg_board_rev_name(cfg ? cfg->board_rev : EPASS_BOARD_REV_0_6),
+                 (soc && soc->soc_id == EPASS_SOC_SUNIV_F1C100S) ? "F1C100s" : "F1C200s");
+        snprintf(scr_s, sizeof(scr_s), "%s",
+                 syscfg_screen_name(cfg ? cfg->screen_type : EPASS_SCREEN_LAOWU));
+
+        const char *sto_label = "板载存储";
         if (vst.sd_mounted && vst.sd_total_kib > 0U) {
             char sz[28];
+            sto_label = "TF 卡";
             vfs_format_kib_pair(vst.sd_free_kib, vst.sd_total_kib, sz, sizeof(sz));
-            snprintf(sto_s, sizeof(sto_s), "TF卡 (%s)", sz);
+            snprintf(sto_s, sizeof(sto_s), "可用 %s", sz);
         } else if (vst.nand_mounted) {
             char sz[28];
             vfs_format_kib_pair(vst.nand_free_kib, vst.nand_total_kib, sz, sizeof(sz));
-            snprintf(sto_s, sizeof(sto_s), "SPI-NAND (%s)", sz);
+            snprintf(sto_s, sizeof(sto_s), "可用 %s", sz);
         } else {
-            snprintf(sto_s, sizeof(sto_s), "内置只读模式");
+            snprintf(sto_s, sizeof(sto_s), "未挂载");
         }
-        add_kv_row(hw, "主板平台", rev_s, QS_TEXT_PRI);
-        add_kv_row(hw, "显示驱动", scr_s, QS_TEXT_PRI);
-        add_kv_row(hw, "数据存储", sto_s, QS_GREEN);
-        add_kv_row(hw, "系统架构", "FreeRTOS 11.3 · LVGL 9.6", QS_TEXT_PRI);
+        snprintf(fw_s, sizeof(fw_s), "v%s", EPASS_VERSION_STR);
 
-        lv_obj_t *tip = make_card(ctx->body, cw, 14, 12, QS_BG_CARD_ALT, QS_BORDER);
-        add_lbl(tip, ctx->first_boot
-                ? "首次开机自动进入新手引导，约 1 分钟即可掌握全部操作。随时可按 KEY4 跳过，日后可在「应用 > 快速上手」重温。"
-                : "随时可按 KEY1 / KEY2 翻阅全部 7 页指南，按 KEY4 返回应用列表。",
-                qs_font_body(13), QS_TEXT_SEC, cw - 28 * sc);
+        add_kv_row(c1, "主板版本", rev_s, RL_INK);
+        add_kv_row(c1, "屏幕驱动", scr_s, RL_STEEL);
+        add_kv_row(c1, sto_label, sto_s, (vst.sd_mounted || vst.nand_mounted) ? RL_GREEN : RL_ORANGE);
+        add_kv_row(c1, "固件版本", fw_s, RL_ORANGE);
+
+        lv_obj_t *c2 = make_panel(ctx->body, cw, 14, 12, RL_CARD_SUB, RL_BORDER, RL_STEEL);
+        add_section_head(c2, UI_ICON_BOLT, "核心特性", RL_STEEL, cw - 28 * sc);
+        add_lbl(c2, "秒级冷启动、60FPS 干员硬解播放、三套官方视觉主题，以及免拆机 A/B 安全升级。",
+                qs_fbody(13), RL_MUTED, cw - 28 * sc);
+
+        lv_label_set_text(ctx->footer_lbl, "KEY2 下一页   |   KEY4 跳过向导");
         break;
     }
 
     case 1: {
-        /* Page 2: Interactive 5-Key Test */
-        add_lbl(ctx->body, "五键布局与实时手感测试", qs_font_title(20), QS_TEXT_PRI, cw);
-        ctx->key_test_banner = add_lbl(ctx->body, "", qs_font_body(13), QS_ACCENT, cw);
+        /* Page 2: 02 // 按键操作实测 */
+        add_lbl(ctx->body, "02 // 按键操控实测", qs_ftitle(20), RL_INK, cw);
 
-        static const char *const labels[5] = {
-            "KEY0  电源键（长按弹窗）",
-            "KEY1  左 / 上（切换上项）",
-            "KEY2  右 / 下（切换下项）",
-            "KEY3  确认 / 主菜单",
-            "KEY4  返回 / 退出",
-        };
+        lv_obj_t *c1 = make_panel(ctx->body, cw, 14, 10, RL_CARD, RL_BORDER, RL_ORANGE);
+        add_section_head(c1, UI_ICON_GEAR, "五键功能定义", RL_ORANGE, cw - 28 * sc);
+        add_kv_row(c1, "KEY1 / KEY2", "上下切换干员或选项", RL_INK);
+        add_kv_row(c1, "KEY3",        "主界面看扩列图 / 菜单确认", RL_STEEL);
+        add_kv_row(c1, "KEY4",        "主界面进主菜单 / 菜单返回", RL_STEEL);
+        add_kv_row(c1, "KEY0 (长按)", "长按 0.8s 开关机菜单", RL_ORANGE);
+        add_lbl(c1, "注：开启「主界面按键锁」后，锁定态将屏蔽所有按键防误触。",
+                qs_fbody(12), RL_MUTED, cw - 28 * sc);
+
+        lv_obj_t *c2 = make_panel(ctx->body, cw, 14, 10, RL_CARD, RL_BORDER, RL_STEEL);
+        add_section_head(c2, UI_ICON_CHECK, "实时按键高亮测试", RL_STEEL, cw - 28 * sc);
+
+        lv_obj_t *row = lv_obj_create(c2);
+        lv_obj_remove_style_all(row);
+        lv_obj_set_size(row, LV_PCT(100), 42 * sc);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_scrollable(row, false);
+
+        static const char *const k_names[5] = { "K0", "K1", "K2", "K3", "K4" };
+        int cell_w = ((cw - 28 * sc) - 4 * 5 * sc) / 5;
         for (int i = 0; i < 5; i++) {
-            lv_obj_t *row = lv_obj_create(ctx->body);
-            lv_obj_remove_style_all(row);
-            lv_obj_set_size(row, cw, 54 * sc);
-            lv_obj_set_style_bg_color(row, lv_color_hex(QS_BG_CARD), 0);
-            lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
-            lv_obj_set_style_border_color(row, lv_color_hex(QS_BORDER), 0);
-            lv_obj_set_style_border_width(row, sc, 0);
-            lv_obj_set_style_radius(row, 10 * sc, 0);
-            lv_obj_set_style_pad_hor(row, 12 * sc, 0);
-            lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-            lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-            lv_obj_set_scrollable(row, false);
-
-            (void)add_lbl(row, labels[i], qs_font_body(14), QS_TEXT_PRI, cw - 78 * sc);
-            (void)add_lbl(row, "--", qs_font_title(15), QS_TEXT_MUTED, 0);
-            ctx->key_badges[i] = row;
+            lv_obj_t *b = lv_obj_create(row);
+            lv_obj_remove_style_all(b);
+            lv_obj_set_size(b, cell_w, 38 * sc);
+            lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+            lv_obj_set_style_radius(b, 0, 0);
+            lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
+            lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+            add_lbl(b, k_names[i], qs_fdisplay(18), RL_INK, 0);
+            ctx->key_cells[i] = b;
         }
-        ctx->key_test_status = add_lbl(ctx->body, "", qs_font_body(13), QS_TEXT_SEC, cw);
+
+        ctx->key_test_status = add_lbl(c2, "", qs_fbody(12), RL_STEEL, cw - 28 * sc);
         update_key_test_visuals(ctx);
+
+        lv_label_set_text(ctx->footer_lbl,
+                          ctx->key_test_mode ? "实测中：按任意键点亮  |  KEY4 退出实测"
+                                             : "KEY1/2 翻页  |  KEY3 按键实测");
         break;
     }
 
     case 2: {
-        /* Page 3: Operator Playback & Next Glass UI */
-        add_lbl(ctx->body, "干员展示与 RTOS 界面", qs_font_title(20), QS_TEXT_PRI, cw);
+        /* Page 3: 03 // 换干员与装应用 */
+        add_lbl(ctx->body, "03 // 换干员与装应用", qs_ftitle(20), RL_INK, cw);
 
-        lv_obj_t *c1 = make_card(ctx->body, cw, 14, 12, QS_BG_CARD, QS_BORDER);
-        add_lbl(c1, "1. 快速切换干员", qs_font_title(16), QS_ACCENT, cw - 28 * sc);
-        add_lbl(c1, "在主播放画面下，按 KEY1 或 KEY2 直接打开干员列表，选择目标后按 KEY3 即可带过场动画切换，按 KEY4 直接回到播放态。",
-                qs_font_body(14), QS_TEXT_SEC, cw - 28 * sc);
+        /* Live USB badge */
+        ctx->usb_pill = make_panel(ctx->body, cw, 12, 8, RL_ORANGE_SOFT, RL_ORANGE, 0);
+        ctx->usb_lbl = add_lbl(ctx->usb_pill, "USB: 检测中...", qs_fbody(13), RL_ORANGE, cw - 24 * sc);
 
-        lv_obj_t *c2 = make_card(ctx->body, cw, 14, 12, QS_BG_CARD, QS_BORDER);
-        add_lbl(c2, "2. RTOS 暗黑玻璃主菜单", qs_font_title(16), QS_ACCENT, cw - 28 * sc);
-        add_lbl(c2, "主画面按 KEY3 进入主菜单，可快速访问干员列表、文件管理、内置应用、设备信息与系统设置。浏览菜单时背景视频保持 60fps 流畅播放。",
-                qs_font_body(14), QS_TEXT_SEC, cw - 28 * sc);
+        /* WebUSB QR card */
+        lv_obj_t *c1 = make_panel(ctx->body, cw, 14, 10, RL_CARD, RL_BORDER, RL_ORANGE);
+        add_section_head(c1, UI_ICON_SQUARE_ARROW_UP_RIGHT, "WebUSB 在线管理台 (零安装)", RL_ORANGE, cw - 28 * sc);
 
-        lv_obj_t *c3 = make_card(ctx->body, cw, 14, 12, QS_BG_CARD_ALT, QS_BORDER);
-        add_lbl(c3, "3. 新版动态叠加层与无素材待机", qs_font_title(16), QS_AMBER, cw - 28 * sc);
-        add_lbl(c3, "原生支持 RTOS 32位全彩光束叠加层与 v1/v2/v3 素材配置；尚未导入干员时自动展示 RTOS 待机画面。",
-                qs_font_body(14), QS_TEXT_SEC, cw - 28 * sc);
+        const int qr_sz = 92 * sc;
+        const int qr_pad = 5 * sc;
+        const int qr_box_sz = qr_sz + qr_pad * 2;
+        const int gap = 10 * sc;
+        int left_w = (cw - 28 * sc) - qr_box_sz - gap;
+        if (left_w < 110 * sc) left_w = 110 * sc;
+
+        lv_obj_t *qrow = lv_obj_create(c1);
+        lv_obj_remove_style_all(qrow);
+        lv_obj_set_size(qrow, LV_PCT(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(qrow, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(qrow, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(qrow, gap, 0);
+        lv_obj_set_scrollable(qrow, false);
+
+        add_lbl(qrow,
+                "默认 USB 为 ePass 管理 (EPM)，Chrome/Edge 扫码直连即可在线推干员、装应用与校时。",
+                qs_fbody(12), RL_INK, left_w);
+
+        lv_obj_t *qbox = lv_obj_create(qrow);
+        lv_obj_remove_style_all(qbox);
+        lv_obj_set_size(qbox, qr_box_sz, qr_box_sz);
+        lv_obj_set_style_bg_color(qbox, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(qbox, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_color(qbox, lv_color_hex(RL_BORDER), 0);
+        lv_obj_set_style_border_width(qbox, sc, 0);
+        lv_obj_set_style_pad_all(qbox, qr_pad, 0);
+        lv_obj_set_scrollable(qbox, false);
+
+        lv_obj_t *qr = lv_qrcode_create(qbox);
+        lv_qrcode_set_size(qr, qr_sz);
+        lv_qrcode_set_dark_color(qr, lv_color_hex(RL_INK));
+        lv_qrcode_set_light_color(qr, lv_color_white());
+        lv_qrcode_update(qr, QS_WEBUSB_URL, (uint32_t)strlen(QS_WEBUSB_URL));
+        lv_obj_center(qr);
+
+        lv_obj_t *c2 = make_panel(ctx->body, cw, 14, 10, RL_CARD_SUB, RL_BORDER, RL_STEEL);
+        add_section_head(c2, UI_ICON_BOX_ARCHIVE, "多端客户端与云端资源", RL_STEEL, cw - 28 * sc);
+        add_lbl(c2,
+                "同时提供 Windows / Linux 桌面工具箱与 Android 配套端，内置 1,180 干员库与 13 款云端应用（大体积扩展包推荐装至 TF 卡）。",
+                qs_fbody(12), RL_MUTED, cw - 28 * sc);
+
+        update_live_page_data(ctx);
+        lv_label_set_text(ctx->footer_lbl, "KEY1 上一页  |  KEY2 下一页");
         break;
     }
 
     case 3: {
-        /* Page 4: Power & Shutdown Dialog */
-        add_lbl(ctx->body, "电源键与安全开关机", qs_font_title(20), QS_TEXT_PRI, cw);
+        /* Page 4: 04 // 主题与安全密钥 */
+        add_lbl(ctx->body, "04 // 主题与安全密钥", qs_ftitle(20), RL_INK, cw);
 
-        lv_obj_t *c1 = make_card(ctx->body, cw, 14, 14, QS_BG_CARD, QS_BORDER);
-        add_lbl(c1, "短按 KEY0  ·  取消电源弹窗", qs_font_title(16), QS_ACCENT, cw - 28 * sc);
-        add_lbl(c1, "为防止日常误触，菜单界面短按电源键不再直接跳转主屏；仅在电源弹窗打开时短按可快速取消。",
-                qs_font_body(14), QS_TEXT_SEC, cw - 28 * sc);
+        lv_obj_t *c1 = make_panel(ctx->body, cw, 14, 12, RL_CARD, RL_BORDER, RL_ORANGE);
+        add_section_head(c1, UI_ICON_IMAGES, "三套官方视觉主题", RL_ORANGE, cw - 28 * sc);
+        add_lbl(c1,
+                "内置「莱茵生命」「明日方舟 PRTS」「终末地」三套风格，可在「设置 - 显示 - 主题」中免重启即时切换。",
+                qs_fbody(13), RL_INK, cw - 28 * sc);
 
-        lv_obj_t *c2 = make_card(ctx->body, cw, 14, 14, QS_ACCENT_DIM, QS_ACCENT);
-        add_lbl(c2, "长按 KEY0 (0.8秒)  ·  =电源操作=", qs_font_title(16), QS_TEXT_PRI, cw - 28 * sc);
-        add_lbl(c2, "弹出 RTOS 三选一操作面板：\n  • 取消 — 返回当前画面\n  • 重启设备 — 同步存储后软重启\n  • 关闭电源 — 同步存储并硬件断电",
-                qs_font_body(14), 0xE2E8F0U, cw - 28 * sc);
+        lv_obj_t *c2 = make_panel(ctx->body, cw, 14, 12, RL_CARD, RL_BORDER, RL_STEEL);
+        add_section_head(c2, UI_ICON_SHIELD, "主界面按键锁", RL_STEEL, cw - 28 * sc);
+        add_lbl(c2,
+                "可在系统设置开启，防揣兜误触与误关机。锁定时单击 KEY1 呼出提示，再次长按 KEY1 即可解锁。",
+                qs_fbody(13), RL_MUTED, cw - 28 * sc);
 
-        lv_obj_t *c3 = make_card(ctx->body, cw, 14, 12, QS_BG_CARD_ALT, QS_BORDER);
-        add_lbl(c3, "数据安全保护", qs_font_title(15), QS_GREEN, cw - 28 * sc);
-        add_lbl(c3, "所有重启与关机路径均自动刷新 SPI-NAND DHARA 日志落盘，防止刚导入的干员素材丢失。",
-                qs_font_body(13), QS_TEXT_SEC, cw - 28 * sc);
+        lv_obj_t *c3 = make_panel(ctx->body, cw, 14, 12, RL_CARD_SUB, RL_BORDER, RL_GREEN);
+        add_section_head(c3, UI_ICON_SHIELD, "内置物理安全密钥", RL_GREEN, cw - 28 * sc);
+        add_lbl(c3,
+                "应用列表内置「安全密钥」，支持 FIDO2/Passkey 登录、64 组离线密码库自动填表与 TOTP/HOTP 动态验证码。",
+                qs_fbody(13), RL_INK, cw - 28 * sc);
+
+        lv_label_set_text(ctx->footer_lbl, "KEY1 上一页  |  KEY2 下一页");
         break;
     }
 
-    case 4: {
-        /* Page 5: PC Connection & Importing Assets */
-        add_lbl(ctx->body, "连接电脑与导入干员素材", qs_font_title(20), QS_TEXT_PRI, cw);
-
-        ctx->usb_status_pill = make_card(ctx->body, cw, 14, 10, QS_BG_PILL, QS_BORDER);
-        ctx->usb_status_lbl = add_lbl(ctx->usb_status_pill, "正在检测 USB 状态...", qs_font_body(14), QS_TEXT_PRI, cw - 28 * sc);
-
-        lv_obj_t *c1 = make_card(ctx->body, cw, 14, 12, QS_ACCENT_DIM, QS_ACCENT);
-        add_lbl(c1, "方式一：EP设备管理器（推荐）", qs_font_title(15), QS_ACCENT, cw - 28 * sc);
-        {
-            const int qr_sz = 92 * sc;
-            const int qr_pad = 5 * sc;
-            const int qr_box_sz = qr_sz + qr_pad * 2;
-            const int col_gap = 10 * sc;
-            int left_w = (cw - 28 * sc) - qr_box_sz - col_gap;
-            if (left_w < 120 * sc) left_w = 120 * sc;
-
-            lv_obj_t *row = lv_obj_create(c1);
-            lv_obj_remove_style_all(row);
-            lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
-            lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-            lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-            lv_obj_set_style_pad_column(row, col_gap, 0);
-            lv_obj_set_scrollable(row, false);
-
-            add_lbl(row,
-                    "扫码下载桌面工具箱或 Android App。USB 选 EPASS 即插即用，支持云端干员/应用商店、自动校时与 OTA（兼容 epm）。",
-                    qs_font_body(13), 0xE2E8F0U, left_w);
-
-            lv_obj_t *qr_box = lv_obj_create(row);
-            lv_obj_remove_style_all(qr_box);
-            lv_obj_set_size(qr_box, qr_box_sz, qr_box_sz);
-            lv_obj_set_style_bg_color(qr_box, lv_color_white(), 0);
-            lv_obj_set_style_bg_opa(qr_box, LV_OPA_COVER, 0);
-            lv_obj_set_style_radius(qr_box, 6 * sc, 0);
-            lv_obj_set_style_pad_all(qr_box, qr_pad, 0);
-            lv_obj_set_scrollable(qr_box, false);
-
-            lv_obj_t *qr = lv_qrcode_create(qr_box);
-            lv_qrcode_set_size(qr, qr_sz);
-            lv_qrcode_set_dark_color(qr, lv_color_black());
-            lv_qrcode_set_light_color(qr, lv_color_white());
-            lv_qrcode_update(qr, QS_DOWNLOAD_URL, (uint32_t)strlen(QS_DOWNLOAD_URL));
-            lv_obj_center(qr);
-        }
-
-        lv_obj_t *c2 = make_card(ctx->body, cw, 14, 12, QS_BG_CARD, QS_BORDER);
-        add_lbl(c2, "方式二：MTP 媒体传输 / 兼容说明", qs_font_title(15), QS_AMBER, cw - 28 * sc);
-        add_lbl(c2, "切换 USB 模式为 MTP 可像 U 盘一样把干员文件夹拷入 assets/ 目录。兼容 v1/v2/v3 epconfig.json 及 360p / 720p H.264 视频。",
-                qs_font_body(13), QS_TEXT_SEC, cw - 28 * sc);
-
-        update_live_page_data(ctx);
-        break;
-    }
-
-    case 5: {
-        /* Page 6: Built-in Apps & Live Hardware Self-Test */
-        add_lbl(ctx->body, "内置应用与本机实时自检", qs_font_title(20), QS_TEXT_PRI, cw);
-
-        lv_obj_t *diag = make_card(ctx->body, cw, 14, 12, QS_BG_CARD, QS_BORDER);
-        add_lbl(diag, "硬件状态自检", qs_font_title(15), QS_GREEN, cw - 28 * sc);
-
-        vfs_status_t vst;
-        vfs_storage_get_status(&vst);
-        char nand_s[48], op_s[32];
-        if (vst.sd_mounted && vst.sd_total_kib > 0U) {
-            char sz[28];
-            vfs_format_kib_pair(vst.sd_free_kib, vst.sd_total_kib, sz, sizeof(sz));
-            snprintf(nand_s, sizeof(nand_s), "TF 可用 %s", sz);
-        } else if (vst.nand_mounted) {
-            char sz[28];
-            vfs_format_kib_pair(vst.nand_free_kib, vst.nand_total_kib, sz, sizeof(sz));
-            snprintf(nand_s, sizeof(nand_s), "可用 %s", sz);
-        } else {
-            snprintf(nand_s, sizeof(nand_s), "未挂载");
-        }
-        snprintf(op_s, sizeof(op_s), "%d 位已载入", g_prts.operator_count);
-
-        add_kv_row(diag, "SPI-NAND", nand_s, vst.nand_mounted ? QS_GREEN : QS_AMBER);
-        {
-            char bb_s[40];
-            const spinand_info_t *ni = bsp_spinand_get_info();
-            int bad_cnt = bsp_spinand_get_bad_block_count();
-            uint32_t bb_col = QS_GREEN;
-            if (bad_cnt >= 0 && ni && ni->num_blocks > 0U) {
-                snprintf(bb_s, sizeof(bb_s), "%d / %lu 块%s",
-                         bad_cnt, (unsigned long)ni->num_blocks,
-                         bad_cnt == 0 ? " (健康)" : "");
-                if (bad_cnt > 20) bb_col = QS_AMBER;
-            } else {
-                snprintf(bb_s, sizeof(bb_s), "未检测到");
-                bb_col = QS_TEXT_MUTED;
-            }
-            add_kv_row(diag, "Flash 坏块", bb_s, bb_col);
-        }
-        {
-            lv_obj_t *r = lv_obj_create(diag);
-            lv_obj_remove_style_all(r);
-            lv_obj_set_size(r, LV_PCT(100), LV_SIZE_CONTENT);
-            lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
-            lv_obj_set_flex_align(r, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-            add_lbl(r, "运行内存", qs_font_body(14), QS_TEXT_SEC, 0);
-            ctx->diag_mem_lbl = add_lbl(r, "--", qs_font_body(14), QS_TEXT_PRI, 0);
-        }
-        {
-            lv_obj_t *r = lv_obj_create(diag);
-            lv_obj_remove_style_all(r);
-            lv_obj_set_size(r, LV_PCT(100), LV_SIZE_CONTENT);
-            lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
-            lv_obj_set_flex_align(r, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-            add_lbl(r, "电池电压", qs_font_body(14), QS_TEXT_SEC, 0);
-            ctx->diag_bat_lbl = add_lbl(r, "--", qs_font_body(14), QS_AMBER, 0);
-        }
-        add_kv_row(diag, "视频硬解", "Cedrus VE 就绪", QS_GREEN);
-        add_kv_row(diag, "当前干员", op_s, QS_ACCENT);
-
-        lv_obj_t *apps = make_card(ctx->body, cw, 14, 12, QS_BG_CARD_ALT, QS_BORDER);
-        add_lbl(apps, "预置工具与扩展生态", qs_font_title(15), QS_ACCENT, cw - 28 * sc);
-        add_lbl(apps, "• 图片查看 / 视频播放 / 电子书 (UTF-8 & GBK)\n• 文件管理 / 系统维护 / 维护终端 (Shell)\n• 内置 MicroPython 引擎，支持自定义脚本应用",
-                qs_font_body(13), QS_TEXT_SEC, cw - 28 * sc);
-
-        update_live_page_data(ctx);
-        break;
-    }
-
-    case 6:
+    case 4:
     default: {
-        /* Page 7: Complete & Launch Pass */
-        lv_obj_t *done = make_card(ctx->body, cw, 16, 18, QS_GREEN_BG, QS_GREEN);
-        add_lbl(done, "SETUP COMPLETE // READY", qs_font_body(12), QS_GREEN, cw - 32 * sc);
-        add_lbl(done, "一切准备就绪！", qs_font_title(24), QS_TEXT_PRI, cw - 32 * sc);
-        add_lbl(done, "现在即可进入通行证主画面。日后如需再次查看教程，打开「主菜单 > 应用 > 快速上手」即可；恢复出厂设置后也会自动再次引导。",
-                qs_font_body(14), 0xCBD5E1U, cw - 32 * sc);
+        /* Page 5: 05 // 救砖提示与启程 */
+        add_lbl(ctx->body, "05 // 救砖提示与启程", qs_ftitle(20), RL_INK, cw);
 
-        ctx->finish_focus = 0;
+        lv_obj_t *c1 = make_panel(ctx->body, cw, 14, 12, RL_CARD, RL_BORDER, RL_ORANGE);
+        add_section_head(c1, UI_ICON_FIRE_EXTINGUISHER, "独立 Bootloader 救砖与 OTA", RL_ORANGE, cw - 28 * sc);
+        add_lbl(c1,
+                "开机时按住任意功能键即可进入中文 Bootloader 救砖模式，支持免驱动虚拟 U 盘刷机与 A/B 双槽回滚。\n"
+                "日常更新可直接在桌面/网页/手机端执行免拆机 A/B OTA。",
+                qs_fbody(13), RL_INK, cw - 28 * sc);
 
-        ctx->btn_start = lv_obj_create(ctx->body);
-        lv_obj_remove_style_all(ctx->btn_start);
-        lv_obj_set_size(ctx->btn_start, cw, 56 * sc);
-        lv_obj_set_style_bg_opa(ctx->btn_start, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(ctx->btn_start, 12 * sc, 0);
-        lv_obj_set_flex_flow(ctx->btn_start, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(ctx->btn_start, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        add_lbl(ctx->btn_start, "开始使用通行证", qs_font_title(18), 0x06101AU, 0);
+        /* Action button 0: Start using pass */
+        lv_obj_t *b0 = lv_obj_create(ctx->body);
+        lv_obj_remove_style_all(b0);
+        lv_obj_set_size(b0, cw, 50 * sc);
+        lv_obj_set_style_bg_opa(b0, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(b0, 0, 0);
+        lv_obj_set_flex_flow(b0, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(b0, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        add_lbl(b0, "开始使用通行证", qs_ftitle(16), RL_CARD, 0);
+        ctx->btn_start = b0;
 
-        ctx->btn_replay = lv_obj_create(ctx->body);
-        lv_obj_remove_style_all(ctx->btn_replay);
-        lv_obj_set_size(ctx->btn_replay, cw, 48 * sc);
-        lv_obj_set_style_bg_opa(ctx->btn_replay, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(ctx->btn_replay, 12 * sc, 0);
-        lv_obj_set_flex_flow(ctx->btn_replay, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(ctx->btn_replay, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        add_lbl(ctx->btn_replay, "从头再看一遍", qs_font_body(15), QS_TEXT_SEC, 0);
+        /* Action button 1: Replay from page 1 */
+        lv_obj_t *b1 = lv_obj_create(ctx->body);
+        lv_obj_remove_style_all(b1);
+        lv_obj_set_size(b1, cw, 44 * sc);
+        lv_obj_set_style_bg_opa(b1, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(b1, 0, 0);
+        lv_obj_set_flex_flow(b1, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(b1, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        add_lbl(b1, "从头再看一遍", qs_fbody(14), RL_INK, 0);
+        ctx->btn_replay = b1;
 
         update_finish_buttons(ctx);
+        lv_label_set_text(ctx->footer_lbl, "KEY1/2 选择  |  KEY3 确认  |  KEY4 上一页");
         break;
     }
     }
+}
 
-    /* Footer key hint */
-    if (ctx->page == 6) {
-        lv_label_set_text(ctx->footer_lbl, "KEY1/2 选择   ·   KEY3 确认   ·   KEY4 返回上页");
-    } else if (ctx->page == 1) {
-        lv_label_set_text(ctx->footer_lbl, "KEY1/2 翻页   ·   KEY3 测键模式   ·   KEY4 跳过");
-    } else if (ctx->page == 0) {
-        lv_label_set_text(ctx->footer_lbl, "KEY2 下一页   ·   KEY3 下一页   ·   KEY4 跳过");
-    } else {
-        lv_label_set_text(ctx->footer_lbl, "KEY1 上页   ·   KEY2/3 下页   ·   KEY4 跳过");
+static void finish_onboarding(qs_ctx_t *ctx)
+{
+    syscfg_data_t *cfg = vfs_get_syscfg();
+    if (cfg && cfg->onboarding_done == 0U) {
+        cfg->onboarding_done = 1U;
+        (void)vfs_save_syscfg();
     }
+    ctx->running = false;
 }
 
 static void handle_key_event(qs_ctx_t *ctx, hal_key_t k)
 {
-    /* In interactive key-test mode on Page 2, capture all keys without leaving */
+    /* Page 2 interactive 5-key test mode */
     if (ctx->page == 1 && ctx->key_test_mode) {
         int kid = -1;
         if (k == HAL_KEY_1) kid = 1;
         else if (k == HAL_KEY_2) kid = 2;
         else if (k == HAL_KEY_3) kid = 3;
         else if (k == HAL_KEY_4) kid = 4;
-        if (kid >= 0) {
+
+        if (kid == 4) {
+            if (ctx->k4_exit_armed) {
+                ctx->key_test_mode = false;
+                ctx->k4_exit_armed = false;
+                render_page(ctx);
+                return;
+            }
+            ctx->tested_mask |= (uint8_t)(1U << 4);
+            ctx->last_key_id = 4;
+            ctx->k4_exit_armed = true;
+            update_key_test_visuals(ctx);
+            return;
+        }
+        if (kid >= 1 && kid <= 3) {
             ctx->tested_mask |= (uint8_t)(1U << kid);
             ctx->last_key_id = kid;
+            ctx->k4_exit_armed = false;
+            update_key_test_visuals(ctx);
         }
-        /* Pressing KEY3 exits interactive test mode cleanly */
-        if (k == HAL_KEY_3) {
-            ctx->key_test_mode = false;
-            lv_label_set_text(ctx->footer_lbl, "KEY1/2 翻页   ·   KEY3 测键模式   ·   KEY4 跳过");
-        }
-        update_key_test_visuals(ctx);
         return;
     }
 
-    if (ctx->page == 6) {
+    /* Page 5 final selection */
+    if (ctx->page == QS_PAGE_COUNT - 1) {
         if (k == HAL_KEY_1 || k == HAL_KEY_2) {
-            ctx->finish_focus = (ctx->finish_focus == 0) ? 1 : 0;
+            ctx->finish_focus ^= 1;
             update_finish_buttons(ctx);
             return;
         }
         if (k == HAL_KEY_3) {
             if (ctx->finish_focus == 0) {
-                qs_mark_onboarding_done(ctx);
-                ctx->running = false;
+                finish_onboarding(ctx);
             } else {
                 ctx->page = 0;
+                ctx->finish_focus = 0;
                 render_page(ctx);
             }
             return;
         }
         if (k == HAL_KEY_4) {
-            ctx->page = 5;
+            ctx->page = QS_PAGE_COUNT - 2;
             render_page(ctx);
             return;
         }
         return;
     }
 
-    switch (k) {
-    case HAL_KEY_1:
+    if (k == HAL_KEY_1) {
         if (ctx->page > 0) {
             ctx->page--;
             render_page(ctx);
         }
-        break;
-    case HAL_KEY_2:
+    } else if (k == HAL_KEY_2) {
         if (ctx->page + 1 < QS_PAGE_COUNT) {
             ctx->page++;
             render_page(ctx);
         }
-        break;
-    case HAL_KEY_3:
+    } else if (k == HAL_KEY_3) {
         if (ctx->page == 1) {
             ctx->key_test_mode = true;
-            ctx->tested_mask |= (uint8_t)(1U << 3);
-            ctx->last_key_id = 3;
-            lv_label_set_text(ctx->footer_lbl, "测键中: 任意按 KEY0~4 · 按 KEY3 退出测键");
-            update_key_test_visuals(ctx);
+            ctx->tested_mask = 0;
+            ctx->last_key_id = -1;
+            ctx->k4_exit_armed = false;
+            render_page(ctx);
         } else if (ctx->page + 1 < QS_PAGE_COUNT) {
             ctx->page++;
             render_page(ctx);
         }
-        break;
-    case HAL_KEY_4:
-        qs_mark_onboarding_done(ctx);
-        ctx->running = false;
-        break;
-    default:
-        break;
+    } else if (k == HAL_KEY_4) {
+        finish_onboarding(ctx);
     }
 }
 
@@ -704,103 +639,121 @@ int app_quick_start_main(void)
     hal_input_t input;
     (void)hal_input_init(&input);
 
-    /* Ensure Layer 2 UI plane is visible on screen */
     bsp_disp_layer_enable(2, true);
     bsp_disp_commit();
 
-    ctx.scr_w = DISP_SAFE_WIDTH;
-    ctx.scr_h = DISP_SAFE_HEIGHT;
-    bsp_disp_get_safe_size(&ctx.scr_w, &ctx.scr_h);
-    ctx.sc = (ctx.scr_w >= 640U) ? 2 : 1;
-    s_qs_scale = ctx.sc;
+    uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
+    bsp_disp_get_safe_size(&sw, &sh);
+    s_qs_scale = (sw >= 640U) ? 2 : 1;
+    ctx.scr_w = sw;
+    ctx.scr_h = sh;
+    ctx.sc = s_qs_scale;
+
     const int sc = ctx.sc;
-    const int W = (int)ctx.scr_w;
-    const int H = (int)ctx.scr_h;
+    const int W = (int)sw;
+    const int H = (int)sh;
     const int pad_x = (sc > 1) ? 36 : 16;
     const int cw = W - pad_x * 2;
-    const int hdr_h = 62 * sc;
-    const int ftr_h = 54 * sc;
-    const int body_y = hdr_h + 6 * sc;
-    const int body_h = H - body_y - ftr_h - 2 * sc;
+    const int hdr_h = 58 * sc;
+    const int prog_h = 10 * sc;
+    const int ftr_h = 44 * sc;
+    const int body_y = hdr_h + prog_h + 2 * sc;
+    const int body_h = H - body_y - ftr_h;
 
     lv_obj_t *scr = lv_screen_active();
     lv_obj_remove_style_all(scr);
-    lv_obj_set_style_bg_color(scr, lv_color_hex(QS_BG_MAIN), 0);
+    lv_obj_set_style_bg_color(scr, lv_color_hex(RL_PAPER), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
     lv_obj_set_scrollable(scr, false);
 
     ctx.root = lv_obj_create(scr);
     lv_obj_remove_style_all(ctx.root);
     lv_obj_set_size(ctx.root, W, H);
-    lv_obj_set_style_bg_color(ctx.root, lv_color_hex(QS_BG_MAIN), 0);
+    lv_obj_set_style_bg_color(ctx.root, lv_color_hex(RL_PAPER), 0);
     lv_obj_set_style_bg_opa(ctx.root, LV_OPA_COVER, 0);
     lv_obj_set_scrollable(ctx.root, false);
 
-    /* Top Header */
+    /* Top Rhine Lab drafting header */
     lv_obj_t *hdr = lv_obj_create(ctx.root);
     lv_obj_remove_style_all(hdr);
     lv_obj_set_pos(hdr, 0, 0);
     lv_obj_set_size(hdr, W, hdr_h);
-    lv_obj_set_style_bg_color(hdr, lv_color_hex(0x0E1622U), 0);
+    lv_obj_set_style_bg_color(hdr, lv_color_hex(RL_CARD), 0);
     lv_obj_set_style_bg_opa(hdr, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(hdr, lv_color_hex(QS_BORDER), 0);
+    lv_obj_set_style_border_color(hdr, lv_color_hex(RL_BORDER), 0);
     lv_obj_set_style_border_width(hdr, sc, 0);
     lv_obj_set_style_border_side(hdr, LV_BORDER_SIDE_BOTTOM, 0);
     lv_obj_set_scrollable(hdr, false);
 
-    ctx.hdr_badge = add_lbl(hdr, ctx.first_boot ? "新手教程 · QUICK START" : "快速上手 · QUICK START",
-                            qs_font_title(15), QS_ACCENT, 0);
-    lv_obj_set_pos(ctx.hdr_badge, pad_x, 12 * sc);
+    /* Left orange indicator block */
+    lv_obj_t *hstripe = lv_obj_create(hdr);
+    lv_obj_remove_style_all(hstripe);
+    lv_obj_set_pos(hstripe, 0, 0);
+    lv_obj_set_size(hstripe, 6 * sc, hdr_h);
+    lv_obj_set_style_bg_color(hstripe, lv_color_hex(RL_ORANGE), 0);
+    lv_obj_set_style_bg_opa(hstripe, LV_OPA_COVER, 0);
 
-    ctx.hdr_step = add_lbl(hdr, "1 / 7", qs_font_title(15), QS_TEXT_PRI, 0);
-    lv_obj_align(ctx.hdr_step, LV_ALIGN_TOP_RIGHT, -pad_x, 12 * sc);
+    lv_obj_t *hleft = lv_obj_create(hdr);
+    lv_obj_remove_style_all(hleft);
+    lv_obj_set_pos(hleft, pad_x, 8 * sc);
+    lv_obj_set_size(hleft, cw - 90 * sc, hdr_h - 14 * sc);
+    lv_obj_set_flex_flow(hleft, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(hleft, 2 * sc, 0);
+    lv_obj_set_scrollable(hleft, false);
 
-    /* 7-segment progress capsule bar */
-    lv_obj_t *pbar = lv_obj_create(hdr);
+    add_lbl(hleft, "RHINE LAB // QUICK START", qs_fdisplay(13), RL_ORANGE, 0);
+    ctx.hdr_tag = add_lbl(hleft, "WELCOME // 01", qs_fdisplay(17), RL_INK, 0);
+
+    ctx.hdr_num = add_lbl(hdr, "01 / 05", qs_fdisplay(26), RL_INK, 0);
+    lv_obj_align(ctx.hdr_num, LV_ALIGN_RIGHT_MID, -pad_x, 2 * sc);
+
+    /* 5-segment progress track */
+    lv_obj_t *pbar = lv_obj_create(ctx.root);
     lv_obj_remove_style_all(pbar);
-    lv_obj_set_pos(pbar, pad_x, 44 * sc);
-    lv_obj_set_size(pbar, cw, 6 * sc);
+    lv_obj_set_pos(pbar, pad_x, hdr_h + 3 * sc);
+    lv_obj_set_size(pbar, cw, 5 * sc);
     lv_obj_set_flex_flow(pbar, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(pbar, 4 * sc, 0);
+    lv_obj_set_flex_align(pbar, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_scrollable(pbar, false);
+
     const int seg_w = (cw - (QS_PAGE_COUNT - 1) * 4 * sc) / QS_PAGE_COUNT;
     for (int i = 0; i < QS_PAGE_COUNT; i++) {
         lv_obj_t *seg = lv_obj_create(pbar);
         lv_obj_remove_style_all(seg);
-        lv_obj_set_size(seg, seg_w, 5 * sc);
-        lv_obj_set_style_radius(seg, 3 * sc, 0);
+        lv_obj_set_size(seg, seg_w, 4 * sc);
+        lv_obj_set_style_radius(seg, 0, 0);
         lv_obj_set_style_bg_opa(seg, LV_OPA_COVER, 0);
-        lv_obj_set_style_bg_color(seg, lv_color_hex(0x1E293BU), 0);
+        lv_obj_set_style_bg_color(seg, lv_color_hex(RL_TRACK), 0);
         ctx.prog_bars[i] = seg;
     }
 
-    /* Main Content Container */
+    /* Main content column */
     ctx.body = lv_obj_create(ctx.root);
     lv_obj_remove_style_all(ctx.body);
     lv_obj_set_pos(ctx.body, 0, body_y);
     lv_obj_set_size(ctx.body, W, body_h);
     lv_obj_set_style_pad_hor(ctx.body, pad_x, 0);
-    lv_obj_set_style_pad_ver(ctx.body, 8 * sc, 0);
-    lv_obj_set_style_pad_row(ctx.body, 8 * sc, 0);
+    lv_obj_set_style_pad_ver(ctx.body, 10 * sc, 0);
+    lv_obj_set_style_pad_row(ctx.body, 9 * sc, 0);
     lv_obj_set_flex_flow(ctx.body, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_scrollable(ctx.body, true);
     lv_obj_set_scrollbar_mode(ctx.body, LV_SCROLLBAR_MODE_AUTO);
 
-    /* Bottom Footer Hint Bar */
+    /* Footer bar */
     lv_obj_t *ftr = lv_obj_create(ctx.root);
     lv_obj_remove_style_all(ftr);
     lv_obj_set_pos(ftr, 0, H - ftr_h);
     lv_obj_set_size(ftr, W, ftr_h);
-    lv_obj_set_style_bg_color(ftr, lv_color_hex(0x0E1622U), 0);
+    lv_obj_set_style_bg_color(ftr, lv_color_hex(RL_CARD), 0);
     lv_obj_set_style_bg_opa(ftr, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(ftr, lv_color_hex(QS_BORDER), 0);
+    lv_obj_set_style_border_color(ftr, lv_color_hex(RL_BORDER), 0);
     lv_obj_set_style_border_width(ftr, sc, 0);
     lv_obj_set_style_border_side(ftr, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_flex_flow(ftr, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(ftr, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_scrollable(ftr, false);
 
-    ctx.footer_lbl = add_lbl(ftr, "", qs_font_body(13), QS_TEXT_SEC, 0);
+    ctx.footer_lbl = add_lbl(ftr, "", qs_fbody(12), RL_MUTED, 0);
 
     render_page(&ctx);
     lv_timer_handler();
@@ -809,12 +762,12 @@ int app_quick_start_main(void)
     uint32_t rev = cfg ? cfg->board_rev : EPASS_BOARD_REV_0_6;
 
     while (ctx.running && !hal_freertos_stop_requested()) {
-        /* On Page 2 in key_test_mode, directly catch raw KEY0 (power button; intentionally ignored by hal_input) */
         if (ctx.page == 1 && ctx.key_test_mode) {
             epass_key_t raw = bsp_lradc_poll_key(rev);
             if (raw == EPASS_KEY_0 && ctx.prev_raw_key != EPASS_KEY_0) {
                 ctx.tested_mask |= (uint8_t)(1U << 0);
                 ctx.last_key_id = 0;
+                ctx.k4_exit_armed = false;
                 update_key_test_visuals(&ctx);
             }
             ctx.prev_raw_key = raw;

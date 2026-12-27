@@ -25,6 +25,7 @@
 #endif
 #include "ui/battery_level.h"
 #include "ui/font_registry.h"
+#include "ui/ui_theme.h"
 #include "ui_metrics.h"
 #include "ui_screens/handoff.h"
 #include "ui_screens/screen_manager.h"
@@ -125,10 +126,14 @@ static void status_bar_timer_cb(lv_timer_t *t)
             }
             lv_obj_set_style_text_color(
                 s_bat_lbl,
-                s_last_bat.charging ? lv_color_hex(0x66EE99U)
+                s_last_bat.charging ? ui_color(UI_C_SUCCESS)
                                     : ((s_last_bat.present && s_last_bat.percent < 15)
-                                           ? lv_color_hex(0xFF5555U)
-                                           : lv_color_white()),
+                                           ? ui_color(UI_C_DANGER)
+                                           : (ui_theme_current_preset()->is_dark ? lv_color_white() : ui_color(UI_C_TEXT))),
+                0);
+            lv_obj_set_style_text_color(
+                s_clk_lbl,
+                ui_theme_current_preset()->is_dark ? lv_color_white() : ui_color(UI_C_TEXT),
                 0);
 
             char hm[16];

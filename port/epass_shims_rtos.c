@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "lvgl.h"
@@ -9,8 +10,11 @@
 #include "bsp_timer.h"
 #include "config.h"
 #include "epass_apps/epass_apps_rtos.h"
+#include "ff.h"
 #include "ui/runtime_state.h"
+#include "ui/ui_theme.h"
 #include "ui_screens/ui_services.h"
+#include "utils/cJSON.h"
 #include "utils/log.h"
 
 apps_t g_apps;
@@ -73,20 +77,150 @@ void app_exit_set_reason(const char *fmt, ...)
     printf("\n");
 }
 
+static bool theme_fatfs_exists(const char *fpath)
+{
+    FILINFO fno;
+    return fpath && fpath[0] && (f_stat(fpath, &fno) == FR_OK) && !(fno.fattrib & AM_DIR);
+}
+
 void app_theme_resolve_lvgl_path(char *dst, size_t dst_sz, const char *default_path)
 {
     if (!dst || dst_sz == 0) {
         return;
     }
-    if (!default_path) {
+    if (!default_path || !default_path[0]) {
         dst[0] = '\0';
         return;
     }
+
+    const char *base = strrchr(default_path, '/');
+    base = base ? (base + 1) : default_path;
+    const char *tid = ui_theme_id(ui_theme_current());
+
+    if (base && base[0] && tid && tid[0]) {
+        char fpath[192];
+        /* 1. Theme-specific override on NAND (1:/themes/<id>/<file>) */
+        snprintf(fpath, sizeof(fpath), "1:/themes/%s/%s", tid, base);
+        if (theme_fatfs_exists(fpath)) {
+            snprintf(dst, dst_sz, "A:/mnt/epass-data/themes/%s/%s", tid, base);
+            return;
+        }
+        /* 2. Theme-specific override on SD (0:/themes/<id>/<file>) */
+        snprintf(fpath, sizeof(fpath), "0:/themes/%s/%s", tid, base);
+        if (theme_fatfs_exists(fpath)) {
+            snprintf(dst, dst_sz, "A:/sd/themes/%s/%s", tid, base);
+            return;
+        }
+        /* 3. Shared theme override on NAND/SD */
+        snprintf(fpath, sizeof(fpath), "1:/themes/%s", base);
+        if (theme_fatfs_exists(fpath)) {
+            snprintf(dst, dst_sz, "A:/mnt/epass-data/themes/%s", base);
+            return;
+        }
+        snprintf(fpath, sizeof(fpath), "0:/themes/%s", base);
+        if (theme_fatfs_exists(fpath)) {
+            snprintf(dst, dst_sz, "A:/sd/themes/%s", base);
+            return;
+        }
+    }
+
     if (default_path[0] == 'A' && default_path[1] == ':') {
         snprintf(dst, dst_sz, "%s", default_path);
     } else {
         snprintf(dst, dst_sz, "A:%s", default_path);
     }
+}
+
+static bool theme_parse_hex_rgb(const cJSON *obj, const char *key, uint32_t *out)
+{
+    const cJSON *it = cJSON_GetObjectItemCaseSensitive(obj, key);
+    if (!it || !cJSON_IsString(it) || !it->valuestring) return false;
+    const char *s = it->valuestring;
+    if (s[0] == '#') s++;
+    else if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+    if (strlen(s) != 6U) return false;
+    char *endp = NULL;
+    unsigned long v = strtoul(s, &endp, 16);
+    if (!endp || *endp != '\0') return false;
+    *out = (uint32_t)(v & 0xFFFFFFUL);
+    return true;
+}
+
+bool ui_theme_load_external_override(ui_theme_preset_t *preset)
+{
+    if (!preset || !preset->id || !preset->id[0]) return false;
+
+    char paths[2][128];
+    snprintf(paths[0], sizeof(paths[0]), "1:/themes/%s/theme.json", preset->id);
+    snprintf(paths[1], sizeof(paths[1]), "0:/themes/%s/theme.json", preset->id);
+
+    FIL fil;
+    bool opened = false;
+    for (int i = 0; i < 2; i++) {
+        if (f_open(&fil, paths[i], FA_READ) == FR_OK) {
+            opened = true;
+            break;
+        }
+    }
+    if (!opened) return false;
+
+    FSIZE_t fsz = f_size(&fil);
+    if (fsz == 0U || fsz > 4096U) {
+        f_close(&fil);
+        return false;
+    }
+    char *buf = (char *)malloc((size_t)fsz + 1U);
+    if (!buf) {
+        f_close(&fil);
+        return false;
+    }
+    UINT br = 0;
+    FRESULT fr = f_read(&fil, buf, (UINT)fsz, &br);
+    f_close(&fil);
+    if (fr != FR_OK || br != (UINT)fsz) {
+        free(buf);
+        return false;
+    }
+    buf[br] = '\0';
+
+    cJSON *root = cJSON_Parse(buf);
+    free(buf);
+    if (!root || !cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        return false;
+    }
+
+    (void)theme_parse_hex_rgb(root, "primary",       &preset->pal[UI_C_PRIMARY]);
+    (void)theme_parse_hex_rgb(root, "primary_focus", &preset->pal[UI_C_PRIMARY_FOCUS]);
+    (void)theme_parse_hex_rgb(root, "warning",       &preset->pal[UI_C_WARNING]);
+    (void)theme_parse_hex_rgb(root, "danger",        &preset->pal[UI_C_DANGER]);
+    (void)theme_parse_hex_rgb(root, "danger_focus",  &preset->pal[UI_C_DANGER_FOCUS]);
+    (void)theme_parse_hex_rgb(root, "success",       &preset->pal[UI_C_SUCCESS]);
+    (void)theme_parse_hex_rgb(root, "accent",        &preset->pal[UI_C_ACCENT]);
+    (void)theme_parse_hex_rgb(root, "neutral",       &preset->pal[UI_C_NEUTRAL]);
+    (void)theme_parse_hex_rgb(root, "muted",         &preset->pal[UI_C_MUTED]);
+    (void)theme_parse_hex_rgb(root, "surface",       &preset->pal[UI_C_SURFACE]);
+    (void)theme_parse_hex_rgb(root, "info",          &preset->pal[UI_C_INFO]);
+    (void)theme_parse_hex_rgb(root, "on_accent",     &preset->pal[UI_C_ON_ACCENT]);
+    (void)theme_parse_hex_rgb(root, "bg",            &preset->pal[UI_C_BG]);
+    (void)theme_parse_hex_rgb(root, "text",          &preset->pal[UI_C_TEXT]);
+    (void)theme_parse_hex_rgb(root, "accent_secondary", &preset->accent_secondary);
+
+    const cJSON *g = cJSON_GetObjectItemCaseSensitive(root, "glass_opa");
+    if (g && cJSON_IsNumber(g) && g->valueint >= 80 && g->valueint <= 255) {
+        preset->glass_opa = (uint8_t)g->valueint;
+    }
+    const cJSON *b = cJSON_GetObjectItemCaseSensitive(root, "border_opa");
+    if (b && cJSON_IsNumber(b) && b->valueint >= 0 && b->valueint <= 255) {
+        preset->border_opa = (uint8_t)b->valueint;
+    }
+    const cJSON *dk = cJSON_GetObjectItemCaseSensitive(root, "is_dark");
+    if (dk && cJSON_IsBool(dk)) {
+        preset->is_dark = cJSON_IsTrue(dk);
+    }
+
+    cJSON_Delete(root);
+    return true;
 }
 
 int apps_try_launch_by_file(apps_t *apps, const char *working_dir, const char *basename)

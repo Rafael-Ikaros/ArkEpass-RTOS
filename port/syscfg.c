@@ -324,3 +324,35 @@ bool syscfg_migrate_b01_default_epm(syscfg_data_t *cfg)
     }
     return true;
 }
+
+void syscfg_theme_splash_colors(uint8_t ui_theme, uint16_t *out_bg, uint16_t *out_accent,
+                                uint16_t *out_text, const char **out_tag)
+{
+    uint16_t bg, accent, text;
+    const char *tag;
+    switch (ui_theme) {
+    case 0U: /* 莱茵生命 · Rhine Lab (暖白底 + 莱茵橙 + 墨黑字) */
+        bg     = (uint16_t)(((0xF3U >> 3) << 11) | ((0xEDU >> 2) << 5) | (0xE2U >> 3));
+        accent = (uint16_t)(((0xE8U >> 3) << 11) | ((0x72U >> 2) << 5) | (0x2AU >> 3));
+        text   = (uint16_t)(((0x14U >> 3) << 11) | ((0x13U >> 2) << 5) | (0x0FU >> 3));
+        tag    = "RHINE LAB // 01";
+        break;
+    case 2U: /* 终末地 · Endfield (碳黑底 + 工业黄 + 高亮白字) */
+        bg     = (uint16_t)(((0x11U >> 3) << 11) | ((0x12U >> 2) << 5) | (0x15U >> 3));
+        accent = (uint16_t)(((0xFFU >> 3) << 11) | ((0xE6U >> 2) << 5) | (0x00U >> 3));
+        text   = (uint16_t)(((0xF2U >> 3) << 11) | ((0xF4U >> 2) << 5) | (0xF8U >> 3));
+        tag    = "ENDFIELD // IND";
+        break;
+    case 1U: /* 明日方舟 · PRTS (曜石黑 + 战术青 + 冷白字) */
+    default:
+        bg     = (uint16_t)(((0x0AU >> 3) << 11) | ((0x0DU >> 2) << 5) | (0x13U >> 3));
+        accent = (uint16_t)(((0x23U >> 3) << 11) | ((0xADU >> 2) << 5) | (0xE5U >> 3));
+        text   = (uint16_t)(((0xE8U >> 3) << 11) | ((0xEEU >> 2) << 5) | (0xF6U >> 3));
+        tag    = "PRTS // TERMINAL";
+        break;
+    }
+    if (out_bg)     *out_bg = bg;
+    if (out_accent) *out_accent = accent;
+    if (out_text)   *out_text = text;
+    if (out_tag)    *out_tag = tag;
+}

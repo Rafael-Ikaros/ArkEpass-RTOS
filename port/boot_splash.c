@@ -377,7 +377,21 @@ int boot_splash_logo_text_y(uint32_t fb_w, uint32_t fb_h, uint8_t boot_style)
     return y;
 }
 
-/* Style 2: srgnboot-inspired BIOS text header + 4-stage Rhodes Cyan progress bar */
+static void get_active_splash_palette(uint16_t *bg, uint16_t *accent, uint16_t *text, const char **tag)
+{
+#ifndef EPASS_HOST_TEST
+    syscfg_data_t *cfg = vfs_get_syscfg();
+    uint8_t th = cfg ? cfg->ui_theme : 1U;
+    syscfg_theme_splash_colors(th, bg, accent, text, tag);
+#else
+    if (bg)     *bg     = 0x0862U;
+    if (accent) *accent = 0x257CU;
+    if (text)   *text   = 0xEF7EU;
+    if (tag)    *tag    = "PRTS // TERMINAL";
+#endif
+}
+
+/* Style 2: srgnboot-inspired BIOS text header + 4-stage theme-matched progress bar */
 void boot_splash_draw_bios_chrome(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
                                   uint32_t stage, uint32_t max_stage,
                                   const char *hw_line, const char *status_text)
@@ -390,19 +404,20 @@ void boot_splash_draw_bios_chrome(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
 
     const int sc = splash_scale(fb_w, fb_h);
     const int pad = (sc > 1) ? 28 : 16;
-    const uint16_t col_cyan  = 0x1E9FU; /* Rhodes Cyan */
-    const uint16_t col_white = 0xFFFFU;
-    const uint16_t col_dim   = 0x9CD3U;
-    const uint16_t col_barbg = 0x2124U;
-    const uint16_t col_black = 0x0000U;
+    uint16_t col_bg = 0x0000U, col_accent = 0x1E9FU, col_text = 0xFFFFU;
+    const char *theme_tag = "PRTS // TERMINAL";
+    get_active_splash_palette(&col_bg, &col_accent, &col_text, &theme_tag);
+    bool is_light = (col_bg > 0x8000U);
+    const uint16_t col_dim   = is_light ? 0x5AA9U : 0x9CD3U;
+    const uint16_t col_barbg = is_light ? 0xD657U : 0x2124U;
 
     /* Top srgnboot BIOS header */
     const int hdr_h = 96 * sc;
-    fill_rect_565(fb, fb_w, fb_h, 0, 0, (int)fb_w, hdr_h, col_black);
-    draw_text_left(fb, fb_w, fb_h, pad, 16 * sc, "ARKEPASS SRGNBOOT // RTOS", col_cyan);
-    fill_rect_565(fb, fb_w, fb_h, pad, 36 * sc, (int)fb_w - 2 * pad, 2 * sc, col_cyan);
+    fill_rect_565(fb, fb_w, fb_h, 0, 0, (int)fb_w, hdr_h, col_bg);
+    draw_text_left(fb, fb_w, fb_h, pad, 16 * sc, "ARKEPASS SRGNBOOT // RTOS", col_accent);
+    fill_rect_565(fb, fb_w, fb_h, pad, 36 * sc, (int)fb_w - 2 * pad, 2 * sc, col_accent);
     draw_text_left(fb, fb_w, fb_h, pad, 44 * sc,
-                   (hw_line && hw_line[0]) ? hw_line : "F1C200s 408MHz | 64MiB DDR1", col_white);
+                   (hw_line && hw_line[0]) ? hw_line : "F1C200s 600MHz | 64MiB DDR1", col_text);
     draw_text_left(fb, fb_w, fb_h, pad, 64 * sc, "SPI-NAND 50MHz Dual-RX | FreeRTOS 11.3", col_dim);
 
     /* Bottom 4-stage progress bar & status caption */
@@ -411,7 +426,7 @@ void boot_splash_draw_bios_chrome(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
     int bar_w = (int)fb_w - 64 * sc;
     int bar_h = 10 * sc;
     int band_top = bar_y - SPLASH_BIOS_BAND_PAD_TOP * sc;
-    fill_rect_565(fb, fb_w, fb_h, 0, band_top, (int)fb_w, (int)fb_h - band_top, col_black);
+    fill_rect_565(fb, fb_w, fb_h, 0, band_top, (int)fb_w, (int)fb_h - band_top, col_bg);
 
     /* Outer border */
     int bdr = 2 * sc;
@@ -419,15 +434,15 @@ void boot_splash_draw_bios_chrome(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
     fill_rect_565(fb, fb_w, fb_h, bar_x, bar_y, bar_w, bar_h, col_barbg);
     int fill_w = (int)(((uint32_t)bar_w * stage) / max_stage);
     if (fill_w > 0) {
-        fill_rect_565(fb, fb_w, fb_h, bar_x, bar_y, fill_w, bar_h, col_cyan);
+        fill_rect_565(fb, fb_w, fb_h, bar_x, bar_y, fill_w, bar_h, col_accent);
     }
 
     char caption[64];
     snprintf(caption, sizeof(caption), "[%lu/%lu] %s",
              (unsigned long)stage, (unsigned long)max_stage,
              (status_text && status_text[0]) ? status_text : "Booting...");
-    boot_splash_draw_text_centered(fb, fb_w, fb_h, bar_y - 26 * sc, caption, col_white);
-    boot_splash_draw_text_centered(fb, fb_w, fb_h, bar_y + 20 * sc, "RHODES ISLAND TERMINAL", col_dim);
+    boot_splash_draw_text_centered(fb, fb_w, fb_h, bar_y - 26 * sc, caption, col_text);
+    boot_splash_draw_text_centered(fb, fb_w, fb_h, bar_y + 20 * sc, theme_tag, col_dim);
 }
 
 #ifndef EPASS_HOST_TEST
@@ -583,19 +598,28 @@ static bool show_logo_internal(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h
     read_overlay_text(overlay_text, sizeof(overlay_text));
     int text_y = boot_splash_logo_text_y(fb_w, fb_h, boot_style);
 
+    uint16_t th_bg = 0x0000U, th_accent = 0x1E9FU, th_text = SPLASH_TEXT_COLOR_565;
+    get_active_splash_palette(&th_bg, &th_accent, &th_text, NULL);
+
     size_t fb_bytes = (size_t)fb_w * (size_t)fb_h * sizeof(uint16_t);
-    uint16_t *stage_fb = (uint16_t *)calloc(1, fb_bytes);
+    uint16_t *stage_fb = (uint16_t *)malloc(fb_bytes);
     uint16_t *target = stage_fb ? stage_fb : rgb565_fb;
-    if (!stage_fb) {
-        memset(rgb565_fb, 0, fb_bytes);
+    uint32_t total_px = fb_w * fb_h;
+    for (uint32_t i = 0; i < total_px; i++) {
+        target[i] = th_bg;
     }
 
     boot_splash_blit_rgb565_centered(target, fb_w, fb_h,
                                      (const uint16_t *)(raw + hdr.data_offset),
                                      hdr.width, hdr.height);
+    if (boot_style == 0U) {
+        int sc = splash_scale(fb_w, fb_h);
+        fill_rect_565(target, fb_w, fb_h, 0, 0, (int)fb_w, 3 * sc, th_accent);
+        fill_rect_565(target, fb_w, fb_h, 0, (int)fb_h - 3 * sc, (int)fb_w, 3 * sc, th_accent);
+    }
     if (overlay_text[0]) {
         boot_splash_draw_text_centered(target, fb_w, fb_h, text_y,
-                                       overlay_text, SPLASH_TEXT_COLOR_565);
+                                       overlay_text, th_text);
     }
     if (boot_style == 1U) {
         char hw[64];

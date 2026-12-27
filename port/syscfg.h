@@ -50,7 +50,7 @@ typedef struct {
     uint8_t  boot_slot;
     uint8_t  boot_style;       /* 0 = Clean Logo + 18f fade; 1 = srgnboot BIOS + progress + 18f fade */
     int8_t   tz_offset_hours;  /* Soft clock TZ offset (-12..+14, default +8) */
-    uint8_t  ui_theme;         /* Next UI theme: 0 = Sable Ops, 1 = Lone Trail */
+    uint8_t  ui_theme;         /* Next UI theme: 0 = 莱茵生命, 1 = 明日方舟 PRTS, 2 = 终末地 */
     uint8_t  onboarding_done;  /* 0 = launch quick_start tutorial on boot; 1 = completed/skipped */
     uint8_t  hw_configured;    /* 0 = factory universal boot (run HW/screen wizard); 1 = confirmed */
     uint8_t  boot_app;         /* 0 = none (menu), 1 = bambu_panel, 2 = usb_cast */
@@ -94,3 +94,5 @@ uint32_t    syscfg_default_swap_br(uint32_t screen);
 const char *syscfg_boot_app_name(uint8_t boot_app);
 bool syscfg_parse_boot_app(const char *str, uint8_t *out_boot_app);
 bool syscfg_migrate_b01_default_epm(syscfg_data_t *cfg);
+void syscfg_theme_splash_colors(uint8_t ui_theme, uint16_t *out_bg, uint16_t *out_accent,
+                                uint16_t *out_text, const char **out_tag);

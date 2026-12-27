@@ -15,15 +15,17 @@ static lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h)
     return obj;
 }
 
+extern void app_theme_resolve_lvgl_path(char *dst, size_t dst_sz, const char *default_path);
+
 static lv_obj_t *pattern(lv_obj_t *parent, int w, int h)
 {
     int ph = h < 96 ? h : 96;
     lv_obj_t *img = lv_image_create(parent);
     lv_obj_set_clickable(img, false);
-    const char *file = ui_theme_is_dark()
-        ? (UI_SCALE == 2 ? "sable-tile-2x.png" : "sable-tile-1x.png")
-        : (UI_SCALE == 2 ? "lone-tile-2x.png" : "lone-tile-1x.png");
-    lv_image_set_src(img, respath_lvfs(file));
+    const char *file = ui_theme_tile_path(UI_SCALE == 2);
+    char resolved[256];
+    app_theme_resolve_lvgl_path(resolved, sizeof(resolved), respath_lvfs(file));
+    lv_image_set_src(img, resolved);
     lv_obj_set_size(img, S(w), S(ph));
     lv_obj_set_style_max_height(img, LV_PCT(100), 0);
     lv_obj_align(img, LV_ALIGN_BOTTOM_LEFT, 0, 0);
@@ -33,11 +35,15 @@ static lv_obj_t *pattern(lv_obj_t *parent, int w, int h)
 
 lv_obj_t *hf_panel(lv_obj_t *parent, int x, int y, int w, int h, lv_opa_t opacity)
 {
+    const ui_theme_preset_t *th = ui_theme_current_preset();
     lv_obj_t *panel = box(parent, x, y, w, h);
+    lv_opa_t eff_opa = (opacity == LV_OPA_COVER) ? LV_OPA_COVER
+                     : (th->is_dark ? opacity : (lv_opa_t)th->glass_opa);
     lv_obj_set_style_bg_color(panel, ui_color(UI_C_SURFACE), 0);
-    lv_obj_set_style_bg_opa(panel, ui_theme_is_dark() ? opacity : 245, 0);
+    lv_obj_set_style_bg_opa(panel, eff_opa, 0);
     lv_obj_set_style_border_width(panel, S(1), 0);
     lv_obj_set_style_border_color(panel, ui_color(UI_C_NEUTRAL), 0);
+    lv_obj_set_style_border_opa(panel, (lv_opa_t)th->border_opa, 0);
     pattern(panel, w - 2, h - 2);
     return panel;
 }
@@ -133,15 +139,17 @@ void hf_center_label(lv_obj_t *label, int x, int center_y)
 
 lv_obj_t *hf_row(lv_obj_t *parent, int x, int y, int w, int h)
 {
-    lv_obj_t *row = hf_panel(parent, x, y, w, h, 209);
+    const ui_theme_preset_t *th = ui_theme_current_preset();
+    lv_opa_t row_opa = (th->glass_opa > 20U) ? (lv_opa_t)(th->glass_opa - 20U) : th->glass_opa;
+    lv_obj_t *row = hf_panel(parent, x, y, w, h, row_opa);
     lv_obj_set_style_border_width(row, 0, 0);
-    lv_obj_set_style_bg_color(row, ui_color(ui_theme_is_dark() ? UI_C_BG : UI_C_SURFACE), 0);
-    lv_obj_set_style_bg_opa(row, ui_theme_is_dark() ? 209 : 245, 0);
-    lv_obj_set_style_outline_color(row, ui_color(ui_theme_is_dark() ? UI_C_ACCENT : UI_C_TEXT), LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(row, ui_color(th->is_dark ? UI_C_BG : UI_C_SURFACE), 0);
+    lv_obj_set_style_bg_opa(row, th->is_dark ? row_opa : (lv_opa_t)th->glass_opa, 0);
+    lv_obj_set_style_outline_color(row, ui_color(th->is_dark ? UI_C_ACCENT : UI_C_TEXT), LV_STATE_CHECKED);
     lv_obj_set_style_outline_width(row, S(2), LV_STATE_CHECKED);
     lv_obj_set_style_outline_pad(row, -S(2), LV_STATE_CHECKED);
-    lv_obj_set_style_bg_color(row, ui_color(ui_theme_is_dark() ? UI_C_SURFACE : UI_C_ACCENT), LV_STATE_CHECKED);
-    lv_obj_set_style_bg_opa(row, ui_theme_is_dark() ? 225 : 255, LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(row, ui_color(th->is_dark ? UI_C_SURFACE : UI_C_ACCENT), LV_STATE_CHECKED);
+    lv_obj_set_style_bg_opa(row, th->is_dark ? (lv_opa_t)th->glass_opa : LV_OPA_COVER, LV_STATE_CHECKED);
     return row;
 }
 
@@ -172,7 +180,7 @@ lv_obj_t *hf_corner_icon(lv_obj_t *row, const char *glyph)
     lv_obj_add_event_cb(badge, draw_corner, LV_EVENT_DRAW_MAIN, NULL);
     lv_obj_t *icon = hf_label(badge, 15, 0, 15, 11, glyph);
     lv_obj_set_style_text_font(icon, font_get(FONT_ICON, 11), 0);
-    lv_obj_set_style_text_color(icon, ui_color(ui_theme_is_dark() ? UI_C_ON_ACCENT : UI_C_SURFACE), 0);
+    lv_obj_set_style_text_color(icon, ui_color(UI_C_ON_ACCENT), 0);
     lv_obj_set_style_text_align(icon, LV_TEXT_ALIGN_CENTER, 0);
     hf_center_label(icon, 15, 9);
     lv_obj_set_hidden(badge, true);

@@ -298,13 +298,14 @@ lv_obj_t *catalog_create(bool applications)
         lv_obj_set_style_outline_width(slot->row, S(4), LV_STATE_CHECKED | LV_STATE_EDITED);
         lv_obj_set_style_outline_pad(slot->row, -S(4), LV_STATE_CHECKED | LV_STATE_EDITED);
         if (applications) {
+            const ui_theme_preset_t *th = ui_theme_current_preset();
             lv_color_t muted = hf_color(UI_C_MUTED);
-            lv_color_t ext_bg = lv_color_mix(muted, hf_color(UI_C_SURFACE), ui_theme_is_dark() ? 48 : 64);
+            lv_color_t ext_bg = lv_color_mix(muted, hf_color(UI_C_SURFACE), th->is_dark ? 48 : 64);
             lv_obj_add_event_cb(slot->row, draw_ext_divider, LV_EVENT_DRAW_POST, NULL);
             lv_obj_set_style_bg_color(slot->row, ext_bg, ROW_STATE_EXT_ONLY);
-            lv_obj_set_style_bg_opa(slot->row, ui_theme_is_dark() ? 225 : 245, ROW_STATE_EXT_ONLY);
+            lv_obj_set_style_bg_opa(slot->row, ui_theme_glass_opa(), ROW_STATE_EXT_ONLY);
             lv_obj_set_style_bg_color(slot->row, hf_color(UI_C_NEUTRAL), ROW_STATE_EXT_ONLY | LV_STATE_CHECKED);
-            lv_obj_set_style_bg_opa(slot->row, ui_theme_is_dark() ? 235 : 255, ROW_STATE_EXT_ONLY | LV_STATE_CHECKED);
+            lv_obj_set_style_bg_opa(slot->row, th->is_dark ? ui_theme_glass_opa() : LV_OPA_COVER, ROW_STATE_EXT_ONLY | LV_STATE_CHECKED);
             lv_obj_set_style_outline_color(slot->row, muted, ROW_STATE_EXT_ONLY | LV_STATE_CHECKED);
             lv_obj_set_style_text_color(slot->name, muted, ROW_STATE_EXT_ONLY);
             lv_obj_set_style_text_color(slot->name, hf_color(UI_C_TEXT), ROW_STATE_EXT_ONLY | LV_STATE_CHECKED);
@@ -321,7 +322,7 @@ lv_obj_t *catalog_create(bool applications)
             slot->mark = hf_corner_icon(slot->row, LV_SYMBOL_PLAY);
         }
     }
-    lv_obj_t *brief = hf_panel(root, 12, 452, 336, 168, ui_theme_is_dark() ? 225 : 245);
+    lv_obj_t *brief = hf_panel(root, 12, 452, 336, 168, ui_theme_glass_opa());
     s->icon = make_icon(brief, 15, 14, 40);
     s->title = hf_label(brief, 66, 0, 251, UI_FONT_HEAD, "");
     lv_obj_set_height(s->title, S(36));
