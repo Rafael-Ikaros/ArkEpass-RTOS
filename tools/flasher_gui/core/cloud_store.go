@@ -121,6 +121,20 @@ type CloudOperatorView struct {
 	InstalledSD    bool   `json:"installed_sd"`
 }
 
+// CloudOperatorEntry aliases CloudOperatorView for paginated operator queries.
+type CloudOperatorEntry = CloudOperatorView
+
+// CloudOperatorPage represents a single paginated slice of cloud operators/themes/boot animations.
+type CloudOperatorPage struct {
+	Total      int                  `json:"total"`
+	Page       int                  `json:"page"`
+	PageSize   int                  `json:"page_size"`
+	TotalPages int                  `json:"total_pages"`
+	Factions   []string             `json:"factions"`
+	Rev        uint64               `json:"rev"`
+	Items      []CloudOperatorEntry `json:"items"`
+}
+
 // CloudStoreSnapshot is serialized into /api/state for WebUI rendering.
 type CloudStoreSnapshot struct {
 	Repo            string              `json:"repo"`
@@ -143,11 +157,15 @@ type CloudStoreSnapshot struct {
 	OpsError        string              `json:"ops_error"`
 	OpsBranchReady  bool                `json:"ops_branch_ready"`
 	OpsTotal        int                 `json:"ops_total"`
+	ThemeTotal      int                 `json:"theme_total"`
+	BootAnimTotal   int                 `json:"bootanim_total"`
 	OpsCachedCount  int                 `json:"ops_cached_count"`
 	OpsCacheDir     string              `json:"ops_cache_dir"`
 	OpsCacheBytes   int64               `json:"ops_cache_bytes"`
+	OperatorsRev    uint64              `json:"operators_rev"`
+	InstalledOpsSig string              `json:"installed_ops_sig,omitempty"`
 	Factions        []string            `json:"factions"`
-	Operators       []CloudOperatorView `json:"operators"`
+	Operators       []CloudOperatorView `json:"operators,omitempty"`
 }
 
 // OperatorPackEntry holds one normalized file extracted from an operator pack.zip.
@@ -705,6 +723,15 @@ func ClearOperatorCache(opsCacheRoot string) (int64, error) {
 	return freed, nil
 }
 
+const maxPreviewFetchConcurrency = 6
+
+type previewFlight struct {
+	done chan struct{}
+	data []byte
+	mime string
+	err  error
+}
+
 // CloudStoreManager coordinates store-apps and store-operators remote indexes and local caches.
 type CloudStoreManager struct {
 	mu              sync.Mutex
@@ -726,10 +753,19 @@ type CloudStoreManager struct {
 	appsBranchReady bool
 	appsIndex       *CloudAppIndex
 
-	opsLastChecked string
-	opsError       string
-	opsBranchReady bool
-	opsIndex       *CloudOperatorIndex
+	opsLastChecked   string
+	opsError         string
+	opsBranchReady   bool
+	opsIndex         *CloudOperatorIndex
+	opsRev           uint64
+	opsFactions      []string
+	opsThemeTotal    int
+	opsBootAnimTotal int
+
+	previewSem      chan struct{}
+	previewMu       sync.Mutex
+	previewInFlight map[string]*previewFlight
+	previewClient   *http.Client
 }
 
 // NewCloudStoreManager creates a CloudStoreManager bound to an UpdaterConfig provider.
@@ -744,10 +780,133 @@ func NewCloudStoreManager(cfgFn func() UpdaterConfig, appsCacheRoot, opsCacheRoo
 		opsCacheRoot = DefaultStoreOperatorsCacheDir()
 	}
 	return &CloudStoreManager{
-		cfgFn:         cfgFn,
-		appsCacheRoot: appsCacheRoot,
-		opsCacheRoot:  opsCacheRoot,
+		cfgFn:           cfgFn,
+		appsCacheRoot:   appsCacheRoot,
+		opsCacheRoot:    opsCacheRoot,
+		previewSem:      make(chan struct{}, maxPreviewFetchConcurrency),
+		previewInFlight: make(map[string]*previewFlight),
 	}
+}
+
+// BumpOpsRev increments the monotonic operator catalog/cache revision counter.
+func (m *CloudStoreManager) BumpOpsRev() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.opsRev++
+	return m.opsRev
+}
+
+func operatorKindHaystack(item CloudOperatorItem) string {
+	var b strings.Builder
+	b.WriteString(item.Faction)
+	b.WriteByte(' ')
+	b.WriteString(item.ID)
+	b.WriteByte(' ')
+	b.WriteString(item.CodeName)
+	for _, t := range item.Tags {
+		b.WriteByte(' ')
+		b.WriteString(t)
+	}
+	return strings.ToLower(b.String())
+}
+
+func isThemeOperatorItem(item CloudOperatorItem) bool {
+	hay := operatorKindHaystack(item)
+	return strings.Contains(hay, "theme") ||
+		strings.Contains(hay, "主题") ||
+		strings.Contains(hay, "skin") ||
+		strings.Contains(hay, "皮肤") ||
+		strings.Contains(hay, "overlay") ||
+		strings.Contains(hay, "界面套图")
+}
+
+func isBootAnimOperatorItem(item CloudOperatorItem) bool {
+	hay := operatorKindHaystack(item)
+	return strings.Contains(hay, "bootanim") ||
+		strings.Contains(hay, "boot_anim") ||
+		strings.Contains(hay, "splash") ||
+		strings.Contains(hay, "开机") ||
+		strings.Contains(hay, "启动动画") ||
+		strings.Contains(hay, "过场")
+}
+
+func operatorMatchesQuery(item CloudOperatorItem, qLower string) bool {
+	if qLower == "" {
+		return true
+	}
+	if strings.Contains(strings.ToLower(item.ID), qLower) ||
+		strings.Contains(strings.ToLower(item.Name), qLower) ||
+		strings.Contains(strings.ToLower(item.CodeName), qLower) ||
+		strings.Contains(strings.ToLower(item.Faction), qLower) ||
+		strings.Contains(strings.ToLower(item.Author), qLower) ||
+		strings.Contains(strings.ToLower(item.Desc), qLower) {
+		return true
+	}
+	for _, t := range item.Tags {
+		if strings.Contains(strings.ToLower(t), qLower) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *CloudStoreManager) rebuildOpsMetaLocked() {
+	if m.opsIndex == nil || len(m.opsIndex.Operators) == 0 {
+		m.opsFactions = []string{}
+		m.opsThemeTotal = 0
+		m.opsBootAnimTotal = 0
+		return
+	}
+	factionSet := make(map[string]struct{}, 32)
+	themeCnt := 0
+	bootCnt := 0
+	for _, item := range m.opsIndex.Operators {
+		if item.Faction != "" {
+			factionSet[item.Faction] = struct{}{}
+		}
+		if isThemeOperatorItem(item) {
+			themeCnt++
+		}
+		if isBootAnimOperatorItem(item) {
+			bootCnt++
+		}
+	}
+	factions := make([]string, 0, len(factionSet))
+	for f := range factionSet {
+		factions = append(factions, f)
+	}
+	sort.Strings(factions)
+	m.opsFactions = factions
+	m.opsThemeTotal = themeCnt
+	m.opsBootAnimTotal = bootCnt
+}
+
+func computeInstalledOpsSig(installedFlash, installedSD map[string]bool) string {
+	if len(installedFlash) == 0 && len(installedSD) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(installedFlash)+len(installedSD))
+	for id, ok := range installedFlash {
+		if ok {
+			keys = append(keys, "F:"+id)
+		}
+	}
+	for id, ok := range installedSD {
+		if ok {
+			keys = append(keys, "S:"+id)
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	sort.Strings(keys)
+	h := sha256.New()
+	for _, k := range keys {
+		_, _ = h.Write([]byte(k))
+		_, _ = h.Write([]byte{'\n'})
+	}
+	sum := h.Sum(nil)
+	return hex.EncodeToString(sum[:8])
 }
 
 func (m *CloudStoreManager) AppsCacheRoot() string { return m.appsCacheRoot }
@@ -884,6 +1043,8 @@ func (m *CloudStoreManager) RefreshOperatorsAsync(onLog func(string)) bool {
 				Repo:   cfg.Repo,
 				Total:  0,
 			}
+			m.rebuildOpsMetaLocked()
+			m.opsRev++
 			m.opsError = fmt.Sprintf("仓库 %s 尚未创建 %s 支线（创建后放入干员素材即可自动识别）", cfg.Repo, cfg.OperatorsBranch)
 			m.mu.Unlock()
 			if onLog != nil {
@@ -893,6 +1054,8 @@ func (m *CloudStoreManager) RefreshOperatorsAsync(onLog func(string)) bool {
 		}
 		m.opsBranchReady = true
 		m.opsIndex = idx
+		m.rebuildOpsMetaLocked()
+		m.opsRev++
 		m.opsError = ""
 		m.mu.Unlock()
 
@@ -1041,35 +1204,88 @@ func (m *CloudStoreManager) DownloadOperatorSync(opID string, onLog func(string)
 		}
 		return "", err
 	}
+	m.BumpOpsRev()
 	if onLog != nil {
 		onLog(fmt.Sprintf("[云端干员库] 已缓存 %s 并校验 epconfig.json 通过 -> %s", item.Name, zipPath))
 	}
 	return zipPath, nil
 }
 
-// GetOrFetchOperatorPreview returns cached preview bytes (and MIME type) or fetches them on demand.
-func (m *CloudStoreManager) GetOrFetchOperatorPreview(opID string) ([]byte, string, error) {
-	opDir := filepath.Join(m.opsCacheRoot, sanitizePathSegment(opID))
+func readCachedOperatorPreview(opDir string) ([]byte, string, bool) {
 	for _, ext := range []string{".png", ".jpg", ".jpeg", ".webp"} {
 		p := filepath.Join(opDir, "preview"+ext)
 		if data, err := os.ReadFile(p); err == nil && len(data) > 0 {
-			return data, mimeForImageExt(ext), nil
+			return data, mimeForImageExt(ext), true
 		}
 	}
+	return nil, "", false
+}
+
+// GetOrFetchOperatorPreview returns cached preview bytes (and MIME type) or fetches them on demand.
+// Disk-cache hits return immediately without acquiring the upstream concurrency semaphore;
+// cache misses are single-flight deduplicated per opID and capped to maxPreviewFetchConcurrency (6).
+func (m *CloudStoreManager) GetOrFetchOperatorPreview(opID string) ([]byte, string, error) {
+	safeID := sanitizePathSegment(opID)
+	opDir := filepath.Join(m.opsCacheRoot, safeID)
+	if data, mime, ok := readCachedOperatorPreview(opDir); ok {
+		return data, mime, nil
+	}
+
+	m.previewMu.Lock()
+	if m.previewInFlight == nil {
+		m.previewInFlight = make(map[string]*previewFlight)
+	}
+	if fl, exists := m.previewInFlight[safeID]; exists {
+		m.previewMu.Unlock()
+		<-fl.done
+		return fl.data, fl.mime, fl.err
+	}
+	fl := &previewFlight{done: make(chan struct{})}
+	m.previewInFlight[safeID] = fl
+	if m.previewSem == nil {
+		m.previewSem = make(chan struct{}, maxPreviewFetchConcurrency)
+	}
+	sem := m.previewSem
+	m.previewMu.Unlock()
+
+	defer func() {
+		m.previewMu.Lock()
+		delete(m.previewInFlight, safeID)
+		m.previewMu.Unlock()
+		close(fl.done)
+	}()
+
+	// Re-check disk cache in case another flight just populated it before we entered.
+	if data, mime, ok := readCachedOperatorPreview(opDir); ok {
+		fl.data, fl.mime, fl.err = data, mime, nil
+		return data, mime, nil
+	}
+
 	item, ok := m.FindCloudOperator(opID)
 	if !ok {
+		fl.err = os.ErrNotExist
 		return nil, "", os.ErrNotExist
 	}
 	cfg := m.Config()
 	m.mu.Lock()
 	rawBase := m.overrideRawBase
+	client := m.previewClient
 	m.mu.Unlock()
 	u := ResolveStoreAssetURL(cfg.Repo, cfg.OperatorsBranch, item.PreviewPath, item.PreviewURL, cfg.MirrorPrefix, rawBase)
 	if u == "" {
+		fl.err = os.ErrNotExist
 		return nil, "", os.ErrNotExist
 	}
-	data, status, err := httpGetBytes(updateHTTPClient(15*time.Second), u, 4*1024*1024)
+	if client == nil {
+		client = updateHTTPClient(15 * time.Second)
+	}
+
+	sem <- struct{}{}
+	data, status, err := httpGetBytes(client, u, 4*1024*1024)
+	<-sem
+
 	if err != nil || status != http.StatusOK || len(data) == 0 {
+		fl.err = os.ErrNotExist
 		return nil, "", os.ErrNotExist
 	}
 	ext := strings.ToLower(path.Ext(item.PreviewPath))
@@ -1078,7 +1294,9 @@ func (m *CloudStoreManager) GetOrFetchOperatorPreview(opID string) ([]byte, stri
 	}
 	_ = os.MkdirAll(opDir, 0755)
 	_ = os.WriteFile(filepath.Join(opDir, "preview"+ext), data, 0644)
-	return data, mimeForImageExt(ext), nil
+	mime := mimeForImageExt(ext)
+	fl.data, fl.mime, fl.err = data, mime, nil
+	return data, mime, nil
 }
 
 // GetOrFetchAppIcon fetches and caches icon.png for a cloud-only app.
@@ -1139,10 +1357,35 @@ func countCachedDirsWithFile(root, requiredFile string) (int, int64) {
 	return cnt, total
 }
 
-// Snapshot builds a thread-safe UI view of both cloud branches, local cache state, and on-device operators.
-func (m *CloudStoreManager) Snapshot(installedOpsFlash, installedOpsSD map[string]bool) CloudStoreSnapshot {
+func (m *CloudStoreManager) buildOperatorView(item CloudOperatorItem, installedOpsFlash, installedOpsSD map[string]bool) CloudOperatorView {
+	zipPath := CachedOperatorZipPath(m.opsCacheRoot, item.ID)
+	cached := false
+	if st, err := os.Stat(zipPath); err == nil && !st.IsDir() && st.Size() > 0 {
+		cached = true
+	}
+	view := CloudOperatorView{
+		CloudOperatorItem: item,
+		Cached:            cached,
+		HasPreview:        item.PreviewPath != "" || item.PreviewURL != "",
+		InstalledFlash:    installedOpsFlash[item.ID],
+		InstalledSD:       installedOpsSD[item.ID],
+	}
+	if cached {
+		view.CachePath = zipPath
+	}
+	return view
+}
+
+// SnapshotLite builds a lightweight thread-safe UI view without serializing the full operators array.
+// Used by /api/state heartbeats to keep payloads small; individual pages are fetched via QueryOperatorsPage.
+func (m *CloudStoreManager) SnapshotLite(installedOpsFlash, installedOpsSD map[string]bool) CloudStoreSnapshot {
 	cfg := m.Config()
 	m.mu.Lock()
+	if m.opsIndex != nil && len(m.opsIndex.Operators) > 0 && len(m.opsFactions) == 0 && m.opsThemeTotal == 0 && m.opsBootAnimTotal == 0 {
+		m.rebuildOpsMetaLocked()
+	}
+	factionsCopy := make([]string, len(m.opsFactions))
+	copy(factionsCopy, m.opsFactions)
 	snap := CloudStoreSnapshot{
 		Repo:            cfg.Repo,
 		AppsBranch:      cfg.AppsBranch,
@@ -1161,48 +1404,130 @@ func (m *CloudStoreManager) Snapshot(installedOpsFlash, installedOpsSD map[strin
 		OpsLastChecked:  m.opsLastChecked,
 		OpsError:        m.opsError,
 		OpsBranchReady:  m.opsBranchReady,
+		ThemeTotal:      m.opsThemeTotal,
+		BootAnimTotal:   m.opsBootAnimTotal,
 		OpsCacheDir:     m.opsCacheRoot,
-		Factions:        []string{},
-		Operators:       []CloudOperatorView{},
+		OperatorsRev:    m.opsRev,
+		InstalledOpsSig: computeInstalledOpsSig(installedOpsFlash, installedOpsSD),
+		Factions:        factionsCopy,
+		Operators:       nil,
 	}
 	if m.appsIndex != nil {
 		snap.AppsTotal = len(m.appsIndex.Apps)
 	}
-	var opsCopy []CloudOperatorItem
 	if m.opsIndex != nil {
 		snap.OpsTotal = len(m.opsIndex.Operators)
-		opsCopy = append(opsCopy, m.opsIndex.Operators...)
 	}
 	m.mu.Unlock()
 
 	snap.AppsCachedCount, _ = countCachedDirsWithFile(m.appsCacheRoot, "app.epapp")
 	snap.OpsCachedCount, snap.OpsCacheBytes = countCachedDirsWithFile(m.opsCacheRoot, "pack.zip")
+	return snap
+}
 
-	factionSet := map[string]bool{}
+// QueryOperatorsPage returns a single filtered and paginated slice of operators/themes/boot animations.
+func (m *CloudStoreManager) QueryOperatorsPage(
+	installedFlash, installedSD map[string]bool,
+	kind, faction, query string,
+	page, pageSize int,
+) CloudOperatorPage {
+	if pageSize <= 0 {
+		pageSize = 24
+	}
+	if pageSize < 6 {
+		pageSize = 6
+	}
+	if pageSize > 96 {
+		pageSize = 96
+	}
+
+	kindNorm := strings.ToLower(strings.TrimSpace(kind))
+	factionNorm := strings.TrimSpace(faction)
+	qLower := strings.ToLower(strings.TrimSpace(query))
+
+	m.mu.Lock()
+	if m.opsIndex != nil && len(m.opsIndex.Operators) > 0 && len(m.opsFactions) == 0 && m.opsThemeTotal == 0 && m.opsBootAnimTotal == 0 {
+		m.rebuildOpsMetaLocked()
+	}
+	rev := m.opsRev
+	factionsCopy := make([]string, len(m.opsFactions))
+	copy(factionsCopy, m.opsFactions)
+	var opsCopy []CloudOperatorItem
+	if m.opsIndex != nil && len(m.opsIndex.Operators) > 0 {
+		opsCopy = make([]CloudOperatorItem, len(m.opsIndex.Operators))
+		copy(opsCopy, m.opsIndex.Operators)
+	}
+	m.mu.Unlock()
+
+	matched := make([]CloudOperatorItem, 0, len(opsCopy))
 	for _, item := range opsCopy {
-		zipPath := CachedOperatorZipPath(m.opsCacheRoot, item.ID)
-		cached := false
-		if st, err := os.Stat(zipPath); err == nil && !st.IsDir() && st.Size() > 0 {
-			cached = true
+		switch kindNorm {
+		case "theme":
+			if !isThemeOperatorItem(item) {
+				continue
+			}
+		case "bootanim":
+			if !isBootAnimOperatorItem(item) {
+				continue
+			}
 		}
-		if item.Faction != "" {
-			factionSet[item.Faction] = true
+		if factionNorm != "" && item.Faction != factionNorm {
+			continue
 		}
-		view := CloudOperatorView{
-			CloudOperatorItem: item,
-			Cached:            cached,
-			HasPreview:        item.PreviewPath != "" || item.PreviewURL != "",
-			InstalledFlash:    installedOpsFlash[item.ID],
-			InstalledSD:       installedOpsSD[item.ID],
+		if qLower != "" && !operatorMatchesQuery(item, qLower) {
+			continue
 		}
-		if cached {
-			view.CachePath = zipPath
-		}
-		snap.Operators = append(snap.Operators, view)
+		matched = append(matched, item)
 	}
-	for f := range factionSet {
-		snap.Factions = append(snap.Factions, f)
+
+	total := len(matched)
+	totalPages := (total + pageSize - 1) / pageSize
+	if totalPages < 1 {
+		totalPages = 1
 	}
-	sort.Strings(snap.Factions)
+	if page < 1 {
+		page = 1
+	}
+	if page > totalPages {
+		page = totalPages
+	}
+
+	items := make([]CloudOperatorEntry, 0, pageSize)
+	if total > 0 {
+		start := (page - 1) * pageSize
+		end := start + pageSize
+		if end > total {
+			end = total
+		}
+		for _, item := range matched[start:end] {
+			items = append(items, m.buildOperatorView(item, installedFlash, installedSD))
+		}
+	}
+
+	return CloudOperatorPage{
+		Total:      total,
+		Page:       page,
+		PageSize:   pageSize,
+		TotalPages: totalPages,
+		Factions:   factionsCopy,
+		Rev:        rev,
+		Items:      items,
+	}
+}
+
+// Snapshot builds a full thread-safe UI view of both cloud branches, local cache state, and on-device operators.
+func (m *CloudStoreManager) Snapshot(installedOpsFlash, installedOpsSD map[string]bool) CloudStoreSnapshot {
+	snap := m.SnapshotLite(installedOpsFlash, installedOpsSD)
+	m.mu.Lock()
+	var opsCopy []CloudOperatorItem
+	if m.opsIndex != nil {
+		opsCopy = append(opsCopy, m.opsIndex.Operators...)
+	}
+	m.mu.Unlock()
+
+	snap.Operators = make([]CloudOperatorView, 0, len(opsCopy))
+	for _, item := range opsCopy {
+		snap.Operators = append(snap.Operators, m.buildOperatorView(item, installedOpsFlash, installedOpsSD))
+	}
 	return snap
 }

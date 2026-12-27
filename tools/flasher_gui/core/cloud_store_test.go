@@ -6,12 +6,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func sha256HexBytes(b []byte) string {
@@ -386,5 +390,222 @@ func TestCloudAppDataPackDownloadVerifyAndSelection(t *testing.T) {
 				t.Fatalf("unexpected pack states after bulk clear: base=%v opt=%v", e.DataPacks[0].Selected, e.DataPacks[1].Selected)
 			}
 		}
+	}
+}
+
+func TestCloudStoreOperatorsPaginationAndSnapshotLite(t *testing.T) {
+	ops := make([]CloudOperatorItem, 0, 60)
+	for i := 1; i <= 50; i++ {
+		fac := "罗德岛"
+		if i%2 == 0 {
+			fac = "企鹅物流"
+		}
+		ops = append(ops, CloudOperatorItem{
+			ID:          fmt.Sprintf("op_%03d", i),
+			Name:        fmt.Sprintf("干员%03d", i),
+			CodeName:    fmt.Sprintf("OP-%03d", i),
+			Faction:     fac,
+			Author:      "Tester",
+			Desc:        "测试干员素材",
+			PreviewPath: fmt.Sprintf("operators/op_%03d/preview.png", i),
+			Tags:        []string{"arknights"},
+		})
+	}
+	for i := 1; i <= 6; i++ {
+		ops = append(ops, CloudOperatorItem{
+			ID:      fmt.Sprintf("theme_%02d", i),
+			Name:    fmt.Sprintf("暗色主题 %d", i),
+			Faction: "主题",
+			Tags:    []string{"theme", "skin"},
+		})
+	}
+	for i := 1; i <= 4; i++ {
+		ops = append(ops, CloudOperatorItem{
+			ID:      fmt.Sprintf("boot_%02d", i),
+			Name:    fmt.Sprintf("开机动画 %d", i),
+			Faction: "开机动画",
+			Tags:    []string{"bootanim", "splash"},
+		})
+	}
+
+	mgr := NewCloudStoreManager(nil, filepath.Join(t.TempDir(), "apps"), filepath.Join(t.TempDir(), "ops"))
+	mgr.mu.Lock()
+	mgr.opsBranchReady = true
+	mgr.opsIndex = &CloudOperatorIndex{
+		Schema:    1,
+		Kind:      "operators",
+		Branch:    "store-operators",
+		Repo:      "Owner/Repo",
+		Total:     len(ops),
+		Operators: ops,
+	}
+	mgr.rebuildOpsMetaLocked()
+	mgr.opsRev++
+	mgr.mu.Unlock()
+
+	instFlash := map[string]bool{"op_001": true}
+	instSD := map[string]bool{"op_002": true}
+
+	// 1. SnapshotLite must omit Operators slice while preserving summary counters & rev
+	lite := mgr.SnapshotLite(instFlash, instSD)
+	if len(lite.Operators) != 0 {
+		t.Fatalf("SnapshotLite should omit Operators, got %d items", len(lite.Operators))
+	}
+	if lite.OpsTotal != 60 || lite.ThemeTotal != 6 || lite.BootAnimTotal != 4 {
+		t.Fatalf("unexpected totals: ops=%d theme=%d boot=%d", lite.OpsTotal, lite.ThemeTotal, lite.BootAnimTotal)
+	}
+	if lite.OperatorsRev != 1 || lite.InstalledOpsSig == "" || len(lite.Factions) != 4 {
+		t.Fatalf("unexpected lite metadata: rev=%d sig=%q factions=%v", lite.OperatorsRev, lite.InstalledOpsSig, lite.Factions)
+	}
+	liteJSON, err := json.Marshal(lite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(liteJSON), `"operators"`) {
+		t.Fatalf("SnapshotLite JSON should omit operators key: %s", string(liteJSON))
+	}
+
+	// 2. Default page size (24), slicing & install state propagation
+	p1 := mgr.QueryOperatorsPage(instFlash, instSD, "all", "", "", 1, 0)
+	if p1.Total != 60 || p1.Page != 1 || p1.PageSize != 24 || p1.TotalPages != 3 || len(p1.Items) != 24 {
+		t.Fatalf("unexpected page 1: total=%d page=%d size=%d pages=%d items=%d", p1.Total, p1.Page, p1.PageSize, p1.TotalPages, len(p1.Items))
+	}
+	if !p1.Items[0].InstalledFlash || p1.Items[0].InstalledSD || !p1.Items[1].InstalledSD {
+		t.Fatalf("unexpected install flags on page 1 items: %+v / %+v", p1.Items[0], p1.Items[1])
+	}
+
+	// 3. Page clamping (page <= 0 -> 1, page > totalPages -> totalPages) & pageSize clamping
+	pLast := mgr.QueryOperatorsPage(nil, nil, "all", "", "", 999, 24)
+	if pLast.Page != 3 || len(pLast.Items) != 12 {
+		t.Fatalf("expected clamped last page 3 with 12 items, got page=%d len=%d", pLast.Page, len(pLast.Items))
+	}
+	pSmall := mgr.QueryOperatorsPage(nil, nil, "all", "", "", -5, 2)
+	if pSmall.Page != 1 || pSmall.PageSize != 6 || len(pSmall.Items) != 6 {
+		t.Fatalf("expected clamped page=1 pageSize=6, got page=%d size=%d len=%d", pSmall.Page, pSmall.PageSize, len(pSmall.Items))
+	}
+
+	// 4. Filter by kind ("theme" & "bootanim"), faction, and case-insensitive query
+	pTheme := mgr.QueryOperatorsPage(nil, nil, "theme", "", "", 1, 24)
+	if pTheme.Total != 6 || len(pTheme.Items) != 6 {
+		t.Fatalf("expected 6 themes, got total=%d len=%d", pTheme.Total, len(pTheme.Items))
+	}
+	pBoot := mgr.QueryOperatorsPage(nil, nil, "bootanim", "", "", 1, 24)
+	if pBoot.Total != 4 || len(pBoot.Items) != 4 {
+		t.Fatalf("expected 4 bootanims, got total=%d len=%d", pBoot.Total, len(pBoot.Items))
+	}
+	pFac := mgr.QueryOperatorsPage(nil, nil, "all", "企鹅物流", "", 1, 50)
+	if pFac.Total != 25 || len(pFac.Items) != 25 {
+		t.Fatalf("expected 25 faction items, got total=%d len=%d", pFac.Total, len(pFac.Items))
+	}
+	pQuery := mgr.QueryOperatorsPage(nil, nil, "all", "", "op-042", 1, 24)
+	if pQuery.Total != 1 || pQuery.Items[0].ID != "op_042" {
+		t.Fatalf("expected op_042 for case-insensitive query, got %+v", pQuery.Items)
+	}
+
+	// 5. BumpOpsRev increments Rev
+	rev2 := mgr.BumpOpsRev()
+	pRev := mgr.QueryOperatorsPage(nil, nil, "all", "", "", 1, 24)
+	if rev2 != 2 || pRev.Rev != 2 {
+		t.Fatalf("expected rev=2 after BumpOpsRev, got rev2=%d pRev=%d", rev2, pRev.Rev)
+	}
+}
+
+func TestOperatorPreviewConcurrencyLimitAndCache(t *testing.T) {
+	pngBytes := []byte("\x89PNG\r\n\x1a\nPREVIEW_DATA")
+	var inFlight int32
+	var maxInFlight int32
+	var hits int32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := atomic.AddInt32(&inFlight, 1)
+		for {
+			prev := atomic.LoadInt32(&maxInFlight)
+			if cur <= prev || atomic.CompareAndSwapInt32(&maxInFlight, prev, cur) {
+				break
+			}
+		}
+		atomic.AddInt32(&hits, 1)
+		time.Sleep(25 * time.Millisecond)
+		atomic.AddInt32(&inFlight, -1)
+		_, _ = w.Write(pngBytes)
+	}))
+	defer srv.Close()
+
+	ops := make([]CloudOperatorItem, 0, 18)
+	for i := 0; i < 18; i++ {
+		id := fmt.Sprintf("op_%02d", i)
+		ops = append(ops, CloudOperatorItem{
+			ID:          id,
+			Name:        id,
+			PreviewPath: fmt.Sprintf("operators/%s/preview.png", id),
+		})
+	}
+
+	mgr := NewCloudStoreManager(func() UpdaterConfig {
+		return UpdaterConfig{Repo: "Owner/Repo", OperatorsBranch: "store-operators"}
+	}, filepath.Join(t.TempDir(), "apps"), filepath.Join(t.TempDir(), "ops"))
+	mgr.mu.Lock()
+	mgr.overrideRawBase = srv.URL
+	mgr.previewClient = srv.Client()
+	mgr.opsIndex = &CloudOperatorIndex{Schema: 1, Kind: "operators", Operators: ops}
+	mgr.mu.Unlock()
+
+	// 1. Fire 18 distinct preview requests concurrently; upstream concurrency must stay <= 6
+	var wg sync.WaitGroup
+	for i := 0; i < 18; i++ {
+		id := fmt.Sprintf("op_%02d", i)
+		wg.Add(1)
+		go func(opID string) {
+			defer wg.Done()
+			data, mime, err := mgr.GetOrFetchOperatorPreview(opID)
+			if err != nil || mime != "image/png" || !bytes.Equal(data, pngBytes) {
+				t.Errorf("GetOrFetchOperatorPreview(%s) failed: mime=%q err=%v", opID, mime, err)
+			}
+		}(id)
+	}
+	wg.Wait()
+
+	if gotMax := atomic.LoadInt32(&maxInFlight); gotMax > maxPreviewFetchConcurrency {
+		t.Fatalf("upstream preview concurrency %d exceeded cap %d", gotMax, maxPreviewFetchConcurrency)
+	}
+	if gotHits := atomic.LoadInt32(&hits); gotHits != 18 {
+		t.Fatalf("expected 18 upstream hits, got %d", gotHits)
+	}
+
+	// 2. Subsequent requests must hit local disk cache with zero upstream HTTP requests
+	for i := 0; i < 18; i++ {
+		id := fmt.Sprintf("op_%02d", i)
+		data, mime, err := mgr.GetOrFetchOperatorPreview(id)
+		if err != nil || mime != "image/png" || !bytes.Equal(data, pngBytes) {
+			t.Fatalf("cached GetOrFetchOperatorPreview(%s) failed: mime=%q err=%v", id, mime, err)
+		}
+	}
+	if gotHits := atomic.LoadInt32(&hits); gotHits != 18 {
+		t.Fatalf("expected disk cache hits without new upstream calls, got total hits=%d", gotHits)
+	}
+
+	// 3. Single-flight deduplication for identical uncached opID
+	extraID := "op_singleflight"
+	mgr.mu.Lock()
+	mgr.opsIndex.Operators = append(mgr.opsIndex.Operators, CloudOperatorItem{
+		ID:          extraID,
+		Name:        extraID,
+		PreviewPath: "operators/op_singleflight/preview.png",
+	})
+	mgr.mu.Unlock()
+
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			data, _, err := mgr.GetOrFetchOperatorPreview(extraID)
+			if err != nil || !bytes.Equal(data, pngBytes) {
+				t.Errorf("singleflight preview failed: err=%v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if gotHits := atomic.LoadInt32(&hits); gotHits != 19 {
+		t.Fatalf("expected exactly 1 upstream fetch for 8 concurrent single-flight requests, got total hits=%d", gotHits)
 	}
 }

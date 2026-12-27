@@ -2436,18 +2436,38 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		http.NotFound(w, r)
 	})
 
-	// Operator preview image proxy/cache endpoint
+	// Operator preview image proxy/cache endpoint (long browser cache + upstream 6-way throttle)
 	mux.HandleFunc("/api/store/operators/preview/", func(w http.ResponseWriter, r *http.Request) {
 		opID := strings.TrimPrefix(r.URL.Path, "/api/store/operators/preview/")
 		if a.cloudStore != nil && opID != "" {
 			if data, mime, err := a.cloudStore.GetOrFetchOperatorPreview(opID); err == nil && len(data) > 0 {
 				w.Header().Set("Content-Type", mime)
-				w.Header().Set("Cache-Control", "max-age=3600")
+				w.Header().Set("Cache-Control", "public, max-age=86400")
 				_, _ = w.Write(data)
 				return
 			}
 		}
 		http.NotFound(w, r)
+	})
+
+	// Paginated operator / theme / bootanim query endpoint
+	mux.HandleFunc("/api/store/operators/page", func(w http.ResponseWriter, r *http.Request) {
+		if a.cloudStore == nil {
+			writeJSON(w, CloudOperatorPage{Page: 1, PageSize: 24, TotalPages: 1, Factions: []string{}, Items: []CloudOperatorEntry{}})
+			return
+		}
+		q := r.URL.Query()
+		kind := strings.TrimSpace(q.Get("kind"))
+		if kind == "" {
+			kind = "all"
+		}
+		faction := strings.TrimSpace(q.Get("faction"))
+		search := strings.TrimSpace(q.Get("q"))
+		page, _ := strconv.Atoi(q.Get("page"))
+		pageSize, _ := strconv.Atoi(q.Get("page_size"))
+		_, epmDev, _, _, _ := a.appStore.Snapshot()
+		res := a.cloudStore.QueryOperatorsPage(epmDev.InstalledOpsFlash, epmDev.InstalledOpsSD, kind, faction, search, page, pageSize)
+		writeJSON(w, res)
 	})
 
 	// Unified live state polling endpoint
@@ -2696,7 +2716,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		}
 		resp["apps"] = map[string]any{"to_sd": toSD, "outdated_count": outdatedCount, "catalog": catOut}
 		if a.cloudStore != nil {
-			resp["store"] = a.cloudStore.Snapshot(epmDev.InstalledOpsFlash, epmDev.InstalledOpsSD)
+			resp["store"] = a.cloudStore.SnapshotLite(epmDev.InstalledOpsFlash, epmDev.InstalledOpsSD)
 		}
 
 		resp["tunnel"] = map[string]any{
@@ -3679,6 +3699,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			writeJSON(w, map[string]any{"error": "清理干员缓存失败: " + err.Error()})
 			return
 		}
+		a.cloudStore.BumpOpsRev()
 		msg := fmt.Sprintf("已清理本地干员缓存 %.1f MB", float64(freed)/(1024*1024))
 		a.appendLog("[云端干员库] " + msg)
 		writeJSON(w, map[string]any{"ok": true, "message": msg})

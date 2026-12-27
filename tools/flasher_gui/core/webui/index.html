@@ -368,6 +368,12 @@ details.adv-fold[open] summary{margin-bottom:8px;color:var(--text)}
 .store-bar{background:#0c1322;border:1px solid var(--border);border-radius:8px;padding:9px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .app-icon-fallback{width:42px;height:42px;border-radius:9px;background:linear-gradient(135deg,#1e293b,#0f172a);border:1px solid rgba(56,189,248,.3);flex-shrink:0;display:grid;place-items:center;font-weight:800;font-size:13px;color:var(--accent);font-family:var(--mono)}
 .op-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.pager-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:7px 10px;border-radius:8px;background:#0c1322;border:1px solid var(--border);font-size:12px}
+.pager-btns{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pager-info{font-family:var(--mono);font-size:11.5px;color:var(--muted)}
+.pager-size{display:inline-flex;align-items:center;gap:4px}
+.pager-size button{padding:3px 8px;font-size:11px;border-radius:6px}
+.pager-size button.active{background:var(--accent-bg);border-color:var(--accent);color:#e0f2fe}
 .op-card{background:#0f172a;border:1px solid var(--border);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;transition:all .14s}
 .op-card:hover{border-color:rgba(56,189,248,.42);transform:translateY(-1px)}
 .op-card.installed{border-color:rgba(34,197,94,.45)}
@@ -1519,7 +1525,7 @@ body.is-mobile .mobile-nav{
 
           <div class="store-bar">
             <div class="row" style="flex:1;min-width:0;width:100%">
-              <input id="ops-search" placeholder="搜索名称、代号、分类或标签..." style="max-width:300px" oninput="renderOperatorsGrid()">
+              <input id="ops-search" placeholder="搜索名称、代号、分类或标签..." style="max-width:300px" oninput="onOpsSearchInput('all')">
               <div class="seg" id="ops-faction-seg">
                 <button class="active" data-faction="" onclick="setOpsFaction('')">全部分类</button>
               </div>
@@ -1529,7 +1535,9 @@ body.is-mobile .mobile-nav{
 
           <div class="kv" id="ops-err-box" style="display:none;border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.08);color:#fde68a"></div>
 
+          <div class="pager-bar" id="ops-pager-top" style="display:none"></div>
           <div class="op-grid" id="ops-grid"></div>
+          <div class="pager-bar" id="ops-pager-bot" style="display:none"></div>
         </div>
       </section>
 
@@ -1574,7 +1582,7 @@ body.is-mobile .mobile-nav{
 
           <div class="store-bar">
             <div class="row" style="flex:1;min-width:0;width:100%">
-              <input id="themes-search" placeholder="搜索主题名称、风格、作者或标签..." style="max-width:320px" oninput="renderThemesGrid()">
+              <input id="themes-search" placeholder="搜索主题名称、风格、作者或标签..." style="max-width:320px" oninput="onOpsSearchInput('theme')">
               <button class="sm" onclick="go('operators')">浏览全部干员素材</button>
             </div>
             <div class="card-sub mob-hide">自动筛选含 <code style="font-family:var(--mono)">theme / 主题 / skin</code> 分类或标签的素材包</div>
@@ -1582,7 +1590,9 @@ body.is-mobile .mobile-nav{
 
           <div class="kv" id="themes-err-box" style="display:none;border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.08);color:#fde68a"></div>
 
+          <div class="pager-bar" id="themes-pager-top" style="display:none"></div>
           <div class="op-grid" id="themes-grid"></div>
+          <div class="pager-bar" id="themes-pager-bot" style="display:none"></div>
         </div>
 
         <div class="card">
@@ -1692,14 +1702,16 @@ body.is-mobile .mobile-nav{
 
           <div class="store-bar">
             <div class="row" style="flex:1;min-width:0;width:100%">
-              <input id="bootanim-search" placeholder="搜索开机动画名称、代号、作者或标签..." style="max-width:320px" oninput="renderBootAnimGrid()">
+              <input id="bootanim-search" placeholder="搜索开机动画名称、代号、作者或标签..." style="max-width:320px" oninput="onOpsSearchInput('bootanim')">
             </div>
             <div class="card-sub mob-hide">自动筛选含 <code style="font-family:var(--mono)">bootanim / splash / 开机动画</code> 分类或标签的素材包</div>
           </div>
 
           <div class="kv" id="bootanim-err-box" style="display:none;border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.08);color:#fde68a"></div>
 
+          <div class="pager-bar" id="bootanim-pager-top" style="display:none"></div>
           <div class="op-grid" id="bootanim-grid"></div>
+          <div class="pager-bar" id="bootanim-pager-bot" style="display:none"></div>
         </div>
       </section>
 
@@ -2549,8 +2561,12 @@ function resetDeviceBoundViewsAfterSwitch(){
 
   ['app-grid','ops-grid','themes-grid','bootanim-grid','topbar-epm-select','ov-epm-select'].forEach(gid=>{
     const el = document.getElementById(gid);
-    if(el) delete el.dataset.key;
+    if(el){
+      delete el.dataset.key;
+      delete el.dataset.renderKey;
+    }
   });
+  if(typeof resetAssetPagerCache === 'function') resetAssetPagerCache();
 }
 
 async function selectEPMDevice(id){
@@ -2915,6 +2931,9 @@ function go(page, opts){
     if(hasCap('mobile') && S && S.update && !S.update.manifest_ready && !S.update.checking) checkUpdates();
   }
   if(page==='apps' || page==='operators' || page==='themes' || page==='bootanim') apiPost('/api/epm/probe',{quiet:true});
+  if(page==='operators') ensureAssetPageLoaded('all');
+  if(page==='themes') ensureAssetPageLoaded('theme');
+  if(page==='bootanim') ensureAssetPageLoaded('bootanim');
   if(page==='files') loadDeviceFiles();
   if(page==='bootanim' && currentBootSplashStyle === null && S && ((hasCap('rndis') && S.rndis && S.rndis.online) || (S.epm && S.epm.connected))){
     readBootSplashStyle(true);
@@ -3075,10 +3094,115 @@ function setOpsTargetSD(toSD){
     document.getElementById(prefix + '-dst-sd')?.classList.toggle('active', opsToSD);
   });
 }
+let opsPage = 1;
+let opsPageSize = 24;
+const assetPager = {
+  all:      { gridId:'ops-grid',      topId:'ops-pager-top',      botId:'ops-pager-bot',      searchId:'ops-search',      page:1, pageSize:24, total:0, totalPages:1, items:[], loaded:false, loading:false, reqSeq:0, lastSig:'', defaultDesc:'包含 epconfig.json 的标准通行证干员素材包' },
+  theme:    { gridId:'themes-grid',   topId:'themes-pager-top',   botId:'themes-pager-bot',   searchId:'themes-search',   page:1, pageSize:24, total:0, totalPages:1, items:[], loaded:false, loading:false, reqSeq:0, lastSig:'', defaultDesc:'ArkEPass 通行证主题与界面皮肤素材包' },
+  bootanim: { gridId:'bootanim-grid', topId:'bootanim-pager-top', botId:'bootanim-pager-bot', searchId:'bootanim-search', page:1, pageSize:24, total:0, totalPages:1, items:[], loaded:false, loading:false, reqSeq:0, lastSig:'', defaultDesc:'ArkEPass 自定义开机动画 / Splash 素材包' }
+};
+const assetSearchTimers = {};
+function activeAssetKindForPage(page){
+  if(page === 'operators') return 'all';
+  if(page === 'themes') return 'theme';
+  if(page === 'bootanim') return 'bootanim';
+  return '';
+}
+function resetAssetPagerCache(){
+  Object.keys(assetPager).forEach(k=>{ assetPager[k].lastSig = ''; });
+  const k = activeAssetKindForPage(currentPage);
+  if(k) fetchAssetPage(k, {quiet: true});
+}
 function setOpsFaction(f){
   opsFaction = f || '';
   document.querySelectorAll('#ops-faction-seg button').forEach(b=>b.classList.toggle('active', (b.dataset.faction || '') === opsFaction));
-  renderOperatorsGrid();
+  assetPager.all.page = 1;
+  opsPage = 1;
+  fetchAssetPage('all', {scrollTop: false});
+}
+function onOpsSearchInput(kind){
+  const k = assetPager[kind] ? kind : 'all';
+  clearTimeout(assetSearchTimers[k]);
+  assetSearchTimers[k] = setTimeout(()=>{
+    assetPager[k].page = 1;
+    if(k === 'all') opsPage = 1;
+    fetchAssetPage(k, {scrollTop: false});
+  }, 200);
+}
+function setOpsPage(kind, targetPage, scrollTop){
+  const p = assetPager[kind];
+  if(!p) return;
+  const clamped = Math.max(1, Math.min(p.totalPages || 1, parseInt(targetPage, 10) || 1));
+  if(clamped === p.page && p.loaded) return;
+  p.page = clamped;
+  if(kind === 'all') opsPage = clamped;
+  fetchAssetPage(kind, {scrollTop: scrollTop !== false});
+}
+function setOpsPageSize(kind, sz){
+  const p = assetPager[kind];
+  if(!p) return;
+  const n = (parseInt(sz, 10) === 48) ? 48 : 24;
+  if(p.pageSize === n) return;
+  p.pageSize = n;
+  p.page = 1;
+  if(kind === 'all'){ opsPageSize = n; opsPage = 1; }
+  fetchAssetPage(kind, {scrollTop: true});
+}
+function currentStoreOpsSig(){
+  const st = lastStoreState || {};
+  return [st.operators_rev || 0, st.installed_ops_sig || '', st.ops_total || 0, st.ops_branch_ready ? 1 : 0, st.ops_error || ''].join('|');
+}
+function ensureAssetPageLoaded(kind){
+  const p = assetPager[kind];
+  if(!p) return;
+  const sig = currentStoreOpsSig();
+  if(!p.loaded || p.lastSig !== sig){
+    fetchAssetPage(kind, {quiet: true});
+  } else {
+    renderAssetPageGrid(kind);
+  }
+}
+async function fetchAssetPage(kind, opts){
+  const p = assetPager[kind];
+  if(!p) return;
+  const seq = ++p.reqSeq;
+  const qVal = (document.getElementById(p.searchId)?.value || '').trim();
+  const facVal = (kind === 'all') ? (opsFaction || '') : '';
+  const sig = currentStoreOpsSig();
+  p.loading = true;
+  const params = new URLSearchParams({
+    kind: kind,
+    page: String(p.page || 1),
+    page_size: String(p.pageSize || 24)
+  });
+  if(facVal) params.set('faction', facVal);
+  if(qVal) params.set('q', qVal);
+  try{
+    const r = await fetch('/api/store/operators/page?' + params.toString(), {cache:'no-store'});
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json();
+    if(seq !== p.reqSeq) return;
+    p.total = Number(data.total || 0);
+    p.page = Number(data.page || 1);
+    p.pageSize = Number(data.page_size || p.pageSize || 24);
+    p.totalPages = Math.max(1, Number(data.total_pages || 1));
+    p.items = Array.isArray(data.items) ? data.items : [];
+    p.loaded = true;
+    p.lastSig = sig;
+    if(kind === 'all'){ opsPage = p.page; opsPageSize = p.pageSize; }
+    renderAssetPageGrid(kind);
+    if(opts && opts.scrollTop){
+      const anchor = document.getElementById(p.topId) || document.getElementById(p.gridId);
+      if(anchor && typeof anchor.scrollIntoView === 'function'){
+        anchor.scrollIntoView({behavior:'smooth', block:'start'});
+      }
+    }
+  }catch(e){
+    if(seq !== p.reqSeq) return;
+    if(!(opts && opts.quiet)) toast('加载素材分页失败: ' + e);
+  }finally{
+    if(seq === p.reqSeq) p.loading = false;
+  }
 }
 async function refreshCloudStore(target){
   await apiPost('/api/store/refresh',{target: target || 'all'});
@@ -3237,86 +3361,6 @@ function renderAppsGrid(s){
     grid.appendChild(card);
   });
 }
-function renderOperatorsGrid(){
-  const grid = document.getElementById('ops-grid');
-  if(!grid) return;
-  const st = lastStoreState || {};
-  const ops = st.operators || [];
-  const q = (document.getElementById('ops-search')?.value || '').trim().toLowerCase();
-  const dlBusy = !!st.downloading;
-  const epmBusy = !!(S && S.busy);
-  const filtered = ops.filter(op=>{
-    if(opsFaction && (op.faction || '') !== opsFaction) return false;
-    if(!q) return true;
-    const hay = [op.id, op.name, op.code_name, op.faction, op.author, op.desc, ...(op.tags||[])].join(' ').toLowerCase();
-    return hay.includes(q);
-  });
-  grid.innerHTML = '';
-  if(!ops.length){
-    grid.innerHTML = `
-      <div class="card-sub" style="grid-column:1 / -1;padding:14px 4px;line-height:1.7;text-align:center">
-        暂无素材，点击右上角「同步素材库」拉取最新干员与主题素材。
-      </div>`;
-    return;
-  }
-  if(!filtered.length){
-    grid.innerHTML = '<div class="card-sub" style="grid-column:1 / -1;padding:12px 4px;text-align:center">没有匹配的素材，请调整搜索词或分类筛选。</div>';
-    return;
-  }
-  filtered.forEach(op=>{
-    const card = document.createElement('div');
-    const installed = !!(op.installed_flash || op.installed_sd);
-    card.className = 'op-card' + (installed ? ' installed' : '');
-    const idEsc = escHtml(op.id);
-    const nameEsc = escHtml(op.name || op.id);
-    const phText = escHtml(op.code_name || op.name || op.id);
-    const leftBadge = op.faction ? `<span class="badge info">${escHtml(op.faction)}</span>` : '<span></span>';
-    let rightBadge = op.cached ? '<span class="badge ok">已缓存</span>' : '<span class="badge">云端</span>';
-    if(op.installed_flash && op.installed_sd) rightBadge = '<span class="badge ok">已装 Flash+TF</span>';
-    else if(op.installed_sd) rightBadge = '<span class="badge ok">已装 TF 卡</span>';
-    else if(op.installed_flash) rightBadge = '<span class="badge ok">已装 Flash</span>';
-    const tags = [];
-    if(op.resolution) tags.push(op.resolution);
-    if(op.version) tags.push('v' + op.version);
-    if(op.file_count) tags.push(op.file_count + ' 文件');
-    (op.tags || []).slice(0, 3).forEach(t=>tags.push(t));
-    const coverHtml = op.has_preview
-      ? `<img src="/api/store/operators/preview/${idEsc}" alt="${nameEsc}" onerror="this.style.display='none';this.nextElementSibling.style.display='block'"><div class="op-cover-ph" style="display:none">${phText}</div>`
-      : `<div class="op-cover-ph">${phText}</div>`;
-    const metaLine = [op.author ? '作者: ' + op.author : '', op.size ? fmtSize(op.size) : ''].filter(Boolean).join(' · ');
-    const dis = (dlBusy || epmBusy) ? 'disabled' : '';
-    card.innerHTML = `
-      <div class="op-cover">
-        ${coverHtml}
-        <div class="op-cover-badges">${leftBadge}${rightBadge}</div>
-      </div>
-      <div class="op-body">
-        <div class="op-title"><span>${nameEsc}</span><span style="font-family:var(--mono);font-size:11px;color:var(--dim)">${escHtml(op.code_name || op.id)}</span></div>
-        <div class="op-sub">${escHtml(op.desc || '包含 epconfig.json 的标准通行证干员素材包')}</div>
-        <div class="op-tags">${tags.map(t=>`<span class="op-tag">${escHtml(t)}</span>`).join('')}</div>
-        <div class="op-foot">
-          <div class="card-sub" style="font-family:var(--mono)">${escHtml(metaLine || op.id)}</div>
-          <div class="row">
-            <button class="sm primary" style="flex:1" ${dis} onclick="installCloudOp('${idEsc}')">${op.cached ? '推送到设备' : '下载并推送'}</button>
-            ${!op.cached ? `<button class="sm" ${dis} onclick="downloadCloudOp('${idEsc}')">仅缓存</button>` : ''}
-            ${installed ? `<button class="sm danger" ${dis} onclick="uninstallCloudOp('${idEsc}','${nameEsc}')">卸载</button>` : ''}
-          </div>
-        </div>
-      </div>`;
-    grid.appendChild(card);
-  });
-}
-
-function isThemeAsset(op){
-  const hay = [op.faction, op.id, op.code_name, ...(op.tags || [])].join(' ');
-  return /theme|主题|skin|皮肤|overlay|界面套图/i.test(hay);
-}
-
-function isBootAnimAsset(op){
-  const hay = [op.faction, op.id, op.code_name, ...(op.tags || [])].join(' ');
-  return /bootanim|boot_anim|splash|开机|启动动画|过场/i.test(hay);
-}
-
 function buildAssetPackCard(op, dlBusy, epmBusy, defaultDesc){
   const card = document.createElement('div');
   const installed = !!(op.installed_flash || op.installed_sd);
@@ -3335,7 +3379,7 @@ function buildAssetPackCard(op, dlBusy, epmBusy, defaultDesc){
   if(op.file_count) tags.push(op.file_count + ' 文件');
   (op.tags || []).slice(0, 3).forEach(t=>tags.push(t));
   const coverHtml = op.has_preview
-    ? `<img src="/api/store/operators/preview/${idEsc}" alt="${nameEsc}" onerror="this.style.display='none';this.nextElementSibling.style.display='block'"><div class="op-cover-ph" style="display:none">${phText}</div>`
+    ? `<img loading="lazy" decoding="async" src="/api/store/operators/preview/${idEsc}" alt="${nameEsc}" onerror="this.style.display='none';this.nextElementSibling.style.display='block'"><div class="op-cover-ph" style="display:none">${phText}</div>`
     : `<div class="op-cover-ph">${phText}</div>`;
   const metaLine = [op.author ? '作者: ' + op.author : '', op.size ? fmtSize(op.size) : ''].filter(Boolean).join(' · ');
   const dis = (dlBusy || epmBusy) ? 'disabled' : '';
@@ -3360,65 +3404,96 @@ function buildAssetPackCard(op, dlBusy, epmBusy, defaultDesc){
   return card;
 }
 
-function renderThemesGrid(){
-  const grid = document.getElementById('themes-grid');
-  if(!grid) return;
-  const st = lastStoreState || {};
-  const allOps = st.operators || [];
-  const themes = allOps.filter(isThemeAsset);
-  const q = (document.getElementById('themes-search')?.value || '').trim().toLowerCase();
-  const dlBusy = !!st.downloading;
-  const epmBusy = !!(S && S.busy);
-  const filtered = themes.filter(op=>{
-    if(!q) return true;
-    const hay = [op.id, op.name, op.code_name, op.faction, op.author, op.desc, ...(op.tags||[])].join(' ').toLowerCase();
-    return hay.includes(q);
+function renderAssetPagerBar(kind){
+  const p = assetPager[kind];
+  if(!p) return;
+  const show = p.total > 0;
+  const html = show ? `
+    <div class="pager-btns">
+      <button class="sm" ${p.page <= 1 ? 'disabled' : ''} onclick="setOpsPage('${kind}',1,true)">首页</button>
+      <button class="sm" ${p.page <= 1 ? 'disabled' : ''} onclick="setOpsPage('${kind}',${p.page - 1},true)">上一页</button>
+      <span class="pager-info">第 ${p.page} / ${p.totalPages} 页 · 共 ${p.total} 条</span>
+      <button class="sm" ${p.page >= p.totalPages ? 'disabled' : ''} onclick="setOpsPage('${kind}',${p.page + 1},true)">下一页</button>
+      <button class="sm" ${p.page >= p.totalPages ? 'disabled' : ''} onclick="setOpsPage('${kind}',${p.totalPages},true)">末页</button>
+    </div>
+    <div class="pager-size">
+      <span class="pager-info">每页</span>
+      <button class="sm ${p.pageSize === 24 ? 'active' : ''}" onclick="setOpsPageSize('${kind}',24)">24</button>
+      <button class="sm ${p.pageSize === 48 ? 'active' : ''}" onclick="setOpsPageSize('${kind}',48)">48</button>
+    </div>` : '';
+  [p.topId, p.botId].forEach(id=>{
+    const el = document.getElementById(id);
+    if(!el) return;
+    el.style.display = show ? 'flex' : 'none';
+    if(el.dataset.htmlKey !== html){
+      el.dataset.htmlKey = html;
+      el.innerHTML = html;
+    }
   });
-  grid.innerHTML = '';
-  if(!allOps.length){
-    grid.innerHTML = `<div class="card-sub" style="grid-column:1 / -1;padding:14px 4px;line-height:1.7;text-align:center">暂无云端主题素材，点击右上角「同步素材库」拉取 <code style="font-family:var(--mono)">store-operators</code> 支线索引。</div>`;
-    return;
-  }
-  if(!themes.length){
-    grid.innerHTML = `<div class="card-sub" style="grid-column:1 / -1;padding:14px 4px;line-height:1.7;text-align:center">当前云端索引包含 ${allOps.length} 个干员素材，暂未标记独立主题包（<code style="font-family:var(--mono)">tags: ["theme"]</code>）。可前往「干员素材库」浏览全部素材，或切至 MTP 模式手动导入。</div>`;
-    return;
-  }
-  if(!filtered.length){
-    grid.innerHTML = '<div class="card-sub" style="grid-column:1 / -1;padding:12px 4px;text-align:center">没有匹配的主题素材，请调整搜索关键词。</div>';
-    return;
-  }
-  filtered.forEach(op=>grid.appendChild(buildAssetPackCard(op, dlBusy, epmBusy, 'ArkEPass 通行证主题与界面皮肤素材包')));
 }
 
-function renderBootAnimGrid(){
-  const grid = document.getElementById('bootanim-grid');
+function renderAssetPageGrid(kind){
+  const p = assetPager[kind];
+  if(!p) return;
+  const grid = document.getElementById(p.gridId);
   if(!grid) return;
   const st = lastStoreState || {};
-  const allOps = st.operators || [];
-  const anims = allOps.filter(isBootAnimAsset);
-  const q = (document.getElementById('bootanim-search')?.value || '').trim().toLowerCase();
   const dlBusy = !!st.downloading;
   const epmBusy = !!(S && S.busy);
-  const filtered = anims.filter(op=>{
-    if(!q) return true;
-    const hay = [op.id, op.name, op.code_name, op.faction, op.author, op.desc, ...(op.tags||[])].join(' ').toLowerCase();
-    return hay.includes(q);
+  const opsTotal = Number(st.ops_total || 0);
+  const kindTotal = kind === 'theme' ? Number(st.theme_total || 0)
+                  : (kind === 'bootanim' ? Number(st.bootanim_total || 0) : opsTotal);
+  const renderKey = JSON.stringify({
+    items: p.items,
+    total: p.total,
+    page: p.page,
+    totalPages: p.totalPages,
+    pageSize: p.pageSize,
+    loaded: p.loaded,
+    dlBusy,
+    epmBusy,
+    opsTotal,
+    kindTotal
   });
+  renderAssetPagerBar(kind);
+  if(grid.dataset.renderKey === renderKey) return;
+  grid.dataset.renderKey = renderKey;
   grid.innerHTML = '';
-  if(!allOps.length){
-    grid.innerHTML = `<div class="card-sub" style="grid-column:1 / -1;padding:14px 4px;line-height:1.7;text-align:center">上方内置开机风格可直接切换与预览；如需云端自定义开机动画包，点击右上角「同步素材库」拉取。</div>`;
+
+  if(!opsTotal && !p.items.length){
+    if(kind === 'theme'){
+      grid.innerHTML = `<div class="card-sub" style="grid-column:1 / -1;padding:14px 4px;line-height:1.7;text-align:center">暂无云端主题素材，点击右上角「同步素材库」拉取 <code style="font-family:var(--mono)">store-operators</code> 支线索引。</div>`;
+    } else if(kind === 'bootanim'){
+      grid.innerHTML = `<div class="card-sub" style="grid-column:1 / -1;padding:14px 4px;line-height:1.7;text-align:center">上方内置开机风格可直接切换与预览；如需云端自定义开机动画包，点击右上角「同步素材库」拉取。</div>`;
+    } else {
+      grid.innerHTML = `<div class="card-sub" style="grid-column:1 / -1;padding:14px 4px;line-height:1.7;text-align:center">暂无素材，点击右上角「同步素材库」拉取最新干员与主题素材。</div>`;
+    }
     return;
   }
-  if(!anims.length){
+  if(!p.loaded){
+    grid.innerHTML = '<div class="card-sub" style="grid-column:1 / -1;padding:14px 4px;text-align:center">正在加载当前页素材...</div>';
+    return;
+  }
+  if(kind === 'theme' && !kindTotal && !p.items.length){
+    grid.innerHTML = `<div class="card-sub" style="grid-column:1 / -1;padding:14px 4px;line-height:1.7;text-align:center">当前云端索引包含 ${opsTotal} 个干员素材，暂未标记独立主题包（<code style="font-family:var(--mono)">tags: ["theme"]</code>）。可前往「干员素材库」浏览全部素材，或切至 MTP 模式手动导入。</div>`;
+    return;
+  }
+  if(kind === 'bootanim' && !kindTotal && !p.items.length){
     grid.innerHTML = `<div class="card-sub" style="grid-column:1 / -1;padding:14px 4px;line-height:1.7;text-align:center">当前云端仓库暂未发布独立开机动画包（支持 <code style="font-family:var(--mono)">tags: ["bootanim"]</code> 或 <code style="font-family:var(--mono)">"splash"</code> 自动识别）。上方两种内置开机风格已可立即切换与实机预览。</div>`;
     return;
   }
-  if(!filtered.length){
-    grid.innerHTML = '<div class="card-sub" style="grid-column:1 / -1;padding:12px 4px;text-align:center">没有匹配的开机动画素材，请调整搜索关键词。</div>';
+  if(!p.items.length){
+    grid.innerHTML = '<div class="card-sub" style="grid-column:1 / -1;padding:12px 4px;text-align:center">没有匹配的素材，请调整搜索词或分类筛选。</div>';
     return;
   }
-  filtered.forEach(op=>grid.appendChild(buildAssetPackCard(op, dlBusy, epmBusy, 'ArkEPass 自定义开机动画 / Splash 素材包')));
+  const frag = document.createDocumentFragment();
+  p.items.forEach(op=>frag.appendChild(buildAssetPackCard(op, dlBusy, epmBusy, p.defaultDesc)));
+  grid.appendChild(frag);
 }
+
+function renderOperatorsGrid(){ renderAssetPageGrid('all'); }
+function renderThemesGrid(){ renderAssetPageGrid('theme'); }
+function renderBootAnimGrid(){ renderAssetPageGrid('bootanim'); }
 
 function applyBootSplashStyleUI(style){
   const st = (style === 0 || style === 1) ? style : null;
@@ -4852,9 +4927,8 @@ function renderState(s){
   if(s.store){
     const st = s.store;
     lastStoreState = st;
-    const allOpsArr = st.operators || [];
-    const themeCount = allOpsArr.filter(isThemeAsset).length;
-    const bootAnimCount = allOpsArr.filter(isBootAnimAsset).length;
+    const themeCount = Number(st.theme_total || 0);
+    const bootAnimCount = Number(st.bootanim_total || 0);
     const totalContentCnt = (st.ops_total || 0) + (st.apps_total || 0);
 
     const navContentB = document.getElementById('nav-content-badge');
@@ -4997,11 +5071,15 @@ function renderState(s){
       }
       facSeg.querySelectorAll('button').forEach(b=>b.classList.toggle('active', (b.dataset.faction || '') === opsFaction));
     }
-    const opsGrid = document.getElementById('ops-grid');
-    const opsKey = JSON.stringify({ops: st.operators || [], dl: !!st.downloading, busy: !!s.busy, br: st.operators_branch, err: st.ops_error});
-    if(opsGrid && opsGrid.dataset.key !== opsKey){
-      opsGrid.dataset.key = opsKey;
-      renderOperatorsGrid();
+    const activeKind = activeAssetKindForPage(currentPage);
+    if(activeKind){
+      const p = assetPager[activeKind];
+      const sig = currentStoreOpsSig();
+      if(!p.loaded || p.lastSig !== sig){
+        if(!p.loading) fetchAssetPage(activeKind, {quiet: true});
+      } else {
+        renderAssetPageGrid(activeKind);
+      }
     }
 
     // Themes & Boot Animation pages sync UI (#18)
@@ -5038,16 +5116,6 @@ function renderState(s){
         }
       }
     });
-    const themesGrid = document.getElementById('themes-grid');
-    if(themesGrid && themesGrid.dataset.key !== opsKey){
-      themesGrid.dataset.key = opsKey;
-      renderThemesGrid();
-    }
-    const bootAnimGrid = document.getElementById('bootanim-grid');
-    if(bootAnimGrid && bootAnimGrid.dataset.key !== opsKey){
-      bootAnimGrid.dataset.key = opsKey;
-      renderBootAnimGrid();
-    }
 
     // Update Center overview counters
     const uaBr = document.getElementById('upd-store-apps-br'); if(uaBr) uaBr.textContent = st.apps_branch || 'store-apps';
