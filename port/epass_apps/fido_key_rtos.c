@@ -1,19 +1,20 @@
 /*
- * ArkEPass Hardware Security Key — FIDO2 / Passkey / U2F / Offline TOTP 2FA
+ * ArkEPass Hardware Security Key — YubiKey 5 Class UI (LVGL 9.6)
  *
- * Air-gapped hardware security module UI (LVGL 9.6, 360x640 / 720x1280 auto-scale):
- *  - On entry: enables Air-Gap Lock (blocks remote key injection & screenshot) and
- *    switches USB to pure single-interface CTAPHID (0x1D6B:0x0204, zero EPM/CDC/MTP/RNDIS).
- *  - Background fido_ctap_task (12 KiB stack) services 64-byte HID packets via fido_ctap_on_hid_packet.
- *  - 5 full pages:
- *      A. First-boot setup wizard (16-tap keystroke entropy -> shuffled PIN pad -> 4-line paper recovery)
- *         + paper recovery code restore (Base32 A-Z/2-7 + CRC16)
- *      B. Shuffled PIN unlock page (remaining retries X/8, PBKDF2 progress hint, auto-wipe notice at 0)
- *      C. Unlocked security dashboard (3-min idle auto-lock, status bar, summary card, 4 modules)
- *      D. Full-screen top-most physical key confirmation modal (25s countdown, 100ms UPNEEDED keepalive,
- *         WINK flash banner)
- *      E. Offline TOTP 2FA (large 6/8-digit code + 30s bar + secure totp_import.txt import & zero-shred),
- *         Discoverable Passkey manager (list/delete), Security settings (change PIN / recovery / wipe)
+ * Full-height 360x640 (auto-scaled sc=2 on >=640px screens) hardware-wallet layout:
+ *  - Top status bar (40px): Air-Gap FIDO2+HID indicator, USB status dot, clock, auto-lock countdown.
+ *  - Bottom 4-key physical capsule nav bar (46px, always pinned): dynamic [1][2][3][4] labels.
+ *  - Main content area (546px, zero wasted vertical space):
+ *      1. Unlocked Dashboard: 136px Hero Shield Card (live WINK glow + CTAP2.1 badges + 3 metric tiles)
+ *         + 5 full-width 74px action cards.
+ *      2. Full-screen 3x4 Shuffled Anti-Shoulder-Surfing PIN Pad (94px header + 70px dot slot + 4x82px grid).
+ *      3. First-boot Setup Wizard (110px cards) + 16-tap Microsecond Entropy Collector + 4-card Paper Recovery.
+ *      4. Dual-Mode TOTP/HOTP Authenticator (186px hero 38px code + 30s bar + 1-click USB HID Keyboard typing
+ *         + otpauth://totp & otpauth://hotp & pipe import with zero-shred).
+ *      5. 8-Slot Static High-Entropy Password Manager (32-char CSPRNG generation + USB HID auto-type).
+ *      6. Resident Passkeys Manager (CTAP2.1 credProtect / hmac-secret badges) & Security Center.
+ *      7. Full-screen Top-most Anti-Phishing Physical Confirmation Modal (0..640px, 24px rpId, 25s bar,
+ *         100ms CTAPHID KEEPALIVE UPNEEDED).
  */
 
 #include <ctype.h>
@@ -44,20 +45,26 @@
 
 extern bool hal_freertos_stop_requested(void);
 
-/* ---- High-contrast dark palette ---- */
-#define FK_BG_MAIN      0x090E16U
-#define FK_BG_HDR       0x0E1623U
-#define FK_BG_CARD      0x131D2DU
-#define FK_BG_CARD_ALT  0x19263AU
-#define FK_BG_SEL       0x163954U
-#define FK_BORDER       0x2A3D56U
+/* ---- Hardware-Wallet High-Contrast Palette ---- */
+#define FK_BG_MAIN      0x070C14U
+#define FK_BG_HDR       0x0B1220U
+#define FK_BG_CARD      0x111A2AU
+#define FK_BG_CARD_ALT  0x162236U
+#define FK_BG_SEL       0x15364EU
+#define FK_BG_SEL_CYAN  0x133B54U
+#define FK_BORDER       0x24364FU
+#define FK_BORDER_DIM   0x1C2B40U
 #define FK_ACCENT       0x38BDF8U
+#define FK_CYAN         0x22D3EEU
+#define FK_CYAN_BG      0x0D3342U
+#define FK_PURPLE       0xC084FCU
+#define FK_PURPLE_BG    0x2B1844U
 #define FK_GREEN        0x4ADE80U
-#define FK_GREEN_BG     0x123322U
+#define FK_GREEN_BG     0x113322U
 #define FK_AMBER        0xFBBF24U
-#define FK_AMBER_BG     0x38280EU
+#define FK_AMBER_BG     0x38270DU
 #define FK_RED          0xF87171U
-#define FK_RED_BG       0x3B1519U
+#define FK_RED_BG       0x3D151AU
 #define FK_TEXT_PRI     0xF8FAFCU
 #define FK_TEXT_SEC     0x94A3B8U
 #define FK_TEXT_MUTED   0x64748BU
@@ -68,6 +75,7 @@ extern bool hal_freertos_stop_requested(void);
 #define FK_IDLE_LOCK_US        (180ULL * 1000000ULL) /* 3 minutes auto-lock */
 #define FK_CONFIRM_TIMEOUT_MS  25000U
 #define FK_RECOVERY_LEN        55U
+#define FK_STATIC_GEN_LEN      32U
 
 typedef enum {
     FK_VIEW_ONBOARD = 0,
@@ -78,6 +86,8 @@ typedef enum {
     FK_VIEW_DASHBOARD,
     FK_VIEW_STANDBY,
     FK_VIEW_TOTP,
+    FK_VIEW_STATIC,
+    FK_VIEW_STATIC_MENU,
     FK_VIEW_PASSKEYS,
     FK_VIEW_SETTINGS,
     FK_VIEW_CONFIRM_LOCAL,
@@ -99,6 +109,7 @@ typedef enum {
     FK_LOCAL_ACT_NONE = 0,
     FK_LOCAL_ACT_DEL_TOTP,
     FK_LOCAL_ACT_DEL_RK,
+    FK_LOCAL_ACT_DEL_STATIC,
     FK_LOCAL_ACT_VIEW_RECOVERY,
     FK_LOCAL_ACT_WIPE_VAULT,
 } fk_local_act_t;
@@ -119,10 +130,11 @@ typedef struct {
     volatile bool        stop_req;
     usb_svc_mode_t       saved_usb;
 
-    /* Idle auto-lock & WINK banner */
+    /* Idle auto-lock, WINK glow & Toast */
     uint64_t             last_activity_us;
     uint64_t             wink_until_us;
     uint64_t             last_tick_us;
+    uint64_t             toast_until_us;
     char                 last_rp_id[64];
 
     /* Physical confirmation modal (shared between CTAP worker and LVGL UI) */
@@ -141,8 +153,10 @@ typedef struct {
     int                  menu_idx;
     int                  entropy_taps;
     uint64_t             entropy_last_us;
+    uint64_t             entropy_last_dt;
+    uint32_t             entropy_mix_hash;
 
-    /* Shuffled 0-9 PIN pad state (slots 0..9 digits, 10=DEL, 11=OK) */
+    /* Shuffled 0-9 PIN pad state (0..9 digits, 10=DEL, 11=OK) */
     fk_pin_mode_t        pin_mode;
     uint8_t              pin_map[10];
     int                  pin_cursor;
@@ -153,7 +167,7 @@ typedef struct {
     char                 pin_old[FK_PIN_MAX_LEN + 1];
     size_t               pin_old_len;
     int                  unlock_retries;
-    char                 pin_err[96];
+    char                 pin_err[128];
 
     /* Paper recovery show & input */
     char                 rec_text[96];
@@ -163,11 +177,14 @@ typedef struct {
     char                 rec_in[FK_RECOVERY_LEN + 1];
     size_t               rec_in_len;
     int                  rec_char_idx; /* 0..31 -> A-Z2-7, 32=DEL, 33=OK */
-    char                 rec_err[80];
+    char                 rec_err[96];
 
-    /* TOTP & Passkey list indices */
-    int                  totp_idx;
-    int                  rk_idx;
+    /* Sub-page selection cursors */
+    int                  totp_cursor;     /* 0..totp_count-1 accounts, totp_count=Import, totp_count+1=Delete */
+    int                  totp_active_idx; /* Currently previewed TOTP/HOTP account index */
+    int                  static_idx;      /* 0..7 static password slot */
+    int                  static_menu_idx; /* 0..3 action modal for configured static slot */
+    int                  rk_idx;          /* 0..rk_count-1 resident passkey */
 
     /* Local confirm & message pages */
     fk_local_act_t       local_act;
@@ -180,15 +197,18 @@ typedef struct {
     uint32_t             msg_bg;
     fk_view_t            msg_ret_view;
 
-    /* LVGL 9.6 widget handles */
+    /* LVGL 9.6 persistent chrome */
     lv_obj_t            *root;
     lv_obj_t            *hdr;
     lv_obj_t            *hdr_left;
     lv_obj_t            *hdr_right;
     lv_obj_t            *body;
-    lv_obj_t            *ftr_lbl;
+    lv_obj_t            *nav_caps[4];
+    lv_obj_t            *nav_lbls[4];
 
-    /* Dynamic labels updated on 1 Hz / 100 ms ticks */
+    /* Dynamic widgets updated on periodic ticks */
+    lv_obj_t            *hero_card;
+    lv_obj_t            *hero_title_lbl;
     lv_obj_t            *totp_code_lbl;
     lv_obj_t            *totp_rem_lbl;
     lv_obj_t            *totp_bar_fill;
@@ -197,11 +217,17 @@ typedef struct {
     lv_obj_t            *standby_rp_lbl;
     lv_obj_t            *pin_status_lbl;
 
-    /* Top-most physical confirmation modal overlay */
+    /* Toast banner */
+    lv_obj_t            *toast_box;
+    lv_obj_t            *toast_lbl;
+
+    /* Top-most full-screen anti-phishing confirmation modal */
     lv_obj_t            *confirm_overlay;
+    lv_obj_t            *confirm_card;
     lv_obj_t            *confirm_op_lbl;
     lv_obj_t            *confirm_rp_lbl;
     lv_obj_t            *confirm_user_lbl;
+    lv_obj_t            *confirm_badge_lbl;
     lv_obj_t            *confirm_cd_lbl;
     lv_obj_t            *confirm_cd_fill;
     int                  confirm_cd_max_w;
@@ -221,6 +247,19 @@ static const lv_font_t *fk_fbody(int sz)
     return f ? f : lv_font_get_default();
 }
 
+static void fk_str_copy(char *dst, size_t dst_cap, const char *src)
+{
+    if (!dst || dst_cap == 0U) return;
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
+    size_t n = strlen(src);
+    if (n >= dst_cap) n = dst_cap - 1U;
+    if (n > 0U) memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
 static lv_obj_t *fk_lbl(lv_obj_t *parent, const char *txt, const lv_font_t *font,
                         uint32_t color, int32_t max_w)
 {
@@ -235,22 +274,108 @@ static lv_obj_t *fk_lbl(lv_obj_t *parent, const char *txt, const lv_font_t *font
     return l;
 }
 
-static lv_obj_t *fk_card(lv_obj_t *parent, int32_t w, uint32_t bg, uint32_t border, int sc)
+static lv_obj_t *fk_box(lv_obj_t *parent, int32_t w, int32_t h,
+                        uint32_t bg, uint32_t border, int border_w, int radius)
 {
-    lv_obj_t *box = lv_obj_create(parent);
-    lv_obj_remove_style_all(box);
-    lv_obj_set_size(box, w, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_color(box, lv_color_hex(bg), 0);
-    lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(box, lv_color_hex(border), 0);
-    lv_obj_set_style_border_width(box, sc, 0);
-    lv_obj_set_style_radius(box, 10 * sc, 0);
-    lv_obj_set_style_pad_hor(box, 12 * sc, 0);
-    lv_obj_set_style_pad_ver(box, 9 * sc, 0);
-    lv_obj_set_style_pad_row(box, 4 * sc, 0);
-    lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_scrollable(box, false);
-    return box;
+    lv_obj_t *o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_set_size(o, w, h);
+    lv_obj_set_style_bg_color(o, lv_color_hex(bg), 0);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    if (border_w > 0) {
+        lv_obj_set_style_border_color(o, lv_color_hex(border), 0);
+        lv_obj_set_style_border_width(o, border_w, 0);
+    }
+    if (radius > 0) {
+        lv_obj_set_style_radius(o, radius, 0);
+    }
+    lv_obj_set_scrollable(o, false);
+    return o;
+}
+
+static lv_obj_t *fk_pill(lv_obj_t *parent, const char *txt, uint32_t bg, uint32_t fg, int sc)
+{
+    lv_obj_t *p = fk_box(parent, LV_SIZE_CONTENT, LV_SIZE_CONTENT, bg, fg, sc, 6 * sc);
+    lv_obj_set_style_pad_hor(p, 7 * sc, 0);
+    lv_obj_set_style_pad_ver(p, 2 * sc, 0);
+    fk_lbl(p, txt, fk_fbody(10), fg, 0);
+    return p;
+}
+
+/* Full-width selectable row card with 4px left accent bar + title + subtitle + right badge/arrow */
+static lv_obj_t *fk_menu_card(lv_obj_t *parent, int w, int h, int sc,
+                              bool selected, uint32_t accent,
+                              const char *title, const char *sub,
+                              const char *right_txt, uint32_t right_col)
+{
+    uint32_t bg = selected ? FK_BG_SEL : FK_BG_CARD;
+    uint32_t bd = selected ? accent : FK_BORDER;
+    lv_obj_t *card = fk_box(parent, w, h, bg, bd, selected ? (2 * sc) : sc, 10 * sc);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_left(card, 0, 0);
+    lv_obj_set_style_pad_right(card, 10 * sc, 0);
+    lv_obj_set_style_pad_column(card, 10 * sc, 0);
+
+    /* Left 4px highlight bar */
+    lv_obj_t *bar = fk_box(card, 4 * sc, h - 14 * sc, selected ? accent : FK_BORDER_DIM, 0, 0, 2 * sc);
+    lv_obj_set_style_margin_left(bar, 4 * sc, 0);
+
+    /* Center text column */
+    int txt_w = w - 66 * sc;
+    lv_obj_t *col = lv_obj_create(card);
+    lv_obj_remove_style_all(col);
+    lv_obj_set_size(col, txt_w, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 3 * sc, 0);
+    lv_obj_set_scrollable(col, false);
+
+    lv_obj_t *tl = fk_lbl(col, title, fk_ftitle(15), selected ? FK_TEXT_PRI : 0xCBD5E1U, txt_w);
+    lv_label_set_long_mode(tl, LV_LABEL_LONG_DOT);
+    lv_obj_set_height(tl, 20 * sc);
+
+    if (sub && sub[0]) {
+        lv_obj_t *sl = fk_lbl(col, sub, fk_fbody(11), selected ? accent : FK_TEXT_SEC, txt_w);
+        lv_label_set_long_mode(sl, LV_LABEL_LONG_DOT);
+        lv_obj_set_height(sl, 16 * sc);
+    }
+
+    /* Right indicator */
+    if (right_txt && right_txt[0]) {
+        lv_obj_t *rl = fk_lbl(card, right_txt, fk_ftitle(13), right_col, 0);
+        lv_obj_set_style_margin_left(rl, LV_PCT(0), 0);
+    }
+    return card;
+}
+
+static void fk_set_nav(fido_ui_ctx_t *c,
+                       const char *k1, const char *k2,
+                       const char *k3, uint32_t k3_bg, uint32_t k3_fg,
+                       const char *k4, uint32_t k4_bg, uint32_t k4_fg)
+{
+    const char *labels[4] = { k1, k2, k3, k4 };
+    uint32_t bgs[4] = { FK_BG_CARD, FK_BG_CARD, k3_bg, k4_bg };
+    uint32_t fgs[4] = { FK_TEXT_PRI, FK_TEXT_PRI, k3_fg, k4_fg };
+    uint32_t bds[4] = { FK_BORDER, FK_BORDER, k3_fg, k4_fg };
+    for (int i = 0; i < 4; i++) {
+        if (!c->nav_caps[i] || !c->nav_lbls[i]) continue;
+        lv_obj_set_style_bg_color(c->nav_caps[i], lv_color_hex(bgs[i]), 0);
+        lv_obj_set_style_border_color(c->nav_caps[i], lv_color_hex(bds[i]), 0);
+        lv_obj_set_style_text_color(c->nav_lbls[i], lv_color_hex(fgs[i]), 0);
+        lv_label_set_text(c->nav_lbls[i], labels[i] ? labels[i] : "");
+    }
+}
+
+static void fk_show_toast(fido_ui_ctx_t *c, const char *txt, uint32_t accent, uint32_t bg)
+{
+    if (!c || !c->toast_box || !c->toast_lbl) return;
+    lv_obj_set_style_bg_color(c->toast_box, lv_color_hex(bg), 0);
+    lv_obj_set_style_border_color(c->toast_box, lv_color_hex(accent), 0);
+    lv_obj_set_style_text_color(c->toast_lbl, lv_color_hex(accent), 0);
+    lv_label_set_text(c->toast_lbl, txt ? txt : "");
+    lv_obj_set_hidden(c->toast_box, false);
+    lv_obj_move_foreground(c->toast_box);
+    c->toast_until_us = bsp_timer_get_us64() + 2200000ULL;
 }
 
 static void fk_read_device_uid16(uint8_t out_uid[16])
@@ -267,11 +392,18 @@ static void fk_read_device_uid16(uint8_t out_uid[16])
     memcpy(out_uid, "ARKEPASS-UID-DEV", 16);
 }
 
+static int fk_count_used_static_slots(const fido_vault_t *v)
+{
+    int cnt = 0;
+    for (size_t i = 0; i < FIDO_MAX_STATIC_SLOTS; i++) {
+        if (v->plain.static_slots[i].used) cnt++;
+    }
+    return cnt;
+}
+
 static void fk_shuffle_pin_pad(fido_ui_ctx_t *c)
 {
-    for (int i = 0; i < 10; i++) {
-        c->pin_map[i] = (uint8_t)i;
-    }
+    for (int i = 0; i < 10; i++) c->pin_map[i] = (uint8_t)i;
     uint8_t rnd[16];
     fido_entropy_read(rnd, sizeof(rnd));
     for (int i = 9; i > 0; i--) {
@@ -304,8 +436,8 @@ static void fk_clear_all_pin_drafts(fido_ui_ctx_t *c)
 static void fk_show_msg(fido_ui_ctx_t *c, const char *title, const char *body,
                         uint32_t accent, uint32_t bg, fk_view_t ret_view)
 {
-    snprintf(c->msg_title, sizeof(c->msg_title), "%s", title ? title : "");
-    snprintf(c->msg_body, sizeof(c->msg_body), "%s", body ? body : "");
+    fk_str_copy(c->msg_title, sizeof(c->msg_title), title);
+    fk_str_copy(c->msg_body, sizeof(c->msg_body), body);
     c->msg_accent = accent;
     c->msg_bg = bg;
     c->msg_ret_view = ret_view;
@@ -329,7 +461,7 @@ static void fk_enter_pin_view(fido_ui_ctx_t *c, fk_pin_mode_t mode)
     c->view = FK_VIEW_PIN;
 }
 
-/* ---- Secure Base32 + URL decode + totp_import.txt parser & shredder ---- */
+/* ---- Base32 + URL Decode + TOTP/HOTP Import Parser & Zero-Shredder ---- */
 
 static int fk_b32_val(char ch)
 {
@@ -389,20 +521,13 @@ static void fk_url_decode(const char *src, size_t src_len, char *dst, size_t dst
     dst[o] = '\0';
 }
 
-static void fk_str_copy(char *dst, size_t dst_cap, const char *src)
-{
-    if (!dst || dst_cap == 0U) return;
-    if (!src) {
-        dst[0] = '\0';
-        return;
-    }
-    size_t n = strlen(src);
-    if (n >= dst_cap) n = dst_cap - 1U;
-    if (n > 0U) memcpy(dst, src, n);
-    dst[n] = '\0';
-}
-
-static bool fk_parse_totp_line(const char *line, fido_totp_entry_t *out)
+/* Supports:
+ *  - otpauth://totp/<label>?secret=...&issuer=...&digits=...&period=...&algorithm=...
+ *  - otpauth://hotp/<label>?secret=...&counter=...&issuer=...&digits=...&algorithm=...
+ *  - HOTP|Issuer|Account|BASE32[|counter]
+ *  - Issuer|Account|BASE32
+ */
+static bool fk_parse_otp_line(const char *line, fido_totp_entry_t *out)
 {
     if (!line || !out) return false;
     while (*line == ' ' || *line == '\t') line++;
@@ -412,8 +537,13 @@ static bool fk_parse_totp_line(const char *line, fido_totp_entry_t *out)
     out->digits = 6U;
     out->period = 30U;
     out->algo = FIDO_TOTP_ALGO_SHA1;
+    out->is_hotp = 0U;
+    out->counter = 0ULL;
 
-    if (strncmp(line, "otpauth://totp/", 15) == 0) {
+    bool is_uri_totp = (strncmp(line, "otpauth://totp/", 15) == 0);
+    bool is_uri_hotp = (strncmp(line, "otpauth://hotp/", 15) == 0);
+    if (is_uri_totp || is_uri_hotp) {
+        out->is_hotp = is_uri_hotp ? 1U : 0U;
         const char *p = line + 15;
         const char *q = strchr(p, '?');
         if (!q) return false;
@@ -453,6 +583,8 @@ static bool fk_parse_totp_line(const char *line, fido_totp_entry_t *out)
                 } else if (klen == 6U && strncmp(kv, "period", 6) == 0) {
                     int pr = atoi(vbuf);
                     if (pr >= 10 && pr <= 300) out->period = (uint32_t)pr;
+                } else if (klen == 7U && strncmp(kv, "counter", 7) == 0) {
+                    out->counter = strtoull(vbuf, NULL, 10);
                 } else if (klen == 9U && strncmp(kv, "algorithm", 9) == 0) {
                     if (strcasecmp(vbuf, "SHA256") == 0) out->algo = FIDO_TOTP_ALGO_SHA256;
                 }
@@ -464,20 +596,29 @@ static bool fk_parse_totp_line(const char *line, fido_totp_entry_t *out)
         mbedtls_platform_zeroize(secret_b32, sizeof(secret_b32));
         if (slen == 0U) return false;
         out->secret_len = (uint8_t)slen;
-        if (!out->issuer[0]) snprintf(out->issuer, sizeof(out->issuer), "TOTP");
-        if (!out->account[0]) snprintf(out->account, sizeof(out->account), "account");
+        if (!out->issuer[0]) fk_str_copy(out->issuer, sizeof(out->issuer), is_uri_hotp ? "HOTP" : "TOTP");
+        if (!out->account[0]) fk_str_copy(out->account, sizeof(out->account), "account");
         return true;
     }
 
-    /* Pipe-delimited format: Issuer|Account|BASE32[|digits|period|algo] */
-    const char *s1 = strchr(line, '|');
+    /* Pipe-delimited: HOTP|Issuer|Account|BASE32[|counter] or Issuer|Account|BASE32 */
+    const char *cur = line;
+    if (strncasecmp(cur, "HOTP|", 5) == 0) {
+        out->is_hotp = 1U;
+        cur += 5;
+    } else if (strncasecmp(cur, "TOTP|", 5) == 0) {
+        out->is_hotp = 0U;
+        cur += 5;
+    }
+
+    const char *s1 = strchr(cur, '|');
     if (!s1) return false;
     const char *s2 = strchr(s1 + 1, '|');
     if (!s2) return false;
 
-    size_t l1 = (size_t)(s1 - line);
+    size_t l1 = (size_t)(s1 - cur);
     if (l1 >= sizeof(out->issuer)) l1 = sizeof(out->issuer) - 1U;
-    memcpy(out->issuer, line, l1);
+    memcpy(out->issuer, cur, l1);
     out->issuer[l1] = '\0';
 
     size_t l2 = (size_t)(s2 - (s1 + 1));
@@ -493,12 +634,16 @@ static bool fk_parse_totp_line(const char *line, fido_totp_entry_t *out)
     memcpy(b32, rest, l3);
     b32[l3] = '\0';
 
+    if (s3 && out->is_hotp) {
+        out->counter = strtoull(s3 + 1, NULL, 10);
+    }
+
     size_t slen = fk_b32_decode(b32, out->secret, sizeof(out->secret));
     mbedtls_platform_zeroize(b32, sizeof(b32));
     if (slen == 0U) return false;
     out->secret_len = (uint8_t)slen;
-    if (!out->issuer[0]) snprintf(out->issuer, sizeof(out->issuer), "TOTP");
-    if (!out->account[0]) snprintf(out->account, sizeof(out->account), "account");
+    if (!out->issuer[0]) fk_str_copy(out->issuer, sizeof(out->issuer), out->is_hotp ? "HOTP" : "TOTP");
+    if (!out->account[0]) fk_str_copy(out->account, sizeof(out->account), "account");
     return true;
 }
 
@@ -550,7 +695,7 @@ static int fk_import_totp_files(fido_ui_ctx_t *c, int *out_added, bool *out_foun
                         char saved = *nl;
                         *nl = '\0';
                         fido_totp_entry_t entry;
-                        if (fk_parse_totp_line(cur, &entry)) {
+                        if (fk_parse_otp_line(cur, &entry)) {
                             xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
                             int rc = fido_vault_add_totp(&c->vault, &entry);
                             xSemaphoreGive(c->vault_mtx);
@@ -571,7 +716,7 @@ static int fk_import_totp_files(fido_ui_ctx_t *c, int *out_added, bool *out_foun
             }
         }
         f_close(&fil);
-        /* Zero-overwrite and unlink plaintext import file immediately */
+        /* Immediately zero-overwrite and unlink plaintext import file */
         fk_shred_and_unlink_file(k_paths[pi]);
     }
     if (out_added) *out_added = added;
@@ -605,21 +750,22 @@ static fido_confirm_res_t fk_ctap_confirm_cb(const fido_confirm_req_t *req, void
     fido_ui_ctx_t *c = (fido_ui_ctx_t *)user;
     if (!c || !req || c->stop_req) return FIDO_CONFIRM_DENY;
 
-    /* Release vault_mtx while waiting for user button so UI thread stays 100% responsive */
+    /* Release vault_mtx while waiting for physical button so UI stays responsive */
     xSemaphoreGive(c->vault_mtx);
 
     xSemaphoreTake(c->confirm_mtx, portMAX_DELAY);
     c->confirm_op = req->op;
-    snprintf(c->confirm_rp, sizeof(c->confirm_rp), "%s", (req->rp_id && req->rp_id[0]) ? req->rp_id : "未知站点");
-    snprintf(c->confirm_user, sizeof(c->confirm_user), "%s", req->user_name ? req->user_name : "");
-    snprintf(c->confirm_disp, sizeof(c->confirm_disp), "%s", req->user_display ? req->user_display : "");
+    fk_str_copy(c->confirm_rp, sizeof(c->confirm_rp),
+                (req->rp_id && req->rp_id[0]) ? req->rp_id : "未知域名");
+    fk_str_copy(c->confirm_user, sizeof(c->confirm_user), req->user_name ? req->user_name : "");
+    fk_str_copy(c->confirm_disp, sizeof(c->confirm_disp), req->user_display ? req->user_display : "");
     c->confirm_rk = req->resident_key;
     c->confirm_uv = req->uv_verified;
     c->confirm_start_us = bsp_timer_get_us64();
     c->confirm_result = -1;
     c->confirm_active = true;
     if (req->rp_id && req->rp_id[0]) {
-        snprintf(c->last_rp_id, sizeof(c->last_rp_id), "%s", req->rp_id);
+        fk_str_copy(c->last_rp_id, sizeof(c->last_rp_id), req->rp_id);
     }
     xSemaphoreGive(c->confirm_mtx);
 
@@ -669,7 +815,7 @@ static void fido_ctap_task_entry(void *arg)
     vTaskDelete(NULL);
 }
 
-/* ---- Header & Confirmation Modal Refresh ---- */
+/* ---- Live Chrome Refresh (Top Bar, Hero WINK Glow, Confirmation Modal, Toast) ---- */
 
 static void fk_update_header(fido_ui_ctx_t *c)
 {
@@ -677,13 +823,27 @@ static void fk_update_header(fido_ui_ctx_t *c)
     bool wink = (c->wink_until_us != 0ULL && now < c->wink_until_us);
 
     if (wink) {
-        lv_obj_set_style_bg_color(c->hdr, lv_color_hex(FK_AMBER_BG), 0);
-        lv_label_set_text(c->hdr_left, "⚡ 正在定位密钥 (WINK)");
-        lv_obj_set_style_text_color(c->hdr_left, lv_color_hex(FK_AMBER), 0);
+        lv_obj_set_style_bg_color(c->hdr, lv_color_hex(FK_CYAN_BG), 0);
+        lv_label_set_text(c->hdr_left, "⚡ 收到主机寻呼 (WINK)");
+        lv_obj_set_style_text_color(c->hdr_left, lv_color_hex(FK_CYAN), 0);
     } else {
         lv_obj_set_style_bg_color(c->hdr, lv_color_hex(FK_BG_HDR), 0);
-        lv_label_set_text(c->hdr_left, "🔒 FIDO2 隔离态");
+        lv_label_set_text(c->hdr_left, "🔒 FIDO2+HID 隔离");
         lv_obj_set_style_text_color(c->hdr_left, lv_color_hex(FK_ACCENT), 0);
+    }
+
+    if (c->hero_card && c->hero_title_lbl) {
+        if (wink) {
+            lv_obj_set_style_border_color(c->hero_card, lv_color_hex(FK_CYAN), 0);
+            lv_obj_set_style_bg_color(c->hero_card, lv_color_hex(FK_CYAN_BG), 0);
+            lv_label_set_text(c->hero_title_lbl, "⚡ 收到主机寻呼 (WINK)");
+            lv_obj_set_style_text_color(c->hero_title_lbl, lv_color_hex(FK_CYAN), 0);
+        } else {
+            lv_obj_set_style_border_color(c->hero_card, lv_color_hex(FK_ACCENT), 0);
+            lv_obj_set_style_bg_color(c->hero_card, lv_color_hex(FK_BG_CARD_ALT), 0);
+            lv_label_set_text(c->hero_title_lbl, "FIDO2 / CTAP2.1 就绪");
+            lv_obj_set_style_text_color(c->hero_title_lbl, lv_color_hex(FK_GREEN), 0);
+        }
     }
 
     char hm[16] = "--:--";
@@ -691,28 +851,36 @@ static void fk_update_header(fido_ui_ctx_t *c)
         soft_clock_format_hm(hm, sizeof(hm));
     }
     bool usb_ok = usb_service_is_configured();
-    char rbuf[64];
+    char rbuf[72];
     if (c->vault.unlocked) {
         uint64_t elapsed = (now > c->last_activity_us) ? (now - c->last_activity_us) : 0ULL;
         uint32_t rem_s = (elapsed < FK_IDLE_LOCK_US)
                          ? (uint32_t)((FK_IDLE_LOCK_US - elapsed) / 1000000ULL)
                          : 0U;
-        snprintf(rbuf, sizeof(rbuf), "%s · %s · %lus", usb_ok ? "USB就绪" : "待插USB", hm, (unsigned long)rem_s);
+        snprintf(rbuf, sizeof(rbuf), "%s %s %lus",
+                 usb_ok ? "● USB就绪" : "○ 待连接", hm, (unsigned long)rem_s);
     } else {
-        snprintf(rbuf, sizeof(rbuf), "%s · %s", usb_ok ? "USB就绪" : "待插USB", hm);
+        snprintf(rbuf, sizeof(rbuf), "%s %s",
+                 usb_ok ? "● USB就绪" : "○ 待连接", hm);
     }
     lv_label_set_text(c->hdr_right, rbuf);
+    lv_obj_set_style_text_color(c->hdr_right, lv_color_hex(usb_ok ? FK_GREEN : FK_AMBER), 0);
+
+    if (c->toast_until_us != 0ULL && now >= c->toast_until_us) {
+        c->toast_until_us = 0ULL;
+        if (c->toast_box) lv_obj_set_hidden(c->toast_box, true);
+    }
 }
 
 static const char *fk_confirm_op_title(fido_confirm_op_t op)
 {
     switch (op) {
-    case FIDO_CONFIRM_MAKE_CRED:    return "注册新通行密钥 (Passkey)";
-    case FIDO_CONFIRM_GET_ASSERT:   return "网站登录身份验证";
-    case FIDO_CONFIRM_RESET:        return "危险：重置并销毁密钥库";
-    case FIDO_CONFIRM_SELECTION:    return "浏览器密钥选择确认";
+    case FIDO_CONFIRM_MAKE_CRED:    return "注册新通行密钥";
+    case FIDO_CONFIRM_GET_ASSERT:   return "网站登录验证";
+    case FIDO_CONFIRM_RESET:        return "重置并擦除密钥库";
+    case FIDO_CONFIRM_SELECTION:    return "选择此物理密钥";
     case FIDO_CONFIRM_U2F_REGISTER: return "U2F 安全密钥注册";
-    case FIDO_CONFIRM_U2F_AUTH:     return "U2F 安全密钥登录";
+    case FIDO_CONFIRM_U2F_AUTH:     return "U2F 认证请求";
     default:                        return "物理密钥操作确认";
     }
 }
@@ -722,22 +890,29 @@ static void fk_sync_confirm_modal(fido_ui_ctx_t *c)
     bool active = c->confirm_active;
     if (active && !c->confirm_ui_shown) {
         xSemaphoreTake(c->confirm_mtx, portMAX_DELAY);
+        bool danger = (c->confirm_op == FIDO_CONFIRM_RESET);
+        uint32_t accent = danger ? FK_RED : FK_AMBER;
+        lv_obj_set_style_border_color(c->confirm_card, lv_color_hex(accent), 0);
+        lv_obj_set_style_text_color(c->confirm_op_lbl, lv_color_hex(accent), 0);
         lv_label_set_text(c->confirm_op_lbl, fk_confirm_op_title(c->confirm_op));
         lv_label_set_text(c->confirm_rp_lbl, c->confirm_rp);
-        char uinfo[224];
+
+        char ubuf[192];
         if (c->confirm_user[0] || c->confirm_disp[0]) {
-            snprintf(uinfo, sizeof(uinfo), "账号：%s%s%s\n%s%s",
+            snprintf(ubuf, sizeof(ubuf), "账号：%s%s%s",
                      c->confirm_user[0] ? c->confirm_user : c->confirm_disp,
                      (c->confirm_user[0] && c->confirm_disp[0]) ? " / " : "",
-                     (c->confirm_user[0] && c->confirm_disp[0]) ? c->confirm_disp : "",
-                     c->confirm_rk ? "常驻 Passkey · " : "标准凭证 · ",
-                     c->confirm_uv ? "已通过 PIN 验证" : "物理触碰确认");
+                     (c->confirm_user[0] && c->confirm_disp[0]) ? c->confirm_disp : "");
         } else {
-            snprintf(uinfo, sizeof(uinfo), "%s%s",
-                     c->confirm_rk ? "常驻 Passkey · " : "安全凭证 · ",
-                     c->confirm_uv ? "已通过 PIN 验证" : "请核对上方域名后按键");
+            snprintf(ubuf, sizeof(ubuf), "请仔细核对上方网站域名以防钓鱼");
         }
-        lv_label_set_text(c->confirm_user_lbl, uinfo);
+        lv_label_set_text(c->confirm_user_lbl, ubuf);
+
+        char bbuf[128];
+        snprintf(bbuf, sizeof(bbuf), "%s  ·  %s  ·  CTAP2.1 / RFC6979",
+                 c->confirm_rk ? "常驻 Passkey" : "标准凭证",
+                 c->confirm_uv ? "已通过 PIN 核验" : "物理触碰授权");
+        lv_label_set_text(c->confirm_badge_lbl, bbuf);
         xSemaphoreGive(c->confirm_mtx);
 
         lv_obj_set_hidden(c->confirm_overlay, false);
@@ -752,8 +927,8 @@ static void fk_sync_confirm_modal(fido_ui_ctx_t *c)
         uint64_t now = bsp_timer_get_us64();
         uint64_t el_ms = (now > c->confirm_start_us) ? ((now - c->confirm_start_us) / 1000ULL) : 0ULL;
         uint32_t rem_ms = (el_ms < FK_CONFIRM_TIMEOUT_MS) ? (FK_CONFIRM_TIMEOUT_MS - (uint32_t)el_ms) : 0U;
-        char cdbuf[48];
-        snprintf(cdbuf, sizeof(cdbuf), "等待实体按键确认：%lu 秒", (unsigned long)((rem_ms + 999U) / 1000U));
+        char cdbuf[64];
+        snprintf(cdbuf, sizeof(cdbuf), "剩余确认时间：%lu 秒", (unsigned long)((rem_ms + 999U) / 1000U));
         lv_label_set_text(c->confirm_cd_lbl, cdbuf);
         int w = (int)(((uint64_t)c->confirm_cd_max_w * rem_ms) / FK_CONFIRM_TIMEOUT_MS);
         if (w < 0) w = 0;
@@ -761,26 +936,55 @@ static void fk_sync_confirm_modal(fido_ui_ctx_t *c)
     }
 }
 
-/* ---- View Rendering (All 5 Modules) ---- */
+/* ---- Live TOTP/HOTP Hero Code Updater ---- */
 
-static void fk_render_view(fido_ui_ctx_t *c);
+static void fk_format_otp_code(uint32_t code, uint8_t digits, bool spaced, char *out, size_t cap)
+{
+    if (digits == 8U) {
+        if (spaced) snprintf(out, cap, "%04lu %04lu", (unsigned long)(code / 10000U), (unsigned long)(code % 10000U));
+        else        snprintf(out, cap, "%08lu", (unsigned long)code);
+    } else {
+        if (spaced) snprintf(out, cap, "%03lu %03lu", (unsigned long)(code / 1000U), (unsigned long)(code % 1000U));
+        else        snprintf(out, cap, "%06lu", (unsigned long)code);
+    }
+}
 
 static void fk_update_totp_live(fido_ui_ctx_t *c)
 {
     if (c->view != FK_VIEW_TOTP || !c->totp_code_lbl) return;
+
     xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
     uint8_t cnt = c->vault.plain.totp_count;
     fido_totp_entry_t entry;
-    bool valid = (c->vault.unlocked && cnt > 0U && c->totp_idx >= 0 && c->totp_idx < (int)cnt);
-    if (valid) entry = c->vault.plain.totp[c->totp_idx];
+    bool valid = (c->vault.unlocked && cnt > 0U && c->totp_active_idx >= 0 && c->totp_active_idx < (int)cnt);
+    if (valid) entry = c->vault.plain.totp[c->totp_active_idx];
     xSemaphoreGive(c->vault_mtx);
 
     if (!valid) return;
 
+    if (entry.is_hotp) {
+        uint32_t code = 0;
+        if (fido_hotp_compute(entry.secret, entry.secret_len, entry.counter,
+                              entry.digits, entry.algo, &code) == FIDO_OK) {
+            char cbuf[24];
+            fk_format_otp_code(code, entry.digits, true, cbuf, sizeof(cbuf));
+            lv_label_set_text(c->totp_code_lbl, cbuf);
+            lv_obj_set_style_text_color(c->totp_code_lbl, lv_color_hex(FK_PURPLE), 0);
+            char rbuf[72];
+            snprintf(rbuf, sizeof(rbuf), "HOTP 计数 #%llu · 无需校时 · KEY3 键入并推进计数",
+                     (unsigned long long)entry.counter);
+            lv_label_set_text(c->totp_rem_lbl, rbuf);
+            lv_obj_set_width(c->totp_bar_fill, c->totp_bar_max_w);
+            lv_obj_set_style_bg_color(c->totp_bar_fill, lv_color_hex(FK_PURPLE), 0);
+        }
+        mbedtls_platform_zeroize(&entry, sizeof(entry));
+        return;
+    }
+
     if (!soft_clock_is_set()) {
         lv_label_set_text(c->totp_code_lbl, "--- ---");
         lv_obj_set_style_text_color(c->totp_code_lbl, lv_color_hex(FK_AMBER), 0);
-        lv_label_set_text(c->totp_rem_lbl, "设备未校时 (--:--) 请先连工具箱/Wi-Fi 校时");
+        lv_label_set_text(c->totp_rem_lbl, "未校时 (--:--) 请先连工具箱同步时间 (HOTP 无需校时)");
         lv_obj_set_width(c->totp_bar_fill, 0);
         mbedtls_platform_zeroize(&entry, sizeof(entry));
         return;
@@ -792,22 +996,17 @@ static void fk_update_totp_live(fido_ui_ctx_t *c)
     if (fido_totp_compute(entry.secret, entry.secret_len, epoch, period,
                           entry.digits, entry.algo, &code, &rem) == FIDO_OK) {
         char cbuf[24];
-        if (entry.digits == 8U) {
-            snprintf(cbuf, sizeof(cbuf), "%04lu %04lu",
-                     (unsigned long)(code / 10000U), (unsigned long)(code % 10000U));
-        } else {
-            snprintf(cbuf, sizeof(cbuf), "%03lu %03lu",
-                     (unsigned long)(code / 1000U), (unsigned long)(code % 1000U));
-        }
+        fk_format_otp_code(code, entry.digits, true, cbuf, sizeof(cbuf));
         uint32_t col = (rem <= 5U) ? FK_RED : ((rem <= 10U) ? FK_AMBER : FK_GREEN);
         lv_label_set_text(c->totp_code_lbl, cbuf);
         lv_obj_set_style_text_color(c->totp_code_lbl, lv_color_hex(col), 0);
 
-        char rbuf[48];
-        snprintf(rbuf, sizeof(rbuf), "剩余 %lu / %lu 秒 (%s)",
+        char rbuf[72];
+        snprintf(rbuf, sizeof(rbuf), "TOTP 剩余 %lu / %lu 秒 · %s",
                  (unsigned long)rem, (unsigned long)period,
-                 entry.algo == FIDO_TOTP_ALGO_SHA256 ? "SHA256" : "SHA1");
+                 entry.algo == FIDO_TOTP_ALGO_SHA256 ? "SHA-256" : "SHA-1");
         lv_label_set_text(c->totp_rem_lbl, rbuf);
+
         int bw = (int)(((uint64_t)c->totp_bar_max_w * rem) / period);
         if (bw < 0) bw = 0;
         lv_obj_set_width(c->totp_bar_fill, bw);
@@ -816,82 +1015,126 @@ static void fk_update_totp_live(fido_ui_ctx_t *c)
     mbedtls_platform_zeroize(&entry, sizeof(entry));
 }
 
+/* ---- Page Renderers (Full 546px Height Utilization) ---- */
+
+static void fk_render_view(fido_ui_ctx_t *c);
+
 static void fk_render_pin_page(fido_ui_ctx_t *c, int inner_w, int sc)
 {
-    const char *title = "输入 PIN 解锁密钥库";
-    char sub[96];
+    const char *title = "输入主 PIN 解锁";
+    char sub[128];
     sub[0] = '\0';
+    bool show_retry_bar = (c->pin_mode == FK_PIN_UNLOCK);
+
     switch (c->pin_mode) {
     case FK_PIN_UNLOCK:
-        title = "输入 PIN 解锁密钥库";
-        snprintf(sub, sizeof(sub), "剩余 %d/8 次 · 归零自动销毁", c->unlock_retries);
+        title = "输入主 PIN 解锁";
+        snprintf(sub, sizeof(sub), "剩余 %d/8 次 · 归零自动销毁密钥库", c->unlock_retries);
         break;
     case FK_PIN_CREATE_1:
-        title = "设置新 PIN (第 1/2 次)";
-        snprintf(sub, sizeof(sub), "请输入 %u~%u 位数字 PIN", FK_PIN_MIN_LEN, FK_PIN_MAX_LEN);
+        title = "设置 6~12 位主 PIN (1/2)";
+        snprintf(sub, sizeof(sub), "将结合硬件 UID 与 PBKDF2 60,000 轮加密");
         break;
     case FK_PIN_CREATE_2:
-        title = "确认新 PIN (第 2/2 次)";
-        snprintf(sub, sizeof(sub), "请再次输入相同的 PIN 确认");
+        title = "再次输入主 PIN 确认 (2/2)";
+        snprintf(sub, sizeof(sub), "请确认与第一次输入的数字 PIN 完全一致");
         break;
     case FK_PIN_RESTORE_1:
-        title = "恢复库：设新 PIN (1/2)";
-        snprintf(sub, sizeof(sub), "恢复码已验通，请设置 %u~%u 位新 PIN", FK_PIN_MIN_LEN, FK_PIN_MAX_LEN);
+        title = "恢复密钥库：设新 PIN (1/2)";
+        snprintf(sub, sizeof(sub), "纸质恢复码已校验通过，请设 6~12 位新 PIN");
         break;
     case FK_PIN_RESTORE_2:
-        title = "恢复库：确认新 PIN (2/2)";
-        snprintf(sub, sizeof(sub), "请再次输入新 PIN 完成建库");
+        title = "恢复密钥库：确认新 PIN (2/2)";
+        snprintf(sub, sizeof(sub), "请再次输入新 PIN 以重建加密保险库");
         break;
     case FK_PIN_CHANGE_OLD:
-        title = "修改 PIN：验证当前 PIN";
-        snprintf(sub, sizeof(sub), "请先输入当前使用的解锁 PIN");
+        title = "修改主 PIN：验证原 PIN";
+        snprintf(sub, sizeof(sub), "请先输入当前正在使用的解锁 PIN");
         break;
     case FK_PIN_CHANGE_NEW_1:
-        title = "修改 PIN：输入新 PIN (1/2)";
-        snprintf(sub, sizeof(sub), "请输入 %u~%u 位新数字 PIN", FK_PIN_MIN_LEN, FK_PIN_MAX_LEN);
+        title = "修改主 PIN：输入新 PIN (1/2)";
+        snprintf(sub, sizeof(sub), "请输入 6~12 位新数字 PIN");
         break;
     case FK_PIN_CHANGE_NEW_2:
-        title = "修改 PIN：确认新 PIN (2/2)";
-        snprintf(sub, sizeof(sub), "请再次输入新 PIN 确认修改");
+        title = "修改主 PIN：确认新 PIN (2/2)";
+        snprintf(sub, sizeof(sub), "请再次输入新 PIN 完成重新加密");
         break;
     }
 
-    lv_obj_t *top = fk_card(c->body, inner_w, FK_BG_CARD, FK_BORDER, sc);
-    fk_lbl(top, title, fk_ftitle(15), FK_ACCENT, inner_w - 24 * sc);
-    uint32_t sub_col = (c->pin_mode == FK_PIN_UNLOCK && c->unlock_retries <= 3) ? FK_RED : FK_AMBER;
-    c->pin_status_lbl = fk_lbl(top, c->pin_err[0] ? c->pin_err : sub,
-                               fk_fbody(12), c->pin_err[0] ? FK_RED : sub_col,
+    /* 1. Top security info card (94px) */
+    lv_obj_t *top = fk_box(c->body, inner_w, 94 * sc, FK_BG_CARD,
+                           (show_retry_bar && c->unlock_retries <= 3) ? FK_RED : FK_BORDER, sc, 10 * sc);
+    lv_obj_set_flex_flow(top, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_hor(top, 12 * sc, 0);
+    lv_obj_set_style_pad_ver(top, 10 * sc, 0);
+    lv_obj_set_style_pad_row(top, 6 * sc, 0);
+
+    fk_lbl(top, title, fk_ftitle(17), FK_ACCENT, inner_w - 24 * sc);
+    uint32_t scol = (show_retry_bar && c->unlock_retries <= 3) ? FK_RED : FK_AMBER;
+    fk_lbl(top, sub, fk_fbody(12), scol, inner_w - 24 * sc);
+
+    /* Remaining retries bar (or KDF security bar on create/change) */
+    int bar_w = inner_w - 24 * sc;
+    lv_obj_t *tr = fk_box(top, bar_w, 8 * sc, FK_BG_MAIN, 0, 0, 4 * sc);
+    int fill_w = show_retry_bar ? ((bar_w * c->unlock_retries) / (int)FIDO_VAULT_MAX_RETRIES) : bar_w;
+    if (fill_w < 0) fill_w = 0;
+    uint32_t bar_col = show_retry_bar
+                       ? (c->unlock_retries <= 2 ? FK_RED : (c->unlock_retries <= 5 ? FK_AMBER : FK_GREEN))
+                       : FK_ACCENT;
+    (void)fk_box(tr, fill_w, 8 * sc, bar_col, 0, 0, 4 * sc);
+
+    /* 2. Large masked PIN display slot (70px) */
+    lv_obj_t *slot = fk_box(c->body, inner_w, 70 * sc, FK_BG_HDR, FK_ACCENT, sc, 10 * sc);
+    lv_obj_set_flex_flow(slot, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(slot, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_hor(slot, 12 * sc, 0);
+    lv_obj_set_style_pad_row(slot, 4 * sc, 0);
+
+    lv_obj_t *drow = lv_obj_create(slot);
+    lv_obj_remove_style_all(drow);
+    lv_obj_set_size(drow, inner_w - 24 * sc, 34 * sc);
+    lv_obj_set_flex_flow(drow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(drow, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_scrollable(drow, false);
+
+    char dots[96];
+    dots[0] = '\0';
+    size_t show_n = (c->pin_len > 6U) ? c->pin_len : 6U;
+    size_t dp = 0;
+    for (size_t i = 0; i < show_n && dp + 5U < sizeof(dots); i++) {
+        const char *sym = (i < c->pin_len) ? "●" : "○";
+        if (i > 0) dots[dp++] = ' ';
+        size_t sl = strlen(sym);
+        memcpy(dots + dp, sym, sl);
+        dp += sl;
+    }
+    dots[dp] = '\0';
+    fk_lbl(drow, dots, fk_ftitle(22), c->pin_len > 0U ? FK_TEXT_PRI : FK_TEXT_MUTED, 0);
+
+    char cnt_txt[16];
+    snprintf(cnt_txt, sizeof(cnt_txt), "%u/%u", (unsigned)c->pin_len, (unsigned)FK_PIN_MAX_LEN);
+    fk_lbl(drow, cnt_txt, fk_ftitle(13), FK_ACCENT, 0);
+
+    c->pin_status_lbl = fk_lbl(slot,
+                               c->pin_err[0] ? c->pin_err : "防肩窥乱序拨号盘 · 每次进入随机洗牌",
+                               fk_fbody(11), c->pin_err[0] ? FK_RED : FK_TEXT_SEC,
                                inner_w - 24 * sc);
 
-    /* Masked PIN display */
-    char dots[48];
-    size_t dp = 0;
-    for (size_t i = 0; i < c->pin_len && dp + 2U < sizeof(dots); i++) {
-        dots[dp++] = '*';
-        dots[dp++] = ' ';
-    }
-    if (dp == 0U) snprintf(dots, sizeof(dots), "( %u ~ %u 位 )", FK_PIN_MIN_LEN, FK_PIN_MAX_LEN);
-    else          dots[dp] = '\0';
-
-    lv_obj_t *pbox = fk_card(c->body, inner_w, FK_BG_CARD_ALT, FK_ACCENT, sc);
-    lv_obj_set_flex_align(pbox, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    fk_lbl(pbox, dots, fk_ftitle(20), FK_TEXT_PRI, 0);
-
-    /* 4x3 Shuffled Keypad Grid (0..9 shuffled + DEL + OK) */
+    /* 3. Full-screen 3x4 giant keypad (4 rows x 82px + 3x9px gaps = 355px) */
     lv_obj_t *grid = lv_obj_create(c->body);
     lv_obj_remove_style_all(grid);
-    lv_obj_set_size(grid, inner_w, LV_SIZE_CONTENT);
+    lv_obj_set_size(grid, inner_w, 358 * sc);
     lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
-    lv_obj_set_style_pad_row(grid, 7 * sc, 0);
-    lv_obj_set_style_pad_column(grid, 7 * sc, 0);
+    lv_obj_set_style_pad_row(grid, 9 * sc, 0);
+    lv_obj_set_style_pad_column(grid, 9 * sc, 0);
     lv_obj_set_scrollable(grid, false);
 
-    int cell_w = (inner_w - 14 * sc) / 3;
-    int cell_h = 54 * sc;
+    int cell_w = (inner_w - 18 * sc) / 3;
+    int cell_h = 82 * sc;
     for (int i = 0; i < 12; i++) {
         bool sel = (i == c->pin_cursor);
-        uint32_t bg = sel ? FK_BG_SEL : FK_BG_CARD;
-        uint32_t bd = sel ? FK_ACCENT : FK_BORDER;
+        uint32_t bg = sel ? FK_BG_SEL_CYAN : FK_BG_CARD;
+        uint32_t bd = sel ? FK_CYAN : FK_BORDER;
         uint32_t tc = FK_TEXT_PRI;
         char ktxt[16];
         if (i < 10) {
@@ -900,35 +1143,324 @@ static void fk_render_pin_page(fido_ui_ctx_t *c, int inner_w, int sc)
             snprintf(ktxt, sizeof(ktxt), "退格");
             if (!sel) bg = FK_AMBER_BG;
             tc = FK_AMBER;
+            if (!sel) bd = 0x5C4018U;
         } else {
             snprintf(ktxt, sizeof(ktxt), "确认");
             if (!sel) bg = FK_GREEN_BG;
             tc = FK_GREEN;
+            if (!sel) bd = 0x1D5C3AU;
         }
-        lv_obj_t *btn = lv_obj_create(grid);
-        lv_obj_remove_style_all(btn);
-        lv_obj_set_size(btn, cell_w, cell_h);
-        lv_obj_set_style_bg_color(btn, lv_color_hex(bg), 0);
-        lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
-        lv_obj_set_style_border_color(btn, lv_color_hex(bd), 0);
-        lv_obj_set_style_border_width(btn, sel ? (2 * sc) : sc, 0);
-        lv_obj_set_style_radius(btn, 8 * sc, 0);
+        lv_obj_t *btn = fk_box(grid, cell_w, cell_h, bg, bd, sel ? (2 * sc) : sc, 12 * sc);
         lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_scrollable(btn, false);
-        fk_lbl(btn, ktxt, (i < 10) ? fk_ftitle(20) : fk_ftitle(14), tc, 0);
+        fk_lbl(btn, ktxt, (i < 10) ? fk_ftitle(28) : fk_ftitle(18), tc, 0);
     }
 
-    fk_lbl(c->body, "防窥乱序键盘：每次进入随机洗牌", fk_fbody(11), FK_TEXT_MUTED, inner_w);
-    lv_label_set_text(c->ftr_lbl, "1/2 移光标 · 3 输入 · 4 退格/返回");
+    fk_set_nav(c, "1 ←", "2 →", "3 输入", FK_CYAN_BG, FK_CYAN,
+               c->pin_len > 0U ? "4 退格" : "4 返回", FK_BG_CARD, FK_TEXT_SEC);
+}
+
+static void fk_render_dashboard(fido_ui_ctx_t *c, int inner_w, int sc)
+{
+    xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+    uint8_t rk_n = c->vault.plain.rk_count;
+    uint8_t totp_n = c->vault.plain.totp_count;
+    int static_n = fk_count_used_static_slots(&c->vault);
+    uint32_t signs = c->vault.plain.global_sign_count;
+    xSemaphoreGive(c->vault_mtx);
+
+    /* 1. Hero Shield Card (136px) */
+    lv_obj_t *hero = fk_box(c->body, inner_w, 136 * sc, FK_BG_CARD_ALT, FK_ACCENT, 2 * sc, 12 * sc);
+    lv_obj_set_flex_flow(hero, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_hor(hero, 12 * sc, 0);
+    lv_obj_set_style_pad_ver(hero, 10 * sc, 0);
+    lv_obj_set_style_pad_row(hero, 7 * sc, 0);
+    c->hero_card = hero;
+
+    c->hero_title_lbl = fk_lbl(hero, "FIDO2 / CTAP2.1 就绪", fk_ftitle(20), FK_GREEN, inner_w - 24 * sc);
+
+    /* Protocol & isolation badge row */
+    lv_obj_t *brow = lv_obj_create(hero);
+    lv_obj_remove_style_all(brow);
+    lv_obj_set_size(brow, inner_w - 24 * sc, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(brow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(brow, 5 * sc, 0);
+    lv_obj_set_scrollable(brow, false);
+    fk_pill(brow, "CTAP2.1", FK_CYAN_BG, FK_CYAN, sc);
+    fk_pill(brow, "hmac-secret", FK_PURPLE_BG, FK_PURPLE, sc);
+    fk_pill(brow, "HID键盘", FK_GREEN_BG, FK_GREEN, sc);
+    fk_pill(brow, "串口已锁", FK_AMBER_BG, FK_AMBER, sc);
+
+    /* 3 equal-width live metric tiles */
+    lv_obj_t *mrow = lv_obj_create(hero);
+    lv_obj_remove_style_all(mrow);
+    lv_obj_set_size(mrow, inner_w - 24 * sc, 52 * sc);
+    lv_obj_set_flex_flow(mrow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(mrow, 7 * sc, 0);
+    lv_obj_set_scrollable(mrow, false);
+
+    int tile_w = (inner_w - 24 * sc - 14 * sc) / 3;
+    char m_val[3][16];
+    snprintf(m_val[0], sizeof(m_val[0]), "%u/%u", (unsigned)rk_n, (unsigned)FIDO_VAULT_MAX_RK);
+    snprintf(m_val[1], sizeof(m_val[1]), "%u/%u", (unsigned)totp_n, (unsigned)FIDO_VAULT_MAX_TOTP);
+    snprintf(m_val[2], sizeof(m_val[2]), "%d/%u", static_n, (unsigned)FIDO_MAX_STATIC_SLOTS);
+    const char *m_lbl[3] = { "通行密钥", "验证码", "密码槽" };
+    const uint32_t m_col[3] = { FK_ACCENT, FK_GREEN, FK_PURPLE };
+
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *t = fk_box(mrow, tile_w, 50 * sc, FK_BG_HDR, FK_BORDER, sc, 8 * sc);
+        lv_obj_set_flex_flow(t, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(t, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_row(t, 2 * sc, 0);
+        fk_lbl(t, m_val[i], fk_ftitle(15), m_col[i], 0);
+        fk_lbl(t, m_lbl[i], fk_fbody(10), FK_TEXT_SEC, 0);
+    }
+
+    /* 2. Five full-width 74px action cards (5*74 + 4*7 = 398px; 136+8+398 = 542px) */
+    char sub0[128], sub1[96], sub2[96], sub3[96];
+    snprintf(sub0, sizeof(sub0), "累计签名 %lu 次 · 上次: %s · Chrome 原生管理",
+             (unsigned long)signs, c->last_rp_id[0] ? c->last_rp_id : "待命");
+    snprintf(sub1, sizeof(sub1), "已存 %u 个账户 · 支持 USB 键盘一键自动键入", (unsigned)totp_n);
+    snprintf(sub2, sizeof(sub2), "已启用 %d/8 槽 · 32 位高熵密码一键键入", static_n);
+    snprintf(sub3, sizeof(sub3), "已存 %u/16 条 · 查看 credProtect 与单独删除", (unsigned)rk_n);
+
+    const char *titles[5] = {
+        "FIDO2 / Passkey 待命状态",
+        "动态验证码 (TOTP / HOTP)",
+        "静态高熵密码槽 (8 槽位)",
+        "常驻通行密钥管理 (Passkeys)",
+        "安全中心与离线备份",
+    };
+    const char *subs[5] = {
+        sub0, sub1, sub2, sub3,
+        "修改主 PIN · 查看纸质恢复码 · 彻底销毁重置",
+    };
+    const uint32_t accs[5] = { FK_GREEN, FK_ACCENT, FK_PURPLE, FK_CYAN, FK_AMBER };
+
+    for (int i = 0; i < 5; i++) {
+        fk_menu_card(c->body, inner_w, 74 * sc, sc,
+                     (i == c->menu_idx), accs[i],
+                     titles[i], subs[i], "▸",
+                     (i == c->menu_idx) ? accs[i] : FK_TEXT_MUTED);
+    }
+
+    fk_set_nav(c, "1 ↑", "2 ↓", "3 进入", FK_CYAN_BG, FK_CYAN, "4 锁屏", FK_RED_BG, FK_RED);
+}
+
+static void fk_render_totp_page(fido_ui_ctx_t *c, int inner_w, int sc)
+{
+    xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+    int cnt = (int)c->vault.plain.totp_count;
+    fido_totp_entry_t list[FIDO_VAULT_MAX_TOTP];
+    if (cnt > (int)FIDO_VAULT_MAX_TOTP) cnt = (int)FIDO_VAULT_MAX_TOTP;
+    if (cnt > 0) memcpy(list, c->vault.plain.totp, (size_t)cnt * sizeof(fido_totp_entry_t));
+    xSemaphoreGive(c->vault_mtx);
+
+    int total_rows = cnt + 2; /* [0..cnt-1] accounts, [cnt]=Import, [cnt+1]=Delete */
+    if (c->totp_cursor < 0) c->totp_cursor = 0;
+    if (c->totp_cursor >= total_rows) c->totp_cursor = total_rows - 1;
+    if (cnt > 0) {
+        if (c->totp_cursor < cnt) c->totp_active_idx = c->totp_cursor;
+        if (c->totp_active_idx >= cnt) c->totp_active_idx = cnt - 1;
+        if (c->totp_active_idx < 0) c->totp_active_idx = 0;
+    } else {
+        c->totp_active_idx = -1;
+    }
+
+    /* 1. Top 186px Hero Authenticator Card */
+    lv_obj_t *hero = fk_box(c->body, inner_w, 186 * sc, FK_BG_CARD_ALT, FK_ACCENT, 2 * sc, 12 * sc);
+    lv_obj_set_flex_flow(hero, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_hor(hero, 14 * sc, 0);
+    lv_obj_set_style_pad_ver(hero, 10 * sc, 0);
+    lv_obj_set_style_pad_row(hero, 6 * sc, 0);
+
+    if (cnt == 0) {
+        fk_lbl(hero, "离线动态验证码 (TOTP / HOTP)", fk_ftitle(16), FK_ACCENT, inner_w - 28 * sc);
+        fk_lbl(hero, "--- ---", fk_ftitle(36), FK_TEXT_MUTED, inner_w - 28 * sc);
+        fk_lbl(hero,
+               "在 1:/fido/totp_import.txt 或 0:/fido/totp_import.txt\n"
+               "放入 otpauth://totp/... / otpauth://hotp/... 或管道行，\n"
+               "选下方导入后将自动全零覆写销毁明文文件。",
+               fk_fbody(11), FK_TEXT_SEC, inner_w - 28 * sc);
+    } else {
+        const fido_totp_entry_t *cur = &list[c->totp_active_idx];
+        lv_obj_t *trow = lv_obj_create(hero);
+        lv_obj_remove_style_all(trow);
+        lv_obj_set_size(trow, inner_w - 28 * sc, 24 * sc);
+        lv_obj_set_flex_flow(trow, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(trow, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_scrollable(trow, false);
+
+        char hname[128];
+        snprintf(hname, sizeof(hname), "%s · %s", cur->issuer, cur->account);
+        lv_obj_t *nl = fk_lbl(trow, hname, fk_ftitle(14), FK_TEXT_PRI, inner_w - 118 * sc);
+        lv_label_set_long_mode(nl, LV_LABEL_LONG_DOT);
+        lv_obj_set_height(nl, 20 * sc);
+
+        char mtag[32];
+        if (cur->is_hotp) {
+            snprintf(mtag, sizeof(mtag), "HOTP #%llu", (unsigned long long)cur->counter);
+            fk_pill(trow, mtag, FK_PURPLE_BG, FK_PURPLE, sc);
+        } else {
+            snprintf(mtag, sizeof(mtag), "TOTP %lus", (unsigned long)(cur->period ? cur->period : 30U));
+            fk_pill(trow, mtag, FK_CYAN_BG, FK_ACCENT, sc);
+        }
+
+        c->totp_code_lbl = fk_lbl(hero, "000 000", fk_ftitle(38), FK_GREEN, inner_w - 28 * sc);
+        c->totp_rem_lbl = fk_lbl(hero, "正在计算...", fk_fbody(11), FK_TEXT_SEC, inner_w - 28 * sc);
+
+        c->totp_bar_max_w = inner_w - 28 * sc;
+        lv_obj_t *tr = fk_box(hero, c->totp_bar_max_w, 10 * sc, FK_BG_MAIN, 0, 0, 5 * sc);
+        c->totp_bar_fill = fk_box(tr, c->totp_bar_max_w, 10 * sc, FK_GREEN, 0, 0, 5 * sc);
+
+        lv_obj_t *hint = fk_box(hero, inner_w - 28 * sc, 28 * sc, FK_GREEN_BG, FK_GREEN, sc, 6 * sc);
+        lv_obj_set_flex_flow(hint, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(hint, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        fk_lbl(hint, "KEY3 一键通过 USB 键盘键入到电脑", fk_ftitle(12), FK_GREEN, 0);
+
+        fk_update_totp_live(c);
+    }
+
+    /* 2. Lower 344px Account & Action List (window of 5 rows x 60px + 4*7px = 328px) */
+    const int win_cap = 5;
+    int win_start = 0;
+    if (total_rows > win_cap) {
+        win_start = c->totp_cursor - 2;
+        if (win_start < 0) win_start = 0;
+        if (win_start > total_rows - win_cap) win_start = total_rows - win_cap;
+    }
+    int win_end = win_start + win_cap;
+    if (win_end > total_rows) win_end = total_rows;
+
+    for (int i = win_start; i < win_end; i++) {
+        bool sel = (i == c->totp_cursor);
+        if (i < cnt) {
+            char rt[112], rs[96];
+            snprintf(rt, sizeof(rt), "%s · %s", list[i].issuer, list[i].account);
+            if (list[i].is_hotp) {
+                snprintf(rs, sizeof(rs), "HOTP 计数器 #%llu · %u 位 · 按 KEY3 键入",
+                         (unsigned long long)list[i].counter, (unsigned)list[i].digits);
+            } else {
+                snprintf(rs, sizeof(rs), "TOTP %lus · %u 位 · 按 KEY3 键入到电脑",
+                         (unsigned long)(list[i].period ? list[i].period : 30U), (unsigned)list[i].digits);
+            }
+            fk_menu_card(c->body, inner_w, 60 * sc, sc, sel,
+                         list[i].is_hotp ? FK_PURPLE : FK_ACCENT,
+                         rt, rs, list[i].is_hotp ? "HOTP" : "TOTP",
+                         list[i].is_hotp ? FK_PURPLE : FK_ACCENT);
+        } else if (i == cnt) {
+            fk_menu_card(c->body, inner_w, 60 * sc, sc, sel, FK_GREEN,
+                         "导入并销毁 totp_import.txt",
+                         "支持 otpauth://totp|hotp 与管道格式 · 自动覆写销毁明文",
+                         "导入", FK_GREEN);
+        } else {
+            char dsub[112];
+            if (cnt > 0 && c->totp_active_idx >= 0) {
+                snprintf(dsub, sizeof(dsub), "目标：%s · %s（需二次确认）",
+                         list[c->totp_active_idx].issuer, list[c->totp_active_idx].account);
+            } else {
+                snprintf(dsub, sizeof(dsub), "当前无已存账户可删除");
+            }
+            fk_menu_card(c->body, inner_w, 60 * sc, sc, sel, FK_RED,
+                         "删除当前选中账户", dsub, "删除", FK_RED);
+        }
+    }
+
+    mbedtls_platform_zeroize(list, sizeof(list));
+
+    const char *k3_lbl = (c->totp_cursor < cnt) ? "3 键入码"
+                       : (c->totp_cursor == cnt) ? "3 导入" : "3 删除";
+    uint32_t k3_bg = (c->totp_cursor == cnt + 1) ? FK_RED_BG : FK_GREEN_BG;
+    uint32_t k3_fg = (c->totp_cursor == cnt + 1) ? FK_RED : FK_GREEN;
+    fk_set_nav(c, "1 ↑", "2 ↓", k3_lbl, k3_bg, k3_fg, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
+}
+
+static void fk_render_static_page(fido_ui_ctx_t *c, int inner_w, int sc)
+{
+    xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+    fido_static_slot_t slots[FIDO_MAX_STATIC_SLOTS];
+    memcpy(slots, c->vault.plain.static_slots, sizeof(slots));
+    xSemaphoreGive(c->vault_mtx);
+
+    if (c->static_idx < 0) c->static_idx = 0;
+    if (c->static_idx >= (int)FIDO_MAX_STATIC_SLOTS) c->static_idx = (int)FIDO_MAX_STATIC_SLOTS - 1;
+    const fido_static_slot_t *cur = &slots[c->static_idx];
+
+    /* 1. Top 148px Current Slot Detail Card */
+    lv_obj_t *hero = fk_box(c->body, inner_w, 148 * sc, FK_BG_CARD_ALT,
+                            cur->used ? FK_PURPLE : FK_BORDER, 2 * sc, 12 * sc);
+    lv_obj_set_flex_flow(hero, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_hor(hero, 14 * sc, 0);
+    lv_obj_set_style_pad_ver(hero, 11 * sc, 0);
+    lv_obj_set_style_pad_row(hero, 7 * sc, 0);
+
+    char stitle[80];
+    snprintf(stitle, sizeof(stitle), "槽位 #%d · %s",
+             c->static_idx + 1, cur->used ? cur->label : "未配置");
+    fk_lbl(hero, stitle, fk_ftitle(17), cur->used ? FK_PURPLE : FK_TEXT_SEC, inner_w - 28 * sc);
+
+    lv_obj_t *prow = lv_obj_create(hero);
+    lv_obj_remove_style_all(prow);
+    lv_obj_set_size(prow, inner_w - 28 * sc, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(prow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(prow, 6 * sc, 0);
+    lv_obj_set_scrollable(prow, false);
+
+    if (cur->used) {
+        char b1[40];
+        snprintf(b1, sizeof(b1), "%u 位高熵密码", (unsigned)cur->secret_len);
+        fk_pill(prow, b1, FK_PURPLE_BG, FK_PURPLE, sc);
+        fk_pill(prow, cur->append_enter ? "自动回车: 开" : "自动回车: 关",
+                cur->append_enter ? FK_GREEN_BG : FK_BG_HDR,
+                cur->append_enter ? FK_GREEN : FK_TEXT_SEC, sc);
+        fk_pill(prow, "AES-256-GCM", FK_CYAN_BG, FK_CYAN, sc);
+
+        fk_lbl(hero, "按 KEY3 打开槽位操作菜单：一键经 USB HID 键盘自动键入密码、重新生成、切换回车或清空。",
+               fk_fbody(12), FK_TEXT_SEC, inner_w - 28 * sc);
+    } else {
+        fk_pill(prow, "空闲槽位", FK_BG_HDR, FK_TEXT_SEC, sc);
+        fk_pill(prow, "32 位无偏 CSPRNG", FK_CYAN_BG, FK_CYAN, sc);
+        fk_lbl(hero, "按 KEY3 立即使用硬件多源熵池一键生成 32 位高熵静态密码并加密落盘（自动开启末尾回车）。",
+               fk_fbody(12), FK_TEXT_SEC, inner_w - 28 * sc);
+    }
+
+    /* 2. Lower 382px 8-Slot List (window of 5 rows x 68px + 4*7px = 368px) */
+    const int win_cap = 5;
+    int win_start = c->static_idx - 2;
+    if (win_start < 0) win_start = 0;
+    if (win_start > (int)FIDO_MAX_STATIC_SLOTS - win_cap) win_start = (int)FIDO_MAX_STATIC_SLOTS - win_cap;
+    int win_end = win_start + win_cap;
+
+    for (int i = win_start; i < win_end; i++) {
+        bool sel = (i == c->static_idx);
+        char rt[80], rs[96];
+        if (slots[i].used) {
+            snprintf(rt, sizeof(rt), "#%d  %s", i + 1, slots[i].label);
+            snprintf(rs, sizeof(rs), "%u 位高熵 · 自动回车: %s · 按 KEY3 键入/管理",
+                     (unsigned)slots[i].secret_len, slots[i].append_enter ? "开" : "关");
+        } else {
+            snprintf(rt, sizeof(rt), "#%d  未配置空槽位", i + 1);
+            snprintf(rs, sizeof(rs), "按 KEY3 一键生成 32 位高熵随机密码");
+        }
+        fk_menu_card(c->body, inner_w, 68 * sc, sc, sel,
+                     slots[i].used ? FK_PURPLE : FK_ACCENT,
+                     rt, rs, slots[i].used ? "已用" : "+生成",
+                     slots[i].used ? FK_GREEN : FK_TEXT_MUTED);
+    }
+
+    mbedtls_platform_zeroize(slots, sizeof(slots));
+    fk_set_nav(c, "1 ↑", "2 ↓", cur->used ? "3 操作" : "3 生成",
+               FK_PURPLE_BG, FK_PURPLE, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
 }
 
 static void fk_render_view(fido_ui_ctx_t *c)
 {
     const int sc = c->sc;
-    const int pad_x = (sc > 1) ? 32 : 14;
+    const int pad_x = 12 * sc;
     const int inner_w = (int)c->scr_w - pad_x * 2;
 
+    c->hero_card = NULL;
+    c->hero_title_lbl = NULL;
     c->totp_code_lbl = NULL;
     c->totp_rem_lbl = NULL;
     c->totp_bar_fill = NULL;
@@ -940,74 +1472,114 @@ static void fk_render_view(fido_ui_ctx_t *c)
     fk_update_header(c);
 
     if (c->view == FK_VIEW_ONBOARD) {
-        lv_obj_t *hero = fk_card(c->body, inner_w, FK_BG_CARD, FK_ACCENT, sc);
-        fk_lbl(hero, "ArkEPass 硬件安全密钥", fk_ftitle(17), FK_ACCENT, inner_w - 24 * sc);
+        /* Top security architecture overview card (166px) */
+        lv_obj_t *hero = fk_box(c->body, inner_w, 166 * sc, FK_BG_CARD_ALT, FK_ACCENT, 2 * sc, 12 * sc);
+        lv_obj_set_flex_flow(hero, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_hor(hero, 14 * sc, 0);
+        lv_obj_set_style_pad_ver(hero, 12 * sc, 0);
+        lv_obj_set_style_pad_row(hero, 7 * sc, 0);
+        fk_lbl(hero, "ArkEPass 硬件安全密钥", fk_ftitle(19), FK_ACCENT, inner_w - 28 * sc);
+        lv_obj_t *pr = lv_obj_create(hero);
+        lv_obj_remove_style_all(pr);
+        lv_obj_set_size(pr, inner_w - 28 * sc, LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(pr, LV_FLEX_FLOW_ROW);
+        lv_obj_set_style_pad_column(pr, 5 * sc, 0);
+        lv_obj_set_scrollable(pr, false);
+        fk_pill(pr, "PBKDF2 60K", FK_CYAN_BG, FK_CYAN, sc);
+        fk_pill(pr, "AES-256-GCM", FK_GREEN_BG, FK_GREEN, sc);
+        fk_pill(pr, "UID 绑定", FK_PURPLE_BG, FK_PURPLE, sc);
+        fk_pill(pr, "串口硬隔离", FK_AMBER_BG, FK_AMBER, sc);
         fk_lbl(hero,
                "尚未初始化本地加密保险库。\n"
-               "支持 FIDO2 / Passkey / U2F 与离线 TOTP，\n"
-               "纯 CTAPHID 隔离运行，私钥永不出设备。",
-               fk_fbody(12), FK_TEXT_SEC, inner_w - 24 * sc);
+               "支持 CTAP2.1 Passkey、hmac-secret、U2F、TOTP/HOTP 与 8 槽静态高熵密码，私钥永不出设备。",
+               fk_fbody(12), FK_TEXT_SEC, inner_w - 28 * sc);
 
-        static const char *const k_items[3] = {
+        /* 3 large 114px onboarding cards */
+        const char *t[3] = {
             "1. 新建硬件密钥库 (推荐)",
             "2. 用离线纸质恢复码恢复",
-            "3. 退出返回桌面",
+            "3. 暂不创建并退出",
         };
+        const char *s[3] = {
+            "16 次物理按键熵采集 → 设主 PIN → 导出纸质备份",
+            "输入 55 位 Base32+CRC16 纸质恢复码重建确定性密钥",
+            "解锁串口/HTTP 隔离并恢复原 USB 工作模式",
+        };
+        const uint32_t ac[3] = { FK_GREEN, FK_ACCENT, FK_TEXT_SEC };
         for (int i = 0; i < 3; i++) {
-            bool sel = (i == c->menu_idx);
-            lv_obj_t *row = fk_card(c->body, inner_w,
-                                    sel ? FK_BG_SEL : FK_BG_CARD,
-                                    sel ? FK_ACCENT : FK_BORDER, sc);
-            fk_lbl(row, k_items[i], fk_ftitle(14), sel ? FK_TEXT_PRI : FK_TEXT_SEC, inner_w - 24 * sc);
+            fk_menu_card(c->body, inner_w, 114 * sc, sc, i == c->menu_idx, ac[i],
+                         t[i], s[i], "▸", i == c->menu_idx ? ac[i] : FK_TEXT_MUTED);
         }
-        lv_label_set_text(c->ftr_lbl, "1/2 选择 · 3 确认 · 4 退出");
+        fk_set_nav(c, "1 ↑", "2 ↓", "3 选择", FK_GREEN_BG, FK_GREEN, "4 退出", FK_BG_CARD, FK_TEXT_SEC);
 
     } else if (c->view == FK_VIEW_ENTROPY) {
-        lv_obj_t *card = fk_card(c->body, inner_w, FK_BG_CARD, FK_ACCENT, sc);
-        fk_lbl(card, "步骤 1/3：物理按键熵采集", fk_ftitle(16), FK_ACCENT, inner_w - 24 * sc);
-        fk_lbl(card,
-               "请以自然、不规则的节奏随机按压\n"
-               "KEY1 / KEY2 / KEY3 共 16 次，\n"
-               "采集微秒级敲击抖动注入硬件熵池。",
-               fk_fbody(13), FK_TEXT_SEC, inner_w - 24 * sc);
+        lv_obj_t *top = fk_box(c->body, inner_w, 134 * sc, FK_BG_CARD_ALT, FK_ACCENT, 2 * sc, 12 * sc);
+        lv_obj_set_flex_flow(top, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_hor(top, 14 * sc, 0);
+        lv_obj_set_style_pad_ver(top, 12 * sc, 0);
+        lv_obj_set_style_pad_row(top, 6 * sc, 0);
+        fk_lbl(top, "步骤 1/3 · 物理按键熵采集", fk_ftitle(18), FK_ACCENT, inner_w - 28 * sc);
+        fk_lbl(top,
+               "请以自然、不规则的节奏随机按压 KEY1 / KEY2 / KEY3 共 16 次。\n"
+               "系统将混合微秒级按压时间抖动、ADC 底噪与芯片唯一 ID 注入 SHA-256 熵池。",
+               fk_fbody(12), FK_TEXT_SEC, inner_w - 28 * sc);
 
-        char ptxt[48];
-        snprintf(ptxt, sizeof(ptxt), "已采集：%d / %d 次", c->entropy_taps, FK_ENTROPY_TARGET_TAPS);
-        fk_lbl(card, ptxt, fk_ftitle(18), FK_GREEN, inner_w - 24 * sc);
+        lv_obj_t *mid = fk_box(c->body, inner_w, 268 * sc, FK_BG_CARD,
+                               (c->entropy_taps % 2) ? FK_CYAN : FK_GREEN, 2 * sc, 12 * sc);
+        lv_obj_set_flex_flow(mid, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(mid, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_hor(mid, 16 * sc, 0);
+        lv_obj_set_style_pad_row(mid, 14 * sc, 0);
 
-        int bar_w = inner_w - 24 * sc;
-        lv_obj_t *track = lv_obj_create(card);
-        lv_obj_remove_style_all(track);
-        lv_obj_set_size(track, bar_w, 16 * sc);
-        lv_obj_set_style_bg_color(track, lv_color_hex(FK_BG_MAIN), 0);
-        lv_obj_set_style_bg_opa(track, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(track, 8 * sc, 0);
+        char cnt_s[40];
+        snprintf(cnt_s, sizeof(cnt_s), "%d / %d", c->entropy_taps, FK_ENTROPY_TARGET_TAPS);
+        fk_lbl(mid, cnt_s, fk_ftitle(38), FK_GREEN, 0);
 
-        lv_obj_t *fill = lv_obj_create(track);
-        lv_obj_remove_style_all(fill);
-        lv_obj_set_size(fill, (bar_w * c->entropy_taps) / FK_ENTROPY_TARGET_TAPS, 16 * sc);
-        lv_obj_set_style_bg_color(fill, lv_color_hex(FK_GREEN), 0);
-        lv_obj_set_style_bg_opa(fill, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(fill, 8 * sc, 0);
+        int bar_w = inner_w - 36 * sc;
+        lv_obj_t *tr = fk_box(mid, bar_w, 20 * sc, FK_BG_MAIN, FK_BORDER, sc, 10 * sc);
+        (void)fk_box(tr, (bar_w * c->entropy_taps) / FK_ENTROPY_TARGET_TAPS, 20 * sc, FK_GREEN, 0, 0, 10 * sc);
 
-        lv_label_set_text(c->ftr_lbl, "任意按 KEY1/2/3 采集 · 4 取消");
+        char jit[96];
+        snprintf(jit, sizeof(jit), "实时抖动: %llu us  ·  熵指纹: 0x%08lX",
+                 (unsigned long long)c->entropy_last_dt, (unsigned long)c->entropy_mix_hash);
+        fk_lbl(mid, jit, fk_fbody(12), FK_CYAN, inner_w - 36 * sc);
+
+        lv_obj_t *pulse = fk_box(mid, bar_w, 42 * sc,
+                                 (c->entropy_taps % 2) ? FK_CYAN_BG : FK_GREEN_BG,
+                                 (c->entropy_taps % 2) ? FK_CYAN : FK_GREEN, sc, 8 * sc);
+        lv_obj_set_flex_flow(pulse, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(pulse, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        fk_lbl(pulse, c->entropy_taps > 0 ? "⚡ 已捕获微秒级真随机脉冲，继续按压..." : "等待首次按键脉冲...",
+               fk_ftitle(13), (c->entropy_taps % 2) ? FK_CYAN : FK_GREEN, 0);
+
+        lv_obj_t *bot = fk_box(c->body, inner_w, 120 * sc, FK_BG_HDR, FK_BORDER, sc, 10 * sc);
+        lv_obj_set_flex_flow(bot, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(bot, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+        lv_obj_set_style_pad_hor(bot, 14 * sc, 0);
+        lv_obj_set_style_pad_row(bot, 5 * sc, 0);
+        fk_lbl(bot, "安全提示", fk_ftitle(13), FK_AMBER, 0);
+        fk_lbl(bot, "采集满 16 次后自动进入乱序主 PIN 设置；所有密钥由 256-bit 主种子确定性派生，可凭纸质恢复码跨设备找回。",
+               fk_fbody(11), FK_TEXT_SEC, inner_w - 28 * sc);
+
+        fk_set_nav(c, "1 注入熵", "2 注入熵", "3 注入熵", FK_GREEN_BG, FK_GREEN, "4 取消", FK_BG_CARD, FK_TEXT_SEC);
 
     } else if (c->view == FK_VIEW_PIN) {
         fk_render_pin_page(c, inner_w, sc);
 
     } else if (c->view == FK_VIEW_RECOVERY_SHOW) {
-        lv_obj_t *warn = fk_card(c->body, inner_w, FK_AMBER_BG, FK_AMBER, sc);
-        fk_lbl(warn, "离线纸质恢复码 (含 CRC16 校验)", fk_ftitle(15), FK_AMBER, inner_w - 24 * sc);
-        fk_lbl(warn, "请用纸笔抄写并妥善离线保管！遗忘 PIN 或更换设备时可凭此码恢复全部密钥。",
-               fk_fbody(12), FK_TEXT_PRI, inner_w - 24 * sc);
+        lv_obj_t *warn = fk_box(c->body, inner_w, 104 * sc, FK_AMBER_BG, FK_AMBER, 2 * sc, 12 * sc);
+        lv_obj_set_flex_flow(warn, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_hor(warn, 14 * sc, 0);
+        lv_obj_set_style_pad_ver(warn, 10 * sc, 0);
+        lv_obj_set_style_pad_row(warn, 5 * sc, 0);
+        fk_lbl(warn, "离线纸质恢复码 (Base32 + CRC16)", fk_ftitle(16), FK_AMBER, inner_w - 28 * sc);
+        fk_lbl(warn, "请用纸笔抄写并妥善离线保管，勿拍照联网！遗忘主 PIN 或 8 次自毁后可凭此码恢复全部密钥。",
+               fk_fbody(12), FK_TEXT_PRI, inner_w - 28 * sc);
 
-        /* Format 55-char grouped recovery string into 4 large readable lines */
         char lines[4][32];
         memset(lines, 0, sizeof(lines));
         const char *src = c->rec_text;
-        size_t slen = strlen(src);
-        /* Groups are 4 chars + '-' = 5 chars each: 4 groups/line for first 3 lines, 2 groups on line 4 */
-        size_t pos = 0;
+        size_t slen = strlen(src), pos = 0;
         for (int li = 0; li < 4 && pos < slen; li++) {
             int target_groups = (li < 3) ? 4 : 3;
             int g = 0;
@@ -1022,27 +1594,37 @@ static void fk_render_view(fido_ui_ctx_t *c)
             }
             lines[li][o] = '\0';
         }
-        lv_obj_t *code_card = fk_card(c->body, inner_w, FK_BG_CARD, FK_ACCENT, sc);
-        lv_obj_set_style_pad_row(code_card, 8 * sc, 0);
         for (int li = 0; li < 4; li++) {
-            if (lines[li][0]) {
-                fk_lbl(code_card, lines[li], fk_ftitle(16), FK_TEXT_PRI, inner_w - 24 * sc);
-            }
+            lv_obj_t *lc = fk_box(c->body, inner_w, 80 * sc, FK_BG_CARD_ALT, FK_ACCENT, sc, 10 * sc);
+            lv_obj_set_flex_flow(lc, LV_FLEX_FLOW_COLUMN);
+            lv_obj_set_flex_align(lc, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+            lv_obj_set_style_pad_row(lc, 2 * sc, 0);
+            char gidx[24];
+            snprintf(gidx, sizeof(gidx), "第 %d / 4 行", li + 1);
+            fk_lbl(lc, gidx, fk_fbody(10), FK_TEXT_MUTED, 0);
+            fk_lbl(lc, lines[li][0] ? lines[li] : "-", fk_ftitle(20), FK_TEXT_PRI, 0);
         }
-        lv_label_set_text(c->ftr_lbl, "抄写完成后按 KEY3 确认继续");
+
+        lv_obj_t *ok = fk_box(c->body, inner_w, 64 * sc, FK_GREEN_BG, FK_GREEN, 2 * sc, 10 * sc);
+        lv_obj_set_flex_flow(ok, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(ok, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        fk_lbl(ok, "KEY3 已妥善抄写，进入控制台", fk_ftitle(15), FK_GREEN, 0);
+
+        fk_set_nav(c, "-", "-", "3 已备份", FK_GREEN_BG, FK_GREEN, "-", FK_BG_CARD, FK_TEXT_MUTED);
 
     } else if (c->view == FK_VIEW_RECOVERY_INPUT) {
         static const char k_b32[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-        lv_obj_t *top = fk_card(c->body, inner_w, FK_BG_CARD, FK_ACCENT, sc);
+        lv_obj_t *top = fk_box(c->body, inner_w, 128 * sc, FK_BG_CARD_ALT, FK_ACCENT, sc, 10 * sc);
+        lv_obj_set_flex_flow(top, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_hor(top, 12 * sc, 0);
+        lv_obj_set_style_pad_ver(top, 10 * sc, 0);
+        lv_obj_set_style_pad_row(top, 6 * sc, 0);
+
         char tbuf[64];
         snprintf(tbuf, sizeof(tbuf), "输入纸质恢复码 (%u / %u)",
                  (unsigned)c->rec_in_len, (unsigned)FK_RECOVERY_LEN);
-        fk_lbl(top, tbuf, fk_ftitle(15), FK_ACCENT, inner_w - 24 * sc);
-        if (c->rec_err[0]) {
-            fk_lbl(top, c->rec_err, fk_fbody(12), FK_RED, inner_w - 24 * sc);
-        }
+        fk_lbl(top, tbuf, fk_ftitle(16), FK_ACCENT, inner_w - 24 * sc);
 
-        /* Show last 24 typed characters grouped in 4s */
         char preview[40];
         size_t start = (c->rec_in_len > 20U) ? (c->rec_in_len - 20U) : 0U;
         size_t po = 0;
@@ -1051,219 +1633,213 @@ static void fk_render_view(fido_ui_ctx_t *c)
             preview[po++] = c->rec_in[i];
         }
         preview[po] = '\0';
-        fk_lbl(top, po ? preview : "(按下方字母与数字 2-7 逐位输入)", fk_ftitle(15), FK_GREEN, inner_w - 24 * sc);
+        fk_lbl(top, po ? preview : "(逐位选择下方 A-Z / 2-7 字符)", fk_ftitle(18), FK_GREEN, inner_w - 24 * sc);
+        fk_lbl(top, c->rec_err[0] ? c->rec_err : "输满 55 位自动校验 CRC16 并进入设 PIN",
+               fk_fbody(11), c->rec_err[0] ? FK_RED : FK_TEXT_SEC, inner_w - 24 * sc);
 
-        /* Compact 6-column picker: 32 Base32 chars + DEL + OK = 34 items */
         lv_obj_t *grid = lv_obj_create(c->body);
         lv_obj_remove_style_all(grid);
-        lv_obj_set_size(grid, inner_w, LV_SIZE_CONTENT);
+        lv_obj_set_size(grid, inner_w, 404 * sc);
         lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
-        lv_obj_set_style_pad_row(grid, 4 * sc, 0);
-        lv_obj_set_style_pad_column(grid, 4 * sc, 0);
+        lv_obj_set_style_pad_row(grid, 6 * sc, 0);
+        lv_obj_set_style_pad_column(grid, 6 * sc, 0);
         lv_obj_set_scrollable(grid, false);
 
-        int cw = (inner_w - 20 * sc) / 6;
-        int ch = 40 * sc;
+        int cw = (inner_w - 30 * sc) / 6;
+        int ch = 61 * sc;
         for (int i = 0; i < 34; i++) {
             bool sel = (i == c->rec_char_idx);
             char sym[8];
-            uint32_t bg = sel ? FK_BG_SEL : FK_BG_CARD;
-            uint32_t bd = sel ? FK_ACCENT : FK_BORDER;
+            uint32_t bg = sel ? FK_BG_SEL_CYAN : FK_BG_CARD;
+            uint32_t bd = sel ? FK_CYAN : FK_BORDER;
             uint32_t tc = FK_TEXT_PRI;
-            if (i < 32) {
-                sym[0] = k_b32[i]; sym[1] = '\0';
-            } else if (i == 32) {
-                snprintf(sym, sizeof(sym), "删");
-                tc = FK_AMBER;
-            } else {
-                snprintf(sym, sizeof(sym), "OK");
-                tc = FK_GREEN;
-            }
-            lv_obj_t *cell = lv_obj_create(grid);
-            lv_obj_remove_style_all(cell);
-            lv_obj_set_size(cell, cw, ch);
-            lv_obj_set_style_bg_color(cell, lv_color_hex(bg), 0);
-            lv_obj_set_style_bg_opa(cell, LV_OPA_COVER, 0);
-            lv_obj_set_style_border_color(cell, lv_color_hex(bd), 0);
-            lv_obj_set_style_border_width(cell, sel ? (2 * sc) : sc, 0);
-            lv_obj_set_style_radius(cell, 6 * sc, 0);
+            if (i < 32) { sym[0] = k_b32[i]; sym[1] = '\0'; }
+            else if (i == 32) { fk_str_copy(sym, sizeof(sym), "删"); tc = FK_AMBER; if (!sel) bg = FK_AMBER_BG; }
+            else { fk_str_copy(sym, sizeof(sym), "OK"); tc = FK_GREEN; if (!sel) bg = FK_GREEN_BG; }
+            lv_obj_t *cell = fk_box(grid, cw, ch, bg, bd, sel ? (2 * sc) : sc, 8 * sc);
             lv_obj_set_flex_flow(cell, LV_FLEX_FLOW_ROW);
             lv_obj_set_flex_align(cell, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-            lv_obj_set_scrollable(cell, false);
-            fk_lbl(cell, sym, fk_ftitle(14), tc, 0);
+            fk_lbl(cell, sym, fk_ftitle(18), tc, 0);
         }
-        lv_label_set_text(c->ftr_lbl, "1/2 选字符 · 3 输入 · 4 退格/返回");
+        fk_set_nav(c, "1 ←", "2 →", "3 输入", FK_CYAN_BG, FK_CYAN,
+                   c->rec_in_len > 0U ? "4 退格" : "4 返回", FK_BG_CARD, FK_TEXT_SEC);
 
     } else if (c->view == FK_VIEW_DASHBOARD) {
-        xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
-        uint8_t rk_n = c->vault.plain.rk_count;
-        uint8_t totp_n = c->vault.plain.totp_count;
-        uint32_t signs = c->vault.plain.global_sign_count;
-        xSemaphoreGive(c->vault_mtx);
-
-        lv_obj_t *sum = fk_card(c->body, inner_w, FK_BG_CARD_ALT, FK_ACCENT, sc);
-        fk_lbl(sum, "硬件密钥已解锁 · CTAPHID 待命中", fk_ftitle(14), FK_GREEN, inner_w - 24 * sc);
-        char sbuf[160];
-        snprintf(sbuf, sizeof(sbuf),
-                 "常驻 Passkey：%u/%u · 离线 TOTP：%u/%u\n"
-                 "累计签名：%lu 次 · 上次认证：%s",
-                 (unsigned)rk_n, (unsigned)FIDO_VAULT_MAX_RK,
-                 (unsigned)totp_n, (unsigned)FIDO_VAULT_MAX_TOTP,
-                 (unsigned long)signs,
-                 c->last_rp_id[0] ? c->last_rp_id : "暂无");
-        fk_lbl(sum, sbuf, fk_fbody(12), FK_TEXT_SEC, inner_w - 24 * sc);
-
-        static const char *const k_dash[4] = {
-            "1. FIDO2 / Passkey 待命",
-            "2. 离线动态验证码 (TOTP 2FA)",
-            "3. 常驻通行密钥管理",
-            "4. 安全设置 (改PIN/恢复码/销毁)",
-        };
-        for (int i = 0; i < 4; i++) {
-            bool sel = (i == c->menu_idx);
-            lv_obj_t *row = fk_card(c->body, inner_w,
-                                    sel ? FK_BG_SEL : FK_BG_CARD,
-                                    sel ? FK_ACCENT : FK_BORDER, sc);
-            fk_lbl(row, k_dash[i], fk_ftitle(14), sel ? FK_TEXT_PRI : FK_TEXT_SEC, inner_w - 24 * sc);
-        }
-        lv_label_set_text(c->ftr_lbl, "1/2 选择 · 3 进入 · 4 锁屏并退出");
+        fk_render_dashboard(c, inner_w, sc);
 
     } else if (c->view == FK_VIEW_STANDBY) {
-        lv_obj_t *card = fk_card(c->body, inner_w, FK_BG_CARD_ALT, FK_GREEN, sc);
-        fk_lbl(card, "FIDO2 / Passkey / U2F 待命中", fk_ftitle(16), FK_GREEN, inner_w - 24 * sc);
-        c->standby_usb_lbl = fk_lbl(card,
-                                    usb_service_is_configured()
-                                    ? "USB 状态：纯 CTAPHID 已连接主机"
-                                    : "USB 状态：请将通行证插入电脑/手机 USB",
-                                    fk_fbody(13), FK_TEXT_PRI, inner_w - 24 * sc);
-        char lrp[96];
-        snprintf(lrp, sizeof(lrp), "上次认证域名：%s", c->last_rp_id[0] ? c->last_rp_id : "等待网站发起认证...");
-        c->standby_rp_lbl = fk_lbl(card, lrp, fk_fbody(12), FK_TEXT_SEC, inner_w - 24 * sc);
+        lv_obj_t *hero = fk_box(c->body, inner_w, 168 * sc, FK_BG_CARD_ALT, FK_GREEN, 2 * sc, 12 * sc);
+        lv_obj_set_flex_flow(hero, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_hor(hero, 14 * sc, 0);
+        lv_obj_set_style_pad_ver(hero, 12 * sc, 0);
+        lv_obj_set_style_pad_row(hero, 8 * sc, 0);
+        c->hero_card = hero;
+        c->hero_title_lbl = fk_lbl(hero, "FIDO2 / CTAP2.1 就绪", fk_ftitle(20), FK_GREEN, inner_w - 28 * sc);
 
-        lv_obj_t *note = fk_card(c->body, inner_w, FK_BG_CARD, FK_BORDER, sc);
-        fk_lbl(note,
-               "当浏览器 (Chrome / Edge / Windows Hello / GitHub / Google) 请求安全密钥时，\n"
-               "本屏将立即弹出全屏确认窗，按 KEY3 实体键授权即可完成无密码登录。",
-               fk_fbody(12), FK_TEXT_SEC, inner_w - 24 * sc);
-        lv_label_set_text(c->ftr_lbl, "保持此页等待认证 · 4 返回主控制台");
+        c->standby_usb_lbl = fk_lbl(hero,
+                                    usb_service_is_configured()
+                                    ? "● USB 复合 HID 已枚举 (CTAPHID + Boot 键盘)"
+                                    : "○ 请将通行证通过 USB-C 插入电脑或手机",
+                                    fk_fbody(13), usb_service_is_configured() ? FK_TEXT_PRI : FK_AMBER,
+                                    inner_w - 28 * sc);
+
+        char lrp[112];
+        snprintf(lrp, sizeof(lrp), "上次认证域名：%s", c->last_rp_id[0] ? c->last_rp_id : "等待浏览器/系统发起请求...");
+        c->standby_rp_lbl = fk_lbl(hero, lrp, fk_fbody(12), FK_CYAN, inner_w - 28 * sc);
+
+        lv_obj_t *caps = fk_box(c->body, inner_w, 214 * sc, FK_BG_CARD, FK_BORDER, sc, 12 * sc);
+        lv_obj_set_flex_flow(caps, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_hor(caps, 14 * sc, 0);
+        lv_obj_set_style_pad_ver(caps, 12 * sc, 0);
+        lv_obj_set_style_pad_row(caps, 8 * sc, 0);
+        fk_lbl(caps, "已启用的硬件协议与安全特性", fk_ftitle(15), FK_ACCENT, inner_w - 28 * sc);
+        fk_lbl(caps,
+               "• FIDO2 / CTAP2.1 + U2F_V2 双栈硬件认证\n"
+               "• RFC 6979 确定性 ECDSA P-256（杜绝 k 泄露）\n"
+               "• hmac-secret 扩展（支持 Bitwarden/KeePassXC/LUKS）\n"
+               "• credProtect 保护 + Chrome 原生凭证管理 (0x0A)\n"
+               "• UART0 串口 CLI 与 HTTP 远程通道全面硬锁死",
+               fk_fbody(12), FK_TEXT_SEC, inner_w - 28 * sc);
+
+        lv_obj_t *tip = fk_box(c->body, inner_w, 140 * sc, FK_BG_HDR, FK_BORDER, sc, 10 * sc);
+        lv_obj_set_flex_flow(tip, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(tip, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+        lv_obj_set_style_pad_hor(tip, 14 * sc, 0);
+        lv_obj_set_style_pad_row(tip, 6 * sc, 0);
+        fk_lbl(tip, "使用方式", fk_ftitle(14), FK_AMBER, 0);
+        fk_lbl(tip, "保持本页或任意已解锁页面，当浏览器/Windows Hello 发起注册或登录时，本屏将瞬间弹出全屏防钓鱼确认窗，按 KEY3 实体键授权即可。",
+               fk_fbody(12), FK_TEXT_SEC, inner_w - 28 * sc);
+
+        fk_set_nav(c, "-", "-", "待命中", FK_GREEN_BG, FK_GREEN, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
 
     } else if (c->view == FK_VIEW_TOTP) {
+        fk_render_totp_page(c, inner_w, sc);
+
+    } else if (c->view == FK_VIEW_STATIC) {
+        fk_render_static_page(c, inner_w, sc);
+
+    } else if (c->view == FK_VIEW_STATIC_MENU) {
         xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
-        uint8_t cnt = c->vault.plain.totp_count;
-        fido_totp_entry_t cur_e;
-        memset(&cur_e, 0, sizeof(cur_e));
-        if (cnt > 0U) {
-            if (c->totp_idx >= (int)cnt) c->totp_idx = (int)cnt - 1;
-            if (c->totp_idx < 0) c->totp_idx = 0;
-            cur_e = c->vault.plain.totp[c->totp_idx];
-        }
+        fido_static_slot_t slot = c->vault.plain.static_slots[c->static_idx];
         xSemaphoreGive(c->vault_mtx);
 
-        if (cnt == 0U) {
-            lv_obj_t *empty = fk_card(c->body, inner_w, FK_BG_CARD, FK_BORDER, sc);
-            fk_lbl(empty, "暂无离线 TOTP 账户", fk_ftitle(16), FK_AMBER, inner_w - 24 * sc);
-            fk_lbl(empty,
-                   "可在 1:/fido/totp_import.txt 或 0:/fido/totp_import.txt\n"
-                   "放入 otpauth://totp/... 或 Issuer|Account|BASE32 行，\n"
-                   "按 KEY3 立即导入加密库并安全覆写销毁明文文件。",
-                   fk_fbody(12), FK_TEXT_SEC, inner_w - 24 * sc);
-            lv_label_set_text(c->ftr_lbl, "3 导入 totp_import.txt · 4 返回");
-        } else {
-            lv_obj_t *hero = fk_card(c->body, inner_w, FK_BG_CARD_ALT, FK_ACCENT, sc);
-            char hdr_t[128];
-            snprintf(hdr_t, sizeof(hdr_t), "[%d/%u] %s · %s",
-                     c->totp_idx + 1, (unsigned)cnt, cur_e.issuer, cur_e.account);
-            fk_lbl(hero, hdr_t, fk_ftitle(14), FK_ACCENT, inner_w - 24 * sc);
-            c->totp_code_lbl = fk_lbl(hero, "000 000", fk_ftitle(28), FK_GREEN, inner_w - 24 * sc);
-            c->totp_rem_lbl = fk_lbl(hero, "正在计算...", fk_fbody(12), FK_TEXT_SEC, inner_w - 24 * sc);
+        lv_obj_t *top = fk_box(c->body, inner_w, 132 * sc, FK_BG_CARD_ALT, FK_PURPLE, 2 * sc, 12 * sc);
+        lv_obj_set_flex_flow(top, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_hor(top, 14 * sc, 0);
+        lv_obj_set_style_pad_ver(top, 12 * sc, 0);
+        lv_obj_set_style_pad_row(top, 6 * sc, 0);
+        char st[80], ss[160];
+        snprintf(st, sizeof(st), "槽位 #%d · %s", c->static_idx + 1, slot.label);
+        snprintf(ss, sizeof(ss), "%u 位高熵密码 · 末尾自动回车：%s\n请将电脑光标点入密码输入框后再执行键入。",
+                 (unsigned)slot.secret_len, slot.append_enter ? "开启" : "关闭");
+        fk_lbl(top, st, fk_ftitle(18), FK_PURPLE, inner_w - 28 * sc);
+        fk_lbl(top, ss, fk_fbody(12), FK_TEXT_SEC, inner_w - 28 * sc);
 
-            c->totp_bar_max_w = inner_w - 24 * sc;
-            lv_obj_t *tr = lv_obj_create(hero);
-            lv_obj_remove_style_all(tr);
-            lv_obj_set_size(tr, c->totp_bar_max_w, 10 * sc);
-            lv_obj_set_style_bg_color(tr, lv_color_hex(FK_BG_MAIN), 0);
-            lv_obj_set_style_bg_opa(tr, LV_OPA_COVER, 0);
-            lv_obj_set_style_radius(tr, 5 * sc, 0);
-
-            c->totp_bar_fill = lv_obj_create(tr);
-            lv_obj_remove_style_all(c->totp_bar_fill);
-            lv_obj_set_size(c->totp_bar_fill, c->totp_bar_max_w, 10 * sc);
-            lv_obj_set_style_bg_color(c->totp_bar_fill, lv_color_hex(FK_GREEN), 0);
-            lv_obj_set_style_bg_opa(c->totp_bar_fill, LV_OPA_COVER, 0);
-            lv_obj_set_style_radius(c->totp_bar_fill, 5 * sc, 0);
-
-            /* Action rows below */
-            static const char *const k_acts[2] = {
-                "从 totp_import.txt 导入并销毁明文",
-                "删除当前选中的 TOTP 账户",
-            };
-            for (int i = 0; i < 2; i++) {
-                bool sel = (c->menu_idx == i);
-                lv_obj_t *row = fk_card(c->body, inner_w,
-                                        sel ? FK_BG_SEL : FK_BG_CARD,
-                                        sel ? (i == 1 ? FK_RED : FK_ACCENT) : FK_BORDER, sc);
-                fk_lbl(row, k_acts[i], fk_fbody(13),
-                       (i == 1 && sel) ? FK_RED : (sel ? FK_TEXT_PRI : FK_TEXT_SEC),
-                       inner_w - 24 * sc);
-            }
-            fk_update_totp_live(c);
-            lv_label_set_text(c->ftr_lbl, "1/2 切换条目 · 3 执行底部操作 · 4 返回");
+        const char *acts[4] = {
+            "1. USB 键盘一键键入密码",
+            "2. 重新生成 32 位高熵密码",
+            "3. 切换末尾自动回车",
+            "4. 清空此槽位",
+        };
+        const char *asubs[4] = {
+            "通过 HID Boot 键盘向主机光标位置输入密码",
+            "使用多源真随机熵池覆盖生成全新 32 位高熵密码",
+            slot.append_enter ? "当前：键入后自动按 Enter（点击切为关闭）" : "当前：仅键入字符不回车（点击切为开启）",
+            "彻底清零并释放此密码槽（需二次确认）",
+        };
+        const uint32_t acols[4] = { FK_GREEN, FK_ACCENT, FK_AMBER, FK_RED };
+        for (int i = 0; i < 4; i++) {
+            fk_menu_card(c->body, inner_w, 92 * sc, sc, i == c->static_menu_idx, acols[i],
+                         acts[i], asubs[i], "▸", i == c->static_menu_idx ? acols[i] : FK_TEXT_MUTED);
         }
-        mbedtls_platform_zeroize(&cur_e, sizeof(cur_e));
+        mbedtls_platform_zeroize(&slot, sizeof(slot));
+        fk_set_nav(c, "1 ↑", "2 ↓", "3 执行", FK_GREEN_BG, FK_GREEN, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
 
     } else if (c->view == FK_VIEW_PASSKEYS) {
         xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
-        uint8_t cnt = c->vault.plain.rk_count;
+        int cnt = (int)c->vault.plain.rk_count;
         fido_rk_entry_t list[FIDO_VAULT_MAX_RK];
-        if (cnt > FIDO_VAULT_MAX_RK) cnt = FIDO_VAULT_MAX_RK;
-        if (cnt > 0U) memcpy(list, c->vault.plain.rk, cnt * sizeof(fido_rk_entry_t));
+        if (cnt > (int)FIDO_VAULT_MAX_RK) cnt = (int)FIDO_VAULT_MAX_RK;
+        if (cnt > 0) memcpy(list, c->vault.plain.rk, (size_t)cnt * sizeof(fido_rk_entry_t));
         xSemaphoreGive(c->vault_mtx);
 
-        if (cnt == 0U) {
-            lv_obj_t *empty = fk_card(c->body, inner_w, FK_BG_CARD, FK_BORDER, sc);
-            fk_lbl(empty, "暂无常驻 Passkey", fk_ftitle(16), FK_AMBER, inner_w - 24 * sc);
-            fk_lbl(empty, "当网站请求注册 Discoverable Credential (rk=true) 时会自动保存在此（最多 16 条）；普通非发现式凭证支持无限个网站。",
-                   fk_fbody(12), FK_TEXT_SEC, inner_w - 24 * sc);
-            lv_label_set_text(c->ftr_lbl, "4 返回主控制台");
+        lv_obj_t *top = fk_box(c->body, inner_w, 104 * sc, FK_BG_CARD_ALT, FK_CYAN, 2 * sc, 12 * sc);
+        lv_obj_set_flex_flow(top, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_hor(top, 14 * sc, 0);
+        lv_obj_set_style_pad_ver(top, 10 * sc, 0);
+        lv_obj_set_style_pad_row(top, 5 * sc, 0);
+        char pt[64];
+        snprintf(pt, sizeof(pt), "常驻通行密钥管理 (%d / %u)", cnt, (unsigned)FIDO_VAULT_MAX_RK);
+        fk_lbl(top, pt, fk_ftitle(16), FK_CYAN, inner_w - 28 * sc);
+        fk_lbl(top, "支持 CTAP2.1 CredentialManagement (0x0A)，可在 Chrome/Edge 安全密钥设置中原生管理。",
+               fk_fbody(11), FK_TEXT_SEC, inner_w - 28 * sc);
+
+        if (cnt == 0) {
+            lv_obj_t *empty = fk_box(c->body, inner_w, 424 * sc, FK_BG_CARD, FK_BORDER, sc, 12 * sc);
+            lv_obj_set_flex_flow(empty, LV_FLEX_FLOW_COLUMN);
+            lv_obj_set_flex_align(empty, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+            lv_obj_set_style_pad_hor(empty, 18 * sc, 0);
+            lv_obj_set_style_pad_row(empty, 10 * sc, 0);
+            fk_lbl(empty, "暂无常驻 Passkey", fk_ftitle(18), FK_AMBER, 0);
+            fk_lbl(empty, "当网站注册 Discoverable Credential (rk=true) 时自动保存在此；无状态普通凭证支持无限个网站。",
+                   fk_fbody(12), FK_TEXT_SEC, inner_w - 36 * sc);
+            fk_set_nav(c, "-", "-", "-", FK_BG_CARD, FK_TEXT_MUTED, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
         } else {
-            if (c->rk_idx >= (int)cnt) c->rk_idx = (int)cnt - 1;
+            if (c->rk_idx >= cnt) c->rk_idx = cnt - 1;
             if (c->rk_idx < 0) c->rk_idx = 0;
 
-            int win_start = (c->rk_idx >= 4) ? (c->rk_idx - 3) : 0;
-            int win_end = win_start + 5;
-            if (win_end > (int)cnt) win_end = (int)cnt;
+            const int win_cap = 5;
+            int win_start = c->rk_idx - 2;
+            if (win_start < 0) win_start = 0;
+            if (cnt > win_cap && win_start > cnt - win_cap) win_start = cnt - win_cap;
+            if (cnt <= win_cap) win_start = 0;
+            int win_end = win_start + win_cap;
+            if (win_end > cnt) win_end = cnt;
+
             for (int i = win_start; i < win_end; i++) {
                 bool sel = (i == c->rk_idx);
-                lv_obj_t *row = fk_card(c->body, inner_w,
-                                        sel ? FK_BG_SEL : FK_BG_CARD,
-                                        sel ? FK_ACCENT : FK_BORDER, sc);
-                fk_lbl(row, list[i].rp_id[0] ? list[i].rp_id : "(unknown rp)",
-                       fk_ftitle(13), sel ? FK_TEXT_PRI : FK_TEXT_SEC, inner_w - 24 * sc);
-                char sub[112];
-                snprintf(sub, sizeof(sub), "账号：%s · 签名 %lu 次",
+                char rsub[160];
+                snprintf(rsub, sizeof(rsub), "%s · 签名 %lu · CP%u%s",
                          list[i].user_name[0] ? list[i].user_name : "(无用户名)",
-                         (unsigned long)list[i].sign_count);
-                fk_lbl(row, sub, fk_fbody(11), FK_TEXT_MUTED, inner_w - 24 * sc);
+                         (unsigned long)list[i].sign_count,
+                         (unsigned)(list[i].cred_protect ? list[i].cred_protect : 1U),
+                         list[i].hmac_secret_enabled ? " · HMAC" : "");
+                fk_menu_card(c->body, inner_w, 78 * sc, sc, sel, FK_CYAN,
+                             list[i].rp_id[0] ? list[i].rp_id : "(unknown rp)",
+                             rsub, "删", sel ? FK_RED : FK_TEXT_MUTED);
             }
-            lv_label_set_text(c->ftr_lbl, "1/2 选择 · 3 删除此 Passkey · 4 返回");
+            fk_set_nav(c, "1 ↑", "2 ↓", "3 删除", FK_RED_BG, FK_RED, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
         }
         mbedtls_platform_zeroize(list, sizeof(list));
 
     } else if (c->view == FK_VIEW_SETTINGS) {
-        static const char *const k_set[3] = {
-            "1. 修改解锁 PIN",
+        lv_obj_t *top = fk_box(c->body, inner_w, 134 * sc, FK_BG_CARD_ALT, FK_AMBER, 2 * sc, 12 * sc);
+        lv_obj_set_flex_flow(top, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_hor(top, 14 * sc, 0);
+        lv_obj_set_style_pad_ver(top, 12 * sc, 0);
+        lv_obj_set_style_pad_row(top, 6 * sc, 0);
+        fk_lbl(top, "安全中心与离线备份", fk_ftitle(18), FK_AMBER, inner_w - 28 * sc);
+        fk_lbl(top,
+               "Vault v2 · PBKDF2-HMAC-SHA256 (60,000 轮) + AES-256-GCM\n"
+               "连续输错 8 次 PIN 将自动全零覆写删除 vault.bin；退出时自动清零 RAM 并恢复原 USB。",
+               fk_fbody(12), FK_TEXT_SEC, inner_w - 28 * sc);
+
+        const char *st[3] = {
+            "1. 修改主解锁 PIN",
             "2. 查看离线纸质恢复码",
             "3. 彻底销毁并重置密钥库",
         };
+        const char *ss[3] = {
+            "验证原 PIN 后以全新随机盐值重新加密整个保险库",
+            "二次确认后分 4 行大字显示 55 位 Base32+CRC16 恢复码",
+            "高危：全零覆写删除 vault.bin 并清空全部 Passkey/OTP/密码槽",
+        };
+        const uint32_t scols[3] = { FK_ACCENT, FK_AMBER, FK_RED };
         for (int i = 0; i < 3; i++) {
-            bool sel = (i == c->menu_idx);
-            uint32_t bg = sel ? (i == 2 ? FK_RED_BG : FK_BG_SEL) : FK_BG_CARD;
-            uint32_t bd = sel ? (i == 2 ? FK_RED : FK_ACCENT) : FK_BORDER;
-            uint32_t tc = (i == 2) ? FK_RED : (sel ? FK_TEXT_PRI : FK_TEXT_SEC);
-            lv_obj_t *row = fk_card(c->body, inner_w, bg, bd, sc);
-            fk_lbl(row, k_set[i], fk_ftitle(14), tc, inner_w - 24 * sc);
+            fk_menu_card(c->body, inner_w, 124 * sc, sc, i == c->menu_idx, scols[i],
+                         st[i], ss[i], "▸", i == c->menu_idx ? scols[i] : FK_TEXT_MUTED);
         }
-        lv_label_set_text(c->ftr_lbl, "1/2 选择 · 3 确认 · 4 返回主控制台");
+        fk_set_nav(c, "1 ↑", "2 ↓", "3 确认", FK_AMBER_BG, FK_AMBER, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
 
     } else if (c->view == FK_VIEW_CONFIRM_LOCAL) {
         const char *title = "二次安全确认";
@@ -1271,41 +1847,59 @@ static void fk_render_view(fido_ui_ctx_t *c)
         uint32_t accent = FK_AMBER;
         uint32_t bg = FK_AMBER_BG;
         if (c->local_act == FK_LOCAL_ACT_DEL_TOTP) {
-            title = "确认删除 TOTP 账户";
-            desc = "删除后该动态验证码无法恢复，确定继续？";
+            title = "确认删除动态验证码";
+            desc = "删除后该 TOTP/HOTP 账户密钥将从加密库中永久移除，确定继续？";
             accent = FK_RED; bg = FK_RED_BG;
         } else if (c->local_act == FK_LOCAL_ACT_DEL_RK) {
             title = "确认删除常驻 Passkey";
-            desc = "删除后该网站将无法用此常驻通行密钥登录，确定继续？";
+            desc = "删除后该网站将无法用此常驻通行密钥无密码登录，确定继续？";
+            accent = FK_RED; bg = FK_RED_BG;
+        } else if (c->local_act == FK_LOCAL_ACT_DEL_STATIC) {
+            title = "确认清空静态密码槽";
+            desc = "清空后该槽位 32 位高熵密码将被全零擦除且无法找回，确定继续？";
             accent = FK_RED; bg = FK_RED_BG;
         } else if (c->local_act == FK_LOCAL_ACT_VIEW_RECOVERY) {
             title = "确认查看纸质恢复码";
-            desc = "请确保周围无人窥屏！屏幕上将明文显示主种子恢复码。";
+            desc = "请确认周围无人窥屏或录像！屏幕将明文显示主种子纸质恢复码。";
         } else if (c->local_act == FK_LOCAL_ACT_WIPE_VAULT) {
             title = "高危：彻底销毁密钥库";
-            desc = "将全零覆写并删除 vault.bin，清空全部 Passkey 与 TOTP！仅凭纸质恢复码可找回。";
+            desc = "将全零覆写并删除 vault.bin，清除全部 Passkey、TOTP/HOTP 与静态密码槽！仅凭纸质恢复码可找回。";
             accent = FK_RED; bg = FK_RED_BG;
         }
-        lv_obj_t *card = fk_card(c->body, inner_w, bg, accent, sc);
-        fk_lbl(card, title, fk_ftitle(16), accent, inner_w - 24 * sc);
-        fk_lbl(card, desc, fk_fbody(13), FK_TEXT_PRI, inner_w - 24 * sc);
 
-        const char *btns[2] = { "取消 (安全返回)", "确认执行" };
-        for (int i = 0; i < 2; i++) {
-            bool sel = (i == c->local_confirm_focus);
-            lv_obj_t *row = fk_card(c->body, inner_w,
-                                    sel ? (i == 1 ? FK_RED_BG : FK_BG_SEL) : FK_BG_CARD,
-                                    sel ? (i == 1 ? FK_RED : FK_ACCENT) : FK_BORDER, sc);
-            fk_lbl(row, btns[i], fk_ftitle(14),
-                   (i == 1 && sel) ? FK_RED : FK_TEXT_PRI, inner_w - 24 * sc);
-        }
-        lv_label_set_text(c->ftr_lbl, "1/2 切换 · 3 确认 · 4 取消");
+        lv_obj_t *card = fk_box(c->body, inner_w, 240 * sc, bg, accent, 2 * sc, 12 * sc);
+        lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+        lv_obj_set_style_pad_hor(card, 16 * sc, 0);
+        lv_obj_set_style_pad_row(card, 12 * sc, 0);
+        fk_lbl(card, title, fk_ftitle(19), accent, inner_w - 32 * sc);
+        fk_lbl(card, desc, fk_fbody(14), FK_TEXT_PRI, inner_w - 32 * sc);
+
+        fk_menu_card(c->body, inner_w, 128 * sc, sc, c->local_confirm_focus == 0, FK_ACCENT,
+                     "取消并安全返回", "保留当前数据不做任何改动", "安全", FK_ACCENT);
+        fk_menu_card(c->body, inner_w, 128 * sc, sc, c->local_confirm_focus == 1, accent,
+                     "确认执行此操作", "按 KEY3 实体键立即生效", "确认", accent);
+
+        fk_set_nav(c, "1 ↑", "2 ↓", "3 确认",
+                   c->local_confirm_focus == 1 ? bg : FK_CYAN_BG,
+                   c->local_confirm_focus == 1 ? accent : FK_CYAN,
+                   "4 取消", FK_BG_CARD, FK_TEXT_SEC);
 
     } else if (c->view == FK_VIEW_MESSAGE) {
-        lv_obj_t *card = fk_card(c->body, inner_w, c->msg_bg, c->msg_accent, sc);
-        fk_lbl(card, c->msg_title, fk_ftitle(16), c->msg_accent, inner_w - 24 * sc);
-        fk_lbl(card, c->msg_body, fk_fbody(13), FK_TEXT_PRI, inner_w - 24 * sc);
-        lv_label_set_text(c->ftr_lbl, "按 KEY3 或 KEY4 继续");
+        lv_obj_t *card = fk_box(c->body, inner_w, 420 * sc, c->msg_bg, c->msg_accent, 2 * sc, 12 * sc);
+        lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+        lv_obj_set_style_pad_hor(card, 18 * sc, 0);
+        lv_obj_set_style_pad_row(card, 14 * sc, 0);
+        fk_lbl(card, c->msg_title, fk_ftitle(20), c->msg_accent, inner_w - 36 * sc);
+        fk_lbl(card, c->msg_body, fk_fbody(14), FK_TEXT_PRI, inner_w - 36 * sc);
+
+        lv_obj_t *ok = fk_box(c->body, inner_w, 96 * sc, FK_BG_CARD_ALT, c->msg_accent, sc, 10 * sc);
+        lv_obj_set_flex_flow(ok, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(ok, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        fk_lbl(ok, "按 KEY3 或 KEY4 继续", fk_ftitle(15), FK_TEXT_PRI, 0);
+
+        fk_set_nav(c, "-", "-", "3 继续", FK_CYAN_BG, FK_CYAN, "4 返回", FK_BG_CARD, FK_TEXT_SEC);
     }
 }
 
@@ -1315,13 +1909,13 @@ static void fk_submit_pin(fido_ui_ctx_t *c)
 {
     if (c->pin_mode == FK_PIN_UNLOCK) {
         if (c->pin_len < 4U) {
-            snprintf(c->pin_err, sizeof(c->pin_err), "PIN 长度至少 4 位");
+            fk_str_copy(c->pin_err, sizeof(c->pin_err), "PIN 长度至少 4 位");
             fk_render_view(c);
             return;
         }
         if (c->pin_status_lbl) {
-            lv_label_set_text(c->pin_status_lbl, "正在验证 PIN (PBKDF2)...");
-            lv_obj_set_style_text_color(c->pin_status_lbl, lv_color_hex(FK_ACCENT), 0);
+            lv_label_set_text(c->pin_status_lbl, "正在 PBKDF2 60,000 轮派生密钥...");
+            lv_obj_set_style_text_color(c->pin_status_lbl, lv_color_hex(FK_CYAN), 0);
             lv_timer_handler();
         }
         int rem = 0;
@@ -1340,7 +1934,7 @@ static void fk_submit_pin(fido_ui_ctx_t *c)
             c->menu_idx = 0;
             fk_show_msg(c, "密钥库已安全自毁",
                         "连续 8 次输入错误 PIN，设备已自动全零覆写并彻底删除 vault.bin。\n"
-                        "您可以使用离线纸质恢复码重建密钥库。",
+                        "您可使用离线纸质恢复码重建全部确定性密钥。",
                         FK_RED, FK_RED_BG, FK_VIEW_ONBOARD);
             fk_render_view(c);
         } else {
@@ -1370,7 +1964,7 @@ static void fk_submit_pin(fido_ui_ctx_t *c)
 
     if (c->pin_mode == FK_PIN_CHANGE_OLD) {
         if (c->pin_len < 4U) {
-            snprintf(c->pin_err, sizeof(c->pin_err), "请输入当前有效 PIN");
+            fk_str_copy(c->pin_err, sizeof(c->pin_err), "请输入当前有效 PIN");
             fk_render_view(c);
             return;
         }
@@ -1385,14 +1979,14 @@ static void fk_submit_pin(fido_ui_ctx_t *c)
     if (c->pin_len != c->pin_first_len || memcmp(c->pin_buf, c->pin_first, c->pin_len) != 0) {
         fk_clear_pin_input(c);
         fk_shuffle_pin_pad(c);
-        snprintf(c->pin_err, sizeof(c->pin_err), "两次输入的 PIN 不一致，请重新输入");
+        fk_str_copy(c->pin_err, sizeof(c->pin_err), "两次输入的 PIN 不一致，请重新输入");
         fk_render_view(c);
         return;
     }
 
     if (c->pin_status_lbl) {
-        lv_label_set_text(c->pin_status_lbl, "正在加密生成密钥库 (PBKDF2)...");
-        lv_obj_set_style_text_color(c->pin_status_lbl, lv_color_hex(FK_ACCENT), 0);
+        lv_label_set_text(c->pin_status_lbl, "正在 PBKDF2 60,000 轮加密保存...");
+        lv_obj_set_style_text_color(c->pin_status_lbl, lv_color_hex(FK_CYAN), 0);
         lv_timer_handler();
     }
 
@@ -1404,18 +1998,17 @@ static void fk_submit_pin(fido_ui_ctx_t *c)
         xSemaphoreGive(c->vault_mtx);
         fk_clear_all_pin_drafts(c);
         if (rc == FIDO_OK) {
-            fk_show_msg(c, "PIN 修改成功", "已使用新盐值与 PBKDF2-60000 重新加密保存保险库。",
+            fk_show_msg(c, "主 PIN 修改成功", "已使用全新随机盐值与 PBKDF2 60,000 轮重新加密保存保险库。",
                         FK_GREEN, FK_GREEN_BG, FK_VIEW_SETTINGS);
         } else {
-            fk_show_msg(c, "PIN 修改失败",
-                        (rc == FIDO_ERR_BAD_PIN) ? "原 PIN 验证失败，请重试。" : "写入加密保险库失败。",
+            fk_show_msg(c, "主 PIN 修改失败",
+                        (rc == FIDO_ERR_BAD_PIN) ? "原 PIN 验证不通过，请核对后重试。" : "写入加密保险库失败。",
                         FK_RED, FK_RED_BG, FK_VIEW_SETTINGS);
         }
         fk_render_view(c);
         return;
     }
 
-    /* CREATE_2 or RESTORE_2 */
     const uint8_t *seed_ptr = (c->pin_mode == FK_PIN_RESTORE_2 && c->rec_has_seed) ? c->rec_seed : NULL;
     xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
     int rc = fido_vault_create(&c->vault, FIDO_VAULT_DEFAULT_PATH, c->uid16,
@@ -1434,7 +2027,7 @@ static void fk_submit_pin(fido_ui_ctx_t *c)
     } else if (seed_ptr != NULL) {
         mbedtls_platform_zeroize(c->rec_text, sizeof(c->rec_text));
         c->menu_idx = 0;
-        fk_show_msg(c, "恢复成功", "已从纸质恢复码还原全部确定性 FIDO2 密钥并设定新 PIN！",
+        fk_show_msg(c, "恢复成功", "已从纸质恢复码还原全部确定性 FIDO2 密钥并设定新主 PIN！",
                     FK_GREEN, FK_GREEN_BG, FK_VIEW_DASHBOARD);
     } else {
         c->rec_ret_view = FK_VIEW_DASHBOARD;
@@ -1452,8 +2045,9 @@ static void fk_exec_local_action(fido_ui_ctx_t *c)
         int rc = fido_vault_del_totp(&c->vault, (size_t)c->local_target_idx);
         xSemaphoreGive(c->vault_mtx);
         if (rc == FIDO_OK) {
-            if (c->totp_idx > 0) c->totp_idx--;
-            fk_show_msg(c, "已删除 TOTP", "该动态验证码已从加密保险库中安全清除。",
+            if (c->totp_active_idx > 0) c->totp_active_idx--;
+            if (c->totp_cursor > 0) c->totp_cursor--;
+            fk_show_msg(c, "已删除验证码账户", "该 TOTP/HOTP 密钥已从加密保险库中永久清除。",
                         FK_GREEN, FK_GREEN_BG, FK_VIEW_TOTP);
         } else {
             fk_show_msg(c, "删除失败", "无法更新保险库文件。", FK_RED, FK_RED_BG, FK_VIEW_TOTP);
@@ -1469,6 +2063,18 @@ static void fk_exec_local_action(fido_ui_ctx_t *c)
         } else {
             fk_show_msg(c, "删除失败", "无法更新保险库文件。", FK_RED, FK_RED_BG, FK_VIEW_PASSKEYS);
         }
+    } else if (c->local_act == FK_LOCAL_ACT_DEL_STATIC) {
+        xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+        int rc = fido_vault_static_delete(&c->vault, (size_t)c->local_target_idx);
+        xSemaphoreGive(c->vault_mtx);
+        if (rc == FIDO_OK) {
+            c->view = FK_VIEW_STATIC;
+            fk_render_view(c);
+            fk_show_toast(c, "已清空该静态密码槽", FK_AMBER, FK_AMBER_BG);
+            c->local_act = FK_LOCAL_ACT_NONE;
+            return;
+        }
+        fk_show_msg(c, "清空失败", "无法更新保险库文件。", FK_RED, FK_RED_BG, FK_VIEW_STATIC);
     } else if (c->local_act == FK_LOCAL_ACT_VIEW_RECOVERY) {
         xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
         int rc = fido_vault_export_recovery(c->vault.plain.master_seed, c->rec_text, sizeof(c->rec_text));
@@ -1485,11 +2091,90 @@ static void fk_exec_local_action(fido_ui_ctx_t *c)
         xSemaphoreGive(c->vault_mtx);
         c->last_rp_id[0] = '\0';
         c->menu_idx = 0;
-        fk_show_msg(c, "密钥库已彻底销毁", "vault.bin 已全零覆写删除，RAM 敏感数据已清零。",
+        fk_show_msg(c, "密钥库已彻底销毁", "vault.bin 已全零覆写删除，RAM 敏感缓存已清零。",
                     FK_AMBER, FK_AMBER_BG, FK_VIEW_ONBOARD);
     }
     c->local_act = FK_LOCAL_ACT_NONE;
     fk_render_view(c);
+}
+
+/* ---- USB HID Keyboard Typing Actions ---- */
+
+static void fk_type_current_otp(fido_ui_ctx_t *c)
+{
+    if (!usb_service_is_configured()) {
+        fk_show_toast(c, "USB 未连接主机，请先插入电脑", FK_AMBER, FK_AMBER_BG);
+        return;
+    }
+    xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+    int cnt = (int)c->vault.plain.totp_count;
+    if (!c->vault.unlocked || c->totp_active_idx < 0 || c->totp_active_idx >= cnt) {
+        xSemaphoreGive(c->vault_mtx);
+        return;
+    }
+    fido_totp_entry_t entry = c->vault.plain.totp[c->totp_active_idx];
+    uint32_t code = 0;
+    int rc = FIDO_ERR_INVALID;
+    if (entry.is_hotp) {
+        rc = fido_vault_totp_next_hotp(&c->vault, (size_t)c->totp_active_idx, &code);
+    } else {
+        if (soft_clock_is_set()) {
+            rc = fido_totp_compute(entry.secret, entry.secret_len, soft_clock_now_epoch(),
+                                   entry.period ? entry.period : 30U, entry.digits, entry.algo,
+                                   &code, NULL);
+        }
+    }
+    xSemaphoreGive(c->vault_mtx);
+    mbedtls_platform_zeroize(&entry.secret, sizeof(entry.secret));
+
+    if (rc != FIDO_OK) {
+        fk_show_toast(c, entry.is_hotp ? "HOTP 计数写入失败" : "TOTP 未校时，无法键入", FK_RED, FK_RED_BG);
+        return;
+    }
+
+    char code_str[16];
+    fk_format_otp_code(code, entry.digits, false, code_str, sizeof(code_str));
+    int trc = usb_fido_kbd_type_ascii(code_str, false);
+    mbedtls_platform_zeroize(code_str, sizeof(code_str));
+
+    if (entry.is_hotp) {
+        fk_render_view(c); /* Refresh incremented HOTP counter badge & next preview */
+    }
+    if (trc == 0) {
+        fk_show_toast(c, "已通过 USB 键盘键入验证码", FK_GREEN, FK_GREEN_BG);
+    } else {
+        fk_show_toast(c, "USB 键盘发送失败，请检查连接", FK_RED, FK_RED_BG);
+    }
+}
+
+static void fk_type_static_slot(fido_ui_ctx_t *c, int slot_idx)
+{
+    if (!usb_service_is_configured()) {
+        fk_show_toast(c, "USB 未连接主机，请先插入电脑", FK_AMBER, FK_AMBER_BG);
+        return;
+    }
+    char pw[FIDO_STATIC_MAX_LEN + 1];
+    bool enter = false;
+    xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+    bool ok = (c->vault.unlocked && slot_idx >= 0 && slot_idx < (int)FIDO_MAX_STATIC_SLOTS &&
+               c->vault.plain.static_slots[slot_idx].used != 0U);
+    if (ok) {
+        fk_str_copy(pw, sizeof(pw), c->vault.plain.static_slots[slot_idx].secret);
+        enter = (c->vault.plain.static_slots[slot_idx].append_enter != 0U);
+    }
+    xSemaphoreGive(c->vault_mtx);
+
+    if (!ok) return;
+    int trc = usb_fido_kbd_type_ascii(pw, enter);
+    mbedtls_platform_zeroize(pw, sizeof(pw));
+
+    c->view = FK_VIEW_STATIC;
+    fk_render_view(c);
+    if (trc == 0) {
+        fk_show_toast(c, enter ? "已键入高熵密码并回车" : "已通过 USB 键盘键入密码", FK_GREEN, FK_GREEN_BG);
+    } else {
+        fk_show_toast(c, "USB 键盘发送失败，请检查连接", FK_RED, FK_RED_BG);
+    }
 }
 
 /* ---- Physical 4-Key Input Dispatcher ---- */
@@ -1498,7 +2183,7 @@ static void fk_handle_key(fido_ui_ctx_t *c, hal_key_t k)
 {
     c->last_activity_us = bsp_timer_get_us64();
 
-    /* Top-most physical confirmation modal intercepts all keys */
+    /* Full-screen anti-phishing physical confirmation modal intercepts ALL keys */
     if (c->confirm_active) {
         if (k == HAL_KEY_3) {
             c->confirm_result = 0; /* ACCEPT */
@@ -1516,6 +2201,8 @@ static void fk_handle_key(fido_ui_ctx_t *c, hal_key_t k)
             if (c->menu_idx == 0) {
                 c->entropy_taps = 0;
                 c->entropy_last_us = bsp_timer_get_us64();
+                c->entropy_last_dt = 0;
+                c->entropy_mix_hash = 0x811C9DC5UL;
                 c->view = FK_VIEW_ENTROPY;
                 fk_render_view(c);
             } else if (c->menu_idx == 1) {
@@ -1542,11 +2229,16 @@ static void fk_handle_key(fido_ui_ctx_t *c, hal_key_t k)
             uint64_t now = bsp_timer_get_us64();
             uint64_t dt = now - c->entropy_last_us;
             c->entropy_last_us = now;
+            c->entropy_last_dt = dt;
             uint8_t sample[12];
             memcpy(sample, &dt, 8);
             uint32_t kv = (uint32_t)k;
             memcpy(sample + 8, &kv, 4);
             fido_entropy_mix(sample, sizeof(sample));
+            for (size_t i = 0; i < sizeof(sample); i++) {
+                c->entropy_mix_hash ^= sample[i];
+                c->entropy_mix_hash *= 16777619UL;
+            }
             c->entropy_taps++;
             if (c->entropy_taps >= FK_ENTROPY_TARGET_TAPS) {
                 fk_clear_all_pin_drafts(c);
@@ -1572,9 +2264,7 @@ static void fk_handle_key(fido_ui_ctx_t *c, hal_key_t k)
                 }
                 fk_render_view(c);
             } else if (c->pin_cursor == 10) {
-                if (c->pin_len > 0U) {
-                    c->pin_buf[--c->pin_len] = '\0';
-                }
+                if (c->pin_len > 0U) c->pin_buf[--c->pin_len] = '\0';
                 fk_render_view(c);
             } else {
                 fk_submit_pin(c);
@@ -1612,13 +2302,9 @@ static void fk_handle_key(fido_ui_ctx_t *c, hal_key_t k)
 
     case FK_VIEW_RECOVERY_INPUT: {
         static const char k_b32[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-        if (k == HAL_KEY_1) {
-            c->rec_char_idx = (c->rec_char_idx + 33) % 34;
-            fk_render_view(c);
-        } else if (k == HAL_KEY_2) {
-            c->rec_char_idx = (c->rec_char_idx + 1) % 34;
-            fk_render_view(c);
-        } else if (k == HAL_KEY_3) {
+        if (k == HAL_KEY_1) { c->rec_char_idx = (c->rec_char_idx + 33) % 34; fk_render_view(c); }
+        else if (k == HAL_KEY_2) { c->rec_char_idx = (c->rec_char_idx + 1) % 34; fk_render_view(c); }
+        else if (k == HAL_KEY_3) {
             if (c->rec_char_idx < 32) {
                 if (c->rec_in_len < FK_RECOVERY_LEN) {
                     c->rec_in[c->rec_in_len++] = k_b32[c->rec_char_idx];
@@ -1626,15 +2312,14 @@ static void fk_handle_key(fido_ui_ctx_t *c, hal_key_t k)
                     c->rec_err[0] = '\0';
                 }
                 if (c->rec_in_len == FK_RECOVERY_LEN) {
-                    int rc = fido_vault_parse_recovery(c->rec_in, c->rec_seed);
-                    if (rc == FIDO_OK) {
+                    if (fido_vault_parse_recovery(c->rec_in, c->rec_seed) == FIDO_OK) {
                         mbedtls_platform_zeroize(c->rec_in, sizeof(c->rec_in));
                         c->rec_in_len = 0;
                         c->rec_has_seed = true;
                         fk_clear_all_pin_drafts(c);
                         fk_enter_pin_view(c, FK_PIN_RESTORE_1);
                     } else {
-                        snprintf(c->rec_err, sizeof(c->rec_err), "CRC16 校验失败，请检查字符并按退格修正");
+                        fk_str_copy(c->rec_err, sizeof(c->rec_err), "CRC16 校验失败，请退格检查字符");
                     }
                 }
                 fk_render_view(c);
@@ -1642,15 +2327,14 @@ static void fk_handle_key(fido_ui_ctx_t *c, hal_key_t k)
                 if (c->rec_in_len > 0U) c->rec_in[--c->rec_in_len] = '\0';
                 fk_render_view(c);
             } else {
-                int rc = fido_vault_parse_recovery(c->rec_in, c->rec_seed);
-                if (rc == FIDO_OK) {
+                if (fido_vault_parse_recovery(c->rec_in, c->rec_seed) == FIDO_OK) {
                     mbedtls_platform_zeroize(c->rec_in, sizeof(c->rec_in));
                     c->rec_in_len = 0;
                     c->rec_has_seed = true;
                     fk_clear_all_pin_drafts(c);
                     fk_enter_pin_view(c, FK_PIN_RESTORE_1);
                 } else {
-                    snprintf(c->rec_err, sizeof(c->rec_err), "恢复码需满 55 位且 CRC16 校验通过");
+                    fk_str_copy(c->rec_err, sizeof(c->rec_err), "恢复码需满 55 位且 CRC16 校验通过");
                 }
                 fk_render_view(c);
             }
@@ -1669,16 +2353,19 @@ static void fk_handle_key(fido_ui_ctx_t *c, hal_key_t k)
     }
 
     case FK_VIEW_DASHBOARD:
-        if (k == HAL_KEY_1) { c->menu_idx = (c->menu_idx + 3) % 4; fk_render_view(c); }
-        else if (k == HAL_KEY_2) { c->menu_idx = (c->menu_idx + 1) % 4; fk_render_view(c); }
+        if (k == HAL_KEY_1) { c->menu_idx = (c->menu_idx + 4) % 5; fk_render_view(c); }
+        else if (k == HAL_KEY_2) { c->menu_idx = (c->menu_idx + 1) % 5; fk_render_view(c); }
         else if (k == HAL_KEY_3) {
             if (c->menu_idx == 0) {
                 c->view = FK_VIEW_STANDBY;
             } else if (c->menu_idx == 1) {
-                c->totp_idx = 0;
-                c->menu_idx = 0;
+                c->totp_cursor = 0;
+                c->totp_active_idx = 0;
                 c->view = FK_VIEW_TOTP;
             } else if (c->menu_idx == 2) {
+                c->static_idx = 0;
+                c->view = FK_VIEW_STATIC;
+            } else if (c->menu_idx == 3) {
                 c->rk_idx = 0;
                 c->view = FK_VIEW_PASSKEYS;
             } else {
@@ -1687,7 +2374,7 @@ static void fk_handle_key(fido_ui_ctx_t *c, hal_key_t k)
             }
             fk_render_view(c);
         } else if (k == HAL_KEY_4) {
-            c->running = false; /* Lock & zeroize on exit */
+            c->running = false; /* Lock, zeroize RAM & exit */
         }
         break;
 
@@ -1703,62 +2390,136 @@ static void fk_handle_key(fido_ui_ctx_t *c, hal_key_t k)
         xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
         int cnt = (int)c->vault.plain.totp_count;
         xSemaphoreGive(c->vault_mtx);
+        int total_rows = cnt + 2;
 
         if (k == HAL_KEY_4) {
             c->menu_idx = 1;
             c->view = FK_VIEW_DASHBOARD;
             fk_render_view(c);
-        } else if (cnt == 0) {
-            if (k == HAL_KEY_3) {
+        } else if (k == HAL_KEY_1) {
+            c->totp_cursor = (c->totp_cursor + total_rows - 1) % total_rows;
+            fk_render_view(c);
+        } else if (k == HAL_KEY_2) {
+            c->totp_cursor = (c->totp_cursor + 1) % total_rows;
+            fk_render_view(c);
+        } else if (k == HAL_KEY_3) {
+            if (c->totp_cursor < cnt) {
+                fk_type_current_otp(c);
+            } else if (c->totp_cursor == cnt) {
                 int added = 0;
                 bool found = false;
                 (void)fk_import_totp_files(c, &added, &found);
                 if (!found) {
                     fk_show_msg(c, "未找到导入文件",
-                                "未检测到 1:/fido/totp_import.txt 或 0:/fido/totp_import.txt。",
+                                "未检测到 1:/fido/totp_import.txt 或 0:/fido/totp_import.txt。\n"
+                                "支持 otpauth://totp/...、otpauth://hotp/... 或管道格式行。",
                                 FK_AMBER, FK_AMBER_BG, FK_VIEW_TOTP);
                 } else {
-                    char mbuf[128];
-                    snprintf(mbuf, sizeof(mbuf), "成功导入 %d 条 TOTP 至加密库，原明文文件已全零覆写销毁。", added);
-                    fk_show_msg(c, "导入完成", mbuf, FK_GREEN, FK_GREEN_BG, FK_VIEW_TOTP);
+                    char mbuf[160];
+                    snprintf(mbuf, sizeof(mbuf),
+                             "成功导入 %d 条 TOTP/HOTP 账户至加密保险库，原明文 totp_import.txt 已全零覆写销毁。",
+                             added);
+                    c->totp_cursor = 0;
+                    c->totp_active_idx = 0;
+                    fk_show_msg(c, "导入并销毁完成", mbuf, FK_GREEN, FK_GREEN_BG, FK_VIEW_TOTP);
                 }
                 fk_render_view(c);
-            }
-        } else {
-            /* KEY1 switches TOTP account; KEY2 cycles bottom action (Import / Delete) or next TOTP */
-            if (k == HAL_KEY_1) {
-                c->totp_idx = (c->totp_idx + 1) % cnt;
-                fk_render_view(c);
-            } else if (k == HAL_KEY_2) {
-                c->menu_idx = (c->menu_idx + 1) % 2;
-                fk_render_view(c);
-            } else if (k == HAL_KEY_3) {
-                if (c->menu_idx == 0) {
-                    int added = 0;
-                    bool found = false;
-                    (void)fk_import_totp_files(c, &added, &found);
-                    if (!found) {
-                        fk_show_msg(c, "未找到导入文件",
-                                    "请先将 totp_import.txt 放入 1:/fido/ 或 0:/fido/ 目录。",
-                                    FK_AMBER, FK_AMBER_BG, FK_VIEW_TOTP);
-                    } else {
-                        char mbuf[128];
-                        snprintf(mbuf, sizeof(mbuf), "成功导入 %d 条 TOTP，原明文文件已全零覆写销毁。", added);
-                        fk_show_msg(c, "导入完成", mbuf, FK_GREEN, FK_GREEN_BG, FK_VIEW_TOTP);
-                    }
-                    fk_render_view(c);
-                } else {
+            } else {
+                if (cnt > 0 && c->totp_active_idx >= 0 && c->totp_active_idx < cnt) {
                     c->local_act = FK_LOCAL_ACT_DEL_TOTP;
-                    c->local_target_idx = c->totp_idx;
+                    c->local_target_idx = c->totp_active_idx;
                     c->local_confirm_focus = 0;
                     c->local_ret_view = FK_VIEW_TOTP;
                     c->view = FK_VIEW_CONFIRM_LOCAL;
                     fk_render_view(c);
+                } else {
+                    fk_show_toast(c, "当前没有可删除的验证码账户", FK_AMBER, FK_AMBER_BG);
                 }
             }
         }
         break;
     }
+
+    case FK_VIEW_STATIC:
+        if (k == HAL_KEY_4) {
+            c->menu_idx = 2;
+            c->view = FK_VIEW_DASHBOARD;
+            fk_render_view(c);
+        } else if (k == HAL_KEY_1) {
+            c->static_idx = (c->static_idx + (int)FIDO_MAX_STATIC_SLOTS - 1) % (int)FIDO_MAX_STATIC_SLOTS;
+            fk_render_view(c);
+        } else if (k == HAL_KEY_2) {
+            c->static_idx = (c->static_idx + 1) % (int)FIDO_MAX_STATIC_SLOTS;
+            fk_render_view(c);
+        } else if (k == HAL_KEY_3) {
+            xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+            bool used = (c->vault.plain.static_slots[c->static_idx].used != 0U);
+            xSemaphoreGive(c->vault_mtx);
+            if (!used) {
+                char lbl[32];
+                snprintf(lbl, sizeof(lbl), "高熵密码槽 #%d", c->static_idx + 1);
+                xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+                int rc = fido_vault_static_generate(&c->vault, (size_t)c->static_idx,
+                                                    lbl, FK_STATIC_GEN_LEN, true);
+                xSemaphoreGive(c->vault_mtx);
+                fk_render_view(c);
+                if (rc == FIDO_OK) {
+                    fk_show_toast(c, "已生成 32 位高熵密码并加密保存", FK_GREEN, FK_GREEN_BG);
+                } else {
+                    fk_show_toast(c, "密码生成或落盘失败", FK_RED, FK_RED_BG);
+                }
+            } else {
+                c->static_menu_idx = 0;
+                c->view = FK_VIEW_STATIC_MENU;
+                fk_render_view(c);
+            }
+        }
+        break;
+
+    case FK_VIEW_STATIC_MENU:
+        if (k == HAL_KEY_4) {
+            c->view = FK_VIEW_STATIC;
+            fk_render_view(c);
+        } else if (k == HAL_KEY_1) {
+            c->static_menu_idx = (c->static_menu_idx + 3) % 4;
+            fk_render_view(c);
+        } else if (k == HAL_KEY_2) {
+            c->static_menu_idx = (c->static_menu_idx + 1) % 4;
+            fk_render_view(c);
+        } else if (k == HAL_KEY_3) {
+            if (c->static_menu_idx == 0) {
+                fk_type_static_slot(c, c->static_idx);
+            } else if (c->static_menu_idx == 1) {
+                xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+                char lbl[32];
+                fk_str_copy(lbl, sizeof(lbl), c->vault.plain.static_slots[c->static_idx].label);
+                bool ent = (c->vault.plain.static_slots[c->static_idx].append_enter != 0U);
+                int rc = fido_vault_static_generate(&c->vault, (size_t)c->static_idx,
+                                                    lbl, FK_STATIC_GEN_LEN, ent);
+                xSemaphoreGive(c->vault_mtx);
+                c->view = FK_VIEW_STATIC;
+                fk_render_view(c);
+                fk_show_toast(c, rc == FIDO_OK ? "已重新生成 32 位高熵密码" : "重新生成失败",
+                              rc == FIDO_OK ? FK_GREEN : FK_RED,
+                              rc == FIDO_OK ? FK_GREEN_BG : FK_RED_BG);
+            } else if (c->static_menu_idx == 2) {
+                xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
+                c->vault.plain.static_slots[c->static_idx].append_enter ^= 1U;
+                bool ent = (c->vault.plain.static_slots[c->static_idx].append_enter != 0U);
+                (void)fido_vault_save(&c->vault);
+                xSemaphoreGive(c->vault_mtx);
+                fk_render_view(c);
+                fk_show_toast(c, ent ? "已开启末尾自动回车" : "已关闭末尾自动回车", FK_CYAN, FK_CYAN_BG);
+            } else {
+                c->local_act = FK_LOCAL_ACT_DEL_STATIC;
+                c->local_target_idx = c->static_idx;
+                c->local_confirm_focus = 0;
+                c->local_ret_view = FK_VIEW_STATIC_MENU;
+                c->view = FK_VIEW_CONFIRM_LOCAL;
+                fk_render_view(c);
+            }
+        }
+        break;
 
     case FK_VIEW_PASSKEYS: {
         xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
@@ -1766,7 +2527,7 @@ static void fk_handle_key(fido_ui_ctx_t *c, hal_key_t k)
         xSemaphoreGive(c->vault_mtx);
 
         if (k == HAL_KEY_4) {
-            c->menu_idx = 2;
+            c->menu_idx = 3;
             c->view = FK_VIEW_DASHBOARD;
             fk_render_view(c);
         } else if (cnt > 0) {
@@ -1806,7 +2567,7 @@ static void fk_handle_key(fido_ui_ctx_t *c, hal_key_t k)
                 fk_render_view(c);
             }
         } else if (k == HAL_KEY_4) {
-            c->menu_idx = 3;
+            c->menu_idx = 4;
             c->view = FK_VIEW_DASHBOARD;
             fk_render_view(c);
         }
@@ -1848,7 +2609,7 @@ int app_fido_key_main(void)
     fido_ui_ctx_t *c = (fido_ui_ctx_t *)calloc(1, sizeof(*c));
     if (!c) return -1;
 
-    /* 1. Enter Air-Gap hardware security lock & pure CTAPHID USB mode immediately */
+    /* 1. Engage Air-Gap hardware security lock (locks UART0 CLI + HTTP + remote keys) & composite HID */
     fido_security_lock_set(true);
     c->saved_usb = usb_service_get_mode();
     (void)usb_service_enter_temp_fido(&c->saved_usb);
@@ -1895,9 +2656,11 @@ int app_fido_key_main(void)
     const int sc = c->sc;
     const int W = (int)c->scr_w;
     const int H = (int)c->scr_h;
-    const int pad_x = (sc > 1) ? 32 : 14;
-    const int hdr_h = 54 * sc;
+    const int pad_x = 12 * sc;
+    const int hdr_h = 40 * sc;
     const int ftr_h = 46 * sc;
+    const int body_y = hdr_h + 4 * sc;
+    const int body_h = H - hdr_h - ftr_h - 8 * sc; /* 546px @ 360x640 */
 
     lv_obj_t *scr = lv_screen_active();
     lv_obj_remove_style_all(scr);
@@ -1905,104 +2668,128 @@ int app_fido_key_main(void)
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
     lv_obj_set_scrollable(scr, false);
 
-    c->root = lv_obj_create(scr);
-    lv_obj_remove_style_all(c->root);
-    lv_obj_set_size(c->root, W, H);
-    lv_obj_set_style_bg_color(c->root, lv_color_hex(FK_BG_MAIN), 0);
-    lv_obj_set_style_bg_opa(c->root, LV_OPA_COVER, 0);
-    lv_obj_set_scrollable(c->root, false);
+    c->root = fk_box(scr, W, H, FK_BG_MAIN, 0, 0, 0);
 
-    /* Top Header */
-    c->hdr = lv_obj_create(c->root);
-    lv_obj_remove_style_all(c->hdr);
+    /* Top Status Bar (y=0..40) */
+    c->hdr = fk_box(c->root, W, hdr_h, FK_BG_HDR, 0, 0, 0);
     lv_obj_set_pos(c->hdr, 0, 0);
-    lv_obj_set_size(c->hdr, W, hdr_h);
-    lv_obj_set_style_bg_color(c->hdr, lv_color_hex(FK_BG_HDR), 0);
-    lv_obj_set_style_bg_opa(c->hdr, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(c->hdr, lv_color_hex(FK_BORDER), 0);
     lv_obj_set_style_border_width(c->hdr, sc, 0);
     lv_obj_set_style_border_side(c->hdr, LV_BORDER_SIDE_BOTTOM, 0);
-    lv_obj_set_scrollable(c->hdr, false);
 
-    c->hdr_left = fk_lbl(c->hdr, "🔒 FIDO2 隔离态", fk_ftitle(13), FK_ACCENT, 0);
+    c->hdr_left = fk_lbl(c->hdr, "🔒 FIDO2+HID 隔离", fk_ftitle(12), FK_ACCENT, 0);
     lv_obj_align(c->hdr_left, LV_ALIGN_LEFT_MID, pad_x, 0);
 
-    c->hdr_right = fk_lbl(c->hdr, "", fk_fbody(11), FK_TEXT_SEC, 0);
+    c->hdr_right = fk_lbl(c->hdr, "", fk_fbody(11), FK_AMBER, 0);
     lv_obj_align(c->hdr_right, LV_ALIGN_RIGHT_MID, -pad_x, 0);
 
-    /* Body Container */
+    /* Main Content Area (y=44..590, full 546px height) */
     c->body = lv_obj_create(c->root);
     lv_obj_remove_style_all(c->body);
-    lv_obj_set_pos(c->body, 0, hdr_h + 2 * sc);
-    lv_obj_set_size(c->body, W, H - hdr_h - ftr_h - 4 * sc);
+    lv_obj_set_pos(c->body, 0, body_y);
+    lv_obj_set_size(c->body, W, body_h);
     lv_obj_set_style_pad_hor(c->body, pad_x, 0);
-    lv_obj_set_style_pad_ver(c->body, 10 * sc, 0);
-    lv_obj_set_style_pad_row(c->body, 8 * sc, 0);
+    lv_obj_set_style_pad_ver(c->body, 2 * sc, 0);
+    lv_obj_set_style_pad_row(c->body, 7 * sc, 0);
     lv_obj_set_flex_flow(c->body, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_scrollable(c->body, false);
 
-    /* Footer */
-    lv_obj_t *ftr = lv_obj_create(c->root);
-    lv_obj_remove_style_all(ftr);
+    /* Bottom Pinned 4-Key Physical Navigation Capsule Bar (y=594..640, h=46px) */
+    lv_obj_t *ftr = fk_box(c->root, W, ftr_h, FK_BG_HDR, 0, 0, 0);
     lv_obj_set_pos(ftr, 0, H - ftr_h);
-    lv_obj_set_size(ftr, W, ftr_h);
-    lv_obj_set_style_bg_color(ftr, lv_color_hex(FK_BG_HDR), 0);
-    lv_obj_set_style_bg_opa(ftr, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(ftr, lv_color_hex(FK_BORDER), 0);
     lv_obj_set_style_border_width(ftr, sc, 0);
     lv_obj_set_style_border_side(ftr, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_flex_flow(ftr, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(ftr, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_scrollable(ftr, false);
-    c->ftr_lbl = fk_lbl(ftr, "", fk_fbody(12), FK_TEXT_SEC, 0);
+    lv_obj_set_flex_align(ftr, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_hor(ftr, 8 * sc, 0);
 
-    /* Top-most Full-Screen Physical Key Confirmation Modal */
-    c->confirm_overlay = lv_obj_create(c->root);
-    lv_obj_remove_style_all(c->confirm_overlay);
+    int cap_w = (W - 16 * sc - 18 * sc) / 4; /* ~81px @ 360px */
+    int cap_h = 34 * sc;
+    for (int i = 0; i < 4; i++) {
+        c->nav_caps[i] = fk_box(ftr, cap_w, cap_h, FK_BG_CARD, FK_BORDER, sc, 9 * sc);
+        lv_obj_set_flex_flow(c->nav_caps[i], LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(c->nav_caps[i], LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        c->nav_lbls[i] = fk_lbl(c->nav_caps[i], "", fk_ftitle(12), FK_TEXT_PRI, 0);
+    }
+
+    /* Floating Toast Banner (pinned above bottom nav bar) */
+    c->toast_box = fk_box(c->root, W - 24 * sc, 40 * sc, FK_GREEN_BG, FK_GREEN, 2 * sc, 10 * sc);
+    lv_obj_set_pos(c->toast_box, 12 * sc, H - ftr_h - 48 * sc);
+    lv_obj_set_flex_flow(c->toast_box, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(c->toast_box, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    c->toast_lbl = fk_lbl(c->toast_box, "", fk_ftitle(13), FK_GREEN, 0);
+    lv_obj_set_hidden(c->toast_box, true);
+
+    /* Full-Screen Top-most Anti-Phishing Physical Confirmation Modal (0..640px) */
+    c->confirm_overlay = fk_box(c->root, W, H, 0x040810U, 0, 0, 0);
     lv_obj_set_pos(c->confirm_overlay, 0, 0);
-    lv_obj_set_size(c->confirm_overlay, W, H);
-    lv_obj_set_style_bg_color(c->confirm_overlay, lv_color_hex(0x050911U), 0);
-    lv_obj_set_style_bg_opa(c->confirm_overlay, 240, 0);
-    lv_obj_set_style_pad_hor(c->confirm_overlay, pad_x, 0);
-    lv_obj_set_style_pad_ver(c->confirm_overlay, 48 * sc, 0);
-    lv_obj_set_style_pad_row(c->confirm_overlay, 12 * sc, 0);
+    lv_obj_set_style_bg_opa(c->confirm_overlay, 246, 0);
     lv_obj_set_flex_flow(c->confirm_overlay, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(c->confirm_overlay, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_scrollable(c->confirm_overlay, false);
+    lv_obj_set_flex_align(c->confirm_overlay, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_hor(c->confirm_overlay, pad_x, 0);
+    lv_obj_set_style_pad_top(c->confirm_overlay, 36 * sc, 0);
+    lv_obj_set_style_pad_bottom(c->confirm_overlay, 26 * sc, 0);
     lv_obj_set_hidden(c->confirm_overlay, true);
 
     int cw = W - pad_x * 2;
-    lv_obj_t *mcard = fk_card(c->confirm_overlay, cw, FK_BG_CARD_ALT, FK_AMBER, sc);
-    lv_obj_set_style_border_width(mcard, 2 * sc, 0);
-    lv_obj_set_style_pad_ver(mcard, 16 * sc, 0);
-    lv_obj_set_style_pad_row(mcard, 10 * sc, 0);
+    c->confirm_card = fk_box(c->confirm_overlay, cw, 432 * sc, FK_BG_CARD_ALT, FK_AMBER, 3 * sc, 16 * sc);
+    lv_obj_set_flex_flow(c->confirm_card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(c->confirm_card, LV_FLEX_ALIGN_SPACE_AROUND, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_hor(c->confirm_card, 16 * sc, 0);
+    lv_obj_set_style_pad_ver(c->confirm_card, 18 * sc, 0);
 
-    c->confirm_op_lbl = fk_lbl(mcard, "物理密钥操作确认", fk_ftitle(16), FK_AMBER, cw - 24 * sc);
-    c->confirm_rp_lbl = fk_lbl(mcard, "example.com", fk_ftitle(20), FK_TEXT_PRI, cw - 24 * sc);
-    c->confirm_user_lbl = fk_lbl(mcard, "", fk_fbody(13), FK_TEXT_SEC, cw - 24 * sc);
-    c->confirm_cd_lbl = fk_lbl(mcard, "等待实体按键确认：25 秒", fk_fbody(12), FK_ACCENT, cw - 24 * sc);
+    fk_lbl(c->confirm_card, "🔒 硬件防钓鱼物理确认", fk_ftitle(14), FK_CYAN, 0);
+    c->confirm_op_lbl = fk_lbl(c->confirm_card, "网站登录验证", fk_ftitle(22), FK_AMBER, cw - 32 * sc);
 
-    c->confirm_cd_max_w = cw - 24 * sc;
-    lv_obj_t *cd_tr = lv_obj_create(mcard);
-    lv_obj_remove_style_all(cd_tr);
-    lv_obj_set_size(cd_tr, c->confirm_cd_max_w, 10 * sc);
-    lv_obj_set_style_bg_color(cd_tr, lv_color_hex(FK_BG_MAIN), 0);
-    lv_obj_set_style_bg_opa(cd_tr, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(cd_tr, 5 * sc, 0);
+    /* Standalone large domain verification box (24px bold rp_id) */
+    lv_obj_t *rp_box = fk_box(c->confirm_card, cw - 32 * sc, 118 * sc, FK_BG_HDR, FK_ACCENT, 2 * sc, 12 * sc);
+    lv_obj_set_flex_flow(rp_box, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(rp_box, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_hor(rp_box, 12 * sc, 0);
+    lv_obj_set_style_pad_row(rp_box, 6 * sc, 0);
+    fk_lbl(rp_box, "请核对当前请求站点域名", fk_fbody(11), FK_TEXT_MUTED, 0);
+    c->confirm_rp_lbl = fk_lbl(rp_box, "example.com", fk_ftitle(24), FK_TEXT_PRI, cw - 56 * sc);
 
-    c->confirm_cd_fill = lv_obj_create(cd_tr);
-    lv_obj_remove_style_all(c->confirm_cd_fill);
-    lv_obj_set_size(c->confirm_cd_fill, c->confirm_cd_max_w, 10 * sc);
-    lv_obj_set_style_bg_color(c->confirm_cd_fill, lv_color_hex(FK_AMBER), 0);
-    lv_obj_set_style_bg_opa(c->confirm_cd_fill, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(c->confirm_cd_fill, 5 * sc, 0);
+    c->confirm_user_lbl = fk_lbl(c->confirm_card, "", fk_fbody(14), FK_TEXT_PRI, cw - 32 * sc);
+    c->confirm_badge_lbl = fk_lbl(c->confirm_card, "", fk_fbody(11), FK_CYAN, cw - 32 * sc);
 
-    lv_obj_t *ok_box = fk_card(c->confirm_overlay, cw, FK_GREEN_BG, FK_GREEN, sc);
-    fk_lbl(ok_box, "按 KEY3 实体键：确认同意授权", fk_ftitle(15), FK_GREEN, cw - 24 * sc);
-    lv_obj_t *no_box = fk_card(c->confirm_overlay, cw, FK_RED_BG, FK_RED, sc);
-    fk_lbl(no_box, "按 KEY4 实体键：拒绝取消", fk_ftitle(14), FK_RED, cw - 24 * sc);
+    lv_obj_t *cd_wrap = lv_obj_create(c->confirm_card);
+    lv_obj_remove_style_all(cd_wrap);
+    lv_obj_set_size(cd_wrap, cw - 32 * sc, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(cd_wrap, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(cd_wrap, 6 * sc, 0);
+    lv_obj_set_scrollable(cd_wrap, false);
 
-    /* Choose initial screen: Unlock if vault exists, else First-Boot Wizard */
+    c->confirm_cd_lbl = fk_lbl(cd_wrap, "剩余确认时间：25 秒", fk_fbody(12), FK_AMBER, cw - 32 * sc);
+    c->confirm_cd_max_w = cw - 32 * sc;
+    lv_obj_t *cd_tr = fk_box(cd_wrap, c->confirm_cd_max_w, 12 * sc, FK_BG_MAIN, 0, 0, 6 * sc);
+    c->confirm_cd_fill = fk_box(cd_tr, c->confirm_cd_max_w, 12 * sc, FK_AMBER, 0, 0, 6 * sc);
+
+    /* Bottom oversized side-by-side physical confirmation blocks */
+    lv_obj_t *brow = lv_obj_create(c->confirm_overlay);
+    lv_obj_remove_style_all(brow);
+    lv_obj_set_size(brow, cw, 118 * sc);
+    lv_obj_set_flex_flow(brow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(brow, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_scrollable(brow, false);
+
+    int b_w = (cw - 12 * sc) / 2;
+    lv_obj_t *ok_b = fk_box(brow, b_w, 114 * sc, FK_GREEN_BG, FK_GREEN, 2 * sc, 14 * sc);
+    lv_obj_set_flex_flow(ok_b, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(ok_b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(ok_b, 6 * sc, 0);
+    fk_lbl(ok_b, "KEY3", fk_ftitle(22), FK_GREEN, 0);
+    fk_lbl(ok_b, "确认放行", fk_ftitle(15), FK_TEXT_PRI, 0);
+
+    lv_obj_t *no_b = fk_box(brow, b_w, 114 * sc, FK_RED_BG, FK_RED, 2 * sc, 14 * sc);
+    lv_obj_set_flex_flow(no_b, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(no_b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(no_b, 6 * sc, 0);
+    fk_lbl(no_b, "KEY4", fk_ftitle(22), FK_RED, 0);
+    fk_lbl(no_b, "拒绝取消", fk_ftitle(15), FK_TEXT_PRI, 0);
+
+    /* Initial view: Unlock PIN Pad if vault exists, else First-Boot Setup Wizard */
     c->last_activity_us = bsp_timer_get_us64();
     if (fido_vault_exists(FIDO_VAULT_DEFAULT_PATH)) {
         fk_enter_pin_view(c, FK_PIN_UNLOCK);
@@ -2013,7 +2800,7 @@ int app_fido_key_main(void)
     fk_render_view(c);
     lv_timer_handler();
 
-    /* Main LVGL & input loop */
+    /* Main Event & Refresh Loop */
     while (c->running && !hal_freertos_stop_requested()) {
         hal_input_event_t ev;
         while (hal_input_next_event(&input, &ev)) {
@@ -2031,7 +2818,7 @@ int app_fido_key_main(void)
             c->last_tick_us = now;
             fk_update_header(c);
 
-            /* 3-minute idle auto-lock when unlocked and not in confirmation modal */
+            /* 3-minute idle auto-lock */
             if (c->vault.unlocked && !c->confirm_active &&
                 (now - c->last_activity_us) >= FK_IDLE_LOCK_US) {
                 xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
@@ -2040,19 +2827,20 @@ int app_fido_key_main(void)
                 mbedtls_platform_zeroize(c->rec_text, sizeof(c->rec_text));
                 fk_clear_all_pin_drafts(c);
                 fk_enter_pin_view(c, FK_PIN_UNLOCK);
-                snprintf(c->pin_err, sizeof(c->pin_err), "3 分钟无操作，已自动锁定并清零内存");
+                fk_str_copy(c->pin_err, sizeof(c->pin_err), "3 分钟无操作，已自动锁定并清零内存");
                 fk_render_view(c);
             }
 
             if (c->view == FK_VIEW_TOTP) {
                 fk_update_totp_live(c);
             } else if (c->view == FK_VIEW_STANDBY && c->standby_usb_lbl) {
+                bool uok = usb_service_is_configured();
                 lv_label_set_text(c->standby_usb_lbl,
-                                  usb_service_is_configured()
-                                  ? "USB 状态：纯 CTAPHID 已连接主机"
-                                  : "USB 状态：请将通行证插入电脑/手机 USB");
+                                  uok ? "● USB 复合 HID 已枚举 (CTAPHID + Boot 键盘)"
+                                      : "○ 请将通行证通过 USB-C 插入电脑或手机");
+                lv_obj_set_style_text_color(c->standby_usb_lbl, lv_color_hex(uok ? FK_TEXT_PRI : FK_AMBER), 0);
                 if (c->standby_rp_lbl && c->last_rp_id[0]) {
-                    char lrp[96];
+                    char lrp[112];
                     snprintf(lrp, sizeof(lrp), "上次认证域名：%s", c->last_rp_id);
                     lv_label_set_text(c->standby_rp_lbl, lrp);
                 }
@@ -2063,7 +2851,7 @@ int app_fido_key_main(void)
         vTaskDelay(pdMS_TO_TICKS(16));
     }
 
-    /* Unified secure teardown: stop worker -> zeroize vault & RAM -> restore USB -> unlock Air-Gap */
+    /* Unified secure teardown: stop worker -> zeroize RAM -> restore USB -> release Air-Gap */
     c->stop_req = true;
     if (c->confirm_active) {
         c->confirm_result = 1; /* DENY */
