@@ -15,15 +15,11 @@ DECL_BLOB(blob_top_left_rect)
 DECL_BLOB(blob_top_left_rhodes)
 DECL_BLOB(blob_top_right_arrow)
 DECL_BLOB(blob_top_right_bar)
-DECL_BLOB(blob_fb_rhine_epconfig)
-DECL_BLOB(blob_fb_rhine_intro_png)
-DECL_BLOB(blob_fb_rhine_loop_mp4)
 DECL_BLOB(blob_fb_prts_epconfig)
-DECL_BLOB(blob_fb_prts_intro_png)
+DECL_BLOB(blob_fb_prts_intro_jpg)
+DECL_BLOB(blob_fb_prts_glitch_jpg)
+DECL_BLOB(blob_fb_prts_intro_mp4)
 DECL_BLOB(blob_fb_prts_loop_mp4)
-DECL_BLOB(blob_fb_endfield_epconfig)
-DECL_BLOB(blob_fb_endfield_intro_png)
-DECL_BLOB(blob_fb_endfield_loop_mp4)
 DECL_BLOB(blob_font_bebas)
 #endif
 DECL_BLOB(blob_font_fa)
@@ -64,19 +60,17 @@ static const romfs_desc_t s_descs[] = {
     { "/root/res/top_left_rhodes.png", blob_top_left_rhodes_start, blob_top_left_rhodes_end },
     { "/root/res/top_right_arrow.png", blob_top_right_arrow_start, blob_top_right_arrow_end },
     { "/root/res/top_right_bar.png",   blob_top_right_bar_start,   blob_top_right_bar_end },
-    { "/root/res/fallback_rhine/epconfig.json",    blob_fb_rhine_epconfig_start,    blob_fb_rhine_epconfig_end },
-    { "/root/res/fallback_rhine/intro.png",        blob_fb_rhine_intro_png_start,   blob_fb_rhine_intro_png_end },
-    { "/root/res/fallback_rhine/loop.mp4",         blob_fb_rhine_loop_mp4_start,    blob_fb_rhine_loop_mp4_end },
+    /* Built-in lightweight default fallback pack (PRTS) */
     { "/root/res/fallback_prts/epconfig.json",     blob_fb_prts_epconfig_start,     blob_fb_prts_epconfig_end },
-    { "/root/res/fallback_prts/intro.png",         blob_fb_prts_intro_png_start,    blob_fb_prts_intro_png_end },
+    { "/root/res/fallback_prts/intro.jpg",         blob_fb_prts_intro_jpg_start,    blob_fb_prts_intro_jpg_end },
+    { "/root/res/fallback_prts/pr_glitch.jpg",     blob_fb_prts_glitch_jpg_start,   blob_fb_prts_glitch_jpg_end },
+    { "/root/res/fallback_prts/intro.mp4",         blob_fb_prts_intro_mp4_start,    blob_fb_prts_intro_mp4_end },
     { "/root/res/fallback_prts/loop.mp4",          blob_fb_prts_loop_mp4_start,     blob_fb_prts_loop_mp4_end },
-    { "/root/res/fallback_endfield/epconfig.json", blob_fb_endfield_epconfig_start, blob_fb_endfield_epconfig_end },
-    { "/root/res/fallback_endfield/intro.png",     blob_fb_endfield_intro_png_start,blob_fb_endfield_intro_png_end },
-    { "/root/res/fallback_endfield/loop.mp4",      blob_fb_endfield_loop_mp4_start, blob_fb_endfield_loop_mp4_end },
-    /* Legacy default fallback path -> Rhine Lab */
-    { "/root/res/fallback/epconfig.json",          blob_fb_rhine_epconfig_start,    blob_fb_rhine_epconfig_end },
-    { "/root/res/fallback/intro.png",              blob_fb_rhine_intro_png_start,   blob_fb_rhine_intro_png_end },
-    { "/root/res/fallback/loop.mp4",               blob_fb_rhine_loop_mp4_start,    blob_fb_rhine_loop_mp4_end },
+    { "/root/res/fallback/epconfig.json",          blob_fb_prts_epconfig_start,     blob_fb_prts_epconfig_end },
+    { "/root/res/fallback/intro.jpg",              blob_fb_prts_intro_jpg_start,    blob_fb_prts_intro_jpg_end },
+    { "/root/res/fallback/pr_glitch.jpg",          blob_fb_prts_glitch_jpg_start,   blob_fb_prts_glitch_jpg_end },
+    { "/root/res/fallback/intro.mp4",              blob_fb_prts_intro_mp4_start,    blob_fb_prts_intro_mp4_end },
+    { "/root/res/fallback/loop.mp4",               blob_fb_prts_loop_mp4_start,     blob_fb_prts_loop_mp4_end },
     { "/usr/share/fonts/epass/BebasNeue.otf",                      blob_font_bebas_start, blob_font_bebas_end },
 #endif
     { "/usr/share/fonts/epass/Font-Awesome-7-Free-Solid-900.otf",  blob_font_fa_start,    blob_font_fa_end },

@@ -535,10 +535,13 @@ static void render_page(qs_ctx_t *ctx)
 static void finish_onboarding(qs_ctx_t *ctx)
 {
     syscfg_data_t *cfg = vfs_get_syscfg();
+    uint8_t th = cfg ? cfg->ui_theme : 0U;
     if (cfg && cfg->onboarding_done == 0U) {
         cfg->onboarding_done = 1U;
         (void)vfs_save_syscfg();
     }
+    extern void epass_play_theme_launch_anim(uint8_t theme_id);
+    epass_play_theme_launch_anim(th);
     ctx->running = false;
 }
 

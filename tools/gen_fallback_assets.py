@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""Generate 3 theme-linked HD topographic standby fallback packs for ArkEPass RTOS:
-  - assets/fallback/rhine/{intro.png, loop.mp4, epconfig.json}
-  - assets/fallback/prts/{intro.png, loop.mp4, epconfig.json}
-  - assets/fallback/endfield/{intro.png, loop.mp4, epconfig.json}
+"""Generate 6 canon external theme packs under assets/theme_packs/<id>/ AND
+the lightweight built-in default PRTS fallback pack under assets/fallback/prts/.
 
-Each pack is supersampled 4x at 1440x2560 -> 360x640 via LANCZOS, with a seamless
-3-second (90 frames @ 30fps) H.264 Constrained Baseline Level 3.1 yuv420p loop.mp4
-compatible with Allwinner F1C100s/F1C200s Cedrus hardware decoding.
+Each external theme pack under assets/theme_packs/{rhine,prts,endfield,starrail,zzz,genshin}/ contains:
+  - intro.jpg        (360x640, JPEG Q90)
+  - easter_egg.jpg   (360x640, JPEG Q88 character flash easter egg; PRTS also keeps pr_glitch.jpg)
+  - intro.mp4        (one-time theme launch animation, H.264 Constrained Baseline L3.1 yuv420p 30fps)
+  - loop.mp4         (seamless standby loop, H.264 Constrained Baseline L3.1 yuv420p 30fps)
+  - epconfig.json    (v1 config with intro.enabled=false and transition_in -> easter_egg.jpg)
+  - theme.json       (metadata: id, name, theme_index, easter_egg_name)
+
+Only assets/fallback/prts/{epconfig.json, intro.jpg, pr_glitch.jpg, intro.mp4, loop.mp4} is kept
+for built-in firmware ROMFS to save > 1.0 MiB of SPI-NAND slot space.
 """
 import json
 import math
@@ -14,381 +19,80 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 REPO = Path(__file__).resolve().parent.parent
-OUT_ROOT = REPO / "assets" / "fallback"
+SRC_ROOT = REPO / "assets" / "fallback_src"
+PACKS_ROOT = REPO / "assets" / "theme_packs"
+FALLBACK_ROOT = REPO / "assets" / "fallback"
 
 FONT_DISPLAY = str(REPO / "assets" / "fonts" / "BebasNeue.otf")
-FONT_SANS = str(REPO / "assets" / "fonts" / "SourceHanSansSC-Regular-opt.otf")
 
-THEMES = {
-    "rhine": {
-        "uuid": "3de46ad7-11a1-4eda-bb64-a692f5873a01",
-        "op_name": "待机 · 莱茵生命",
-        "op_desc": "莱茵生命主题高清待机空素材",
-        "bg_hex": "#F3EDE2",
-        "tag": "RHINE LAB // 01",
-        "bg": (243, 237, 226),          # Warm Ivory Paper
-        "map_bg": (235, 228, 214),
-        "dot": (196, 186, 169),
-        "contour_minor": (184, 173, 155),
-        "contour_major": (138, 126, 108),
-        "frame_line": (150, 138, 120),
-        "accent": (232, 114, 42),       # Rhine Solar Orange
-        "accent2": (58, 106, 140),      # Lab Steel Blue
-        "title": (20, 19, 15),          # Deep Ink
-        "sub": (96, 89, 78),
-        "hatch": (188, 176, 158),
-    },
-    "prts": {
-        "uuid": "3de46ad7-11a1-4eda-bb64-a692f5873a02",
-        "op_name": "待机 · PRTS",
-        "op_desc": "明日方舟 PRTS 主题高清待机空素材",
-        "bg_hex": "#0A0D13",
-        "tag": "PRTS // TERMINAL",
-        "bg": (11, 15, 22),
-        "map_bg": (14, 22, 30),
-        "dot": (42, 62, 82),
-        "contour_minor": (38, 66, 86),
-        "contour_major": (68, 122, 152),
-        "frame_line": (58, 92, 118),
-        "accent": (35, 173, 229),       # Rhodes Cyan
-        "accent2": (255, 161, 31),      # Arknights Amber
-        "title": (236, 243, 250),
-        "sub": (132, 156, 178),
-        "hatch": (46, 66, 86),
-    },
-    "endfield": {
-        "uuid": "3de46ad7-11a1-4eda-bb64-a692f5873a03",
-        "op_name": "待机 · 终末地",
-        "op_desc": "终末地主题高清待机空素材",
-        "bg_hex": "#111215",
-        "tag": "ENDFIELD // IND",
-        "bg": (17, 18, 21),
-        "map_bg": (23, 25, 30),
-        "dot": (54, 58, 66),
-        "contour_minor": (52, 56, 64),
-        "contour_major": (92, 98, 110),
-        "frame_line": (82, 88, 98),
-        "accent": (255, 230, 0),        # Endfield Industrial Yellow
-        "accent2": (242, 244, 248),     # Steel White
-        "title": (244, 246, 249),
-        "sub": (146, 152, 164),
-        "hatch": (70, 74, 82),
-    },
-}
+ORIG_DIR = REPO / "third_party" / "drm_app_neo" / "assets" / "fallback"
+ORIG_INTRO_PNG = ORIG_DIR / "intro.png"
+ORIG_INTRO_MP4 = ORIG_DIR / "intro.mp4"
+ORIG_LOOP_MP4 = ORIG_DIR / "loop_1.mp4"
+ORIG_PR_GLITCH = ORIG_DIR / "pr_glitch.jpg"
+
+W, H = 360, 640
 
 
-def field_val(nx: float, ny: float) -> float:
-    """Smooth multi-peak topographic elevation field (deterministic, organic contours)."""
-    v = 0.0
-    peaks = [
-        (0.74, 0.27, 0.24, 1.35),
-        (0.24, 0.60, 0.22, 1.15),
-        (0.68, 0.72, 0.26, 1.05),
-        (0.18, 0.24, 0.19, 0.72),
-        (0.86, 0.56, 0.17, 0.65),
-        (0.45, 0.44, 0.20, -0.58),
-    ]
-    for px, py, sigma, amp in peaks:
-        dx = (nx - px) * 0.92
-        dy = (ny - py) * 1.45
-        v += amp * math.exp(-(dx * dx + dy * dy) / (2.0 * sigma * sigma))
-    v += 0.14 * math.sin(nx * 5.2 + ny * 3.1) * math.cos(ny * 4.4 - nx * 2.0)
-    v += 0.06 * math.sin(nx * 11.0 - ny * 7.5)
-    return v
-
-
-def draw_contours(draw: ImageDraw.ImageDraw, W: int, H: int, theme: dict):
-    """Marching-squares contour renderer on a fine grid for razor-sharp anti-aliased contours."""
-    cols, rows = 96, 170
-    cw = W / cols
-    ch = H / rows
-    grid = [[field_val(c / cols, r / rows) for c in range(cols + 1)] for r in range(rows + 1)]
-
-    levels = [i * 0.068 for i in range(-6, 22)]
-    for li, lv in enumerate(levels):
-        is_major = (li % 4 == 0)
-        color = theme["contour_major"] if is_major else theme["contour_minor"]
-        width = 3 if is_major else 2
-
-        for r in range(rows):
-            y0 = r * ch
-            y1 = (r + 1) * ch
-            row0 = grid[r]
-            row1 = grid[r + 1]
-            for c in range(cols):
-                v00 = row0[c]
-                v10 = row0[c + 1]
-                v11 = row1[c + 1]
-                v01 = row1[c]
-                idx = (1 if v00 >= lv else 0) | (2 if v10 >= lv else 0) | (4 if v11 >= lv else 0) | (8 if v01 >= lv else 0)
-                if idx == 0 or idx == 15:
-                    continue
-                x0 = c * cw
-                x1 = (c + 1) * cw
-
-                def interp(xa, ya, va, xb, yb, vb):
-                    d = vb - va
-                    t = 0.5 if abs(d) < 1e-9 else (lv - va) / d
-                    t = max(0.0, min(1.0, t))
-                    return (xa + t * (xb - xa), ya + t * (yb - ya))
-
-                pts = []
-                if (v00 >= lv) != (v10 >= lv):
-                    pts.append(interp(x0, y0, v00, x1, y0, v10))
-                if (v10 >= lv) != (v11 >= lv):
-                    pts.append(interp(x1, y0, v10, x1, y1, v11))
-                if (v11 >= lv) != (v01 >= lv):
-                    pts.append(interp(x1, y1, v11, x0, y1, v01))
-                if (v01 >= lv) != (v00 >= lv):
-                    pts.append(interp(x0, y1, v01, x0, y0, v00))
-
-                if len(pts) == 2:
-                    draw.line([pts[0], pts[1]], fill=color, width=width)
-                elif len(pts) == 4:
-                    draw.line([pts[0], pts[1]], fill=color, width=width)
-                    draw.line([pts[2], pts[3]], fill=color, width=width)
-
-
-def render_base_4x(name: str, theme: dict) -> Image.Image:
-    """Render 1440x2560 (4x SSAA for 360x640) static base image."""
-    W, H = 1440, 2560
-    img = Image.new("RGB", (W, H), theme["map_bg"])
-    draw = ImageDraw.Draw(img)
-
-    # 1. Tactical fine dot grid
-    step = 28
-    dot_c = theme["dot"]
-    for y in range(step, H, step):
-        for x in range(step, W, step):
-            draw.rectangle([x - 1, y - 1, x + 1, y + 1], fill=dot_c)
-
-    # Subtle technical crosshair coordinates
-    for cy in (int(H * 0.36), int(H * 0.68)):
-        for cx in (int(W * 0.25), int(W * 0.75)):
-            draw.line([(cx - 14, cy), (cx + 14, cy)], fill=theme["frame_line"], width=2)
-            draw.line([(cx, cy - 14), (cx, cy + 14)], fill=theme["frame_line"], width=2)
-
-    # 2. Razor-sharp marching-squares topographic contour lines
-    draw_contours(draw, W, H, theme)
-
-    # 3. Chamfered Top & Bottom HUD Frame Mask
-    top_poly = [
-        (0, 0), (W, 0),
-        (W, 148), (int(W * 0.56), 148),
-        (int(W * 0.44), 296), (0, 296),
-    ]
-    draw.polygon(top_poly, fill=theme["bg"])
-    draw.line([(0, 296), (int(W * 0.44), 296), (int(W * 0.56), 148), (W, 148)], fill=theme["frame_line"], width=4)
-    draw.line([(int(W * 0.43), 278), (int(W * 0.50), 192)], fill=theme["accent"], width=5)
-
-    bot_poly = [
-        (0, H), (W, H),
-        (W, H - 320), (int(W * 0.64), H - 320),
-        (int(W * 0.52), H - 156), (0, H - 156),
-    ]
-    draw.polygon(bot_poly, fill=theme["bg"])
-    draw.line([(0, H - 156), (int(W * 0.52), H - 156), (int(W * 0.64), H - 320), (W, H - 320)], fill=theme["frame_line"], width=4)
-    draw.line([(int(W * 0.58), H - 270), (int(W * 0.65), H - 336), (int(W * 0.96), H - 336)], fill=theme["accent"], width=5)
-
-    # 4. Waypoint A -> 45-deg tactical route -> Target Reticle B
-    wp_a = (int(W * 0.21), int(H * 0.29))
-    wp_b = (int(W * 0.78), int(H * 0.52))
-    route = [
-        (wp_a[0] + 46, wp_a[1]),
-        (int(W * 0.36), wp_a[1]),
-        (int(W * 0.62), wp_b[1]),
-        (wp_b[0] - 46, wp_b[1]),
-    ]
-    draw.line(route, fill=theme["contour_major"], width=4)
-
-    r_a = 38
-    draw.ellipse([wp_a[0] - r_a, wp_a[1] - r_a, wp_a[0] + r_a, wp_a[1] + r_a], outline=theme["accent2"], width=4)
-    draw.line([(wp_a[0], wp_a[1] - 18), (wp_a[0], wp_a[1] + 10)], fill=theme["accent2"], width=4)
-    draw.polygon([(wp_a[0], wp_a[1] + 2), (wp_a[0] - 14, wp_a[1] + 20), (wp_a[0] + 14, wp_a[1] + 20)], outline=theme["accent2"], width=3)
-
-    bx, by = wp_b
-    br, bl = 30, 14
-    for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
-        cx, cy = bx + sx * br, by + sy * br
-        draw.line([(cx, cy), (cx - sx * bl, cy)], fill=theme["accent"], width=5)
-        draw.line([(cx, cy), (cx, cy - sy * bl)], fill=theme["accent"], width=5)
-    draw.rectangle([bx - 8, by - 8, bx + 8, by + 8], fill=theme["accent"])
-
-    # North pointer top-right of map
-    nx, ny = int(W * 0.89), int(H * 0.175)
-    draw.polygon([(nx, ny - 36), (nx + 24, ny + 26), (nx, ny + 10), (nx - 24, ny + 26)], outline=theme["title"], width=4)
-
-    # 5. Top-left Logo: ARKEPASS + RTOS badge + circuit trace
-    f_brand_big = ImageFont.truetype(FONT_DISPLAY, 122)
-    f_brand_sub = ImageFont.truetype(FONT_DISPLAY, 50)
-    f_micro = ImageFont.truetype(FONT_DISPLAY, 38)
-    f_map_lbl = ImageFont.truetype(FONT_DISPLAY, 30)
-    f_standby = ImageFont.truetype(FONT_DISPLAY, 54)
-    f_cn_wait = ImageFont.truetype(FONT_SANS, 96)
-
-    draw.text((wp_a[0] + 50, wp_a[1] - 46), "WP-01 // EL.640M", font=f_map_lbl, fill=theme["sub"])
-    draw.text((wp_b[0] - 246, wp_b[1] + 42), "TGT-02 // SEC-04", font=f_map_lbl, fill=theme["sub"])
-
-    draw.rectangle([60, 82, 74, 206], fill=theme["accent"])
-    tx0, ty0 = 96, 86
-    draw.text((tx0, ty0), "ARKEPASS", font=f_brand_big, fill=theme["title"])
-    bbox = draw.textbbox((tx0, ty0), "ARKEPASS", font=f_brand_big)
-    badge_x0 = bbox[2] + 18
-    badge_y0 = bbox[1] + 4
-    rb = draw.textbbox((0, 0), "RTOS", font=f_brand_sub)
-    bw = (rb[2] - rb[0]) + 28
-    bh = (rb[3] - rb[1]) + 18
-    draw.rectangle([badge_x0, badge_y0, badge_x0 + bw, badge_y0 + bh], fill=theme["accent"])
-    rtos_fg = theme["bg"] if name != "rhine" else (255, 255, 255)
-    draw.text((badge_x0 + 14 - rb[0], badge_y0 + 9 - rb[1]), "RTOS", font=f_brand_sub, fill=rtos_fg)
-    draw.line([(96, 226), (bbox[2] - 20, 226), (bbox[2] + 6, 202), (badge_x0 + bw - 14, 202)], fill=theme["accent"], width=4)
-    draw.ellipse([badge_x0 + bw - 14, 194, badge_x0 + bw + 2, 210], outline=theme["accent"], width=4)
-
-    # Top-right micro circuit & tag
-    draw.line([(int(W * 0.68), 64), (int(W * 0.77), 64), (int(W * 0.79), 44), (int(W * 0.94), 44)], fill=theme["frame_line"], width=3)
-    draw.text((int(W * 0.68), 76), theme["tag"], font=f_micro, fill=theme["sub"])
-    for k in range(3):
-        x0 = W - 180 + k * 34
-        c = theme["accent"] if k == 2 else theme["hatch"]
-        draw.polygon([(x0, 118), (x0 + 18, 118), (x0 + 30, 86), (x0 + 12, 86)], fill=c)
-
-    # 6. Bottom-right STANDBY // NO ASSET + 等待素材
-    draw.text((int(W * 0.64), H - 284), "STANDBY // NO ASSET", font=f_standby, fill=theme["accent"])
-    draw.text((int(W * 0.64), H - 210), "等待素材", font=f_cn_wait, fill=theme["title"])
-
-    # Bottom-left diagonal tactical stripes + micro hint
-    for k in range(4):
-        x0 = 64 + k * 42
-        c = theme["accent"] if k == 0 else theme["hatch"]
-        draw.polygon([(x0, H - 70), (x0 + 22, H - 70), (x0 + 40, H - 114), (x0 + 18, H - 114)], fill=c)
-    draw.line([(64, H - 42), (W - 64, H - 42)], fill=theme["frame_line"], width=2)
-    draw.text((260, H - 106), "CONNECT EPM / WEBUSB", font=f_micro, fill=theme["sub"])
-
-    return img
-
-
-def render_anim_frame(base_rgba: Image.Image, theme: dict, frame_idx: int, total_frames: int) -> bytes:
-    """Overlay subtle seamless radar waypoint pulse + horizontal scan beam + signal bar motion at 360x640."""
-    W, H = 360, 640
-    t = frame_idx / float(total_frames)
-    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    od = ImageDraw.Draw(overlay)
-
-    acc = theme["accent"]
-    acc2 = theme["accent2"]
-    hatch = theme["hatch"]
-
-    # 1. Horizontal subtle scan beam sweeping through the middle map zone (seamless fade-in/out)
-    scan_y0 = int(H * 0.14)
-    scan_y1 = int(H * 0.80)
-    sy = scan_y0 + (scan_y1 - scan_y0) * t
-    edge_fade = math.sin(math.pi * t)
-    beam_a = int(28 * edge_fade)
-    if beam_a > 1:
-        for dy in range(-10, 11):
-            yy = int(sy) + dy
-            if scan_y0 <= yy <= scan_y1:
-                a = int(beam_a * max(0.0, 1.0 - abs(dy) / 11.0))
-                if a > 0:
-                    od.line([(0, yy), (W, yy)], fill=(acc[0], acc[1], acc[2], a), width=1)
-        od.line([(0, int(sy)), (W, int(sy))], fill=(acc[0], acc[1], acc[2], min(64, beam_a * 2)), width=1)
-
-    # 2. Waypoint A (top-left) & Target Reticle B (lower-right) breathing radar rings
-    wp_a = (int(W * 0.21), int(H * 0.29))
-    wp_b = (int(W * 0.78), int(H * 0.52))
-
-    # Expanding ring on Waypoint B (target)
-    r_b = 10.0 + 26.0 * t
-    a_b = int(170 * (1.0 - t) * math.sin(math.pi * min(1.0, t * 1.4)))
-    if a_b > 2:
-        od.ellipse([wp_b[0] - r_b, wp_b[1] - r_b, wp_b[0] + r_b, wp_b[1] + r_b],
-                   outline=(acc[0], acc[1], acc[2], a_b), width=2)
-
-    # Offset-phase expanding ring on Waypoint A
-    t2 = (t + 0.5) % 1.0
-    r_a = 10.0 + 20.0 * t2
-    a_a = int(140 * (1.0 - t2) * math.sin(math.pi * min(1.0, t2 * 1.4)))
-    if a_a > 2:
-        od.ellipse([wp_a[0] - r_a, wp_a[1] - r_a, wp_a[0] + r_a, wp_a[1] + r_a],
-                   outline=(acc2[0], acc2[1], acc2[2], a_a), width=1)
-
-    # Core breathing glow on Waypoint B
-    core_a = int(45 + 75 * (0.5 + 0.5 * math.sin(2.0 * math.pi * t)))
-    od.rectangle([wp_b[0] - 3, wp_b[1] - 3, wp_b[0] + 3, wp_b[1] + 3],
-                 fill=(acc[0], acc[1], acc[2], core_a))
-
-    # 3. Signal bars micro-animation (top-right 3 bars + bottom-left 4 bars)
-    active_tr = int(t * 3.0) % 3
-    for k in range(3):
-        x0 = (1440 - 180 + k * 34) / 4.0
-        col = acc if k == active_tr else hatch
-        od.polygon([(x0, 118 / 4.0), (x0 + 18 / 4.0, 118 / 4.0),
-                    (x0 + 30 / 4.0, 86 / 4.0), (x0 + 12 / 4.0, 86 / 4.0)],
-                   fill=(col[0], col[1], col[2], 255))
-
-    active_bl = int(t * 4.0) % 4
-    for k in range(4):
-        x0 = (64 + k * 42) / 4.0
-        col = acc if k == active_bl else hatch
-        od.polygon([(x0, (2560 - 70) / 4.0), (x0 + 22 / 4.0, (2560 - 70) / 4.0),
-                    (x0 + 40 / 4.0, (2560 - 114) / 4.0), (x0 + 18 / 4.0, (2560 - 114) / 4.0)],
-                   fill=(col[0], col[1], col[2], 255))
-
-    comp = Image.alpha_composite(base_rgba, overlay).convert("RGB")
-    return comp.tobytes()
-
-
-def generate_pack(name: str, theme: dict):
-    out_dir = OUT_ROOT / name
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    img_4x = render_base_4x(name, theme)
-    img_1x = img_4x.resize((360, 640), Image.Resampling.LANCZOS)
-
-    # 1. intro.png (24-bit truecolor RGB PNG, lossless colors & crisp vector edges)
-    intro_path = out_dir / "intro.png"
-    img_1x.save(intro_path, "PNG", optimize=True, compress_level=9)
-
-    # 2. loop.mp4 (3s, 90 frames @ 30fps, 360x640, H.264 Constrained Baseline L3.1 yuv420p)
-    loop_path = out_dir / "loop.mp4"
-    total_frames = 90
-    base_rgba = img_1x.convert("RGBA")
-
-    ffmpeg_bin = shutil.which("ffmpeg") or shutil.which("ffmpeg.exe")
-    if not ffmpeg_bin:
+def find_ffmpeg() -> str:
+    ff = shutil.which("ffmpeg") or shutil.which("ffmpeg.exe")
+    if not ff:
         raise FileNotFoundError("ffmpeg / ffmpeg.exe not found in PATH")
-    rel_loop = os.path.relpath(loop_path, REPO).replace("\\", "/")
+    return ff
 
+
+def ease_out_cubic(x: float) -> float:
+    x = max(0.0, min(1.0, x))
+    return 1.0 - (1.0 - x) ** 3
+
+
+def ease_in_out(x: float) -> float:
+    x = max(0.0, min(1.0, x))
+    return 0.5 - 0.5 * math.cos(math.pi * x)
+
+
+def encode_raw_frames(out_mp4: Path, frame_iter, crf: int = 24, gop: int = 90) -> None:
+    ff = find_ffmpeg()
+    rel_out = os.path.relpath(out_mp4, REPO).replace("\\", "/")
     cmd = [
-        ffmpeg_bin, "-y", "-loglevel", "error",
-        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "360x640", "-r", "30", "-i", "-",
+        ff, "-y", "-loglevel", "error",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", "30", "-i", "-",
         "-c:v", "libx264",
         "-profile:v", "baseline", "-level:v", "3.1",
         "-pix_fmt", "yuv420p",
-        "-crf", "24",
+        "-crf", str(crf),
         "-preset", "slow",
-        "-g", "90", "-bf", "0",
+        "-g", str(gop), "-bf", "0",
         "-movflags", "+faststart",
-        rel_loop,
+        rel_out,
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, cwd=str(REPO))
     assert proc.stdin is not None
-    for f in range(total_frames):
-        proc.stdin.write(render_anim_frame(base_rgba, theme, f, total_frames))
+    for raw in frame_iter:
+        proc.stdin.write(raw)
     proc.stdin.close()
     rc = proc.wait()
     if rc != 0:
-        raise RuntimeError(f"ffmpeg failed for {name} (rc={rc})")
+        raise RuntimeError(f"ffmpeg failed for {out_mp4} (rc={rc})")
 
-    # 3. epconfig.json (v1 schema, fade 180ms with intro.png, no pr_glitch.jpg or intro.mp4)
+
+def write_epconfig(
+    out_dir: Path,
+    uuid: str,
+    name: str,
+    desc: str,
+    bg_hex: str = "#000000",
+    trans_img: str = "easter_egg.jpg",
+    trans_dur: int = 200000,
+) -> Path:
     cfg = {
         "version": 1,
-        "uuid": theme["uuid"],
-        "name": theme["op_name"],
-        "description": theme["op_desc"],
+        "uuid": uuid,
+        "name": name,
+        "description": desc,
         "screen": "360x640",
         "intro": {
             "enabled": False,
@@ -399,25 +103,563 @@ def generate_pack(name: str, theme: dict):
         "transition_in": {
             "type": "fade",
             "options": {
-                "duration": 180000,
-                "background_color": theme["bg_hex"],
-                "image": "intro.png",
+                "duration": trans_dur,
+                "background_color": bg_hex,
+                "image": trans_img,
             },
         },
     }
-    cfg_path = out_dir / "epconfig.json"
-    cfg_path.write_text(json.dumps(cfg, ensure_ascii=False, indent=4) + "\n", encoding="utf-8")
+    p = out_dir / "epconfig.json"
+    p.write_text(json.dumps(cfg, ensure_ascii=False, indent=4) + "\n", encoding="utf-8")
+    return p
+
+
+def write_theme_meta(out_dir: Path, theme_id: str, name: str, theme_index: int, egg_name: str) -> Path:
+    meta = {
+        "id": theme_id,
+        "name": name,
+        "theme_index": theme_index,
+        "easter_egg_name": egg_name,
+    }
+    p = out_dir / "theme.json"
+    p.write_text(json.dumps(meta, ensure_ascii=False, indent=4) + "\n", encoding="utf-8")
+    return p
+
+
+# ============================================================================
+# 1. PRTS (100% original dark-teal topographic assets + logo patch + Priestess egg)
+# ============================================================================
+
+def build_prts_logo_overlay_360() -> Image.Image:
+    orig = Image.open(ORIG_INTRO_PNG).convert("RGB")
+    w2, h2 = 720, 1280
+    orig_2x = orig.resize((w2, h2), Image.Resampling.LANCZOS)
+    patch_src = orig_2x.crop((320, 14, 420, 62))
+
+    ov_2x = Image.new("RGBA", (w2, h2), (0, 0, 0, 0))
+    tile_w, tile_h = 284, 118
+    patch_canvas = Image.new("RGBA", (tile_w, tile_h), (0, 0, 0, 255))
+    patch_src_rgba = patch_src.convert("RGBA")
+    for py in range(0, tile_h, 48):
+        for px in range(0, tile_w, 100):
+            patch_canvas.paste(patch_src_rgba, (px, py))
+    ov_2x.paste(patch_canvas, (24, 14))
+
+    draw = ImageDraw.Draw(ov_2x)
+    f_big = ImageFont.truetype(FONT_DISPLAY, 72)
+    f_rtos = ImageFont.truetype(FONT_DISPLAY, 30)
+    accent_gold = (255, 224, 130, 255)
+    accent_cyan = (35, 173, 229, 255)
+
+    draw.rectangle([38, 36, 46, 108], fill=accent_gold)
+    tx, ty = 58, 36
+    draw.text((tx, ty), "ARKEPASS", font=f_big, fill=accent_gold)
+    bb = draw.textbbox((tx, ty), "ARKEPASS", font=f_big)
+    bx0 = bb[2] + 10
+    by0 = bb[1] + 2
+    rb = draw.textbbox((0, 0), "RTOS", font=f_rtos)
+    bw = (rb[2] - rb[0]) + 16
+    bh = (rb[3] - rb[1]) + 10
+    draw.rectangle([bx0, by0, bx0 + bw, by0 + bh], fill=accent_cyan)
+    draw.text((bx0 + 8 - rb[0], by0 + 5 - rb[1]), "RTOS", font=f_rtos, fill=(10, 14, 20, 255))
+    draw.line([(58, 120), (bb[2] - 8, 120), (bb[2] + 6, 106), (bx0 + bw - 8, 106)], fill=accent_gold, width=2)
+    draw.ellipse([bx0 + bw - 8, 101, bx0 + bw + 2, 111], outline=accent_gold, width=2)
+
+    return ov_2x.resize((W, H), Image.Resampling.LANCZOS)
+
+
+def generate_prts():
+    pack_dir = PACKS_ROOT / "prts"
+    pack_dir.mkdir(parents=True, exist_ok=True)
+    fb_dir = FALLBACK_ROOT / "prts"
+    fb_dir.mkdir(parents=True, exist_ok=True)
+
+    overlay = build_prts_logo_overlay_360()
+
+    # intro.jpg (Q=90)
+    orig_img = Image.open(ORIG_INTRO_PNG).convert("RGBA")
+    if orig_img.size != (W, H):
+        orig_img = orig_img.resize((W, H), Image.Resampling.LANCZOS)
+    prts_rgb = Image.alpha_composite(orig_img, overlay).convert("RGB")
+    intro_jpg = pack_dir / "intro.jpg"
+    prts_rgb.save(intro_jpg, "JPEG", quality=90, optimize=True)
+
+    # Preserve Priestess easter egg as both easter_egg.jpg and pr_glitch.jpg
+    egg_jpg = pack_dir / "easter_egg.jpg"
+    glitch_jpg = pack_dir / "pr_glitch.jpg"
+    shutil.copyfile(ORIG_PR_GLITCH, egg_jpg)
+    shutil.copyfile(ORIG_PR_GLITCH, glitch_jpg)
+
+    tmp_ov = pack_dir / "_tmp_logo_patch.png"
+    overlay.save(tmp_ov, "PNG")
+
+    ff = find_ffmpeg()
+    try:
+        for src_mp4, dst_name, crf in (
+            (ORIG_INTRO_MP4, "intro.mp4", 25),
+            (ORIG_LOOP_MP4, "loop.mp4", 25),
+        ):
+            dst_mp4 = pack_dir / dst_name
+            rel_src = os.path.relpath(src_mp4, REPO).replace("\\", "/")
+            rel_ov = os.path.relpath(tmp_ov, REPO).replace("\\", "/")
+            rel_dst = os.path.relpath(dst_mp4, REPO).replace("\\", "/")
+            cmd = [
+                ff, "-y", "-loglevel", "error",
+                "-i", rel_src,
+                "-i", rel_ov,
+                "-filter_complex", "[0:v]scale=360:640,fps=30[base];[base][1:v]overlay=0:0:format=auto[v]",
+                "-map", "[v]",
+                "-an",
+                "-c:v", "libx264",
+                "-profile:v", "baseline", "-level:v", "3.1",
+                "-pix_fmt", "yuv420p",
+                "-crf", str(crf),
+                "-preset", "slow",
+                "-g", "60", "-bf", "0",
+                "-movflags", "+faststart",
+                rel_dst,
+            ]
+            rc = subprocess.call(cmd, cwd=str(REPO))
+            if rc != 0:
+                raise RuntimeError(f"ffmpeg overlay failed for prts/{dst_name} (rc={rc})")
+    finally:
+        if tmp_ov.exists():
+            tmp_ov.unlink()
+
+    write_epconfig(
+        pack_dir,
+        uuid="3de46ad7-11a1-4eda-bb64-a692f5873a02",
+        name="待机 · PRTS",
+        desc="明日方舟 PRTS 主题高清待机空素材",
+        bg_hex="#000000",
+        trans_img="easter_egg.jpg",
+        trans_dur=200000,
+    )
+    write_theme_meta(pack_dir, "prts", "明日方舟 · PRTS", 1, "普瑞赛斯")
+
+    # Sync lightweight built-in ROMFS default PRTS pack to assets/fallback/prts/
+    for fname in ("intro.jpg", "pr_glitch.jpg", "intro.mp4", "loop.mp4"):
+        shutil.copyfile(pack_dir / fname, fb_dir / fname)
+    write_epconfig(
+        fb_dir,
+        uuid="3de46ad7-11a1-4eda-bb64-a692f5873a02",
+        name="待机 · PRTS",
+        desc="明日方舟 PRTS 主题高清待机空素材",
+        bg_hex="#000000",
+        trans_img="pr_glitch.jpg",
+        trans_dur=200000,
+    )
+    print(
+        f"[theme_packs/prts] intro.jpg={intro_jpg.stat().st_size} B, "
+        f"easter_egg.jpg={egg_jpg.stat().st_size} B, "
+        f"intro.mp4={(pack_dir/'intro.mp4').stat().st_size} B, "
+        f"loop.mp4={(pack_dir/'loop.mp4').stat().st_size} B"
+    )
+
+
+# ============================================================================
+# 2. Helper drawing primitives for the 5 canon source-image themes
+# ============================================================================
+
+def draw_4pt_star(od: ImageDraw.ImageDraw, cx: int, cy: int, r_long: float, r_short: float, rgba):
+    pts = [
+        (cx, cy - r_long),
+        (cx + r_short, cy - r_short),
+        (cx + r_long, cy),
+        (cx + r_short, cy + r_short),
+        (cx, cy + r_long),
+        (cx - r_short, cy + r_short),
+        (cx - r_long, cy),
+        (cx - r_short, cy - r_short),
+    ]
+    od.polygon(pts, fill=rgba)
+
+
+def draw_soft_hline(od: ImageDraw.ImageDraw, y: int, rgb, max_alpha: int, half_h: int = 8):
+    for dy in range(-half_h, half_h + 1):
+        yy = y + dy
+        if 0 <= yy < H:
+            a = int(max_alpha * max(0.0, 1.0 - abs(dy) / float(half_h + 1)))
+            if a > 0:
+                od.line([(0, yy), (W, yy)], fill=(rgb[0], rgb[1], rgb[2], a), width=1)
+
+
+# ============================================================================
+# 3. Theme-specific Intro (75f / 2.5s) & Loop (90f / 3.0s) generators
+# ============================================================================
+
+def gen_rhine_intro(base: Image.Image):
+    paper = Image.new("RGB", (W, H), (242, 236, 225))
+    orange = (232, 114, 42)
+    total = 75
+    for f in range(total):
+        t = f / float(total - 1)
+        if t < 0.72:
+            p = ease_out_cubic(t / 0.72)
+            scan_y = int(p * (H + 24)) - 12
+            frame = Image.blend(paper, base, 0.18 + 0.82 * min(1.0, t / 0.55))
+            if 0 < scan_y < H:
+                frame.paste(base.crop((0, 0, W, min(H, scan_y))), (0, 0))
+            ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            od = ImageDraw.Draw(ov)
+            fade = math.sin(math.pi * min(1.0, t / 0.72))
+            draw_soft_hline(od, scan_y, orange, int(135 * fade), half_h=12)
+            if 0 <= scan_y < H:
+                od.line([(0, scan_y), (W, scan_y)], fill=(232, 114, 42, int(235 * fade)), width=2)
+            frame = Image.alpha_composite(frame.convert("RGBA"), ov).convert("RGB")
+        else:
+            rem = (t - 0.72) / 0.28
+            frame = Image.blend(paper, base, 0.92 + 0.08 * ease_out_cubic(rem))
+        yield frame.tobytes()
+
+
+def gen_rhine_loop(base: Image.Image):
+    base_rgba = base.convert("RGBA")
+    orange = (232, 114, 42)
+    total = 90
+    for f in range(total):
+        t = f / float(total)
+        ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        od = ImageDraw.Draw(ov)
+        sy = int(105 + 415 * t)
+        fade = math.sin(math.pi * t)
+        draw_soft_hline(od, sy, orange, int(26 * fade), half_h=8)
+        r = 14 + 28 * t
+        ra = int(80 * (1.0 - t) * fade)
+        if ra > 2:
+            od.ellipse([180 - r, 295 - r, 180 + r, 295 + r], outline=(232, 114, 42, ra), width=1)
+        yield Image.alpha_composite(base_rgba, ov).convert("RGB").tobytes()
+
+
+def gen_endfield_intro(base: Image.Image):
+    bg_light = Image.new("RGB", (W, H), (236, 238, 241))
+    yellow = (255, 230, 0)
+    dark = (22, 24, 28)
+    total = 75
+    for f in range(total):
+        t = f / float(total - 1)
+        if t < 0.74:
+            p = ease_out_cubic(t / 0.74)
+            scan_y = int(p * H)
+            frame = Image.blend(bg_light, base, 0.15 + 0.30 * p)
+            if scan_y > 0:
+                frame.paste(base.crop((0, 0, W, min(H, scan_y))), (0, 0))
+            ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            od = ImageDraw.Draw(ov)
+            bar_h = int(20 * (1.0 - 0.55 * p))
+            if 0 <= scan_y < H + bar_h:
+                y0 = max(0, scan_y - bar_h // 2)
+                y1 = min(H, scan_y + bar_h // 2)
+                if y1 > y0:
+                    od.rectangle([0, y0, W, y1], fill=(yellow[0], yellow[1], yellow[2], 235))
+                    sh = int(f * 6) % 28
+                    for sx in range(-40 + sh, W + 40, 28):
+                        od.polygon([(sx, y0), (sx + 12, y0), (sx + 2, y1), (sx - 10, y1)],
+                                   fill=(dark[0], dark[1], dark[2], 210))
+            draw_soft_hline(od, scan_y, yellow, 90, half_h=10)
+            frame = Image.alpha_composite(frame.convert("RGBA"), ov).convert("RGB")
+        else:
+            frame = base
+        yield frame.tobytes()
+
+
+def gen_endfield_loop(base: Image.Image):
+    base_rgba = base.convert("RGBA")
+    yellow = (255, 230, 0)
+    total = 90
+    for f in range(total):
+        t = f / float(total)
+        pulse = 0.5 + 0.5 * math.sin(2.0 * math.pi * t)
+        ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        od = ImageDraw.Draw(ov)
+        r = 12 + 24 * t
+        ra = int(95 * (1.0 - t) * math.sin(math.pi * t))
+        if ra > 2:
+            od.ellipse([180 - r, 290 - r, 180 + r, 290 + r], outline=(yellow[0], yellow[1], yellow[2], ra), width=2)
+        na = int(65 + 145 * pulse)
+        od.rectangle([16, 16, 22, 22], fill=(yellow[0], yellow[1], yellow[2], na))
+        od.rectangle([W - 22, H - 22, W - 16, H - 16], fill=(yellow[0], yellow[1], yellow[2], na))
+        sy = int(90 + 440 * t)
+        draw_soft_hline(od, sy, yellow, int(22 * math.sin(math.pi * t)), half_h=6)
+        yield Image.alpha_composite(base_rgba, ov).convert("RGB").tobytes()
+
+
+def gen_starrail_intro(base: Image.Image):
+    dark_sky = Image.new("RGB", (W, H), (13, 19, 38))
+    gold = (230, 199, 117)
+    total = 75
+    for f in range(total):
+        t = f / float(total - 1)
+        bright_p = ease_out_cubic(min(1.0, t / 0.65))
+        frame = Image.blend(dark_sky, base, bright_p)
+        ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        od = ImageDraw.Draw(ov)
+        if t < 0.85:
+            sp = ease_out_cubic(t / 0.85)
+            fade = math.sin(math.pi * (t / 0.85))
+            cx = int(-100 + (W + 240) * sp)
+            cy = int(120 + 360 * sp)
+            for off in range(-28, 29, 3):
+                a = int(72 * fade * max(0.0, 1.0 - abs(off) / 30.0))
+                if a > 1:
+                    od.line([(cx - 180 + off, cy + 140), (cx + 180 + off, cy - 140)],
+                            fill=(gold[0], gold[1], gold[2], a), width=3)
+            draw_4pt_star(od, max(0, min(W - 1, cx)), max(0, min(H - 1, cy)),
+                          22 * fade, 4 * fade, (255, 244, 210, int(210 * fade)))
+        yield Image.alpha_composite(frame.convert("RGBA"), ov).convert("RGB").tobytes()
+
+
+def gen_starrail_loop(base: Image.Image):
+    base_rgba = base.convert("RGBA")
+    gold = (230, 199, 117)
+    stars = [
+        (56, 118, 0.0, 9.0),
+        (304, 154, 0.33, 8.0),
+        (78, 438, 0.66, 7.5),
+        (292, 472, 0.18, 8.5),
+        (182, 232, 0.50, 11.0),
+    ]
+    total = 90
+    for f in range(total):
+        t = f / float(total)
+        ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        od = ImageDraw.Draw(ov)
+        for sx, sy, ph, rmax in stars:
+            p = 0.5 + 0.5 * math.sin(2.0 * math.pi * (t + ph))
+            a = int(35 + 165 * (p ** 2))
+            r = rmax * (0.45 + 0.55 * p)
+            draw_4pt_star(od, sx, sy, r, max(1.5, r * 0.22), (gold[0], gold[1], gold[2], a))
+        beam_a = int(14 + 26 * (0.5 + 0.5 * math.sin(2.0 * math.pi * t)))
+        od.ellipse([110, 220, 250, 340], fill=(255, 236, 185, beam_a))
+        yield Image.alpha_composite(base_rgba, ov).convert("RGB").tobytes()
+
+
+def gen_zzz_intro(base: Image.Image):
+    black = Image.new("RGB", (W, H), (20, 21, 24))
+    r_ch, g_ch, b_ch = base.split()
+    total = 75
+    for f in range(total):
+        t = f / float(total - 1)
+        if t < 0.22:
+            p = ease_out_cubic(t / 0.22)
+            frame = black.copy()
+            d = ImageDraw.Draw(frame)
+            hw = int((W // 2) * p)
+            d.rectangle([W // 2 - hw, H // 2 - 2, W // 2 + hw, H // 2 + 2], fill=(245, 255, 230))
+            d.ellipse([W // 2 - 6, H // 2 - 6, W // 2 + 6, H // 2 + 6], fill=(200, 249, 0))
+        elif t < 0.55:
+            p = ease_out_cubic((t - 0.22) / 0.33)
+            hh = max(2, int((H // 2) * p))
+            frame = black.copy()
+            band = base.resize((W, hh * 2), Image.Resampling.BILINEAR)
+            frame.paste(band, (0, H // 2 - hh))
+            d = ImageDraw.Draw(frame)
+            d.line([(0, H // 2 - hh), (W, H // 2 - hh)], fill=(200, 249, 0), width=2)
+            d.line([(0, H // 2 + hh - 1), (W, H // 2 + hh - 1)], fill=(255, 90, 31), width=2)
+        elif t < 0.80:
+            p = (t - 0.55) / 0.25
+            shift = int(round(10 * (1.0 - p) * math.sin(p * math.pi * 5.0)))
+            if shift != 0:
+                rr = ImageChops.offset(r_ch, shift, 0)
+                bb = ImageChops.offset(b_ch, -shift, 0)
+                frame = Image.merge("RGB", (rr, g_ch, bb))
+            else:
+                frame = base.copy()
+        else:
+            frame = base
+        yield frame.tobytes()
+
+
+def gen_zzz_loop(base: Image.Image):
+    base_rgba = base.convert("RGBA")
+    acid_green = (200, 249, 0)
+    orange = (255, 90, 31)
+    total = 90
+    for f in range(total):
+        t = f / float(total)
+        ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        od = ImageDraw.Draw(ov)
+        sy = int(t * H)
+        draw_soft_hline(od, sy, acid_green, 22, half_h=9)
+        for y in range(0, H, 6):
+            od.line([(0, y), (W, y)], fill=(0, 0, 0, 14), width=1)
+        pulse = 0.5 + 0.5 * math.sin(2.0 * math.pi * t * 2.0)
+        ga = int(45 + 155 * (pulse ** 3))
+        od.rectangle([14, 14, 24, 18], fill=(acid_green[0], acid_green[1], acid_green[2], ga))
+        od.rectangle([W - 24, H - 18, W - 14, H - 14], fill=(orange[0], orange[1], orange[2], ga))
+        yield Image.alpha_composite(base_rgba, ov).convert("RGB").tobytes()
+
+
+def gen_genshin_intro(base: Image.Image):
+    moon = Image.new("RGB", (W, H), (245, 243, 238))
+    gold = (184, 152, 98)
+    total = 75
+    for f in range(total):
+        t = f / float(total - 1)
+        reveal = ease_in_out(min(1.0, max(0.0, (t - 0.10) / 0.72)))
+        frame = Image.blend(moon, base, reveal)
+        if t < 0.78:
+            p = t / 0.78
+            fade = math.sin(math.pi * p)
+            ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            od = ImageDraw.Draw(ov)
+            r_long = 24.0 + 175.0 * ease_out_cubic(p)
+            r_short = 5.0 + 22.0 * ease_out_cubic(p)
+            draw_4pt_star(od, W // 2, H // 2, r_long, r_short, (255, 252, 240, int(215 * fade)))
+            draw_4pt_star(od, W // 2, H // 2, r_long * 0.65, r_short * 0.65, (gold[0], gold[1], gold[2], int(165 * fade)))
+            frame = Image.alpha_composite(frame.convert("RGBA"), ov).convert("RGB")
+        yield frame.tobytes()
+
+
+def gen_genshin_loop(base: Image.Image):
+    base_rgba = base.convert("RGBA")
+    gold = (184, 152, 98)
+    pts = [
+        (W // 2, 210, 0.0, 12.0),
+        (72, 165, 0.25, 8.5),
+        (288, 185, 0.55, 8.5),
+        (86, 468, 0.78, 8.0),
+        (274, 456, 0.38, 8.0),
+    ]
+    total = 90
+    for f in range(total):
+        t = f / float(total)
+        ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        od = ImageDraw.Draw(ov)
+        for sx, sy, ph, rmax in pts:
+            p = 0.5 + 0.5 * math.sin(2.0 * math.pi * (t + ph))
+            a = int(28 + 150 * (p ** 2))
+            r = rmax * (0.5 + 0.5 * p)
+            draw_4pt_star(od, sx, sy, r, max(1.5, r * 0.22), (gold[0], gold[1], gold[2], a))
+        yield Image.alpha_composite(base_rgba, ov).convert("RGB").tobytes()
+
+
+IMAGE_THEMES = [
+    {
+        "key": "rhine",
+        "theme_index": 0,
+        "theme_name": "莱茵生命 · Rhine Lab",
+        "egg_name": "克丽斯腾",
+        "uuid": "3de46ad7-11a1-4eda-bb64-a692f5873a01",
+        "name": "待机 · 莱茵生命",
+        "desc": "莱茵生命主题高清待机空素材",
+        "intro_fn": gen_rhine_intro,
+        "loop_fn": gen_rhine_loop,
+        "intro_crf": 24,
+        "loop_crf": 24,
+    },
+    {
+        "key": "endfield",
+        "theme_index": 2,
+        "theme_name": "终末地 · Endfield",
+        "egg_name": "佩丽卡",
+        "uuid": "3de46ad7-11a1-4eda-bb64-a692f5873a03",
+        "name": "待机 · 终末地",
+        "desc": "终末地主题高清待机空素材",
+        "intro_fn": gen_endfield_intro,
+        "loop_fn": gen_endfield_loop,
+        "intro_crf": 24,
+        "loop_crf": 24,
+    },
+    {
+        "key": "starrail",
+        "theme_index": 3,
+        "theme_name": "崩坏·星穹铁道 · Star Rail",
+        "egg_name": "开拓星神",
+        "uuid": "3de46ad7-11a1-4eda-bb64-a692f5873a04",
+        "name": "待机 · 星穹铁道",
+        "desc": "星穹铁道主题高清待机空素材",
+        "intro_fn": gen_starrail_intro,
+        "loop_fn": gen_starrail_loop,
+        "intro_crf": 24,
+        "loop_crf": 24,
+    },
+    {
+        "key": "zzz",
+        "theme_index": 4,
+        "theme_name": "绝区零 · ZZZ",
+        "egg_name": "挽昼",
+        "uuid": "3de46ad7-11a1-4eda-bb64-a692f5873a05",
+        "name": "待机 · 绝区零",
+        "desc": "绝区零主题高清待机空素材",
+        "intro_fn": gen_zzz_intro,
+        "loop_fn": gen_zzz_loop,
+        "intro_crf": 25,
+        "loop_crf": 25,
+    },
+    {
+        "key": "genshin",
+        "theme_index": 5,
+        "theme_name": "原神 · Genshin",
+        "egg_name": "天理维系者",
+        "uuid": "3de46ad7-11a1-4eda-bb64-a692f5873a06",
+        "name": "待机 · 原神",
+        "desc": "原神主题高清待机空素材",
+        "intro_fn": gen_genshin_intro,
+        "loop_fn": gen_genshin_loop,
+        "intro_crf": 24,
+        "loop_crf": 24,
+    },
+]
+
+
+def generate_image_theme(spec: dict):
+    key = spec["key"]
+    src_path = SRC_ROOT / f"{key}.jpg"
+    egg_src = SRC_ROOT / f"{key}_egg.jpg"
+    if not src_path.exists():
+        raise FileNotFoundError(f"Missing archived source image: {src_path}")
+    if not egg_src.exists():
+        raise FileNotFoundError(f"Missing archived easter egg image: {egg_src}")
+
+    pack_dir = PACKS_ROOT / key
+    pack_dir.mkdir(parents=True, exist_ok=True)
+
+    base = Image.open(src_path).convert("RGB").resize((W, H), Image.Resampling.LANCZOS)
+    intro_jpg = pack_dir / "intro.jpg"
+    base.save(intro_jpg, "JPEG", quality=90, optimize=True)
+
+    egg_dst = pack_dir / "easter_egg.jpg"
+    egg_im = Image.open(egg_src).convert("RGB")
+    if egg_im.size != (W, H):
+        egg_im = egg_im.resize((W, H), Image.Resampling.LANCZOS)
+    egg_im.save(egg_dst, "JPEG", quality=88, optimize=True)
+
+    intro_mp4 = pack_dir / "intro.mp4"
+    loop_mp4 = pack_dir / "loop.mp4"
+    encode_raw_frames(intro_mp4, spec["intro_fn"](base), crf=spec["intro_crf"], gop=75)
+    encode_raw_frames(loop_mp4, spec["loop_fn"](base), crf=spec["loop_crf"], gop=90)
+
+    write_epconfig(
+        pack_dir,
+        uuid=spec["uuid"],
+        name=spec["name"],
+        desc=spec["desc"],
+        bg_hex="#000000",
+        trans_img="easter_egg.jpg",
+        trans_dur=200000,
+    )
+    write_theme_meta(pack_dir, key, spec["theme_name"], spec["theme_index"], spec["egg_name"])
 
     print(
-        f"[fallback/{name}] intro.png={intro_path.stat().st_size} B, "
-        f"loop.mp4={loop_path.stat().st_size} B, "
-        f"epconfig.json={cfg_path.stat().st_size} B"
+        f"[theme_packs/{key}] intro.jpg={intro_jpg.stat().st_size} B, "
+        f"easter_egg.jpg={egg_dst.stat().st_size} B, "
+        f"intro.mp4={intro_mp4.stat().st_size} B, "
+        f"loop.mp4={loop_mp4.stat().st_size} B"
     )
 
 
 def main():
-    for name, theme in THEMES.items():
-        generate_pack(name, theme)
+    # Clean redundant assets/fallback/<non-prts> directories so only PRTS stays in ROMFS tree
+    for stale_key in ("rhine", "endfield", "starrail", "zzz", "genshin"):
+        stale_dir = FALLBACK_ROOT / stale_key
+        if stale_dir.exists():
+            shutil.rmtree(stale_dir)
+            print(f"[clean] removed redundant {stale_dir}")
+
+    generate_prts()
+    for spec in IMAGE_THEMES:
+        generate_image_theme(spec)
 
 
 if __name__ == "__main__":

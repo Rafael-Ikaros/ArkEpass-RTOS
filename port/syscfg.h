@@ -50,7 +50,7 @@ typedef struct {
     uint8_t  boot_slot;
     uint8_t  boot_style;       /* 0 = Clean Logo + 18f fade; 1 = srgnboot BIOS + progress + 18f fade */
     int8_t   tz_offset_hours;  /* Soft clock TZ offset (-12..+14, default +8) */
-    uint8_t  ui_theme;         /* Next UI theme: 0 = 莱茵生命, 1 = 明日方舟 PRTS, 2 = 终末地 */
+    uint8_t  ui_theme;         /* Next UI theme: 0=rhine, 1=prts, 2=endfield, 3=starrail, 4=zzz, 5=genshin */
     uint8_t  onboarding_done;  /* 0 = launch quick_start tutorial on boot; 1 = completed/skipped */
     uint8_t  hw_configured;    /* 0 = factory universal boot (run HW/screen wizard); 1 = confirmed */
     uint8_t  boot_app;         /* 0 = none (menu), 1 = bambu_panel, 2 = usb_cast */

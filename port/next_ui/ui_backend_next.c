@@ -654,15 +654,133 @@ void ui_backend_no_overlay_set(bool v)
     settings_unlock(&g_settings);
     save_cfg_best_effort();
 }
+static bool s_pending_theme_launch_anim = false;
+static uint8_t s_pending_theme_launch_id = 0U;
+
+static bool theme_pack_file_exists(const char *fatfs_path)
+{
+    FILINFO fno;
+    return fatfs_path && fatfs_path[0] &&
+           (f_stat(fatfs_path, &fno) == FR_OK) && !(fno.fattrib & AM_DIR);
+}
+
+static const char *theme_id_for_index(uint8_t th)
+{
+    const char *tid = ui_theme_id((int)th);
+    return (tid && tid[0]) ? tid : "prts";
+}
+
 const char *prts_get_fallback_dir(void)
 {
-    uint8_t th = cfg_ptr()->ui_theme;
-    switch (th) {
-    case 1U:  return "/root/res/fallback_prts";
-    case 2U:  return "/root/res/fallback_endfield";
-    case 0U:
-    default:  return "/root/res/fallback_rhine";
+    static char s_fb_dir[96];
+    const char *tid = theme_id_for_index(cfg_ptr()->ui_theme);
+    char check[128];
+
+    /* 1. External theme pack on SPI-NAND (1:/themes/<id>/epconfig.json -> /mnt/epass-data/themes/<id>) */
+    snprintf(check, sizeof(check), "1:/themes/%s/epconfig.json", tid);
+    if (theme_pack_file_exists(check)) {
+        snprintf(s_fb_dir, sizeof(s_fb_dir), "/mnt/epass-data/themes/%s", tid);
+        return s_fb_dir;
     }
+    /* 2. External theme pack on TF/SD (0:/themes/<id>/epconfig.json -> /sd/themes/<id>) */
+    snprintf(check, sizeof(check), "0:/themes/%s/epconfig.json", tid);
+    if (theme_pack_file_exists(check)) {
+        snprintf(s_fb_dir, sizeof(s_fb_dir), "/sd/themes/%s", tid);
+        return s_fb_dir;
+    }
+    /* 3. Graceful built-in fallback (PRTS in ROMFS) */
+    return "/root/res/fallback";
+}
+
+bool ui_backend_consume_theme_launch_anim(uint8_t *out_theme_id)
+{
+    if (!s_pending_theme_launch_anim) {
+        return false;
+    }
+    s_pending_theme_launch_anim = false;
+    if (out_theme_id) {
+        *out_theme_id = s_pending_theme_launch_id;
+    }
+    return true;
+}
+
+void epass_play_theme_launch_anim(uint8_t theme_id)
+{
+#ifdef EPASS_BIGSCREEN_LITE
+    (void)theme_id;
+#else
+    extern mediaplayer_t g_mediaplayer;
+    extern bool hal_freertos_stop_requested(void);
+
+    /* Clear any pending flag so launch animation strictly plays once */
+    s_pending_theme_launch_anim = false;
+
+    const char *tid = theme_id_for_index(theme_id);
+    char path_buf[128];
+    char check[128];
+    const char *path = "/root/res/fallback/intro.mp4";
+    uint32_t dur_ms = 5700U; /* Built-in PRTS intro duration */
+
+    snprintf(check, sizeof(check), "1:/themes/%s/intro.mp4", tid);
+    if (theme_pack_file_exists(check)) {
+        snprintf(path_buf, sizeof(path_buf), "/mnt/epass-data/themes/%s/intro.mp4", tid);
+        path = path_buf;
+        dur_ms = (theme_id == 1U) ? 5700U : 2700U;
+    } else {
+        snprintf(check, sizeof(check), "0:/themes/%s/intro.mp4", tid);
+        if (theme_pack_file_exists(check)) {
+            snprintf(path_buf, sizeof(path_buf), "/sd/themes/%s/intro.mp4", tid);
+            path = path_buf;
+            dur_ms = (theme_id == 1U) ? 5700U : 2700U;
+        }
+    }
+
+    prts_t *prts = s_prts ? s_prts : &g_prts;
+    if (prts) {
+        atomic_store(&prts->is_auto_switch_blocked, 1);
+        if (prts->overlay) {
+            overlay_abort(prts->overlay);
+        }
+    }
+
+    /* Hide LVGL & overlay planes so the hardware video plane plays edge-to-edge */
+    bsp_disp_layer_enable(1, false);
+    bsp_disp_layer_enable(2, false);
+    mediaplayer_set_background_covered(&g_mediaplayer, false);
+    bsp_disp_video_enable(true);
+    bsp_disp_commit();
+
+    if (mediaplayer_play_video(&g_mediaplayer, path, false) == 0) {
+        uint32_t rev = cfg_ptr()->board_rev;
+        uint64_t start_us = bsp_timer_get_us64();
+        uint64_t end_us = start_us + (uint64_t)dur_ms * 1000ULL;
+        bool armed_skip = false;
+
+        while (bsp_timer_get_us64() < end_us && !hal_freertos_stop_requested()) {
+            epass_key_t k = bsp_lradc_poll_key(rev);
+            if (!armed_skip) {
+                if (k == EPASS_KEY_NONE && (bsp_timer_get_us64() - start_us) >= 180000ULL) {
+                    armed_skip = true;
+                }
+            } else if (k != EPASS_KEY_NONE) {
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
+        mediaplayer_stop(&g_mediaplayer);
+    }
+
+    if (prts) {
+        atomic_store(&prts->is_auto_switch_blocked, 0);
+        if (prts->using_fallback) {
+            prts_request_reload_assets(prts);
+        } else if (prts->operator_count > 0) {
+            int idx = prts->operator_index;
+            if (idx < 0 || idx >= prts->operator_count) idx = 0;
+            prts_request_set_operator(prts, idx);
+        }
+    }
+#endif
 }
 
 int  ui_backend_theme_get(void)        { return (int)cfg_ptr()->ui_theme; }
@@ -670,13 +788,20 @@ void ui_backend_theme_set(int id)
 {
     if (id < 0) id = 0;
     if (id >= ui_theme_count()) id = ui_theme_count() - 1;
+    uint8_t prev = cfg_ptr()->ui_theme;
     cfg_ptr()->ui_theme = (uint8_t)id;
     save_cfg_best_effort();
 #ifndef EPASS_BIGSCREEN_LITE
+    if ((uint8_t)id != prev) {
+        s_pending_theme_launch_anim = true;
+        s_pending_theme_launch_id = (uint8_t)id;
+    }
     prts_t *prts = s_prts ? s_prts : &g_prts;
     if (prts && prts->using_fallback) {
         prts_request_reload_assets(prts);
     }
+#else
+    (void)prev;
 #endif
 }
 

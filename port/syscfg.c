@@ -337,11 +337,29 @@ void syscfg_theme_splash_colors(uint8_t ui_theme, uint16_t *out_bg, uint16_t *ou
         text   = (uint16_t)(((0x14U >> 3) << 11) | ((0x13U >> 2) << 5) | (0x0FU >> 3));
         tag    = "RHINE LAB // 01";
         break;
-    case 2U: /* 终末地 · Endfield (碳黑底 + 工业黄 + 高亮白字) */
-        bg     = (uint16_t)(((0x11U >> 3) << 11) | ((0x12U >> 2) << 5) | (0x15U >> 3));
-        accent = (uint16_t)(((0xFFU >> 3) << 11) | ((0xE6U >> 2) << 5) | (0x00U >> 3));
-        text   = (uint16_t)(((0xF2U >> 3) << 11) | ((0xF4U >> 2) << 5) | (0xF8U >> 3));
+    case 2U: /* 终末地 · Endfield (浅色 3A 工程蓝图冷灰白 + 工程黄 + 碳黑字) */
+        bg     = (uint16_t)(((0xECU >> 3) << 11) | ((0xEEU >> 2) << 5) | (0xF1U >> 3));
+        accent = (uint16_t)(((0xE0U >> 3) << 11) | ((0xB8U >> 2) << 5) | (0x00U >> 3));
+        text   = (uint16_t)(((0x14U >> 3) << 11) | ((0x15U >> 2) << 5) | (0x18U >> 3));
         tag    = "ENDFIELD // IND";
+        break;
+    case 3U: /* 崩坏·星穹铁道 · Star Rail (星海深蓝 + 香槟星金 + 暖白字) */
+        bg     = (uint16_t)(((0x0DU >> 3) << 11) | ((0x13U >> 2) << 5) | (0x26U >> 3));
+        accent = (uint16_t)(((0xE6U >> 3) << 11) | ((0xC7U >> 2) << 5) | (0x75U >> 3));
+        text   = (uint16_t)(((0xF6U >> 3) << 11) | ((0xEEU >> 2) << 5) | (0xD8U >> 3));
+        tag    = "ASTRAL EXPRESS // 03";
+        break;
+    case 4U: /* 绝区零 · ZZZ (街潮碳黑 + 荧光酸绿 + 亮白字) */
+        bg     = (uint16_t)(((0x14U >> 3) << 11) | ((0x15U >> 2) << 5) | (0x18U >> 3));
+        accent = (uint16_t)(((0xC8U >> 3) << 11) | ((0xF9U >> 2) << 5) | (0x00U >> 3));
+        text   = (uint16_t)(((0xF6U >> 3) << 11) | ((0xF8U >> 2) << 5) | (0xF4U >> 3));
+        tag    = "NEW ERIDU // PROXY";
+        break;
+    case 5U: /* 原神 · Genshin (提瓦特月白 + 鎏金 + 墨褐字) */
+        bg     = (uint16_t)(((0xF5U >> 3) << 11) | ((0xF3U >> 2) << 5) | (0xEEU >> 3));
+        accent = (uint16_t)(((0xB8U >> 3) << 11) | ((0x98U >> 2) << 5) | (0x62U >> 3));
+        text   = (uint16_t)(((0x38U >> 3) << 11) | ((0x34U >> 2) << 5) | (0x2EU >> 3));
+        tag    = "TEYVAT // ARCHIVE";
         break;
     case 1U: /* 明日方舟 · PRTS (曜石黑 + 战术青 + 冷白字) */
     default:

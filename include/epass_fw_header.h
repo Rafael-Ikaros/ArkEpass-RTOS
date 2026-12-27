@@ -178,7 +178,8 @@ typedef struct {
     uint8_t  swap_br;        /* 0 or 1 */
     uint8_t  boot_mode;      /* EPASS_RAMFLASH_BOOT_* */
     uint8_t  brightness;     /* 1..9 (0 => default 6) */
-    uint8_t  reserved[31];
+    uint8_t  ui_theme;       /* 0..5 = preset theme; 0xFF = keep default (0) */
+    uint8_t  reserved[30];
     uint32_t crc32;          /* IEEE CRC32 of bytes [0 .. offsetof(crc32)) */
 } epass_ramflash_job_t;
 

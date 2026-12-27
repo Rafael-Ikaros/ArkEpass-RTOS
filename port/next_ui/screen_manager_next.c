@@ -457,6 +457,14 @@ void screen_show(screen_id_t id)
         ui_status_bar_next_refresh();
         load(SCREEN_SPINNER);
 #ifndef EPASS_BIGSCREEN_LITE
+        {
+            extern bool ui_backend_consume_theme_launch_anim(uint8_t *out_theme_id);
+            extern void epass_play_theme_launch_anim(uint8_t theme_id);
+            uint8_t anim_th = 0U;
+            if (ui_backend_consume_theme_launch_anim(&anim_th)) {
+                epass_play_theme_launch_anim(anim_th);
+            }
+        }
         lock_st.holding = false;
         lock_st.interrupted = false;
         lock_st.autolock_notice = false;

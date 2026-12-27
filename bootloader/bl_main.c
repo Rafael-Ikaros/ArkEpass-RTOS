@@ -847,6 +847,9 @@ static int bl_execute_ramflash_job(const epass_ramflash_job_t *job)
                 cfg.screen_type     = (job->screen_type <= EPASS_SCREEN_LCD10_SSD2828) ? job->screen_type : EPASS_SCREEN_LAOWU;
                 cfg.swap_br         = job->swap_br ? 1U : 0U;
                 cfg.brightness      = (job->brightness >= 1U && job->brightness <= 9U) ? (int32_t)job->brightness : 6;
+                if (job->ui_theme <= 5U) {
+                    cfg.ui_theme = job->ui_theme;
+                }
                 cfg.hw_configured   = (job->boot_mode >= EPASS_RAMFLASH_BOOT_QUICK_START) ? 1U : 0U;
                 cfg.onboarding_done = (job->boot_mode >= EPASS_RAMFLASH_BOOT_MAIN_SCREEN) ? 1U : 0U;
                 if (cfg.board_rev == EPASS_BOARD_REV_B0_1) {

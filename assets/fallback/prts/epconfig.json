@@ -13,9 +13,9 @@
     "transition_in": {
         "type": "fade",
         "options": {
-            "duration": 180000,
-            "background_color": "#0A0D13",
-            "image": "intro.png"
+            "duration": 200000,
+            "background_color": "#000000",
+            "image": "pr_glitch.jpg"
         }
     }
 }
