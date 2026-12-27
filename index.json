@@ -3,8 +3,8 @@
   "kind": "apps",
   "branch": "store-apps",
   "repo": "Rafael-Ikaros/ArkEpass-RTOS",
-  "generated_at": "2026-12-26T21:41:54Z",
-  "total": 12,
+  "generated_at": "2026-12-27T11:15:43Z",
+  "total": 13,
   "apps": [
     {
       "slug": "bambu_panel",
@@ -183,6 +183,30 @@
       "icon_path": "apps/image_viewer/icon.png",
       "icon_sha256": "4a63b3e515c4407580475288256312370aa4df11a36b6af5ce56336638f3c54f",
       "epapp_path": "apps/image_viewer/app.epapp",
+      "download_url": ""
+    },
+    {
+      "slug": "lilith_pet",
+      "name": "莉莉丝桌宠",
+      "desc": "60FPS Cedrus 硬解 Spine 互动桌宠，支持摸头、换姿态与动作点播",
+      "version": "1.4.0",
+      "author": "",
+      "category": "",
+      "homepage": "",
+      "min_fw_version": "",
+      "tags": [],
+      "entry": "app_lilith_pet_main",
+      "needs_file": false,
+      "exts": [],
+      "default_file": "",
+      "size": 58272,
+      "crc32": "0xd049e9c8",
+      "sha256": "5bb879ca25df65225afd3876602dcb9f9ad206e4206c291db04338a3b96eef94",
+      "manifest_path": "apps/lilith_pet/manifest.json",
+      "manifest_sha256": "89e0ea3fba4f6464bcae959841bc859ae00725e3eb00a28fa606fcdfed16201d",
+      "icon_path": "apps/lilith_pet/icon.png",
+      "icon_sha256": "100d0aa66e6a7adade96c5619f9ddb723f4ea84b9acfa3d9635d75b7a9c6fb7c",
+      "epapp_path": "apps/lilith_pet/app.epapp",
       "download_url": ""
     },
     {

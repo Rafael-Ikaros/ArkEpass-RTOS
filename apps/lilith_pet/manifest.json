@@ -1,0 +1,13 @@
+{
+  "slug": "lilith_pet",
+  "name": "莉莉丝桌宠",
+  "desc": "60FPS Cedrus 硬解 Spine 互动桌宠，支持摸头、换姿态与动作点播",
+  "version": "1.4.0",
+  "entry": "app_lilith_pet_main",
+  "needs_file": false,
+  "needs_dma": true,
+  "exts": [],
+  "default_file": "",
+  "size": 58272,
+  "crc32": "0xd049e9c8"
+}
