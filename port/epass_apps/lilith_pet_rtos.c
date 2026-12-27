@@ -2,13 +2,12 @@
  * ArkEPass RTOS Dynamic Native App (.epapp) — 莉莉丝互动桌宠完整版 (lilith_pet)
  *
  * Full-Featured 60.0 FPS Hardware Cedrus VE H.264 State-Machine Pet Engine
- * + LOV1 Real-Time Head-Tracked Accessory Overlay (Free Mix-and-Match):
- *   - Unified single-file lilith.lpack (up to 256 clips + LOV1 trailer) preferred,
- *     with full backward compatibility for modular packs/*.lpack directories
+ * (Plan A: Native Spine Zero-Clipping Base Pack + Hot-Swappable outfits/*.lpack):
+ *   - Unified base pack (lilith_base.lpack / lilith.lpack / packs/*.lpack) + up to 16
+ *     native zero-clipping outfit packs (outfits/*.lpack) hot-switched at runtime with
+ *     zero restart and race-free decoder pause/resume handoff
  *   - 5-slot Cedrus DPB + VSYNC-before-release-old-slot tear-free 60.0 fps
- *   - Per-frame head-pose handoff + fixed-point 16.16 affine ARGB8888 Porter-Duff
- *     SRC_OVER compositor (Hat x Glasses x Outfit x Sofa x Bedding)
- *   - Persistent FatFs save.dat v2 (affection, wardrobe, real-time hat+glasses, posture, settings)
+ *   - Persistent FatFs save.dat v3 (affection, active outfit pack, sofa/bedding, settings)
  *   - 16-step seamless action queue (15-act Opening Theater, 3-act Birthday,
  *     Afternoon Tea, full posture transition chains)
  *   - Posture-aware KEY1 interaction, idle Neglect Peek-a-Boo, Ambient drift,
@@ -43,10 +42,6 @@
 
 extern bool hal_freertos_stop_requested(void);
 extern syscfg_data_t *vfs_get_syscfg(void);
-extern unsigned char *stbi_load_from_memory(const unsigned char *buffer, int len,
-                                            int *x, int *y, int *channels_in_file,
-                                            int desired_channels);
-extern void stbi_image_free(void *retval_from_stbi_load);
 
 /* Avoid FatFs DIR vs POSIX DIR typedef clash while calling exported opendir/readdir/closedir */
 struct lp_dirent {
@@ -76,43 +71,6 @@ extern int               closedir(lp_posix_dir_t *dirp);
 #define LP_QUEUE_MAX        16
 #define LP_MAX_MENU_ITEMS   128
 
-#define LP_OV_CANVAS_MIN    32
-#define LP_OV_CANVAS_MAX    260
-
-/* 360-entry Q14 sine table: round(sin(deg * pi / 180) * 16384), zero libm dependency */
-static const int16_t s_sin_q14[360] = {
-    0,286,572,857,1143,1428,1713,1997,2280,2563,2845,3126,
-    3406,3686,3964,4240,4516,4790,5063,5334,5604,5872,6138,6402,
-    6664,6924,7182,7438,7692,7943,8192,8438,8682,8923,9162,9397,
-    9630,9860,10087,10311,10531,10749,10963,11174,11381,11585,11786,11982,
-    12176,12365,12551,12733,12911,13085,13255,13421,13583,13741,13894,14044,
-    14189,14330,14466,14598,14726,14849,14968,15082,15191,15296,15396,15491,
-    15582,15668,15749,15826,15897,15964,16026,16083,16135,16182,16225,16262,
-    16294,16322,16344,16362,16374,16382,16384,16382,16374,16362,16344,16322,
-    16294,16262,16225,16182,16135,16083,16026,15964,15897,15826,15749,15668,
-    15582,15491,15396,15296,15191,15082,14968,14849,14726,14598,14466,14330,
-    14189,14044,13894,13741,13583,13421,13255,13085,12911,12733,12551,12365,
-    12176,11982,11786,11585,11381,11174,10963,10749,10531,10311,10087,9860,
-    9630,9397,9162,8923,8682,8438,8192,7943,7692,7438,7182,6924,
-    6664,6402,6138,5872,5604,5334,5063,4790,4516,4240,3964,3686,
-    3406,3126,2845,2563,2280,1997,1713,1428,1143,857,572,286,
-    0,-286,-572,-857,-1143,-1428,-1713,-1997,-2280,-2563,-2845,-3126,
-    -3406,-3686,-3964,-4240,-4516,-4790,-5063,-5334,-5604,-5872,-6138,-6402,
-    -6664,-6924,-7182,-7438,-7692,-7943,-8192,-8438,-8682,-8923,-9162,-9397,
-    -9630,-9860,-10087,-10311,-10531,-10749,-10963,-11174,-11381,-11585,-11786,-11982,
-    -12176,-12365,-12551,-12733,-12911,-13085,-13255,-13421,-13583,-13741,-13894,-14044,
-    -14189,-14330,-14466,-14598,-14726,-14849,-14968,-15082,-15191,-15296,-15396,-15491,
-    -15582,-15668,-15749,-15826,-15897,-15964,-16026,-16083,-16135,-16182,-16225,-16262,
-    -16294,-16322,-16344,-16362,-16374,-16382,-16384,-16382,-16374,-16362,-16344,-16322,
-    -16294,-16262,-16225,-16182,-16135,-16083,-16026,-15964,-15897,-15826,-15749,-15668,
-    -15582,-15491,-15396,-15296,-15191,-15082,-14968,-14849,-14726,-14598,-14466,-14330,
-    -14189,-14044,-13894,-13741,-13583,-13421,-13255,-13085,-12911,-12733,-12551,-12365,
-    -12176,-11982,-11786,-11585,-11381,-11174,-10963,-10749,-10531,-10311,-10087,-9860,
-    -9630,-9397,-9162,-8923,-8682,-8438,-8192,-7943,-7692,-7438,-7182,-6924,
-    -6664,-6402,-6138,-5872,-5604,-5334,-5063,-4790,-4516,-4240,-3964,-3686,
-    -3406,-3126,-2845,-2563,-2280,-1997,-1713,-1428,-1143,-857,-572,-286,
-};
-
 typedef enum {
     LP_POSTURE_STAND        = 0,
     LP_POSTURE_SIT          = 1,
@@ -132,18 +90,17 @@ typedef enum {
 } lp_special_mode_t;
 
 typedef enum {
-    LP_MENU_CLOSED        = 0,
-    LP_MENU_ROOT          = 1, /* 6 main entries */
-    LP_MENU_CLOSET_CATS   = 2, /* Mix-and-match closet categories */
-    LP_MENU_CLOSET_ITEMS  = 3, /* Clip-based closet items (sofa/bedding/legacy) */
-    LP_MENU_OV_HATS       = 4, /* Real-time LOV1 hat overlay picker */
-    LP_MENU_OV_GLASSES    = 5, /* Real-time LOV1 glasses overlay picker */
-    LP_MENU_CLOSET_OUTFIT = 6, /* Main outfit toggle (casual / pajamas) */
-    LP_MENU_INTERACT      = 7, /* Interactions, emotions, walk, music */
-    LP_MENU_THEATER       = 8, /* Opening, birthday, dessert, shows */
-    LP_MENU_POSTURE       = 9, /* 5 postures + auto schedule */
-    LP_MENU_PROFILE       = 10, /* Affection, rank, pack/LOV1 stats, unlock_all */
-    LP_MENU_SETTINGS      = 11, /* Auto schedule, neglect, ambient, HUD */
+    LP_MENU_CLOSED         = 0,
+    LP_MENU_ROOT           = 1, /* 6 main entries */
+    LP_MENU_CLOSET_CATS    = 2, /* Wardrobe categories */
+    LP_MENU_CLOSET_OUTFITS = 3, /* Native zero-clipping outfits/*.lpack picker */
+    LP_MENU_CLOSET_ITEMS   = 4, /* Sofa / Bedding / legacy clip closet items */
+    LP_MENU_CLOSET_MAIN    = 5, /* Main outfit toggle (casual / pajamas) */
+    LP_MENU_INTERACT       = 6, /* Interactions, emotions, walk, music */
+    LP_MENU_THEATER        = 7, /* Opening, birthday, dessert, shows */
+    LP_MENU_POSTURE        = 8, /* 5 postures + auto schedule */
+    LP_MENU_PROFILE        = 9, /* Affection, rank, base + outfit stats, unlock_all */
+    LP_MENU_SETTINGS       = 10, /* Auto schedule, neglect, ambient, HUD */
 } lp_menu_page_t;
 
 typedef struct {
@@ -163,8 +120,7 @@ typedef struct {
     char     equipped_sofa_id[24];
     char     equipped_bedding_id[24];
     char     active_idle_id[24];
-    char     ov_hat_id[20];
-    char     ov_glasses_id[20];
+    char     active_outfit_file[32]; /* Persistent selected outfits/*.lpack filename */
     uint32_t checksum;
 } lilith_save_t;
 
@@ -176,28 +132,14 @@ typedef struct {
 typedef struct {
     uint8_t          pack_idx;
     lpk_clip_entry_t entry;
-    uint32_t         track_off; /* LOV1 per-frame lpk_head_pose_t[] offset (0 = none) */
 } lilith_clip_ref_t;
 
 typedef struct {
-    char            id[20];
-    int             w;
-    int             h;
-    int             pivot_x;
-    int             pivot_y;
-    uint32_t       *pixels;            /* Decoded straight ARGB8888 (A<<24|R<<16|G<<8|B) */
-    int             canvas_sz;         /* Tight circumcircle canvas width == height */
-    uint32_t       *canvas;            /* canvas_sz * canvas_sz ARGB8888 */
-    lv_image_dsc_t  dsc;
-    lpk_head_pose_t last_pose;         /* Last applied pose (for >=2 movement threshold) */
-    int16_t         last_rot_q4;       /* Last rasterized angle (for >=4 redraw threshold) */
-    uint32_t        last_eff_scale_q8; /* Last rasterized scale (for >=3 redraw threshold) */
-    int32_t         last_scr_x;
-    int32_t         last_scr_y;
-    bool            shown;
-    bool            dirty;
-    bool            img_bound;
-} lp_ov_loaded_t;
+    char     path[128];
+    char     filename[48];
+    char     pack_name[36];
+    uint32_t clip_count;
+} lilith_outfit_info_t;
 
 typedef struct {
     int16_t     clip_idx;
@@ -209,7 +151,7 @@ typedef struct {
 typedef struct {
     char    text[72];
     int16_t action;  /* Meaning depends on current menu page */
-    int16_t param;   /* Clip/sprite index or sub-action */
+    int16_t param;   /* Clip/outfit index or sub-action */
     uint8_t locked;
 } lp_menu_item_t;
 
@@ -287,59 +229,56 @@ static const struct {
 };
 
 typedef struct {
-    /* Pack & clip registry (supports single 256-clip pack + modular packs/) */
-    lilith_pack_info_t packs[LPK_MAX_PACKS];
-    uint32_t           pack_count;
-    lilith_clip_ref_t  clips[LPK_MAX_TOTAL_CLIPS];
-    uint32_t           clip_count;
-    char               save_dir[96];
+    /* Shared base pack snapshot (immutable after discovery) */
+    lilith_pack_info_t   base_packs[LPK_MAX_PACKS];
+    uint32_t             base_pack_count;
+    lilith_clip_ref_t    base_clips[LPK_MAX_TOTAL_CLIPS];
+    uint32_t             base_clip_count;
 
-    /* LOV1 / LOV2 real-time overlay sprite catalog */
-    bool               has_ov;
-    bool               ov_is_v2;
-    uint8_t            ov_pack_idx;
-    uint32_t           ov_sprite_count;
-    lpk_ov_sprite_t    ov_sprites[LPK_OV_MAX_SPRITES];
+    /* Active merged pack & clip table (base + active outfit override) */
+    lilith_pack_info_t   packs[LPK_MAX_PACKS + 1U];
+    uint32_t             pack_count;
+    lilith_clip_ref_t    clips[LPK_MAX_TOTAL_CLIPS];
+    uint32_t             clip_count;
 
-    /* Persistent save data */
-    lilith_save_t      save;
-    bool               save_dirty;
+    /* Discovered native zero-clipping outfits under outfits/*.lpack */
+    lilith_outfit_info_t outfits[LPK_MAX_OUTFITS];
+    uint32_t             outfit_count;
+    int                  active_outfit_idx; /* -1 = base default, >=0 = outfits[idx] */
 
-    /* Shared decoder/UI control & seamless queue (guarded by taskENTER_CRITICAL) */
-    atomic_int         stop_req;
-    atomic_int         idle_clip_idx;
-    atomic_int         cur_clip_idx;
-    atomic_uint        fps_x10;
-    atomic_int         dec_ready;
-    atomic_uint        lv_refr_period_ms;
+    char                 save_dir[96];
 
-    /* Per-frame dual-anchor pose published from decoder thread (guarded by brief critical section) */
-    lpk_dual_pose_t    shared_pose;
-    uint32_t           shared_pose_valid;
-    uint16_t           shared_vid_w;
-    uint16_t           shared_vid_h;
+    /* Persistent save data (v3) */
+    lilith_save_t        save;
+    bool                 save_dirty;
 
-    volatile int       req_pending;
-    int                req_clip_idx;
-    uint8_t            req_loop_mode;
-    lp_qstep_t         q_items[LP_QUEUE_MAX];
-    int                q_head;
-    int                q_tail;
-    volatile int       ui_step_notify;
-    int                ui_step_clip;
-    const char        *ui_step_quote;
-    volatile int       ui_returned_idle;
+    /* Shared decoder/UI control & seamless queue */
+    atomic_int           stop_req;
+    atomic_int           dec_pause_req; /* UI requests decoder pause during outfit swap */
+    atomic_int           dec_paused;    /* Decoder confirms fp closed & table untouched */
+    atomic_int           idle_clip_idx;
+    atomic_int           cur_clip_idx;
+    atomic_uint          fps_x10;
+    atomic_int           dec_ready;
 
-    TaskHandle_t       dec_task;
+    volatile int         req_pending;
+    int                  req_clip_idx;
+    uint8_t              req_loop_mode;
+    lp_qstep_t           q_items[LP_QUEUE_MAX];
+    int                  q_head;
+    int                  q_tail;
+    volatile int         ui_step_notify;
+    int                  ui_step_clip;
+    const char          *ui_step_quote;
+    volatile int         ui_returned_idle;
+
+    TaskHandle_t         dec_task;
 
     /* Cedrus decoder state (owned exclusively by dec_task) */
     FILE                *fp;
     int                  open_pack_idx;
     uint32_t            *cur_frame_lens;
     uint32_t             cur_frame_cap;
-    lpk_dual_pose_t     *cur_dual_poses;
-    uint32_t             cur_pose_cap;
-    bool                 cur_has_poses;
     bsp_cedrus_session_t cedrus;
     struct h264_parser   parser;
     struct h264_dpb      dpb;
@@ -352,79 +291,42 @@ typedef struct {
     int                  last_shown_slot;
 
     /* Display geometry */
-    uint32_t           scr_w;
-    uint32_t           scr_h;
-    int                sc;
-
-    /* UI-thread independent tight overlay slots (hat & glasses) */
-    lp_ov_loaded_t     ov_hat;
-    lp_ov_loaded_t     ov_glasses;
+    uint32_t             scr_w;
+    uint32_t             scr_h;
+    int                  sc;
 
     /* Interactive & state-machine fields (owned by UI thread) */
-    lp_posture_t       posture;
-    lp_special_mode_t  special_mode;
-    int                last_interact_clip;
-    int                last_sched_stage;
-    uint64_t           bubble_until_us;
-    uint64_t           last_key_us;
-    uint64_t           last_ambient_us;
-    uint64_t           ambient_interval_us;
-    uint64_t           last_sched_us;
-    uint32_t           rng;
+    lp_posture_t         posture;
+    lp_special_mode_t    special_mode;
+    int                  last_interact_clip;
+    int                  last_sched_stage;
+    uint64_t             bubble_until_us;
+    uint64_t             last_key_us;
+    uint64_t             last_ambient_us;
+    uint64_t             ambient_interval_us;
+    uint64_t             last_sched_us;
+    uint32_t             rng;
 
     /* 2-level menu state */
-    lp_menu_page_t     menu_page;
-    int                closet_cat_sel; /* 0=hat, 1=glasses, 2=sofa, 3=bedding, 4=all */
-    int                menu_sel;
-    int                menu_scroll;
-    int                menu_count;
-    lp_menu_item_t     menu_items[LP_MAX_MENU_ITEMS];
+    lp_menu_page_t       menu_page;
+    int                  closet_cat_sel; /* 0=hat, 1=glasses, 2=sofa, 3=bedding */
+    int                  menu_sel;
+    int                  menu_scroll;
+    int                  menu_count;
+    lp_menu_item_t       menu_items[LP_MAX_MENU_ITEMS];
 
     /* LVGL 9.6 UI objects */
-    lv_obj_t          *root;
-    lv_obj_t          *ov_gls_img;   /* Glasses layer (below hat, below HUD/bubble/menu) */
-    lv_obj_t          *ov_hat_img;   /* Hat layer (above glasses, below HUD/bubble/menu) */
-    lv_obj_t          *hud_pill;
-    lv_obj_t          *hud_lbl;
-    lv_obj_t          *bubble_card;
-    lv_obj_t          *bubble_lbl;
-    lv_obj_t          *menu_card;
-    lv_obj_t          *menu_title;
-    lv_obj_t          *menu_rows[LP_MENU_VISIBLE];
-    lv_obj_t          *menu_row_lbls[LP_MENU_VISIBLE];
-    lv_obj_t          *menu_hint;
+    lv_obj_t            *root;
+    lv_obj_t            *hud_pill;
+    lv_obj_t            *hud_lbl;
+    lv_obj_t            *bubble_card;
+    lv_obj_t            *bubble_lbl;
+    lv_obj_t            *menu_card;
+    lv_obj_t            *menu_title;
+    lv_obj_t            *menu_rows[LP_MENU_VISIBLE];
+    lv_obj_t            *menu_row_lbls[LP_MENU_VISIBLE];
+    lv_obj_t            *menu_hint;
 } lilith_ctx_t;
-
-static inline int lp_iabs(int v)
-{
-    return (v < 0) ? -v : v;
-}
-
-/* Pure integer square root (floor(sqrt(n))), zero libm dependency */
-static uint32_t lp_isqrt(uint32_t n)
-{
-    uint32_t x = n;
-    uint32_t c = 0U;
-    uint32_t d = 1U << 30;
-    while (d > x) d >>= 2;
-    while (d != 0U) {
-        if (x >= c + d) {
-            x -= c + d;
-            c = (c >> 1) + d;
-        } else {
-            c >>= 1;
-        }
-        d >>= 2;
-    }
-    return c;
-}
-
-/* Symmetric integer division rounding for both positive and negative numerators (den > 0) */
-static inline int64_t lp_div_round_i64(int64_t num, int64_t den)
-{
-    if (den <= 0LL) return 0LL;
-    return (num >= 0LL) ? ((num + (den >> 1)) / den) : ((num - (den >> 1)) / den);
-}
 
 static const lv_font_t *lp_font_title(int sz)
 {
@@ -521,380 +423,7 @@ static void lp_show_bubble(lilith_ctx_t *c, const char *text)
     c->bubble_until_us = bsp_timer_get_us64() + LP_BUBBLE_SHOW_US;
 }
 
-/* ---- LOV1 / LOV2 Dual-Anchor Overlay Loader & 2x2 Bilinear Fixed-Point Compositor ---- */
-
-static void lp_ov_free_slot(lp_ov_loaded_t *slot, lv_obj_t *img)
-{
-    if (img) {
-        lv_obj_set_hidden(img, true);
-    }
-    if (slot->pixels) {
-        free(slot->pixels);
-        slot->pixels = NULL;
-    }
-    if (slot->canvas) {
-        free(slot->canvas);
-        slot->canvas = NULL;
-    }
-    memset(&slot->dsc, 0, sizeof(slot->dsc));
-    slot->w = 0;
-    slot->h = 0;
-    slot->pivot_x = 0;
-    slot->pivot_y = 0;
-    slot->canvas_sz = 0;
-    slot->shown = false;
-    slot->dirty = false;
-    slot->img_bound = false;
-    slot->id[0] = '\0';
-}
-
-static int lp_ov_find_sprite_by_id(const lilith_ctx_t *c, const char *id)
-{
-    if (!c->has_ov || !id || !id[0]) return -1;
-    for (uint32_t i = 0; i < c->ov_sprite_count; i++) {
-        if (strcmp(c->ov_sprites[i].id, id) == 0) return (int)i;
-    }
-    return -1;
-}
-
-static bool lp_ov_load_sprite(lilith_ctx_t *c, int sprite_idx)
-{
-    if (!c->has_ov || sprite_idx < 0 || (uint32_t)sprite_idx >= c->ov_sprite_count) {
-        return false;
-    }
-    const lpk_ov_sprite_t *sp = &c->ov_sprites[sprite_idx];
-    bool is_gls = (sp->slot_type == LPK_OV_SLOT_GLASSES);
-    lp_ov_loaded_t *dst = is_gls ? &c->ov_glasses : &c->ov_hat;
-    lv_obj_t *img = is_gls ? c->ov_gls_img : c->ov_hat_img;
-    if (sp->data_size == 0U || sp->data_size > (256U * 1024U)) {
-        return false;
-    }
-
-    FILE *fp = fopen(c->packs[c->ov_pack_idx].path, "rb");
-    if (!fp) return false;
-
-    uint8_t *png_buf = (uint8_t *)malloc(sp->data_size);
-    if (!png_buf) {
-        fclose(fp);
-        return false;
-    }
-    bool ok_rd = (fseek(fp, (long)sp->data_offset, SEEK_SET) == 0 &&
-                  fread(png_buf, 1, sp->data_size, fp) == sp->data_size);
-    fclose(fp);
-    if (!ok_rd) {
-        free(png_buf);
-        return false;
-    }
-
-    int img_w = 0, img_h = 0, comp = 0;
-    unsigned char *rgba = stbi_load_from_memory(png_buf, (int)sp->data_size, &img_w, &img_h, &comp, 4);
-    free(png_buf);
-    if (!rgba || img_w <= 0 || img_h <= 0 || img_w > 512 || img_h > 512) {
-        if (rgba) stbi_image_free(rgba);
-        return false;
-    }
-
-    size_t npix = (size_t)img_w * (size_t)img_h;
-    uint32_t *argb = (uint32_t *)malloc(npix * sizeof(uint32_t));
-    if (!argb) {
-        stbi_image_free(rgba);
-        return false;
-    }
-    for (size_t i = 0; i < npix; i++) {
-        uint32_t r = rgba[i * 4U + 0U];
-        uint32_t g = rgba[i * 4U + 1U];
-        uint32_t b = rgba[i * 4U + 2U];
-        uint32_t a = rgba[i * 4U + 3U];
-        /* LVGL 9.6 ARGB8888 little-endian: memory [B, G, R, A] */
-        argb[i] = (a << 24) | (r << 16) | (g << 8) | b;
-    }
-    stbi_image_free(rgba);
-
-    /* Allocate tight circumcircle canvas sized strictly to this sprite */
-    uint32_t diag = lp_isqrt((uint32_t)(img_w * img_w + img_h * img_h)) * (uint32_t)(c->sc > 1 ? c->sc : 1);
-    int csz = (int)diag + 8;
-    if (csz < LP_OV_CANVAS_MIN) csz = LP_OV_CANVAS_MIN;
-    if (csz > LP_OV_CANVAS_MAX) csz = LP_OV_CANVAS_MAX;
-    size_t cbytes = (size_t)csz * (size_t)csz * sizeof(uint32_t);
-    uint32_t *canvas = (uint32_t *)calloc(1, cbytes);
-    if (!canvas) {
-        free(argb);
-        return false;
-    }
-
-    lp_ov_free_slot(dst, img);
-    snprintf(dst->id, sizeof(dst->id), "%s", sp->id);
-    dst->w = img_w;
-    dst->h = img_h;
-    dst->pivot_x = (int)sp->pivot_x;
-    dst->pivot_y = (int)sp->pivot_y;
-    dst->pixels = argb;
-    dst->canvas_sz = csz;
-    dst->canvas = canvas;
-
-    memset(&dst->dsc, 0, sizeof(dst->dsc));
-    dst->dsc.header.magic  = LV_IMAGE_HEADER_MAGIC;
-    dst->dsc.header.cf     = LV_COLOR_FORMAT_ARGB8888;
-    dst->dsc.header.w      = (uint32_t)csz;
-    dst->dsc.header.h      = (uint32_t)csz;
-    dst->dsc.header.stride = (uint32_t)csz * 4U;
-    dst->dsc.data_size     = (uint32_t)cbytes;
-    dst->dsc.data          = (const uint8_t *)dst->canvas;
-    dst->dirty = true;
-    dst->img_bound = false;
-    return true;
-}
-
-/* Linearly interpolated Q14 sin/cos from 360-entry LUT for rot_q4 (degrees * 16) */
-static void lp_sincos_q14(int32_t rot_q4, int32_t *out_sin, int32_t *out_cos)
-{
-    int32_t deg_q4 = rot_q4 % (360 * 16);
-    if (deg_q4 < 0) deg_q4 += 360 * 16;
-    int32_t d0 = deg_q4 >> 4;
-    int32_t frac = deg_q4 & 15;
-    int32_t d1 = (d0 + 1 >= 360) ? 0 : (d0 + 1);
-
-    int32_t s0 = s_sin_q14[d0];
-    int32_t s1 = s_sin_q14[d1];
-    *out_sin = s0 + (((s1 - s0) * frac) >> 4);
-
-    int32_t c0_i = (d0 + 90 >= 360) ? (d0 + 90 - 360) : (d0 + 90);
-    int32_t c1_i = (c0_i + 1 >= 360) ? 0 : (c0_i + 1);
-    int32_t c0 = s_sin_q14[c0_i];
-    int32_t c1 = s_sin_q14[c1_i];
-    *out_cos = c0 + (((c1 - c0) * frac) >> 4);
-}
-
-/* 16.16 fixed-point 2x2 bilinear inverse affine blit centered on sprite geometric center.
- * Alpha-weighted color interpolation eliminates dark fringes on transparent sprite edges. */
-static void lp_blit_sprite_affine(uint32_t *canvas, int csz,
-                                  const lp_ov_loaded_t *sp, int32_t sin_q14, int32_t cos_q14,
-                                  uint32_t eff_scale_q8)
-{
-    if (!canvas || !sp || !sp->pixels || sp->w <= 0 || sp->h <= 0 || eff_scale_q8 < 16U) return;
-
-    const int cx = csz >> 1;
-    const int cy = csz >> 1;
-    const int sw = sp->w;
-    const int sh = sp->h;
-    const uint32_t *src = sp->pixels;
-
-    /* Forward-project 4 sprite corners around geometric center to compute tight dirty bbox */
-    int32_t half_w_q1 = sw; /* (sw / 2) in Q1 */
-    int32_t half_h_q1 = sh; /* (sh / 2) in Q1 */
-    int32_t cxs[4] = { -half_w_q1, half_w_q1, -half_w_q1, half_w_q1 };
-    int32_t cys[4] = { -half_h_q1, -half_h_q1, half_h_q1, half_h_q1 };
-    int32_t fwd_a = (int32_t)(((int64_t)cos_q14 * (int64_t)eff_scale_q8) >> 14); /* Q8 */
-    int32_t fwd_b = (int32_t)(((int64_t)sin_q14 * (int64_t)eff_scale_q8) >> 14); /* Q8 */
-
-    int min_x = csz, max_x = -1, min_y = csz, max_y = -1;
-    for (int k = 0; k < 4; k++) {
-        int px = cx + (int)lp_div_round_i64((int64_t)cxs[k] * fwd_a - (int64_t)cys[k] * fwd_b, 512LL);
-        int py = cy + (int)lp_div_round_i64((int64_t)cxs[k] * fwd_b + (int64_t)cys[k] * fwd_a, 512LL);
-        if (px < min_x) min_x = px;
-        if (px > max_x) max_x = px;
-        if (py < min_y) min_y = py;
-        if (py > max_y) max_y = py;
-    }
-    min_x -= 2; max_x += 2;
-    min_y -= 2; max_y += 2;
-    if (min_x < 0) min_x = 0;
-    if (min_y < 0) min_y = 0;
-    if (max_x >= csz) max_x = csz - 1;
-    if (max_y >= csz) max_y = csz - 1;
-    if (min_x > max_x || min_y > max_y) return;
-
-    uint32_t inv_s_q16 = (256U * 65536U) / eff_scale_q8;
-    int32_t a_q16 = (int32_t)(((int64_t)cos_q14 * (int64_t)inv_s_q16) >> 14);
-    int32_t b_q16 = (int32_t)(((int64_t)sin_q14 * (int64_t)inv_s_q16) >> 14);
-    int32_t src_cx_q16 = sw << 15; /* sw / 2.0 in Q16 */
-    int32_t src_cy_q16 = sh << 15; /* sh / 2.0 in Q16 */
-
-    for (int y = min_y; y <= max_y; y++) {
-        int32_t ry = y - cy;
-        int32_t rx0 = min_x - cx;
-        int32_t u_q16 = a_q16 * rx0 + b_q16 * ry + src_cx_q16;
-        int32_t v_q16 = -b_q16 * rx0 + a_q16 * ry + src_cy_q16;
-        uint32_t *row_dst = canvas + (size_t)y * (size_t)csz;
-
-        for (int x = min_x; x <= max_x; x++) {
-            int32_t cu = u_q16;
-            int32_t cv = v_q16;
-            u_q16 += a_q16;
-            v_q16 -= b_q16;
-
-            int u0 = (cu >= 0) ? (cu >> 16) : -(((-cu) + 65535) >> 16);
-            int v0 = (cv >= 0) ? (cv >> 16) : -(((-cv) + 65535) >> 16);
-            if (u0 < -1 || u0 >= sw || v0 < -1 || v0 >= sh) {
-                continue;
-            }
-
-            uint32_t fx = (uint32_t)((cu - (u0 << 16)) >> 8);
-            uint32_t fy = (uint32_t)((cv - (v0 << 16)) >> 8);
-
-            if (fx == 0U && fy == 0U) {
-                if ((unsigned)u0 < (unsigned)sw && (unsigned)v0 < (unsigned)sh) {
-                    uint32_t p = src[(size_t)v0 * (size_t)sw + (size_t)u0];
-                    if ((p >> 24) != 0U) row_dst[x] = p;
-                }
-                continue;
-            }
-
-            int u1 = u0 + 1;
-            int v1 = v0 + 1;
-            bool in_u0 = ((unsigned)u0 < (unsigned)sw);
-            bool in_u1 = ((unsigned)u1 < (unsigned)sw);
-            bool in_v0 = ((unsigned)v0 < (unsigned)sh);
-            bool in_v1 = ((unsigned)v1 < (unsigned)sh);
-
-            uint32_t p00 = (in_u0 && in_v0) ? src[(size_t)v0 * (size_t)sw + (size_t)u0] : 0U;
-            uint32_t p10 = (in_u1 && in_v0) ? src[(size_t)v0 * (size_t)sw + (size_t)u1] : 0U;
-            uint32_t p01 = (in_u0 && in_v1) ? src[(size_t)v1 * (size_t)sw + (size_t)u0] : 0U;
-            uint32_t p11 = (in_u1 && in_v1) ? src[(size_t)v1 * (size_t)sw + (size_t)u1] : 0U;
-
-            uint32_t a00 = p00 >> 24;
-            uint32_t a10 = p10 >> 24;
-            uint32_t a01 = p01 >> 24;
-            uint32_t a11 = p11 >> 24;
-            if ((a00 | a10 | a01 | a11) == 0U) continue;
-
-            uint32_t ifx = 256U - fx;
-            uint32_t ify = 256U - fy;
-            uint32_t wa00 = ((ifx * ify) >> 8) * a00;
-            uint32_t wa10 = ((fx  * ify) >> 8) * a10;
-            uint32_t wa01 = ((ifx * fy)  >> 8) * a01;
-            uint32_t wa11 = ((fx  * fy)  >> 8) * a11;
-            uint32_t a_sum = wa00 + wa10 + wa01 + wa11;
-            if (a_sum < 128U) continue;
-
-            uint32_t out_a = (a_sum + 128U) >> 8;
-            if (out_a > 255U) out_a = 255U;
-
-            uint32_t r_sum = wa00 * ((p00 >> 16) & 0xFFU) + wa10 * ((p10 >> 16) & 0xFFU)
-                           + wa01 * ((p01 >> 16) & 0xFFU) + wa11 * ((p11 >> 16) & 0xFFU);
-            uint32_t g_sum = wa00 * ((p00 >>  8) & 0xFFU) + wa10 * ((p10 >>  8) & 0xFFU)
-                           + wa01 * ((p01 >>  8) & 0xFFU) + wa11 * ((p11 >>  8) & 0xFFU);
-            uint32_t b_sum = wa00 * ( p00        & 0xFFU) + wa10 * ( p10        & 0xFFU)
-                           + wa01 * ( p01        & 0xFFU) + wa11 * ( p11        & 0xFFU);
-            uint32_t half_a = a_sum >> 1;
-            uint32_t out_r = (r_sum + half_a) / a_sum;
-            uint32_t out_g = (g_sum + half_a) / a_sum;
-            uint32_t out_b = (b_sum + half_a) / a_sum;
-            if (out_r > 255U) out_r = 255U;
-            if (out_g > 255U) out_g = 255U;
-            if (out_b > 255U) out_b = 255U;
-            row_dst[x] = (out_a << 24) | (out_r << 16) | (out_g << 8) | out_b;
-        }
-    }
-}
-
-static void lp_update_ov_slot(lp_ov_loaded_t *slot, lv_obj_t *img,
-                              const lpk_head_pose_t *pose, bool valid,
-                              uint32_t dx, uint32_t dy, uint32_t dw, uint32_t dh,
-                              uint16_t vw, uint16_t vh)
-{
-    if (!img) return;
-    if (!slot->pixels || !slot->canvas || !valid || pose->scale_q8 == 0U) {
-        if (slot->shown) {
-            lv_obj_set_hidden(img, true);
-            slot->shown = false;
-        }
-        return;
-    }
-
-    if (!slot->img_bound) {
-        lv_obj_set_size(img, slot->canvas_sz, slot->canvas_sz);
-        lv_image_set_src(img, &slot->dsc);
-        slot->img_bound = true;
-        slot->dirty = true;
-    }
-
-    bool changed = slot->dirty || !slot->shown ||
-                   lp_iabs((int)pose->x_q4 - (int)slot->last_pose.x_q4) >= 2 ||
-                   lp_iabs((int)pose->y_q4 - (int)slot->last_pose.y_q4) >= 2 ||
-                   lp_iabs((int)pose->rot_q4 - (int)slot->last_pose.rot_q4) >= 2 ||
-                   lp_iabs((int)pose->scale_q8 - (int)slot->last_pose.scale_q8) >= 2;
-    if (!changed) return;
-
-    /* 1. Map bone anchor (x_q4, y_q4) using actual video dimensions (vw, vh) */
-    int32_t ax = (int32_t)dx + (int32_t)lp_div_round_i64((int64_t)pose->x_q4 * (int64_t)dw, (int64_t)vw * 16LL);
-    int32_t ay = (int32_t)dy + (int32_t)lp_div_round_i64((int64_t)pose->y_q4 * (int64_t)dh, (int64_t)vh * 16LL);
-
-    uint32_t eff_scale_q8 = (uint32_t)(((uint64_t)pose->scale_q8 * (uint64_t)dw + (uint64_t)(vw >> 1)) / (uint64_t)vw);
-    if (eff_scale_q8 < 16U) eff_scale_q8 = 16U;
-    if (eff_scale_q8 > 512U) eff_scale_q8 = 512U;
-
-    int32_t sin_q14 = 0, cos_q14 = 16384;
-    lp_sincos_q14((int32_t)pose->rot_q4, &sin_q14, &cos_q14);
-
-    /* 2. Rotate & scale (w/2 - pivot_x, h/2 - pivot_y) to find sprite geometric center on screen */
-    int32_t off_x_q1 = slot->w - 2 * slot->pivot_x;
-    int32_t off_y_q1 = slot->h - 2 * slot->pivot_y;
-    int64_t rx_num = ((int64_t)off_x_q1 * (int64_t)cos_q14 - (int64_t)off_y_q1 * (int64_t)sin_q14) * (int64_t)eff_scale_q8;
-    int64_t ry_num = ((int64_t)off_x_q1 * (int64_t)sin_q14 + (int64_t)off_y_q1 * (int64_t)cos_q14) * (int64_t)eff_scale_q8;
-    int32_t cx_scr = ax + (int32_t)lp_div_round_i64(rx_num, 1LL << 23);
-    int32_t cy_scr = ay + (int32_t)lp_div_round_i64(ry_num, 1LL << 23);
-    int32_t pos_x  = cx_scr - (slot->canvas_sz >> 1);
-    int32_t pos_y  = cy_scr - (slot->canvas_sz >> 1);
-
-    /* 3. Translation fast path: skip canvas clear & affine redraw if rot/scale unchanged */
-    bool need_redraw = slot->dirty || !slot->shown ||
-                       lp_iabs((int)pose->rot_q4 - (int)slot->last_rot_q4) >= 4 ||
-                       lp_iabs((int)eff_scale_q8 - (int)slot->last_eff_scale_q8) >= 3;
-
-    if (need_redraw) {
-        memset(slot->canvas, 0, (size_t)slot->canvas_sz * (size_t)slot->canvas_sz * sizeof(uint32_t));
-        lp_blit_sprite_affine(slot->canvas, slot->canvas_sz, slot, sin_q14, cos_q14, eff_scale_q8);
-        slot->last_rot_q4 = pose->rot_q4;
-        slot->last_eff_scale_q8 = eff_scale_q8;
-        slot->dirty = false;
-        lv_obj_set_pos(img, pos_x, pos_y);
-        if (!slot->shown) {
-            lv_obj_set_hidden(img, false);
-            slot->shown = true;
-        }
-        lv_obj_invalidate(img);
-    } else {
-        if (pos_x != slot->last_scr_x || pos_y != slot->last_scr_y) {
-            lv_obj_set_pos(img, pos_x, pos_y);
-        }
-        if (!slot->shown) {
-            lv_obj_set_hidden(img, false);
-            slot->shown = true;
-        }
-    }
-
-    slot->last_pose = *pose;
-    slot->last_scr_x = pos_x;
-    slot->last_scr_y = pos_y;
-}
-
-static void lp_update_overlay(lilith_ctx_t *c)
-{
-    if (!c->has_ov) return;
-
-    lpk_dual_pose_t pose;
-    uint32_t valid = 0U;
-    uint16_t vw = 360U, vh = 640U;
-    taskENTER_CRITICAL();
-    pose  = c->shared_pose;
-    valid = c->shared_pose_valid;
-    if (c->shared_vid_w >= 64U && c->shared_vid_h >= 64U) {
-        vw = c->shared_vid_w;
-        vh = c->shared_vid_h;
-    }
-    taskEXIT_CRITICAL();
-
-    uint32_t dx = 0U, dy = 0U, dw = c->scr_w, dh = c->scr_h;
-    lp_fit_rect(vw, vh, c->scr_w, c->scr_h, &dx, &dy, &dw, &dh);
-
-    lp_update_ov_slot(&c->ov_glasses, c->ov_gls_img, &pose.glasses, (valid != 0U),
-                      dx, dy, dw, dh, vw, vh);
-    lp_update_ov_slot(&c->ov_hat, c->ov_hat_img, &pose.hat, (valid != 0U),
-                      dx, dy, dw, dh, vw, vh);
-}
-
-/* ---- Persistent Save v2 (FatFs f_open / f_read / f_write / f_close) ---- */
+/* ---- Persistent Save v3 (FatFs f_open / f_read / f_write / f_close) ---- */
 
 static uint32_t lp_save_checksum(const lilith_save_t *s)
 {
@@ -947,12 +476,11 @@ static void lp_save_load(lilith_ctx_t *c)
         tmp.equipped_sofa_id[sizeof(tmp.equipped_sofa_id) - 1U] = '\0';
         tmp.equipped_bedding_id[sizeof(tmp.equipped_bedding_id) - 1U] = '\0';
         tmp.active_idle_id[sizeof(tmp.active_idle_id) - 1U] = '\0';
-        tmp.ov_hat_id[sizeof(tmp.ov_hat_id) - 1U] = '\0';
-        tmp.ov_glasses_id[sizeof(tmp.ov_glasses_id) - 1U] = '\0';
+        tmp.active_outfit_file[sizeof(tmp.active_outfit_file) - 1U] = '\0';
         c->save = tmp;
-        printf("[lilith] save v2 loaded: aff=%ld interacts=%lu hat='%s' gls='%s'\n",
+        printf("[lilith] save v3 loaded: aff=%ld interacts=%lu outfit='%s'\n",
                (long)c->save.affection, (unsigned long)c->save.interact_count,
-               c->save.ov_hat_id, c->save.ov_glasses_id);
+               c->save.active_outfit_file);
     }
 }
 
@@ -976,7 +504,7 @@ static void lp_save_flush(lilith_ctx_t *c)
     c->save_dirty = false;
 }
 
-/* ---- Single-Pack + LOV1 & Modular Multi-Pack Scanner ---- */
+/* ---- Base Pack + outfits/*.lpack Scanner & Zero-Race Hot-Switch Engine ---- */
 
 static bool lp_ends_with_lpack(const char *name)
 {
@@ -990,23 +518,33 @@ static int lp_cmp_name_str(const void *a, const void *b)
     return strcmp((const char *)a, (const char *)b);
 }
 
-static bool lp_register_one_pack(lilith_ctx_t *c, const char *path)
+static bool lp_read_lpk_header(const char *path, lpk_header_t *out_hdr)
 {
-    if (c->pack_count >= LPK_MAX_PACKS || c->clip_count >= LPK_MAX_TOTAL_CLIPS) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return false;
+    lpk_header_t hdr;
+    bool ok = (fread(&hdr, 1, sizeof(hdr), fp) == sizeof(hdr) &&
+               hdr.magic == LPK_MAGIC &&
+               hdr.version == LPK_VERSION &&
+               hdr.clip_count > 0U &&
+               hdr.clip_count <= LPK_MAX_CLIPS &&
+               hdr.width >= 64U && hdr.height >= 64U &&
+               hdr.width <= 1280U && hdr.height <= 1280U);
+    fclose(fp);
+    if (ok) {
+        hdr.pack_name[sizeof(hdr.pack_name) - 1U] = '\0';
+        *out_hdr = hdr;
+    }
+    return ok;
+}
+
+static bool lp_register_base_pack(lilith_ctx_t *c, const char *path)
+{
+    if (c->base_pack_count >= LPK_MAX_PACKS || c->base_clip_count >= LPK_MAX_TOTAL_CLIPS) {
         return false;
     }
     FILE *fp = fopen(path, "rb");
     if (!fp) return false;
-
-    if (fseek(fp, 0, SEEK_END) != 0) {
-        fclose(fp);
-        return false;
-    }
-    long fsize = ftell(fp);
-    if (fsize < (long)sizeof(lpk_header_t) || fseek(fp, 0, SEEK_SET) != 0) {
-        fclose(fp);
-        return false;
-    }
 
     lpk_header_t hdr;
     if (fread(&hdr, 1, sizeof(hdr), fp) != sizeof(hdr) ||
@@ -1031,68 +569,27 @@ static bool lp_register_one_pack(lilith_ctx_t *c, const char *path)
         fclose(fp);
         return false;
     }
-
-    /* Probe optional LOV2 / LOV1 real-time overlay footer at EOF - 16 */
-    uint32_t *track_offs = NULL;
-    if (!c->has_ov && fsize >= (long)(sizeof(lpk_header_t) + sizeof(lpk_ov_footer_t))) {
-        lpk_ov_footer_t ftr;
-        if (fseek(fp, fsize - (long)sizeof(lpk_ov_footer_t), SEEK_SET) == 0 &&
-            fread(&ftr, 1, sizeof(ftr), fp) == sizeof(ftr) &&
-            (ftr.magic == LPK_OV_MAGIC_V2 || ftr.magic == LPK_OV_MAGIC) &&
-            ftr.sprite_count > 0U &&
-            ftr.sprite_count <= LPK_OV_MAX_SPRITES &&
-            (long)(ftr.sprite_off + ftr.sprite_count * sizeof(lpk_ov_sprite_t)) <= fsize &&
-            (long)(ftr.track_tab_off + hdr.clip_count * sizeof(uint32_t)) <= fsize) {
-            bool sp_ok = (fseek(fp, (long)ftr.sprite_off, SEEK_SET) == 0 &&
-                          fread(c->ov_sprites, sizeof(lpk_ov_sprite_t), ftr.sprite_count, fp) == ftr.sprite_count);
-            if (sp_ok) {
-                track_offs = (uint32_t *)malloc(hdr.clip_count * sizeof(uint32_t));
-                if (track_offs &&
-                    fseek(fp, (long)ftr.track_tab_off, SEEK_SET) == 0 &&
-                    fread(track_offs, sizeof(uint32_t), hdr.clip_count, fp) == hdr.clip_count) {
-                    for (uint32_t s = 0; s < ftr.sprite_count; s++) {
-                        c->ov_sprites[s].id[sizeof(c->ov_sprites[s].id) - 1U] = '\0';
-                        c->ov_sprites[s].label[sizeof(c->ov_sprites[s].label) - 1U] = '\0';
-                    }
-                    c->has_ov = true;
-                    c->ov_is_v2 = (ftr.magic == LPK_OV_MAGIC_V2);
-                    c->ov_pack_idx = (uint8_t)c->pack_count;
-                    c->ov_sprite_count = ftr.sprite_count;
-                    printf("[lilith] %s overlay active: %lu sprites\n",
-                           c->ov_is_v2 ? "LOV2" : "LOV1",
-                           (unsigned long)c->ov_sprite_count);
-                } else {
-                    if (track_offs) {
-                        free(track_offs);
-                        track_offs = NULL;
-                    }
-                }
-            }
-        }
-    }
     fclose(fp);
 
-    uint8_t pidx = (uint8_t)c->pack_count;
-    snprintf(c->packs[pidx].path, sizeof(c->packs[pidx].path), "%s", path);
+    uint8_t pidx = (uint8_t)c->base_pack_count;
+    snprintf(c->base_packs[pidx].path, sizeof(c->base_packs[pidx].path), "%s", path);
     hdr.pack_name[sizeof(hdr.pack_name) - 1U] = '\0';
-    c->packs[pidx].hdr = hdr;
-    c->pack_count++;
+    c->base_packs[pidx].hdr = hdr;
+    c->base_pack_count++;
 
-    for (uint32_t i = 0; i < hdr.clip_count && c->clip_count < LPK_MAX_TOTAL_CLIPS; i++) {
+    for (uint32_t i = 0; i < hdr.clip_count && c->base_clip_count < LPK_MAX_TOTAL_CLIPS; i++) {
         entries[i].id[sizeof(entries[i].id) - 1U] = '\0';
         entries[i].label[sizeof(entries[i].label) - 1U] = '\0';
         if (entries[i].frame_count == 0U) continue;
-        c->clips[c->clip_count].pack_idx = pidx;
-        c->clips[c->clip_count].entry = entries[i];
-        c->clips[c->clip_count].track_off = track_offs ? track_offs[i] : 0U;
-        c->clip_count++;
+        c->base_clips[c->base_clip_count].pack_idx = pidx;
+        c->base_clips[c->base_clip_count].entry = entries[i];
+        c->base_clip_count++;
     }
-    if (track_offs) free(track_offs);
     free(entries);
     return true;
 }
 
-static bool lp_scan_packs_dir(lilith_ctx_t *c, const char *dir_path, const char *save_dir)
+static bool lp_scan_base_packs_dir(lilith_ctx_t *c, const char *dir_path, const char *save_dir)
 {
     lp_posix_dir_t *d = opendir(dir_path);
     if (!d) return false;
@@ -1112,75 +609,65 @@ static bool lp_scan_packs_dir(lilith_ctx_t *c, const char *dir_path, const char 
     for (int i = 0; i < count; i++) {
         char full[128];
         snprintf(full, sizeof(full), "%s/%s", dir_path, names[i]);
-        (void)lp_register_one_pack(c, full);
+        (void)lp_register_base_pack(c, full);
     }
-    if (c->clip_count > 0U) {
+    if (c->base_clip_count > 0U) {
         snprintf(c->save_dir, sizeof(c->save_dir), "%s", save_dir);
         return true;
     }
     return false;
 }
 
-static bool lp_discover_all_packs(lilith_ctx_t *c)
+static void lp_scan_outfits_dir(lilith_ctx_t *c, const char *dir_path, const char *fallback_save_dir)
 {
-    c->pack_count = 0U;
-    c->clip_count = 0U;
-    c->has_ov = false;
-    c->ov_sprite_count = 0U;
-    c->save_dir[0] = '\0';
+    lp_posix_dir_t *d = opendir(dir_path);
+    if (!d) return;
 
-    /* 1. Prefer unified single-file lilith.lpack (TF card first, then Flash) */
-    static const struct {
-        const char *pack_path;
-        const char *save_dir;
-    } k_primary_single[] = {
-        { "0:/apps/lilith_pet/lilith.lpack", "0:/apps/lilith_pet" },
-        { "1:/apps/lilith_pet/lilith.lpack", "1:/apps/lilith_pet" },
-    };
-    for (size_t i = 0; i < sizeof(k_primary_single) / sizeof(k_primary_single[0]); i++) {
-        if (lp_register_one_pack(c, k_primary_single[i].pack_path)) {
-            if (c->has_ov || c->clip_count > 1U) {
-                snprintf(c->save_dir, sizeof(c->save_dir), "%s", k_primary_single[i].save_dir);
-                printf("[lilith] mounted unified single pack %s (%lu clips, ov=%d)\n",
-                       k_primary_single[i].pack_path, (unsigned long)c->clip_count,
-                       c->has_ov ? 1 : 0);
-                return true;
+    char names[LPK_MAX_OUTFITS][48];
+    int count = 0;
+    struct lp_dirent *ent;
+    while ((ent = readdir(d)) != NULL && count < (int)LPK_MAX_OUTFITS) {
+        if (ent->d_name[0] == '.' || !lp_ends_with_lpack(ent->d_name)) continue;
+        snprintf(names[count], sizeof(names[count]), "%s", ent->d_name);
+        count++;
+    }
+    closedir(d);
+    if (count == 0) return;
+
+    qsort(names, (size_t)count, sizeof(names[0]), lp_cmp_name_str);
+    for (int i = 0; i < count && c->outfit_count < LPK_MAX_OUTFITS; i++) {
+        /* Deduplicate by filename (TF card 0: takes precedence over Flash 1:) */
+        bool dup = false;
+        for (uint32_t j = 0; j < c->outfit_count; j++) {
+            if (strcasecmp(c->outfits[j].filename, names[i]) == 0) {
+                dup = true;
+                break;
             }
-            c->pack_count = 0U;
-            c->clip_count = 0U;
-            c->has_ov = false;
-            c->ov_sprite_count = 0U;
+        }
+        if (dup) continue;
+
+        char full[128];
+        snprintf(full, sizeof(full), "%s/%s", dir_path, names[i]);
+        lpk_header_t hdr;
+        if (!lp_read_lpk_header(full, &hdr)) continue;
+
+        lilith_outfit_info_t *o = &c->outfits[c->outfit_count++];
+        snprintf(o->path, sizeof(o->path), "%s", full);
+        snprintf(o->filename, sizeof(o->filename), "%s", names[i]);
+        if (hdr.pack_name[0]) {
+            snprintf(o->pack_name, sizeof(o->pack_name), "%s", hdr.pack_name);
+        } else {
+            size_t stem = strlen(names[i]);
+            if (stem > 6U) stem -= 6U;
+            if (stem >= sizeof(o->pack_name)) stem = sizeof(o->pack_name) - 1U;
+            memcpy(o->pack_name, names[i], stem);
+            o->pack_name[stem] = '\0';
+        }
+        o->clip_count = hdr.clip_count;
+        if (!c->save_dir[0] && fallback_save_dir && fallback_save_dir[0]) {
+            snprintf(c->save_dir, sizeof(c->save_dir), "%s", fallback_save_dir);
         }
     }
-
-    /* 2. Modular packs/ directory compatibility (TF card first, then Flash) */
-    if (lp_scan_packs_dir(c, "0:/apps/lilith_pet/packs", "0:/apps/lilith_pet") ||
-        lp_scan_packs_dir(c, "1:/apps/lilith_pet/packs", "1:/apps/lilith_pet")) {
-        printf("[lilith] mounted %lu modular packs (%lu clips) save_dir=%s\n",
-               (unsigned long)c->pack_count, (unsigned long)c->clip_count, c->save_dir);
-        return true;
-    }
-
-    /* 3. Legacy fallback paths */
-    static const struct {
-        const char *pack_path;
-        const char *save_dir;
-    } k_fallback[] = {
-        { "0:/apps/lilith_pet/lilith.lpack",              "0:/apps/lilith_pet" },
-        { "1:/apps/lilith_pet/lilith.lpack",              "1:/apps/lilith_pet" },
-        { "0:/lilith/lilith.lpack",                       "0:/lilith" },
-        { "1:/lilith/lilith.lpack",                       "1:/lilith" },
-        { "/mnt/epass-data/apps/lilith_pet/lilith.lpack", "1:/apps/lilith_pet" },
-    };
-    for (size_t i = 0; i < sizeof(k_fallback) / sizeof(k_fallback[0]); i++) {
-        if (lp_register_one_pack(c, k_fallback[i].pack_path)) {
-            snprintf(c->save_dir, sizeof(c->save_dir), "%s", k_fallback[i].save_dir);
-            printf("[lilith] mounted fallback pack %s (%lu clips)\n",
-                   k_fallback[i].pack_path, (unsigned long)c->clip_count);
-            return true;
-        }
-    }
-    return false;
 }
 
 static int lp_find_clip_by_id(const lilith_ctx_t *c, const char *id)
@@ -1219,7 +706,7 @@ static int lp_resolve_idle_for_posture(const lilith_ctx_t *c, lp_posture_t p)
 {
     int idx = -1;
     if (p == LP_POSTURE_STAND) {
-        if (!c->has_ov) {
+        if (c->active_outfit_idx < 0) {
             if (c->save.equipped_hat_id[0]) idx = lp_find_clip_by_id(c, c->save.equipped_hat_id);
             if (idx < 0 && c->save.equipped_glasses_id[0]) idx = lp_find_clip_by_id(c, c->save.equipped_glasses_id);
         }
@@ -1242,6 +729,210 @@ static int lp_resolve_idle_for_posture(const lilith_ctx_t *c, lp_posture_t p)
     }
     if (idx < 0) idx = lp_find_clip_by_cat(c, LPK_CAT_IDLE_STAND);
     return (idx >= 0) ? idx : 0;
+}
+
+/* Safely hot-switch active outfit pack (-1 = base default, >=0 = outfits[outfit_idx]).
+ * Pauses decoder thread first so clips[] / packs[] / FILE* are never accessed concurrently. */
+static bool lp_activate_outfit(lilith_ctx_t *c, int outfit_idx, bool switch_now)
+{
+    if (outfit_idx >= (int)c->outfit_count) return false;
+    if (outfit_idx < 0 && c->base_clip_count == 0U) {
+        if (c->outfit_count > 0U) outfit_idx = 0;
+        else return false;
+    }
+
+    /* Pre-load outfit header & clip entries before pausing decoder (keeps pause < 5 ms) */
+    lpk_header_t ov_hdr;
+    lpk_clip_entry_t *ov_entries = NULL;
+    uint32_t ov_count = 0U;
+    if (outfit_idx >= 0) {
+        FILE *fp = fopen(c->outfits[outfit_idx].path, "rb");
+        if (!fp) return false;
+        if (fread(&ov_hdr, 1, sizeof(ov_hdr), fp) != sizeof(ov_hdr) ||
+            ov_hdr.magic != LPK_MAGIC ||
+            ov_hdr.version != LPK_VERSION ||
+            ov_hdr.clip_count == 0U ||
+            ov_hdr.clip_count > LPK_MAX_CLIPS) {
+            fclose(fp);
+            return false;
+        }
+        ov_entries = (lpk_clip_entry_t *)malloc(ov_hdr.clip_count * sizeof(lpk_clip_entry_t));
+        if (!ov_entries) {
+            fclose(fp);
+            return false;
+        }
+        if (fseek(fp, (long)ov_hdr.table_offset, SEEK_SET) != 0 ||
+            fread(ov_entries, sizeof(lpk_clip_entry_t), ov_hdr.clip_count, fp) != ov_hdr.clip_count) {
+            free(ov_entries);
+            fclose(fp);
+            return false;
+        }
+        fclose(fp);
+        ov_hdr.pack_name[sizeof(ov_hdr.pack_name) - 1U] = '\0';
+        ov_count = ov_hdr.clip_count;
+    }
+
+    /* 1. Pause decoder thread if running so packs[] / clips[] mutation is 100% race-free */
+    bool paused_dec = false;
+    if (c->dec_task != NULL) {
+        atomic_store(&c->dec_pause_req, 1);
+        for (int i = 0; i < 80; i++) {
+            if (atomic_load(&c->dec_paused)) {
+                paused_dec = true;
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
+        if (!paused_dec) {
+            atomic_store(&c->dec_pause_req, 0);
+            if (ov_entries) free(ov_entries);
+            return false;
+        }
+    }
+
+    /* 2. Rebuild active packs[] & clips[] from immutable base snapshot + outfit override */
+    c->pack_count = c->base_pack_count;
+    if (c->base_pack_count > 0U) {
+        memcpy(c->packs, c->base_packs, c->base_pack_count * sizeof(lilith_pack_info_t));
+    }
+    c->clip_count = c->base_clip_count;
+    if (c->base_clip_count > 0U) {
+        memcpy(c->clips, c->base_clips, c->base_clip_count * sizeof(lilith_clip_ref_t));
+    }
+
+    if (outfit_idx >= 0 && ov_entries) {
+        uint8_t ov_pidx = (uint8_t)c->pack_count;
+        snprintf(c->packs[ov_pidx].path, sizeof(c->packs[ov_pidx].path),
+                 "%s", c->outfits[outfit_idx].path);
+        c->packs[ov_pidx].hdr = ov_hdr;
+        c->pack_count++;
+
+        for (uint32_t i = 0; i < ov_count; i++) {
+            ov_entries[i].id[sizeof(ov_entries[i].id) - 1U] = '\0';
+            ov_entries[i].label[sizeof(ov_entries[i].label) - 1U] = '\0';
+            if (ov_entries[i].frame_count == 0U) continue;
+            int existing = lp_find_clip_by_id(c, ov_entries[i].id);
+            if (existing >= 0) {
+                /* Override matching clip in-place to point to the selected native outfit pack */
+                c->clips[existing].pack_idx = ov_pidx;
+                c->clips[existing].entry = ov_entries[i];
+            } else if (c->clip_count < LPK_MAX_TOTAL_CLIPS) {
+                c->clips[c->clip_count].pack_idx = ov_pidx;
+                c->clips[c->clip_count].entry = ov_entries[i];
+                c->clip_count++;
+            }
+        }
+    }
+    if (ov_entries) free(ov_entries);
+
+    c->active_outfit_idx = outfit_idx;
+    if (outfit_idx >= 0) {
+        snprintf(c->save.active_outfit_file, sizeof(c->save.active_outfit_file),
+                 "%s", c->outfits[outfit_idx].filename);
+        if (switch_now) {
+            c->save.equipped_sofa_id[0] = '\0';
+            c->save.equipped_bedding_id[0] = '\0';
+            c->save.equipped_hat_id[0] = '\0';
+            c->save.equipped_glasses_id[0] = '\0';
+        }
+    } else {
+        c->save.active_outfit_file[0] = '\0';
+    }
+
+    /* 3. Resolve posture idle clip & push immediate switch request before resuming decoder */
+    int new_idle = lp_resolve_idle_for_posture(c, c->posture);
+    atomic_store(&c->idle_clip_idx, new_idle);
+    if (switch_now) {
+        c->special_mode = LP_MODE_NONE;
+        taskENTER_CRITICAL();
+        c->q_head = 0;
+        c->q_tail = 0;
+        c->ui_step_notify = 0;
+        c->ui_returned_idle = 0;
+        c->req_clip_idx = new_idle;
+        c->req_loop_mode = 1U;
+        c->req_pending = 1;
+        taskEXIT_CRITICAL();
+    }
+
+    if (paused_dec) {
+        atomic_store(&c->dec_pause_req, 0);
+    }
+    printf("[lilith] active outfit=%d ('%s'), merged clips=%lu\n",
+           outfit_idx,
+           (outfit_idx >= 0) ? c->outfits[outfit_idx].pack_name : "经典默认",
+           (unsigned long)c->clip_count);
+    return true;
+}
+
+static bool lp_discover_all_packs(lilith_ctx_t *c)
+{
+    c->base_pack_count = 0U;
+    c->base_clip_count = 0U;
+    c->pack_count = 0U;
+    c->clip_count = 0U;
+    c->outfit_count = 0U;
+    c->active_outfit_idx = -1;
+    c->save_dir[0] = '\0';
+
+    /* 1. Mount shared base pack: prefer lilith_base.lpack, then lilith.lpack, then packs/*.lpack */
+    static const struct {
+        const char *pack_path;
+        const char *save_dir;
+    } k_primary_base[] = {
+        { "0:/apps/lilith_pet/lilith_base.lpack", "0:/apps/lilith_pet" },
+        { "1:/apps/lilith_pet/lilith_base.lpack", "1:/apps/lilith_pet" },
+        { "0:/apps/lilith_pet/lilith.lpack",      "0:/apps/lilith_pet" },
+        { "1:/apps/lilith_pet/lilith.lpack",      "1:/apps/lilith_pet" },
+    };
+    bool has_base = false;
+    for (size_t i = 0; i < sizeof(k_primary_base) / sizeof(k_primary_base[0]); i++) {
+        if (lp_register_base_pack(c, k_primary_base[i].pack_path)) {
+            snprintf(c->save_dir, sizeof(c->save_dir), "%s", k_primary_base[i].save_dir);
+            has_base = true;
+            printf("[lilith] base pack mounted: %s (%lu clips)\n",
+                   k_primary_base[i].pack_path, (unsigned long)c->base_clip_count);
+            break;
+        }
+    }
+    if (!has_base) {
+        if (lp_scan_base_packs_dir(c, "0:/apps/lilith_pet/packs", "0:/apps/lilith_pet") ||
+            lp_scan_base_packs_dir(c, "1:/apps/lilith_pet/packs", "1:/apps/lilith_pet")) {
+            has_base = true;
+            printf("[lilith] modular base packs mounted: %lu packs (%lu clips)\n",
+                   (unsigned long)c->base_pack_count, (unsigned long)c->base_clip_count);
+        }
+    }
+    if (!has_base) {
+        static const struct {
+            const char *pack_path;
+            const char *save_dir;
+        } k_legacy[] = {
+            { "0:/lilith/lilith.lpack",                       "0:/lilith" },
+            { "1:/lilith/lilith.lpack",                       "1:/lilith" },
+            { "/mnt/epass-data/apps/lilith_pet/lilith.lpack", "1:/apps/lilith_pet" },
+        };
+        for (size_t i = 0; i < sizeof(k_legacy) / sizeof(k_legacy[0]); i++) {
+            if (lp_register_base_pack(c, k_legacy[i].pack_path)) {
+                snprintf(c->save_dir, sizeof(c->save_dir), "%s", k_legacy[i].save_dir);
+                has_base = true;
+                printf("[lilith] fallback base pack mounted: %s (%lu clips)\n",
+                       k_legacy[i].pack_path, (unsigned long)c->base_clip_count);
+                break;
+            }
+        }
+    }
+
+    /* 2. Scan native zero-clipping outfits/*.lpack (TF card first, then onboard Flash) */
+    lp_scan_outfits_dir(c, "0:/apps/lilith_pet/outfits", "0:/apps/lilith_pet");
+    lp_scan_outfits_dir(c, "1:/apps/lilith_pet/outfits", "1:/apps/lilith_pet");
+    printf("[lilith] discovered %lu native outfit pack(s)\n", (unsigned long)c->outfit_count);
+
+    /* 3. Standalone outfit fallback if no base pack is installed */
+    if (!has_base && c->outfit_count == 0U) {
+        return false;
+    }
+    return lp_activate_outfit(c, has_base ? -1 : 0, false);
 }
 
 /* ---- Seamless Queue Control (UI -> Decoder) ---- */
@@ -1352,23 +1043,6 @@ static void lp_switch_posture(lilith_ctx_t *c, lp_posture_t target_p, bool annou
 }
 
 /* ---- Cedrus 60.0 FPS Hardware Decoder Thread (5-slot DPB + Tear-Free VSYNC) ---- */
-
-static void lp_publish_dual_pose(lilith_ctx_t *c, const lpk_dual_pose_t *pose, bool valid,
-                                 uint16_t vid_w, uint16_t vid_h)
-{
-    taskENTER_CRITICAL();
-    if (valid && pose) {
-        c->shared_pose = *pose;
-        c->shared_pose_valid = 1U;
-    } else {
-        c->shared_pose.hat.scale_q8 = 0U;
-        c->shared_pose.glasses.scale_q8 = 0U;
-        c->shared_pose_valid = 0U;
-    }
-    c->shared_vid_w = vid_w;
-    c->shared_vid_h = vid_h;
-    taskEXIT_CRITICAL();
-}
 
 static void lp_reset_dpb_for_switch(lilith_ctx_t *c)
 {
@@ -1518,7 +1192,7 @@ static bool lp_decode_au(lilith_ctx_t *c, const uint8_t *au, uint32_t au_len, bo
     return false;
 }
 
-/* Open target pack (only 1 FILE* open) and load current clip's frame_len[] + optional head poses */
+/* Open target pack (only 1 FILE* open at any time) and load current clip's frame_len[] on demand */
 static bool lp_dec_prepare_clip(lilith_ctx_t *c, int clip_idx)
 {
     if (clip_idx < 0 || (uint32_t)clip_idx >= c->clip_count) return false;
@@ -1556,40 +1230,6 @@ static bool lp_dec_prepare_clip(lilith_ctx_t *c, int clip_idx)
         return false;
     }
 
-    /* On-demand read of LOV2 (16B) or legacy LOV1 (8B -> duplicated dual) per-frame poses */
-    c->cur_has_poses = false;
-    if (ref->track_off != 0U && fcnt > 0U) {
-        if (fcnt > c->cur_pose_cap) {
-            lpk_dual_pose_t *np = (lpk_dual_pose_t *)realloc(
-                c->cur_dual_poses, (size_t)fcnt * sizeof(lpk_dual_pose_t));
-            if (np) {
-                c->cur_dual_poses = np;
-                c->cur_pose_cap = fcnt;
-            }
-        }
-        if (c->cur_dual_poses && fcnt <= c->cur_pose_cap &&
-            fseek(c->fp, (long)ref->track_off, SEEK_SET) == 0) {
-            if (c->ov_is_v2) {
-                if (fread(c->cur_dual_poses, sizeof(lpk_dual_pose_t), fcnt, c->fp) == fcnt) {
-                    c->cur_has_poses = true;
-                }
-            } else {
-                if (fread(c->cur_dual_poses, sizeof(lpk_head_pose_t), fcnt, c->fp) == fcnt) {
-                    const lpk_head_pose_t *raw = (const lpk_head_pose_t *)c->cur_dual_poses;
-                    for (int i = (int)fcnt - 1; i >= 0; i--) {
-                        lpk_head_pose_t p = raw[i];
-                        c->cur_dual_poses[i].hat = p;
-                        c->cur_dual_poses[i].glasses = p;
-                    }
-                    c->cur_has_poses = true;
-                }
-            }
-        }
-    }
-    if (!c->cur_has_poses) {
-        lp_publish_dual_pose(c, NULL, false, pk->hdr.width, pk->hdr.height);
-    }
-
     lp_reset_dpb_for_switch(c);
     if (fseek(c->fp, (long)ref->entry.data_offset, SEEK_SET) != 0) {
         return false;
@@ -1608,9 +1248,6 @@ static void lilith_dec_task_entry(void *arg)
     c->open_pack_idx = -1;
     c->cur_frame_lens = NULL;
     c->cur_frame_cap = 0U;
-    c->cur_dual_poses = NULL;
-    c->cur_pose_cap = 0U;
-    c->cur_has_poses = false;
 
     int cur_clip = atomic_load(&c->idle_clip_idx);
     if (cur_clip < 0 || (uint32_t)cur_clip >= c->clip_count) cur_clip = 0;
@@ -1623,6 +1260,25 @@ static void lilith_dec_task_entry(void *arg)
     uint64_t next_frame_us = stat_t0;
 
     while (!atomic_load(&c->stop_req) && au_buf != NULL) {
+        /* Safe handshake pause during live outfit hot-swap (closes FILE* & yields) */
+        if (atomic_load(&c->dec_pause_req)) {
+            if (c->fp) {
+                fclose(c->fp);
+                c->fp = NULL;
+            }
+            c->open_pack_idx = -1;
+            clip_ok = false;
+            atomic_store(&c->dec_paused, 1);
+            while (atomic_load(&c->dec_pause_req) && !atomic_load(&c->stop_req)) {
+                vTaskDelay(pdMS_TO_TICKS(5));
+            }
+            atomic_store(&c->dec_paused, 0);
+            if (atomic_load(&c->stop_req)) break;
+            stat_t0 = bsp_timer_get_us64();
+            stat_frames = 0U;
+            next_frame_us = stat_t0;
+        }
+
         bool got_req = false;
         int req_idx = -1;
         uint8_t req_loop = 0U;
@@ -1700,14 +1356,6 @@ static void lilith_dec_task_entry(void *arg)
         bool presented = false;
         if (flen > 0U && flen <= au_cap) {
             if (fread(au_buf, 1, flen, c->fp) == flen) {
-                if (c->cur_has_poses && fidx < ref->entry.frame_count) {
-                    uint32_t pose_idx = fidx;
-                    if (use_vsync_60 && atomic_load(&c->lv_refr_period_ms) >= 25U) {
-                        uint32_t fcnt = ref->entry.frame_count;
-                        pose_idx = (fidx + 1U < fcnt) ? (fidx + 1U) : (cur_loop ? 0U : fidx);
-                    }
-                    lp_publish_dual_pose(c, &c->cur_dual_poses[pose_idx], true, phdr->width, phdr->height);
-                }
                 if (lp_decode_au(c, au_buf, flen, use_vsync_60)) {
                     atomic_store(&c->dec_ready, 1);
                     stat_frames++;
@@ -1761,10 +1409,6 @@ static void lilith_dec_task_entry(void *arg)
         free(c->cur_frame_lens);
         c->cur_frame_lens = NULL;
     }
-    if (c->cur_dual_poses) {
-        free(c->cur_dual_poses);
-        c->cur_dual_poses = NULL;
-    }
     if (au_buf) free(au_buf);
     c->dec_task = NULL;
     vTaskDelete(NULL);
@@ -1794,7 +1438,7 @@ static bool lp_start_opening_theater(lilith_ctx_t *c)
         }
     }
     if (n == 0) {
-        lp_show_bubble(c, "当前资源包未包含开场剧场切片，请安装剧场扩展包。");
+        lp_show_bubble(c, "当前资源包未包含开场剧场切片，请安装基础包。");
         return false;
     }
     c->save.opening_done = 1;
@@ -1809,7 +1453,7 @@ static bool lp_start_birthday_theater(lilith_ctx_t *c)
     int idle = lp_find_clip_by_id(c, "stand_casual_cake_idle");
     if (idle < 0) idle = lp_find_clip_substr(c, "cake");
     if (up < 0 && idle < 0) {
-        lp_show_bubble(c, "当前资源包未包含生日蛋糕切片，请安装庆典扩展包。");
+        lp_show_bubble(c, "当前资源包未包含生日蛋糕切片。");
         return false;
     }
     lp_qstep_t seq[2];
@@ -2026,7 +1670,7 @@ static void lp_trigger_ambient_drift(lilith_ctx_t *c)
     }
 }
 
-/* ---- 2-Level Bottom Menu Builder & Mix-and-Match Wardrobe ---- */
+/* ---- Clean 2-Level Bottom Menu Builder & Native Outfit Wardrobe ---- */
 
 static void lp_menu_add(lilith_ctx_t *c, const char *text, int action, int param, uint8_t locked)
 {
@@ -2038,12 +1682,11 @@ static void lp_menu_add(lilith_ctx_t *c, const char *text, int action, int param
     it->locked = locked;
 }
 
-static uint32_t lp_count_closet_total(const lilith_ctx_t *c)
+static uint32_t lp_count_cat_clips(const lilith_ctx_t *c, uint8_t cat)
 {
-    uint32_t cnt = c->has_ov ? c->ov_sprite_count : 0U;
+    uint32_t cnt = 0U;
     for (uint32_t i = 0; i < c->clip_count; i++) {
-        uint8_t cat = c->clips[i].entry.category;
-        if (cat >= LPK_CAT_CLOSET_HAT && cat <= LPK_CAT_CLOSET_BEDDING) cnt++;
+        if (c->clips[i].entry.category == cat) cnt++;
     }
     return cnt;
 }
@@ -2059,10 +1702,12 @@ static void lp_build_menu_page(lilith_ctx_t *c, lp_menu_page_t page)
     if (page == LP_MENU_ROOT) {
         lv_label_set_text(c->menu_title, "莉莉丝完整菜单");
         lv_label_set_text(c->menu_hint, "1/2 选择 · 3 进入 · 4 关闭");
-        uint32_t ccnt = lp_count_closet_total(c);
-        if (c->has_ov)       snprintf(buf, sizeof(buf), "1. 自由混搭衣橱 (%lu 款)", (unsigned long)ccnt);
-        else if (ccnt > 0U)  snprintf(buf, sizeof(buf), "1. 衣橱换装 (%lu 款)", (unsigned long)ccnt);
-        else                 snprintf(buf, sizeof(buf), "1. 衣橱换装");
+        if (c->outfit_count > 0U) {
+            snprintf(buf, sizeof(buf), "1. 专属穿搭衣橱 (%lu 套)",
+                     (unsigned long)(c->outfit_count + (c->base_clip_count > 0U ? 1U : 0U)));
+        } else {
+            snprintf(buf, sizeof(buf), "1. 专属穿搭衣橱");
+        }
         lp_menu_add(c, buf, LP_MENU_CLOSET_CATS, 0, 0);
         lp_menu_add(c, "2. 互动与情绪", LP_MENU_INTERACT, 0, 0);
         lp_menu_add(c, "3. 剧场演出",   LP_MENU_THEATER,  0, 0);
@@ -2070,64 +1715,68 @@ static void lp_build_menu_page(lilith_ctx_t *c, lp_menu_page_t page)
         lp_menu_add(c, "5. 好感与档案", LP_MENU_PROFILE,  0, 0);
         lp_menu_add(c, "6. 系统设置",   LP_MENU_SETTINGS, 0, 0);
     } else if (page == LP_MENU_CLOSET_CATS) {
-        if (c->has_ov) {
-            lv_label_set_text(c->menu_title, "自由混搭衣橱 (实时追踪)");
-            lv_label_set_text(c->menu_hint, "1/2 选择 · 3 进入 · 4 返回");
-            lp_menu_add(c, "头饰帽子 (实时叠戴，可配眼镜)", 14, 0, 0);
-            lp_menu_add(c, "眼镜脸饰 (实时叠戴，可配帽子)", 14, 1, 0);
-            lp_menu_add(c, "沙发样式 (10 款)",              10, 2, 0);
-            lp_menu_add(c, "床品被褥 (9 款)",               10, 3, 0);
-            lp_menu_add(c, "主服装 (便服 / 睡衣)",          14, 2, 0);
-            lp_menu_add(c, "一键卸下全部头饰与眼镜",         17, 0, 0);
-        } else {
-            lv_label_set_text(c->menu_title, "衣橱换装 · 选择部位");
-            lv_label_set_text(c->menu_hint, "1/2 选择 · 3 进入 · 4 返回");
-            lp_menu_add(c, "头饰与帽子",     10, 0, 0);
-            lp_menu_add(c, "眼镜与脸饰",     10, 1, 0);
-            lp_menu_add(c, "沙发样式",       10, 2, 0);
-            lp_menu_add(c, "床品与被褥",     10, 3, 0);
-            lp_menu_add(c, "全部服装与换装", 10, 4, 0);
+        lv_label_set_text(c->menu_title, "原生零穿帮衣橱");
+        lv_label_set_text(c->menu_hint, "1/2 选择 · 3 进入 · 4 返回");
+
+        uint32_t n_outfits = c->outfit_count + (c->base_clip_count > 0U ? 1U : 0U);
+        snprintf(buf, sizeof(buf), "1. 专属穿搭套装 (%lu 套)", (unsigned long)n_outfits);
+        lp_menu_add(c, buf, 14, 0, 0);
+
+        uint32_t n_sofa = lp_count_cat_clips(c, LPK_CAT_CLOSET_SOFA);
+        if (n_sofa > 0U) {
+            snprintf(buf, sizeof(buf), "2. 沙发样式 (%lu 款)", (unsigned long)n_sofa);
+            lp_menu_add(c, buf, 10, 2, 0);
         }
-    } else if (page == LP_MENU_OV_HATS || page == LP_MENU_OV_GLASSES) {
-        bool is_gls = (page == LP_MENU_OV_GLASSES);
-        uint8_t want_slot = is_gls ? LPK_OV_SLOT_GLASSES : LPK_OV_SLOT_HAT;
-        const char *cur_id = is_gls ? c->save.ov_glasses_id : c->save.ov_hat_id;
-
-        lv_label_set_text(c->menu_title, is_gls ? "实时眼镜脸饰 (可配帽子)" : "实时头饰帽子 (可配眼镜)");
-        lv_label_set_text(c->menu_hint, "1/2 选择 · 3 叠戴 · 4 返回");
-
-        snprintf(buf, sizeof(buf), "%s%s", (!cur_id[0]) ? "[已戴] " : "",
-                 is_gls ? "卸下眼镜" : "卸下头饰");
-        lp_menu_add(c, buf, is_gls ? 16 : 15, -1, 0);
-
-        int idx_in_slot = 0;
-        for (uint32_t i = 0; i < c->ov_sprite_count; i++) {
-            if (c->ov_sprites[i].slot_type != want_slot) continue;
-            int need_aff = idx_in_slot * 5;
-            uint8_t locked = (!c->save.unlock_all && c->save.affection < need_aff) ? 1U : 0U;
-            const char *lbl = c->ov_sprites[i].label[0] ? c->ov_sprites[i].label : c->ov_sprites[i].id;
-            bool eq = (strcmp(c->ov_sprites[i].id, cur_id) == 0);
-            if (locked) {
-                snprintf(buf, sizeof(buf), "[需好感%d] %s", need_aff, lbl);
-            } else {
-                snprintf(buf, sizeof(buf), "%s%s", eq ? "[已戴] " : "", lbl);
-            }
-            lp_menu_add(c, buf, is_gls ? 16 : 15, (int)i, locked);
-            idx_in_slot++;
+        uint32_t n_bed = lp_count_cat_clips(c, LPK_CAT_CLOSET_BEDDING);
+        if (n_bed > 0U) {
+            snprintf(buf, sizeof(buf), "3. 床品被褥 (%lu 款)", (unsigned long)n_bed);
+            lp_menu_add(c, buf, 10, 3, 0);
         }
-    } else if (page == LP_MENU_CLOSET_OUTFIT) {
-        lv_label_set_text(c->menu_title, "主服装切换 (保留配饰)");
+        lp_menu_add(c, "4. 主服装切换 (便服 / 睡衣)", 14, 1, 0);
+
+        /* Backward-compatible entries for legacy modular packs with hat/glasses clips */
+        uint32_t n_hat = lp_count_cat_clips(c, LPK_CAT_CLOSET_HAT);
+        if (n_hat > 0U) {
+            snprintf(buf, sizeof(buf), "头饰与帽子 (%lu 款)", (unsigned long)n_hat);
+            lp_menu_add(c, buf, 10, 0, 0);
+        }
+        uint32_t n_gls = lp_count_cat_clips(c, LPK_CAT_CLOSET_GLASSES);
+        if (n_gls > 0U) {
+            snprintf(buf, sizeof(buf), "眼镜与脸饰 (%lu 款)", (unsigned long)n_gls);
+            lp_menu_add(c, buf, 10, 1, 0);
+        }
+    } else if (page == LP_MENU_CLOSET_OUTFITS) {
+        lv_label_set_text(c->menu_title, "专属穿搭套装 (秒切)");
+        lv_label_set_text(c->menu_hint, "1/2 选择 · 3 换装 · 4 返回");
+
+        if (c->base_clip_count > 0U) {
+            snprintf(buf, sizeof(buf), "%s经典默认 (基础包)",
+                     (c->active_outfit_idx < 0) ? "[当前] " : "");
+            lp_menu_add(c, buf, 15, -1, 0);
+        }
+        for (uint32_t i = 0; i < c->outfit_count; i++) {
+            bool cur = (c->active_outfit_idx == (int)i);
+            snprintf(buf, sizeof(buf), "%s%s (%lu动作)",
+                     cur ? "[当前] " : "",
+                     c->outfits[i].pack_name,
+                     (unsigned long)c->outfits[i].clip_count);
+            lp_menu_add(c, buf, 15, (int)i, 0);
+        }
+        if (c->outfit_count == 0U) {
+            lp_menu_add(c, "(推送 outfits/*.lpack 可扩展更多套装)", 0, 0, 0);
+        }
+    } else if (page == LP_MENU_CLOSET_MAIN) {
+        lv_label_set_text(c->menu_title, "主服装切换");
         lv_label_set_text(c->menu_hint, "1/2 选择 · 3 切换 · 4 返回");
         snprintf(buf, sizeof(buf), "%s便服站立", (c->posture == LP_POSTURE_STAND) ? "> " : "  ");
         lp_menu_add(c, buf, 40, LP_POSTURE_STAND, 0);
         snprintf(buf, sizeof(buf), "%s睡衣站立", (c->posture == LP_POSTURE_PAJAMA_STAND) ? "> " : "  ");
         lp_menu_add(c, buf, 40, LP_POSTURE_PAJAMA_STAND, 0);
     } else if (page == LP_MENU_CLOSET_ITEMS) {
-        static const char *const k_titles[5] = {
-            "衣橱 · 头饰帽子", "衣橱 · 眼镜脸饰", "衣橱 · 沙发样式",
-            "衣橱 · 床品被褥", "衣橱 · 全部服装"
+        static const char *const k_titles[4] = {
+            "衣橱 · 头饰帽子", "衣橱 · 眼镜脸饰", "衣橱 · 沙发样式", "衣橱 · 床品被褥"
         };
-        int sel_cat = (c->closet_cat_sel >= 0 && c->closet_cat_sel < 5) ? c->closet_cat_sel : 4;
+        int sel_cat = (c->closet_cat_sel >= 0 && c->closet_cat_sel < 4) ? c->closet_cat_sel : 2;
         lv_label_set_text(c->menu_title, k_titles[sel_cat]);
         lv_label_set_text(c->menu_hint, "1/2 选择 · 3 穿戴 · 4 返回");
 
@@ -2141,9 +1790,7 @@ static void lp_build_menu_page(lilith_ctx_t *c, lp_menu_page_t page)
             if (sel_cat == 0) match = (cat == LPK_CAT_CLOSET_HAT);
             else if (sel_cat == 1) match = (cat == LPK_CAT_CLOSET_GLASSES);
             else if (sel_cat == 2) match = (cat == LPK_CAT_CLOSET_SOFA || cat == LPK_CAT_IDLE_SIT);
-            else if (sel_cat == 3) match = (cat == LPK_CAT_CLOSET_BEDDING || cat == LPK_CAT_IDLE_SLEEP);
-            else match = (cat == LPK_CAT_IDLE_STAND || cat == LPK_CAT_IDLE_PAJAMA_STAND ||
-                          (cat >= LPK_CAT_CLOSET_HAT && cat <= LPK_CAT_CLOSET_BEDDING));
+            else match = (cat == LPK_CAT_CLOSET_BEDDING || cat == LPK_CAT_IDLE_SLEEP);
             if (!match) continue;
 
             int need_aff = idx_in_cat * 5;
@@ -2163,7 +1810,7 @@ static void lp_build_menu_page(lilith_ctx_t *c, lp_menu_page_t page)
             idx_in_cat++;
         }
         if (c->menu_count == 0) {
-            lp_menu_add(c, "(该分类暂未安装扩展包)", 0, 0, 0);
+            lp_menu_add(c, "(该分类暂未安装切片)", 0, 0, 0);
         }
     } else if (page == LP_MENU_INTERACT) {
         lv_label_set_text(c->menu_title, "互动、情绪与律动");
@@ -2211,17 +1858,16 @@ static void lp_build_menu_page(lilith_ctx_t *c, lp_menu_page_t page)
         lv_label_set_text(c->menu_hint, "1/2 浏览 · 3 切换解锁 · 4 返回");
         snprintf(buf, sizeof(buf), "亲密等级：%s", lp_affection_rank(c->save.affection));
         lp_menu_add(c, buf, 0, 0, 0);
-        snprintf(buf, sizeof(buf), "当前好感度：%ld", (long)c->save.affection);
+        snprintf(buf, sizeof(buf), "当前好感度：%ld · 互动 %lu 次",
+                 (long)c->save.affection, (unsigned long)c->save.interact_count);
         lp_menu_add(c, buf, 0, 0, 0);
-        snprintf(buf, sizeof(buf), "累计互动次数：%lu 次", (unsigned long)c->save.interact_count);
+        const char *cur_oname = (c->active_outfit_idx >= 0)
+                                    ? c->outfits[c->active_outfit_idx].pack_name
+                                    : "经典默认 (基础包)";
+        snprintf(buf, sizeof(buf), "当前穿搭：%s", cur_oname);
         lp_menu_add(c, buf, 0, 0, 0);
-        if (c->has_ov) {
-            snprintf(buf, sizeof(buf), "已载入：%lu 切片 + %lu 实时配饰",
-                     (unsigned long)c->clip_count, (unsigned long)c->ov_sprite_count);
-        } else {
-            snprintf(buf, sizeof(buf), "已载入：%lu 包 / %lu 切片",
-                     (unsigned long)c->pack_count, (unsigned long)c->clip_count);
-        }
+        snprintf(buf, sizeof(buf), "基础 %lu 切片 · 已装穿搭 %lu 套",
+                 (unsigned long)c->base_clip_count, (unsigned long)c->outfit_count);
         lp_menu_add(c, buf, 0, 0, 0);
         snprintf(buf, sizeof(buf), "全部衣橱解锁：%s", c->save.unlock_all ? "开启" : "成长解锁");
         lp_menu_add(c, buf, 50, 0, 0);
@@ -2347,51 +1993,18 @@ static void lp_handle_menu_confirm(lilith_ctx_t *c)
         lp_build_menu_page(c, LP_MENU_CLOSET_ITEMS);
         lp_render_menu(c);
     } else if (it.action == 14) {
-        if (it.param == 0) lp_build_menu_page(c, LP_MENU_OV_HATS);
-        else if (it.param == 1) lp_build_menu_page(c, LP_MENU_OV_GLASSES);
-        else lp_build_menu_page(c, LP_MENU_CLOSET_OUTFIT);
+        if (it.param == 0) lp_build_menu_page(c, LP_MENU_CLOSET_OUTFITS);
+        else lp_build_menu_page(c, LP_MENU_CLOSET_MAIN);
         lp_render_menu(c);
-    } else if (it.action == 15 || it.action == 16) {
-        /* Real-time mix-and-match overlay equip: never clears the other slot, never interrupts playback */
-        bool is_gls = (it.action == 16);
-        int keep_sel = c->menu_sel;
-        int keep_scr = c->menu_scroll;
-        if (it.param < 0) {
-            if (is_gls) {
-                lp_ov_free_slot(&c->ov_glasses, c->ov_gls_img);
-                c->save.ov_glasses_id[0] = '\0';
-            } else {
-                lp_ov_free_slot(&c->ov_hat, c->ov_hat_img);
-                c->save.ov_hat_id[0] = '\0';
-            }
+    } else if (it.action == 15) {
+        /* Instant hot-swap native zero-clipping outfit pack without restart */
+        if (lp_activate_outfit(c, it.param, true)) {
             c->save_dirty = true;
             lp_save_flush(c);
-            lp_update_overlay(c);
-        } else if (lp_ov_load_sprite(c, it.param)) {
-            const char *sid = c->ov_sprites[it.param].id;
-            if (is_gls) {
-                snprintf(c->save.ov_glasses_id, sizeof(c->save.ov_glasses_id), "%s", sid);
-            } else {
-                snprintf(c->save.ov_hat_id, sizeof(c->save.ov_hat_id), "%s", sid);
-            }
-            c->save_dirty = true;
-            lp_save_flush(c);
-            lp_update_overlay(c);
+            lp_close_menu(c);
+            lp_show_bubble(c, "换上新穿搭啦！");
+            lp_refresh_hud(c);
         }
-        lp_build_menu_page(c, is_gls ? LP_MENU_OV_GLASSES : LP_MENU_OV_HATS);
-        c->menu_sel = keep_sel;
-        c->menu_scroll = keep_scr;
-        lp_render_menu(c);
-    } else if (it.action == 17) {
-        lp_ov_free_slot(&c->ov_hat, c->ov_hat_img);
-        lp_ov_free_slot(&c->ov_glasses, c->ov_gls_img);
-        c->save.ov_hat_id[0] = '\0';
-        c->save.ov_glasses_id[0] = '\0';
-        c->save_dirty = true;
-        lp_save_flush(c);
-        lp_update_overlay(c);
-        lp_close_menu(c);
-        lp_show_bubble(c, "已经卸下全部头饰和眼镜啦，清爽登场！");
     } else if (it.action == 11) {
         if (it.param == 0) c->save.equipped_hat_id[0] = '\0';
         else if (it.param == 1) c->save.equipped_glasses_id[0] = '\0';
@@ -2422,8 +2035,6 @@ static void lp_handle_menu_confirm(lilith_ctx_t *c)
             } else if (cat == LPK_CAT_IDLE_PAJAMA_STAND) {
                 dst_p = LP_POSTURE_PAJAMA_STAND;
             } else {
-                c->save.equipped_hat_id[0] = '\0';
-                c->save.equipped_glasses_id[0] = '\0';
                 dst_p = LP_POSTURE_STAND;
             }
             c->save.auto_schedule = 0;
@@ -2534,11 +2145,11 @@ static void lp_build_missing_ui(lilith_ctx_t *c)
         "未检测到 60 FPS 硬件视频包 (.lpack)。\n\n"
         "请通过桌面工具箱或 WebUSB 在线管理台\n"
         "将资源包推送到以下任意位置：\n"
-        "- 0:/apps/lilith_pet/lilith.lpack (TF卡)\n"
-        "- 1:/apps/lilith_pet/lilith.lpack (板载)\n"
-        "- 0:/apps/lilith_pet/packs/*.lpack\n"
-        "- 1:/apps/lilith_pet/packs/*.lpack\n\n"
-        "支持单包 256 切片与 LOV1 实时自由混搭衣橱。");
+        "- 0:/apps/lilith_pet/lilith_base.lpack\n"
+        "- 1:/apps/lilith_pet/lilith_base.lpack\n"
+        "- 0:/apps/lilith_pet/outfits/*.lpack\n"
+        "- 1:/apps/lilith_pet/outfits/*.lpack\n\n"
+        "支持共享基础包 + 多套原生零穿帮穿搭秒切。");
     lv_label_set_long_mode(body, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(body, cw - 36 * sc);
     lv_obj_set_style_text_font(body, lp_font_body(13 * sc), 0);
@@ -2561,18 +2172,6 @@ static void lp_build_pet_ui(lilith_ctx_t *c)
     lv_obj_set_style_bg_color(c->root, lv_color_hex(0x000000U), 0);
     lv_obj_set_style_bg_opa(c->root, LV_OPA_TRANSP, 0);
     lv_obj_set_scrollable(c->root, false);
-
-    /* Independent tight accessory layers MUST be created BEFORE HUD/bubble/menu:
-     * glasses layer below hat layer, both cleanly below HUD, bubble & menu. */
-    if (c->has_ov) {
-        c->ov_gls_img = lv_image_create(c->root);
-        lv_obj_set_pos(c->ov_gls_img, 0, 0);
-        lv_obj_set_hidden(c->ov_gls_img, true);
-
-        c->ov_hat_img = lv_image_create(c->root);
-        lv_obj_set_pos(c->ov_hat_img, 0, 0);
-        lv_obj_set_hidden(c->ov_hat_img, true);
-    }
 
     /* Top translucent status capsule */
     c->hud_pill = lv_obj_create(c->root);
@@ -2681,17 +2280,19 @@ int app_lilith_pet_main(void)
     c->sc = (c->scr_w >= 640U) ? 2 : 1;
     c->last_interact_clip = -1;
     c->last_sched_stage = -1;
+    c->active_outfit_idx = -1;
     c->posture = LP_POSTURE_STAND;
     c->special_mode = LP_MODE_NONE;
     c->menu_page = LP_MENU_CLOSED;
     c->rng = (uint32_t)(bsp_timer_get_us64() ^ 0x5A17C3D1ULL);
 
     atomic_store(&c->stop_req, 0);
+    atomic_store(&c->dec_pause_req, 0);
+    atomic_store(&c->dec_paused, 0);
     atomic_store(&c->idle_clip_idx, 0);
     atomic_store(&c->cur_clip_idx, 0);
     atomic_store(&c->fps_x10, 0U);
     atomic_store(&c->dec_ready, 0);
-    atomic_store(&c->lv_refr_period_ms, 33U);
 
     hal_input_t in;
     hal_input_init(&in);
@@ -2718,15 +2319,13 @@ int app_lilith_pet_main(void)
 
     lp_save_load(c);
 
-    /* Restore saved real-time LOV1 hat & glasses independently */
-    if (c->has_ov) {
-        if (c->save.ov_hat_id[0]) {
-            int si = lp_ov_find_sprite_by_id(c, c->save.ov_hat_id);
-            if (si >= 0) (void)lp_ov_load_sprite(c, si);
-        }
-        if (c->save.ov_glasses_id[0]) {
-            int si = lp_ov_find_sprite_by_id(c, c->save.ov_glasses_id);
-            if (si >= 0) (void)lp_ov_load_sprite(c, si);
+    /* Restore previously selected native outfit pack if still present */
+    if (c->save.active_outfit_file[0]) {
+        for (uint32_t i = 0; i < c->outfit_count; i++) {
+            if (strcasecmp(c->outfits[i].filename, c->save.active_outfit_file) == 0) {
+                (void)lp_activate_outfit(c, (int)i, false);
+                break;
+            }
         }
     }
 
@@ -2857,9 +2456,8 @@ int app_lilith_pet_main(void)
                     if (c->menu_page == LP_MENU_ROOT) {
                         lp_close_menu(c);
                     } else if (c->menu_page == LP_MENU_CLOSET_ITEMS ||
-                               c->menu_page == LP_MENU_OV_HATS ||
-                               c->menu_page == LP_MENU_OV_GLASSES ||
-                               c->menu_page == LP_MENU_CLOSET_OUTFIT) {
+                               c->menu_page == LP_MENU_CLOSET_OUTFITS ||
+                               c->menu_page == LP_MENU_CLOSET_MAIN) {
                         lp_build_menu_page(c, LP_MENU_CLOSET_CATS);
                         lp_render_menu(c);
                     } else {
@@ -2869,9 +2467,6 @@ int app_lilith_pet_main(void)
                 }
             }
         }
-
-        /* Real-time 60Hz-tracked accessory overlay compositor */
-        lp_update_overlay(c);
 
         uint64_t now = bsp_timer_get_us64();
         if (c->bubble_until_us != 0ULL && now >= c->bubble_until_us) {
@@ -2905,18 +2500,13 @@ int app_lilith_pet_main(void)
             }
         }
 
-        uint32_t next_ms = lv_timer_handler();
-        if (next_ms >= 25U && next_ms <= 40U) {
-            atomic_store(&c->lv_refr_period_ms, next_ms);
-        } else if (next_ms >= 12U && next_ms < 25U) {
-            atomic_store(&c->lv_refr_period_ms, next_ms);
-        }
-        uint32_t sleep_ms = (next_ms > 3U) ? 3U : (next_ms ? next_ms : 1U);
-        vTaskDelay(pdMS_TO_TICKS(sleep_ms));
+        lv_timer_handler();
+        vTaskDelay(pdMS_TO_TICKS(16));
     }
 
-    /* Clean teardown: stop decoder thread first, persist save, free overlay & LVGL & heap */
+    /* Clean teardown: stop decoder thread first, persist save, release LVGL & heap */
     atomic_store(&c->stop_req, 1);
+    atomic_store(&c->dec_pause_req, 0);
     for (int i = 0; i < 80 && c->dec_task != NULL; i++) {
         vTaskDelay(pdMS_TO_TICKS(10));
     }
@@ -2929,10 +2519,6 @@ int app_lilith_pet_main(void)
         lv_obj_clean(c->root);
         lv_obj_set_style_bg_opa(c->root, LV_OPA_COVER, 0);
     }
-    c->ov_gls_img = NULL;
-    c->ov_hat_img = NULL;
-    lp_ov_free_slot(&c->ov_hat, NULL);
-    lp_ov_free_slot(&c->ov_glasses, NULL);
     free(c);
     return 0;
 }

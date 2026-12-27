@@ -31,13 +31,14 @@ extern "C" {
 
 #define LPK_MAGIC                   0x314B504CUL /* "LPK1" LE */
 #define LPK_VERSION                 1U
-#define LPK_MAX_CLIPS               256U         /* Single-pack clip limit (upgraded from 64) */
+#define LPK_MAX_CLIPS               256U         /* Single-pack clip limit */
 #define LPK_MAX_PACKS               16U          /* Max modular .lpack files mounted */
-#define LPK_MAX_TOTAL_CLIPS         256U         /* Max total clips across all packs */
+#define LPK_MAX_OUTFITS             16U          /* Max native outfit packs in outfits/*.lpack */
+#define LPK_MAX_TOTAL_CLIPS         256U         /* Max total active clips */
 #define LPK_SAVE_MAGIC              0x3156534CUL /* "LSV1" LE */
-#define LPK_SAVE_VERSION            2U
+#define LPK_SAVE_VERSION            3U
 
-/* Real-time head-tracked overlay ("LOV1" / "LOV2") constants */
+/* Legacy 2D overlay ("LOV1" / "LOV2") constants retained for header backward compatibility */
 #define LPK_OV_MAGIC                0x31564F4CUL /* "LOV1" LE (legacy single-anchor) */
 #define LPK_OV_MAGIC_V2             0x32564F4CUL /* "LOV2" LE (dual-anchor hat + glasses) */
 #define LPK_OV_MAX_SPRITES          32U

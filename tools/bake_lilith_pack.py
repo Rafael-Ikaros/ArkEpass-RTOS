@@ -157,6 +157,51 @@ FULL_EXTRA_PRESET: List[Tuple[str, str, int, int, float]] = [
     ("show_01",                 "开场演出", LPK_CAT_SHOW,              LPK_FLAG_RETURN_IDLE, 2.5),
 ]
 
+# Native Zero-Clipping Outfit Pack Presets (pure LPK1, hot-swappable under outfits/*.lpack)
+# --preset outfit: 24 core daily interactions + sit/lie/sleep transitions (~10-13 MiB @ 60fps)
+OUTFIT_PRESET: List[Dict[str, Any]] = [
+    _clip("stand_casual_idle",       "便服待机", LPK_CAT_IDLE_STAND,        LPK_FLAG_LOOP),
+    _clip("stand_casual_rub_head",   "摸头",     LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE),
+    _clip("stand_casual_shy_giggle", "害羞窃笑", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE),
+    _clip("stand_casual_blush",      "脸红害羞", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE),
+    _clip("stand_casual_greet",      "打招呼",   LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE),
+    _clip("stand_casual_pout",       "鼓嘴撒娇", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE),
+    _clip("stand_casual_fake_angry", "假装生气", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE),
+    _clip("stand_casual_flirt",      "眨眼撩人", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE),
+    _clip("stand_casual_yawn",       "打哈欠",   LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE),
+    _clip("stand_casual_stretch",    "伸懒腰",   LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE),
+    _clip("stand_casual_think",      "托腮思考", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE),
+    _clip("stand_casual_happy_sigh", "开心轻叹", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE),
+    _clip("stand_casual_confuse",    "困惑歪头", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE),
+    _clip("sit_casual_sofa_idle",    "沙发休息", LPK_CAT_IDLE_SIT,          LPK_FLAG_LOOP),
+    _clip("sit_casual_sofa_doubt",   "沙发歪头", LPK_CAT_SIT_INTERACT,      LPK_FLAG_RETURN_IDLE),
+    _clip("sit_casual_turnhead",     "坐姿回头", LPK_CAT_SIT_INTERACT,      LPK_FLAG_RETURN_IDLE),
+    _clip("stand_casual_to_sofa",    "走去沙发", LPK_CAT_TRANSITION,        LPK_FLAG_RETURN_IDLE),
+    _clip("sit_get_off_sofa",        "离开沙发", LPK_CAT_TRANSITION,        LPK_FLAG_RETURN_IDLE, anim="sit_casual_get_off_sofa"),
+    _clip("stand_pajamas_idle",      "睡衣站立", LPK_CAT_IDLE_PAJAMA_STAND, LPK_FLAG_LOOP,        base_skin="default/pajamas"),
+    _clip("stand_pajamas_rub_head",  "睡衣摸头", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE, base_skin="default/pajamas"),
+    _clip("lie_pajamas_idle",        "被窝趴卧", LPK_CAT_IDLE_LIE,          LPK_FLAG_LOOP,        base_skin="default/pajamas"),
+    _clip("sleep_pajamas_idle",      "睡衣晚安", LPK_CAT_IDLE_SLEEP,        LPK_FLAG_LOOP,        base_skin="default/pajamas"),
+    _clip("sleep_lie_down",          "准备躺下", LPK_CAT_TRANSITION,        LPK_FLAG_RETURN_IDLE, anim="sleep_pajamas_lie_down", base_skin="default/pajamas"),
+    _clip("sleep_stand_up",          "起床站立", LPK_CAT_TRANSITION,        LPK_FLAG_RETURN_IDLE, anim="sleep_pajamas_stand_up", base_skin="default/pajamas"),
+]
+
+# --preset outfit-lite: 12 ultra-compact daily + posture clips (~5-6 MiB @ 60fps)
+OUTFIT_LITE_PRESET: List[Dict[str, Any]] = [
+    _clip("stand_casual_idle",     "便服待机", LPK_CAT_IDLE_STAND,        LPK_FLAG_LOOP),
+    _clip("stand_casual_rub_head", "摸头",     LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE),
+    _clip("stand_casual_blush",    "脸红害羞", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE),
+    _clip("stand_casual_pout",     "鼓嘴撒娇", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE),
+    _clip("stand_casual_flirt",    "眨眼撩人", LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE),
+    _clip("stand_casual_yawn",     "打哈欠",   LPK_CAT_INTERACT,          LPK_FLAG_RETURN_IDLE),
+    _clip("sit_casual_sofa_idle",  "沙发休息", LPK_CAT_IDLE_SIT,          LPK_FLAG_LOOP),
+    _clip("stand_casual_to_sofa",  "走去沙发", LPK_CAT_TRANSITION,        LPK_FLAG_RETURN_IDLE),
+    _clip("sit_get_off_sofa",      "离开沙发", LPK_CAT_TRANSITION,        LPK_FLAG_RETURN_IDLE, anim="sit_casual_get_off_sofa"),
+    _clip("stand_pajamas_idle",    "睡衣站立", LPK_CAT_IDLE_PAJAMA_STAND, LPK_FLAG_LOOP,        base_skin="default/pajamas"),
+    _clip("lie_pajamas_idle",      "被窝趴卧", LPK_CAT_IDLE_LIE,          LPK_FLAG_LOOP,        base_skin="default/pajamas"),
+    _clip("sleep_pajamas_idle",    "睡衣晚安", LPK_CAT_IDLE_SLEEP,        LPK_FLAG_LOOP,        base_skin="default/pajamas"),
+]
+
 # Full 8-Pack Modular Suite (119 clips total; 99 clips when single-file + LOV1 overlays skips 20 hat/glasses clips)
 SUITE_PACKS: List[Dict[str, Any]] = [
     {
@@ -369,19 +414,29 @@ def apply_custom_outfit_overrides(
         c = dict(orig)
         cat = c["category"]
         anim_name = c["anim"]
-        if base_override and cat not in (LPK_CAT_IDLE_LIE, LPK_CAT_LIE_INTERACT, LPK_CAT_IDLE_SLEEP, LPK_CAT_SLEEP_INTERACT, LPK_CAT_CLOSET_BEDDING):
-            if not (anim_name.startswith("sleep_") or anim_name.startswith("lie_")):
-                c["base_skin"] = base_override
-        if hat and cat != LPK_CAT_CLOSET_HAT:
+        is_sleep_or_lie = (
+            cat in (LPK_CAT_IDLE_LIE, LPK_CAT_LIE_INTERACT, LPK_CAT_IDLE_SLEEP, LPK_CAT_SLEEP_INTERACT, LPK_CAT_CLOSET_BEDDING)
+            or anim_name.startswith("sleep_")
+            or anim_name.startswith("lie_")
+            or c["id"].startswith("sleep_")
+            or c["id"].startswith("lie_")
+        )
+        if base_override and not is_sleep_or_lie:
+            c["base_skin"] = base_override
+        if hat and cat != LPK_CAT_CLOSET_HAT and not is_sleep_or_lie:
             c["hat_skin"] = hat
-        if glasses and cat != LPK_CAT_CLOSET_GLASSES:
+        if glasses and cat != LPK_CAT_CLOSET_GLASSES and not is_sleep_or_lie:
             c["glasses_skin"] = glasses
         if sofa and cat != LPK_CAT_CLOSET_SOFA:
-            if cat in (LPK_CAT_IDLE_SIT, LPK_CAT_SIT_INTERACT) or anim_name.startswith("sit_") or "sofa" in anim_name:
+            if (
+                cat in (LPK_CAT_IDLE_SIT, LPK_CAT_SIT_INTERACT)
+                or anim_name.startswith("sit_")
+                or "sofa" in anim_name
+                or "sofa" in c["id"]
+            ):
                 c["sofa_skin"] = sofa
-        if bedding and cat != LPK_CAT_CLOSET_BEDDING:
-            if cat in (LPK_CAT_IDLE_LIE, LPK_CAT_LIE_INTERACT, LPK_CAT_IDLE_SLEEP, LPK_CAT_SLEEP_INTERACT) or anim_name.startswith("sleep_") or anim_name.startswith("lie_"):
-                c["bedding_skin"] = bedding
+        if bedding and cat != LPK_CAT_CLOSET_BEDDING and is_sleep_or_lie:
+            c["bedding_skin"] = bedding
         out.append(c)
     return out
 
@@ -1316,7 +1371,7 @@ const app = {{
             skeleton.setToSetupPose();
             skeleton.setSlotsToSetupPose();
 
-            const animState = new spine.AnimationState(stateData);
+            let animState = new spine.AnimationState(stateData);
             const isLoop = (spec.flags & 1) !== 0;
             animState.setAnimation(0, animName, isLoop);
             if (overlayAnim) {{
@@ -1367,22 +1422,44 @@ const app = {{
             }};
 
             let clipBounds = baseBounds;
+            const isTransitionOrExpand =
+              animName.startsWith('show_') || animName.includes('peek') || animName.includes('hide') ||
+              animName.includes('to_sofa') || animName.includes('get_off_sofa') ||
+              animName.includes('stand_up') || animName.includes('lie_down');
             const isDynamicPose =
-              animName.startsWith('sit_') || animName.startsWith('sleep_') || animName.startsWith('lie_');
-            const isExpandCheck =
-              animName.startsWith('show_') || animName.includes('peek') || animName.includes('hide');
+              animName.startsWith('sit_') || animName.startsWith('sleep_') || animName.startsWith('lie_') ||
+              isTransitionOrExpand;
 
-            if (isDynamicPose || isExpandCheck) {{
-              animState.apply(skeleton);
-              skeleton.updateWorldTransform(spine.Physics.update);
+            if (isDynamicPose) {{
+              // Sample 12 evenly spaced timestamps across [0..dur] and union all valid bounds
+              // so transitions like sleep_stand_up never clip the head/ears/hat!
+              const SAMPLES = 12;
+              const stepDt = dur / (SAMPLES - 1);
+              let sampled = null;
               const bOff = new spine.Vector2();
               const bSize = new spine.Vector2();
-              skeleton.getBounds(bOff, bSize);
-              if (Number.isFinite(bOff.x) && Number.isFinite(bOff.y) &&
-                  Number.isFinite(bSize.x) && Number.isFinite(bSize.y) &&
-                  bSize.x > 200 && bSize.y > 200) {{
-                const measured = {{ x: bOff.x, y: bOff.y, width: bSize.x, height: bSize.y }};
-                clipBounds = isDynamicPose ? measured : unionBounds(baseBounds, measured);
+              for (let s = 0; s < SAMPLES; s++) {{
+                if (s > 0) animState.update(stepDt);
+                animState.apply(skeleton);
+                skeleton.updateWorldTransform(spine.Physics.update);
+                skeleton.getBounds(bOff, bSize);
+                if (Number.isFinite(bOff.x) && Number.isFinite(bOff.y) &&
+                    Number.isFinite(bSize.x) && Number.isFinite(bSize.y) &&
+                    bSize.x > 200 && bSize.y > 200) {{
+                  const curB = {{ x: bOff.x, y: bOff.y, width: bSize.x, height: bSize.y }};
+                  sampled = sampled ? unionBounds(sampled, curB) : curB;
+                }}
+              }}
+              if (sampled) {{
+                clipBounds = isTransitionOrExpand ? unionBounds(baseBounds, sampled) : sampled;
+              }}
+              // Reset skeleton & recreate clean AnimationState before Frame 0 to avoid Spine Physics residue
+              skeleton.setToSetupPose();
+              skeleton.setSlotsToSetupPose();
+              animState = new spine.AnimationState(stateData);
+              animState.setAnimation(0, animName, isLoop);
+              if (overlayAnim) {{
+                animState.setAnimation(1, overlayName, true);
               }}
             }}
 
@@ -1845,7 +1922,12 @@ def main() -> int:
     ap.add_argument("--packs", default="", help="Comma-separated pack keys to bake (e.g. 01,04,05)")
     ap.add_argument("--only", default="", help="Filter pack keys when using --suite all (e.g. 01,04)")
     ap.add_argument("--skip-existing", action="store_true", help="Skip already valid non-empty .lpack files")
-    ap.add_argument("--preset", choices=("flash", "full"), default="flash", help="Legacy single-pack preset")
+    ap.add_argument(
+        "--preset",
+        choices=("flash", "full", "outfit", "outfit-lite"),
+        default="flash",
+        help="Single-pack preset: flash | full | outfit (24 clips) | outfit-lite (12 clips)",
+    )
     ap.add_argument("--fps", type=int, default=60, help="Target frame rate (default 60)")
     ap.add_argument("--crf", type=int, default=26, help="x264 CRF quality (default 26)")
     ap.add_argument("--width", type=int, default=360, help="Output video width (default 360)")
@@ -1878,9 +1960,9 @@ def main() -> int:
             if key_filter is not None and pack["key"] not in key_filter:
                 continue
             for c in pack["clips"]:
-                # When --with-overlays is active in single-file mode, skip the 20 redundant
-                # single-slot hat (14) + glasses (6) video clips -> 99 full-featured clips!
-                if args.with_overlays and c["category"] in (LPK_CAT_CLOSET_HAT, LPK_CAT_CLOSET_GLASSES):
+                # Single-file base pack skips the 20 redundant single-slot hat (14) + glasses (6)
+                # clips -> 99 full-featured clips (outfits/*.lpack handles native mix-and-match).
+                if c["category"] in (LPK_CAT_CLOSET_HAT, LPK_CAT_CLOSET_GLASSES):
                     continue
                 combined_clips.append(c)
         if not combined_clips:
@@ -1893,7 +1975,7 @@ def main() -> int:
             sofa=args.sofa,
             bedding=args.bedding,
         )
-        default_name = "Lilith 60FPS All-In-One LOV1" if args.with_overlays else "Lilith 60FPS All-In-One"
+        default_name = "Lilith 60FPS All-In-One LOV2" if args.with_overlays else "经典默认 (基础包)"
         pack_jobs.append(
             {
                 "key": "single_suite",
@@ -1936,11 +2018,20 @@ def main() -> int:
     else:
         if not args.out:
             ap.error("单包模式必须提供 --out <lilith.lpack路径>，或使用 --suite all --out-dir <目录>")
-        preset_rows = list(FLASH_PRESET)
-        if args.preset == "full":
-            preset_rows.extend(FULL_EXTRA_PRESET)
+        if args.preset == "outfit":
+            raw_clips = list(OUTFIT_PRESET)
+            default_pname = "莉莉丝专属穿搭"
+        elif args.preset == "outfit-lite":
+            raw_clips = list(OUTFIT_LITE_PRESET)
+            default_pname = "莉莉丝轻享穿搭"
+        else:
+            preset_rows = list(FLASH_PRESET)
+            if args.preset == "full":
+                preset_rows.extend(FULL_EXTRA_PRESET)
+            raw_clips = legacy_preset_to_clips(preset_rows)
+            default_pname = f"Lilith {args.preset.upper()} {args.fps}FPS"
         clips_leg = apply_custom_outfit_overrides(
-            legacy_preset_to_clips(preset_rows),
+            raw_clips,
             outfit=args.outfit,
             hat=args.hat,
             glasses=args.glasses,
@@ -1951,7 +2042,7 @@ def main() -> int:
             {
                 "key": "single",
                 "out_path": pathlib.Path(args.out),
-                "pack_name": args.pack_name or f"Lilith {args.preset.upper()} {args.fps}FPS",
+                "pack_name": args.pack_name or default_pname,
                 "clips": clips_leg,
             }
         )
