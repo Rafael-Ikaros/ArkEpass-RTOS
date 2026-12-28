@@ -622,6 +622,30 @@ static void ui_task_entry(void *arg)
 
     settings_init(&g_settings);
     font_registry_init();
+#ifndef EPASS_BIGSCREEN_LITE
+    bool pending_ota_ceremony =
+        (cfg != NULL &&
+         cfg->hw_configured == 1U &&
+         cfg->onboarding_done == 1U &&
+         cfg->boot_app == EPASS_BOOT_APP_NONE &&
+         (cfg->migration_flags & SYSCFG_MIG_V150_CEREMONY) == 0U);
+    if (pending_ota_ceremony && cfg->ui_theme != 1U) {
+        const char *tid = ui_theme_id((int)cfg->ui_theme);
+        if (tid && tid[0]) {
+            char p_nand[96], p_sd[96];
+            FILINFO fno_n, fno_s;
+            snprintf(p_nand, sizeof(p_nand), "1:/themes/%s/epconfig.json", tid);
+            snprintf(p_sd, sizeof(p_sd), "0:/themes/%s/epconfig.json", tid);
+            bool has_nand = (f_stat(p_nand, &fno_n) == FR_OK) && !(fno_n.fattrib & AM_DIR);
+            bool has_sd   = (f_stat(p_sd, &fno_s) == FR_OK) && !(fno_s.fattrib & AM_DIR);
+            if (!has_nand && !has_sd) {
+                cfg->ui_theme = 1U;
+                printf("[ui] Migrated legacy ui_theme -> 1 (PRTS) because external pack '%s' is absent\n", tid);
+                (void)vfs_save_syscfg();
+            }
+        }
+    }
+#endif
     ui_theme_apply(cfg ? (int)cfg->ui_theme : 0);
     ui_services_init();
     filemanager_init(&g_apps);
@@ -658,12 +682,6 @@ static void ui_task_entry(void *arg)
     usb_service_init(init_usb, on_usb_storage_dirty);
 
 #ifndef EPASS_BIGSCREEN_LITE
-    bool pending_ota_ceremony =
-        (cfg != NULL &&
-         cfg->hw_configured == 1U &&
-         cfg->onboarding_done == 1U &&
-         cfg->boot_app == EPASS_BOOT_APP_NONE &&
-         (cfg->migration_flags & SYSCFG_MIG_V150_CEREMONY) == 0U);
     if (pending_ota_ceremony) {
         bsp_disp_video_enable(false);
         bsp_disp_commit();
@@ -732,6 +750,20 @@ static void ui_task_entry(void *arg)
     /* Start on SCREEN_SPINNER so live 60 FPS video + PRTS overlay take center stage */
     screen_show(SCREEN_SPINNER);
     drm_warpper_mark_gui_ready(&g_drm_warpper);
+#endif
+
+    /* Non-blocking background auto-connect for saved XR819 Wi-Fi credentials */
+    wifi_sta_start_auto_connect_task();
+
+    /* Arm UI running flag & OTA trial health confirmation BEFORE any blocking one-time ceremony
+     * so heartbeat_task can confirm the A/B slot after 5s even while the 9.6s ceremony plays. */
+    s_ui_started_us = bsp_timer_get_us64();
+    s_handoff_promoted = false;
+    s_ota_trial_pending = ota_needs_confirm();
+    s_ota_confirm_done = !s_ota_trial_pending;
+    s_running = true;
+
+#ifndef EPASS_BIGSCREEN_LITE
     if (pending_ota_ceremony) {
         extern void epass_play_theme_launch_anim(uint8_t theme_id);
         cfg->migration_flags |= SYSCFG_MIG_V150_CEREMONY;
@@ -741,9 +773,6 @@ static void ui_task_entry(void *arg)
         epass_play_theme_launch_anim(cfg->ui_theme);
     }
 #endif
-
-    /* Non-blocking background auto-connect for saved XR819 Wi-Fi credentials */
-    wifi_sta_start_auto_connect_task();
 
     /* Boot orchestration:
      *  - hw_configured == 0 -> launch universal hardware & screen selection wizard
@@ -775,11 +804,6 @@ static void ui_task_entry(void *arg)
         }
     }
 
-    s_ui_started_us = bsp_timer_get_us64();
-    s_handoff_promoted = false;
-    s_ota_trial_pending = ota_needs_confirm();
-    s_ota_confirm_done = !s_ota_trial_pending;
-    s_running = true;
 #ifdef EPASS_BIGSCREEN_LITE
     printf("[ui] BigScreen Lite LVGL 9.6 + USB(%s) started (builtin_apps=%d boot_app=%s)\n",
            usb_service_mode_name(usb_service_get_mode()),
@@ -940,6 +964,10 @@ void ui_host_poll_ota_trial_confirm(void)
         return;
     }
 
+#ifndef EPASS_BIGSCREEN_LITE
+    extern bool epass_theme_launch_anim_is_active(void);
+#endif
+
     bootctrl_trial_health_t th = {
         .uptime_ms = (uint32_t)(up_us / 1000ULL),
 #ifdef EPASS_BIGSCREEN_LITE
@@ -952,7 +980,8 @@ void ui_host_poll_ota_trial_confirm(void)
 #else
         .display_handoff_ready = s_handoff_promoted ||
                                  drm_warpper_is_boot_handoff_ready(&g_drm_warpper) ||
-                                 (epass_apps_is_running() && !s_boot_splash_active),
+                                 (epass_apps_is_running() && !s_boot_splash_active) ||
+                                 epass_theme_launch_anim_is_active(),
         .storage_mounted = vfs_storage_is_nand_mounted() || vfs_storage_is_sd_mounted(),
         .nand_format_blocked = vfs_storage_is_nand_format_blocked(),
         .video_fatal_error = mediaplayer_has_fatal_error(&g_mediaplayer) != 0,
