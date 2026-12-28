@@ -2,6 +2,7 @@ package com.arkepass.companion
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -21,8 +22,7 @@ object GoBackendBridge {
     @Throws(Exception::class)
     fun start(
         context: Context,
-        transport: UsbEpmManager,
-        felTransport: UsbFelManager? = null
+        transport: UsbEpmManager
     ): String {
         val appCtx = context.applicationContext
         Arkepassmobile.setURLOpener(URLOpener { rawUrl ->
@@ -79,9 +79,29 @@ object GoBackendBridge {
             appCtx.startActivity(installIntent)
         })
 
-        if (felTransport != null) {
-            Arkepassmobile.setFELTransport(felTransport)
+        try {
+            val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appCtx.packageManager.getPackageInfo(
+                    appCtx.packageName,
+                    PackageManager.PackageInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                appCtx.packageManager.getPackageInfo(appCtx.packageName, 0)
+            }
+            val rawVer = pkgInfo.versionName?.trim().orEmpty()
+            if (rawVer.isNotEmpty()) {
+                val normalizedVer = if (rawVer.startsWith("v", ignoreCase = true)) {
+                    "v" + rawVer.substring(1)
+                } else {
+                    "v$rawVer"
+                }
+                Arkepassmobile.setAppVersion(normalizedVer)
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "Failed to inject installed APK version into Go backend", e)
         }
+
         val dataDir = File(appCtx.filesDir, "arkepass_data").apply { mkdirs() }.absolutePath
         val url = Arkepassmobile.startServer(dataDir, transport)
         Log.i(TAG, "Embedded Go WebUI server started at $url")

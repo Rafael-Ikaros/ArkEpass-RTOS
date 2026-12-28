@@ -120,6 +120,19 @@ jobs:
           arm-none-eabi-size build-arm-lite/epass-spl.elf build-arm-lite/epass-bootloader.elf build-arm-lite/epass-rtos.elf
           ls -lh build-arm-lite/images/
 
+      - name: Setup Node 22 for Vue 3 frontend
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: tools/flasher_gui/frontend/package-lock.json
+
+      - name: Build Vue 3 single-file WebUI frontend
+        working-directory: tools/flasher_gui/frontend
+        run: |
+          npm ci
+          npm run build
+
       - name: Build & test ArkEPass-Flasher.exe (Windows Chinese GUI)
         working-directory: tools/flasher_gui
         run: |

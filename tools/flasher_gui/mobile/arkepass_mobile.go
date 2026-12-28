@@ -33,17 +33,6 @@ type BulkTransport interface {
 	SelectDevice(deviceID string) bool
 }
 
-// FELTransport is implemented by Android Kotlin (UsbFelManager) for zero-PC USB OTG
-// Allwinner FEL (0x1F3A:0xEFE8) flashing and recovery.
-type FELTransport interface {
-	HasDevice() bool
-	IsConnected() bool
-	Open() bool
-	Close()
-	WriteBulk(data []byte, timeoutMs int32) (int32, error)
-	ReadBulk(maxLen int32, timeoutMs int32) ([]byte, error)
-}
-
 // URLOpener allows the mobile host shell to open external links (e.g. GitHub Releases)
 // in the system browser when triggered from the WebUI backend.
 type URLOpener interface {
@@ -253,168 +242,6 @@ func (s *androidEPMSession) Close() error {
 	return nil
 }
 
-// ---- Android USB OTG FEL transport hub ----
-
-type androidFELHub struct {
-	mu   sync.Mutex
-	impl FELTransport
-}
-
-func newAndroidFELHub(impl FELTransport) *androidFELHub {
-	return &androidFELHub{impl: impl}
-}
-
-func (h *androidFELHub) hasDevice() bool {
-	h.mu.Lock()
-	impl := h.impl
-	h.mu.Unlock()
-	if impl == nil {
-		return false
-	}
-	return impl.HasDevice()
-}
-
-func (h *androidFELHub) openSession() (core.FELBulkTransport, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.impl == nil {
-		return nil, errors.New("android usb fel transport is nil")
-	}
-	if !h.impl.IsConnected() && !h.impl.Open() {
-		return nil, errors.New("未检测到全志 USB OTG FEL 设备或尚未授予 USB 权限")
-	}
-	return &androidFELSession{
-		hub:           h,
-		readTimeoutMs: 10000,
-	}, nil
-}
-
-func (h *androidFELHub) closeHardware() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.impl != nil {
-		h.impl.Close()
-	}
-}
-
-type androidFELSession struct {
-	hub           *androidFELHub
-	mu            sync.Mutex
-	readTimeoutMs uint32
-	rxOverflow    []byte
-	closed        bool
-}
-
-func (s *androidFELSession) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return 0, errors.New("fel session closed")
-	}
-	s.mu.Unlock()
-	if len(p) == 0 {
-		return 0, nil
-	}
-
-	s.hub.mu.Lock()
-	defer s.hub.mu.Unlock()
-	if s.hub.impl == nil {
-		return 0, errors.New("android usb fel transport is nil")
-	}
-	if !s.hub.impl.IsConnected() && !s.hub.impl.Open() {
-		return 0, errors.New("usb fel device not connected")
-	}
-	written := 0
-	for written < len(p) {
-		end := written + maxAndroidBulkChunk
-		if end > len(p) {
-			end = len(p)
-		}
-		chunk := make([]byte, end-written)
-		copy(chunk, p[written:end])
-		n, err := s.hub.impl.WriteBulk(chunk, int32(10000))
-		if err != nil {
-			s.hub.impl.Close()
-			return written, fmt.Errorf("android fel bulk out at %d/%d: %w", written, len(p), err)
-		}
-		if n <= 0 {
-			return written, io.ErrShortWrite
-		}
-		written += int(n)
-	}
-	return written, nil
-}
-
-func (s *androidFELSession) Read(p []byte) (int, error) {
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return 0, errors.New("fel session closed")
-	}
-	if len(s.rxOverflow) > 0 {
-		n := copy(p, s.rxOverflow)
-		s.rxOverflow = s.rxOverflow[n:]
-		s.mu.Unlock()
-		return n, nil
-	}
-	timeout := int(s.readTimeoutMs)
-	s.mu.Unlock()
-	if len(p) == 0 {
-		return 0, nil
-	}
-	if timeout <= 0 {
-		timeout = 10000
-	}
-	want := len(p)
-	if want > maxAndroidBulkChunk {
-		want = maxAndroidBulkChunk
-	}
-	s.hub.mu.Lock()
-	if s.hub.impl == nil {
-		s.hub.mu.Unlock()
-		return 0, errors.New("android usb fel transport is nil")
-	}
-	if !s.hub.impl.IsConnected() && !s.hub.impl.Open() {
-		s.hub.mu.Unlock()
-		return 0, errors.New("usb fel device not connected")
-	}
-	raw, err := s.hub.impl.ReadBulk(int32(want), int32(timeout))
-	s.hub.mu.Unlock()
-	if err != nil {
-		return 0, fmt.Errorf("android fel bulk in: %w", err)
-	}
-	if len(raw) == 0 {
-		return 0, nil
-	}
-	n := copy(p, raw)
-	if n < len(raw) {
-		extra := make([]byte, len(raw)-n)
-		copy(extra, raw[n:])
-		s.mu.Lock()
-		s.rxOverflow = append(s.rxOverflow, extra...)
-		s.mu.Unlock()
-	}
-	return n, nil
-}
-
-func (s *androidFELSession) SetReadTimeout(timeoutMs uint32) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if timeoutMs == 0 {
-		timeoutMs = 10000
-	}
-	s.readTimeoutMs = timeoutMs
-	return nil
-}
-
-func (s *androidFELSession) Close() error {
-	s.mu.Lock()
-	s.closed = true
-	s.rxOverflow = nil
-	s.mu.Unlock()
-	return nil
-}
-
 // ---- Global mobile server lifecycle exported to Kotlin ----
 
 var (
@@ -424,30 +251,16 @@ var (
 	srvURL       string
 	srvApp       *core.AppState
 	srvHub       *androidTransportHub
-	srvFelHub    *androidFELHub
 	urlOpener    URLOpener
 	apkInstaller APKInstaller
 )
 
-// SetFELTransport registers the Android USB OTG FEL transport for zero-PC flashing.
-func SetFELTransport(transport FELTransport) {
-	srvMu.Lock()
-	if transport == nil {
-		old := srvFelHub
-		srvFelHub = nil
-		srvMu.Unlock()
-		core.SetFELTransportOpener(nil)
-		core.SetFELPresenceChecker(nil)
-		if old != nil {
-			old.closeHardware()
-		}
-		return
+// SetAppVersion injects the installed Android APK version name (e.g. "v1.4.1") into core
+// without overwriting build-time AppCommit or AppBuildDate.
+func SetAppVersion(version string) {
+	if v := strings.TrimSpace(version); v != "" {
+		core.SetBuildInfo(v, "", "")
 	}
-	hub := newAndroidFELHub(transport)
-	srvFelHub = hub
-	srvMu.Unlock()
-	core.SetFELTransportOpener(hub.openSession)
-	core.SetFELPresenceChecker(hub.hasDevice)
 }
 
 // SetURLOpener registers a callback used to launch external URLs in the mobile browser.
@@ -542,20 +355,16 @@ func StopServer() {
 	cancel := srvCancel
 	done := srvDone
 	hub := srvHub
-	felHub := srvFelHub
 	srvCancel = nil
 	srvDone = nil
 	srvURL = ""
 	srvApp = nil
 	srvHub = nil
-	srvFelHub = nil
 	srvMu.Unlock()
 
 	core.SetEPMTransportOpener(nil)
 	core.SetEPMDeviceEnumerator(nil)
 	core.SetEPMDeviceSelector(nil)
-	core.SetFELTransportOpener(nil)
-	core.SetFELPresenceChecker(nil)
 	if cancel != nil {
 		cancel()
 	}
@@ -567,9 +376,6 @@ func StopServer() {
 	}
 	if hub != nil {
 		hub.closeHardware()
-	}
-	if felHub != nil {
-		felHub.closeHardware()
 	}
 }
 

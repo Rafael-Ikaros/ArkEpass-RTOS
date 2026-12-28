@@ -122,11 +122,23 @@ async function probeAll() {
 
 onMounted(() => {
   applyTheme(uiTheme.value);
+  (window as unknown as { __epHandleBack?: () => string }).__epHandleBack = () => {
+    if (splashVisible.value) {
+      splashVisible.value = false;
+      return 'handled';
+    }
+    if (activeTab.value !== 'overview') {
+      activeTab.value = 'overview';
+      return 'handled';
+    }
+    return 'none';
+  };
   void pollState();
   pollTimer = window.setInterval(pollState, 1500);
 });
 
 onBeforeUnmount(() => {
+  delete (window as unknown as { __epHandleBack?: () => string }).__epHandleBack;
   if (pollTimer !== null) window.clearInterval(pollTimer);
   if (toastTimer !== null) window.clearTimeout(toastTimer);
 });

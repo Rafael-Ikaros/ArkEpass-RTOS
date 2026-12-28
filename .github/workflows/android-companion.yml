@@ -108,6 +108,19 @@ jobs:
             echo "ANDROID_NDK_ROOT=${NDK_DIR}"
           } >> "$GITHUB_ENV"
 
+      - name: Setup Node 22 for Vue 3 frontend
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: tools/flasher_gui/frontend/package-lock.json
+
+      - name: Build Vue 3 single-file WebUI frontend
+        working-directory: tools/flasher_gui/frontend
+        run: |
+          npm ci
+          npm run build
+
       - name: Run Go unit tests (core + mobile)
         working-directory: tools/flasher_gui
         run: |

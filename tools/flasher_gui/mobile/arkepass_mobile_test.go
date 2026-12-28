@@ -64,86 +64,6 @@ func (f *fakeAndroidBulk) SelectDevice(deviceID string) bool {
 	return true
 }
 
-type fakeAndroidFEL struct {
-	mu        sync.Mutex
-	present   bool
-	connected bool
-	closed    bool
-	txBuf     bytes.Buffer
-}
-
-func (f *fakeAndroidFEL) HasDevice() bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.present
-}
-
-func (f *fakeAndroidFEL) IsConnected() bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.connected
-}
-
-func (f *fakeAndroidFEL) Open() bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if !f.present {
-		return false
-	}
-	f.connected = true
-	f.closed = false
-	return true
-}
-
-func (f *fakeAndroidFEL) Close() {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.connected = false
-	f.closed = true
-}
-
-func (f *fakeAndroidFEL) WriteBulk(data []byte, timeoutMs int32) (int32, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(data) == 36 && string(data[0:4]) == "AWUC" {
-		dir := binary.LittleEndian.Uint16(data[16:18])
-		reqLen := binary.LittleEndian.Uint32(data[8:12])
-		if dir == 0x0011 { // AW_USB_READ
-			if reqLen == 32 {
-				ver := make([]byte, 32)
-				copy(ver[0:8], "AWUSBFEX")
-				binary.LittleEndian.PutUint32(ver[8:12], 0x00166300)
-				f.txBuf.Write(ver)
-			} else if reqLen == 8 {
-				f.txBuf.Write(make([]byte, 8))
-			}
-			awus := make([]byte, 13)
-			copy(awus[0:4], "AWUS")
-			f.txBuf.Write(awus)
-		}
-	} else if len(data) == 16 {
-		awus := make([]byte, 13)
-		copy(awus[0:4], "AWUS")
-		f.txBuf.Write(awus)
-	}
-	return int32(len(data)), nil
-}
-
-func (f *fakeAndroidFEL) ReadBulk(maxLen int32, timeoutMs int32) ([]byte, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.txBuf.Len() == 0 {
-		return nil, errors.New("eof")
-	}
-	n := int(maxLen)
-	if f.txBuf.Len() < n {
-		n = f.txBuf.Len()
-	}
-	out := make([]byte, n)
-	_, _ = f.txBuf.Read(out)
-	return out, nil
-}
-
 func encodeTestEPMFrame(msgType uint16, reqID uint32, payload []byte) []byte {
 	pkt := make([]byte, 24+len(payload))
 	binary.LittleEndian.PutUint32(pkt[0:4], 0x45504153)
@@ -251,7 +171,7 @@ func TestMobileServerAndBulkBridge(t *testing.T) {
 		t.Fatalf("expected mobile URL suffix, got %q", url)
 	}
 
-	// Verify embedded 4-tab WebUI HTML is served
+	// Verify embedded Vue 3 single-file WebUI HTML is served
 	resp, err := http.Get(url)
 	if err != nil {
 		t.Fatalf("GET %s failed: %v", url, err)
@@ -263,16 +183,13 @@ func TestMobileServerAndBulkBridge(t *testing.T) {
 	}
 	html := string(htmlBytes)
 	for _, needle := range []string{
-		`id="mob-dev-seg-wrap"`,
-		`id="mob-res-seg-wrap"`,
-		`id="mob-ota-cloud-card"`,
-		`id="mob-status-pill"`,
-		`id="page-about"`,
 		`EP设备管理器`,
 		`__epHandleBack`,
+		`id="app"`,
+		`data-theme`,
 	} {
 		if !strings.Contains(html, needle) {
-			t.Fatalf("embedded mobile 4-tab HTML missing expected element %s", needle)
+			t.Fatalf("embedded mobile Vue 3 HTML missing expected marker %s", needle)
 		}
 	}
 
@@ -362,17 +279,6 @@ func TestMobileServerAndBulkBridge(t *testing.T) {
 	}
 	_ = sess.Close()
 
-	// Verify Android USB OTG FEL bridge registration & VerifyDevice roundtrip
-	felFake := &fakeAndroidFEL{present: true}
-	SetFELTransport(felFake)
-	if !core.HasFELTransportOpener() {
-		t.Fatalf("expected core.HasFELTransportOpener() == true after SetFELTransport")
-	}
-	felSt := core.ProbeFELViaTransport()
-	if !felSt.Connected || felSt.ChipID != 0x00166300 {
-		t.Fatalf("unexpected ProbeFELViaTransport result: %+v", felSt)
-	}
-
 	TriggerProbe()
 	StopServer()
 	if IsRunning() {
@@ -381,7 +287,35 @@ func TestMobileServerAndBulkBridge(t *testing.T) {
 	if !fake.closed {
 		t.Fatalf("expected StopServer to close underlying BulkTransport")
 	}
-	if !felFake.closed {
-		t.Fatalf("expected StopServer to close underlying FELTransport")
+}
+
+func TestSetAppVersionAndMobileModeState(t *testing.T) {
+	origVer := core.AppVersion
+	defer func() { core.AppVersion = origVer }()
+
+	SetAppVersion("v1.4.1")
+	fake := &fakeAndroidBulk{connected: true}
+	url, err := StartServer(t.TempDir(), fake)
+	if err != nil {
+		t.Fatalf("StartServer failed: %v", err)
+	}
+	defer StopServer()
+
+	baseURL := strings.TrimSuffix(url, "/?mobile=1")
+	stResp, err := http.Get(baseURL + "/api/state")
+	if err != nil {
+		t.Fatalf("GET /api/state failed: %v", err)
+	}
+	var st map[string]any
+	if err := json.NewDecoder(stResp.Body).Decode(&st); err != nil {
+		stResp.Body.Close()
+		t.Fatalf("decode /api/state failed: %v", err)
+	}
+	stResp.Body.Close()
+	if st["mobile_mode"] != true {
+		t.Fatalf("expected mobile_mode=true in /api/state, got %v", st["mobile_mode"])
+	}
+	if st["app_version"] != "v1.4.1" {
+		t.Fatalf("expected app_version=v1.4.1 in /api/state, got %v", st["app_version"])
 	}
 }

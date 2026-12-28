@@ -118,7 +118,7 @@ async function discoverLan() {
       <div class="card">
         <div class="card-hdr">
           <div class="card-title">主题快捷切换</div>
-          <button v-if="!isMobile" type="button" class="sm ghost" @click="emit('navigate', 'themes')">管理主题包 ›</button>
+          <button type="button" class="sm ghost" @click="emit('navigate', 'themes')">管理主题包 ›</button>
         </div>
         <div class="theme-pills">
           <button

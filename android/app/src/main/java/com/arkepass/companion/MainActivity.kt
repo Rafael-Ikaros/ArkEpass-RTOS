@@ -48,7 +48,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var statusOverlay: TextView
     private lateinit var usbEpmManager: UsbEpmManager
-    private lateinit var usbFelManager: UsbFelManager
 
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val downloadExecutor = Executors.newSingleThreadExecutor()
@@ -213,13 +212,8 @@ class MainActivity : AppCompatActivity() {
         usbEpmManager = UsbEpmManager(this) {
             GoBackendBridge.triggerProbe()
         }
-        usbFelManager = UsbFelManager(this) {
-            GoBackendBridge.triggerProbe()
-        }
         usbEpmManager.register()
-        usbFelManager.register()
         usbEpmManager.handleUsbIntent(intent)
-        usbFelManager.handleUsbIntent(intent)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -262,7 +256,7 @@ class MainActivity : AppCompatActivity() {
     private fun startGoBackendAndLoad() {
         ioExecutor.execute {
             try {
-                val url = GoBackendBridge.start(applicationContext, usbEpmManager, usbFelManager)
+                val url = GoBackendBridge.start(applicationContext, usbEpmManager)
                 runOnUiThread {
                     if (!isDestroyed && !isFinishing) {
                         webView.loadUrl(url)
@@ -379,13 +373,11 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         usbEpmManager.handleUsbIntent(intent)
-        usbFelManager.handleUsbIntent(intent)
     }
 
     override fun onResume() {
         super.onResume()
         usbEpmManager.scanAndConnect(requestPermissionIfNeeded = false)
-        usbFelManager.scanAndConnect(requestPermissionIfNeeded = false)
         if (GoBackendBridge.isRunning()) {
             GoBackendBridge.triggerProbe()
         }
@@ -395,10 +387,8 @@ class MainActivity : AppCompatActivity() {
         filePathCallback?.onReceiveValue(null)
         filePathCallback = null
         usbEpmManager.unregister()
-        usbFelManager.unregister()
         if (isFinishing) {
             usbEpmManager.close()
-            usbFelManager.close()
             GoBackendBridge.stop()
         }
         webView.destroy()
