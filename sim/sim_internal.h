@@ -9,6 +9,7 @@ typedef struct {
     int         theme;           /* -1 = keep existing syscfg, 0..5 = override */
     int         boot_style;      /* -1 = keep existing syscfg, 0 or 1 */
     bool        fel_first_boot;  /* Reset onboarding_done=0, first_boot_anim_done=0, hw_configured=1 */
+    bool        ota_upgrade_boot; /* Simulate OTA upgrade to v1.5.0 (one-time startup ceremony) */
     bool        headless;        /* Pure offscreen memory compositor (no SDL2 window) */
     const char *record_path;     /* Optional MP4 recording path (720x1280 @ 30fps) */
     double      duration_sec;    /* >0: graceful exit after N seconds */

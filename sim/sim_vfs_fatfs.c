@@ -557,6 +557,9 @@ int sim_vfs_setup(const char *nand_dir, const char *sd_dir, const char *repo_roo
         s_syscfg.first_boot_anim_done = 1U;
         s_syscfg.ui_theme = 0U;
     }
+    if (!g_sim_cfg.fel_first_boot && !g_sim_cfg.ota_upgrade_boot) {
+        s_syscfg.migration_flags |= SYSCFG_MIG_V150_CEREMONY;
+    }
     s_syscfg_loaded = true;
     return 0;
 }

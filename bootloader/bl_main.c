@@ -852,12 +852,18 @@ static int bl_execute_ramflash_job(const epass_ramflash_job_t *job)
                 }
                 cfg.hw_configured   = (job->boot_mode >= EPASS_RAMFLASH_BOOT_QUICK_START) ? 1U : 0U;
                 cfg.onboarding_done = (job->boot_mode >= EPASS_RAMFLASH_BOOT_MAIN_SCREEN) ? 1U : 0U;
+                if (job->boot_mode >= EPASS_RAMFLASH_BOOT_MAIN_SCREEN) {
+                    cfg.first_boot_anim_done = 1U;
+                    cfg.migration_flags |= SYSCFG_MIG_V150_CEREMONY;
+                }
                 if (cfg.board_rev == EPASS_BOARD_REV_B0_1) {
                     cfg.screen_type = EPASS_SCREEN_LCD10_SSD2828;
                     cfg.swap_br = syscfg_default_swap_br(EPASS_SCREEN_LCD10_SSD2828);
                     cfg.usb_mode = 5U; /* USB_SVC_MODE_EPASS (default EPM for all devices) */
                     cfg.hw_configured = 1U;
                     cfg.onboarding_done = 1U;
+                    cfg.first_boot_anim_done = 1U;
+                    cfg.migration_flags |= SYSCFG_MIG_V150_CEREMONY;
                 }
                 syscfg_backend_t be = {
                     .read_slot  = bl_syscfg_read,

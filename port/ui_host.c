@@ -657,6 +657,19 @@ static void ui_task_entry(void *arg)
         ? (usb_svc_mode_t)init_usb_raw : USB_SVC_MODE_EPASS;
     usb_service_init(init_usb, on_usb_storage_dirty);
 
+#ifndef EPASS_BIGSCREEN_LITE
+    bool pending_ota_ceremony =
+        (cfg != NULL &&
+         cfg->hw_configured == 1U &&
+         cfg->onboarding_done == 1U &&
+         cfg->boot_app == EPASS_BOOT_APP_NONE &&
+         (cfg->migration_flags & SYSCFG_MIG_V150_CEREMONY) == 0U);
+    if (pending_ota_ceremony) {
+        bsp_disp_video_enable(false);
+        bsp_disp_commit();
+    }
+#endif
+
     /* Play custom user boot animation only if placed in boot-animation/; otherwise keep
      * boot splash visible until ready, then hand off cleanly to LVGL UI. */
     if (!boot_splash_play_animation(splash_fb, s_ui_w, s_ui_h, 2U)) {
@@ -670,12 +683,14 @@ static void ui_task_entry(void *arg)
             );
         }
 #ifndef EPASS_BIGSCREEN_LITE
-        for (uint32_t wait_i = 0; wait_i < 60U; wait_i++) {
-            if (drm_warpper_is_prts_first_content_ready(&g_drm_warpper) ||
-                drm_warpper_is_startup_fallback_first_frame_visible(&g_drm_warpper)) {
-                break;
+        if (!pending_ota_ceremony) {
+            for (uint32_t wait_i = 0; wait_i < 60U; wait_i++) {
+                if (drm_warpper_is_prts_first_content_ready(&g_drm_warpper) ||
+                    drm_warpper_is_startup_fallback_first_frame_visible(&g_drm_warpper)) {
+                    break;
+                }
+                vTaskDelay(pdMS_TO_TICKS(10));
             }
-            vTaskDelay(pdMS_TO_TICKS(10));
         }
 #endif
         if (s_ui_rgb565) {
@@ -685,7 +700,9 @@ static void ui_task_entry(void *arg)
             (void)bsp_disp_wait_vsync(25U);
             s_boot_splash_active = false;
 #ifndef EPASS_BIGSCREEN_LITE
-            bsp_disp_video_enable(true);
+            if (!pending_ota_ceremony) {
+                bsp_disp_video_enable(true);
+            }
 #endif
         } else {
             boot_splash_alpha_fade_out(DRM_WARPPER_LAYER_UI, 18U);
@@ -699,7 +716,7 @@ static void ui_task_entry(void *arg)
     ui_plane_rtos_bind(DRM_WARPPER_LAYER_UI, (int)bsp_disp_get_safe_offset_x());
     s_boot_splash_active = false;
 #ifndef EPASS_BIGSCREEN_LITE
-    if (s_ui_rgb565) {
+    if (s_ui_rgb565 && !pending_ota_ceremony) {
         bsp_disp_video_enable(true);
     }
 #endif
@@ -715,6 +732,14 @@ static void ui_task_entry(void *arg)
     /* Start on SCREEN_SPINNER so live 60 FPS video + PRTS overlay take center stage */
     screen_show(SCREEN_SPINNER);
     drm_warpper_mark_gui_ready(&g_drm_warpper);
+    if (pending_ota_ceremony) {
+        extern void epass_play_theme_launch_anim(uint8_t theme_id);
+        cfg->migration_flags |= SYSCFG_MIG_V150_CEREMONY;
+        cfg->first_boot_anim_done = 1U;
+        (void)vfs_save_syscfg();
+        printf("[ui] OTA upgrade one-time startup ceremony (theme=%u)\n", (unsigned)cfg->ui_theme);
+        epass_play_theme_launch_anim(cfg->ui_theme);
+    }
 #endif
 
     /* Non-blocking background auto-connect for saved XR819 Wi-Fi credentials */

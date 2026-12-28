@@ -10,6 +10,7 @@
 #define SYSCFG_WIFI_SSID_MAX    32U
 #define SYSCFG_WIFI_PASS_MAX    64U
 #define SYSCFG_MIG_B01_DEFAULT_EPM (1U << 0) /* Legacy B0.1 usb_mode=2 -> 5 (EPM) one-time migration */
+#define SYSCFG_MIG_V150_CEREMONY   (1U << 1) /* v1.5.0 one-time startup ceremony for OTA upgraders */
 
 typedef enum {
     EPASS_BOARD_REV_0_2  = 0,

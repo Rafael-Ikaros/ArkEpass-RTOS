@@ -17,6 +17,7 @@ sim_config_t g_sim_cfg = {
     .theme = -1,
     .boot_style = -1,
     .fel_first_boot = false,
+    .ota_upgrade_boot = false,
     .headless = false,
     .record_path = NULL,
     .duration_sec = 0.0,
@@ -47,6 +48,7 @@ static void print_usage(const char *prog)
            "  --theme <0..5>        Initial theme (0=rhine,1=prts,2=endfield,3=starrail,4=zzz,5=genshin)\n"
            "  --boot-style <0|1>    Boot splash style (0=clean logo, 1=BIOS progress)\n"
            "  --fel-first-boot      Simulate fresh FEL flash (QuickStart -> 9.6s startup ceremony)\n"
+           "  --ota-upgrade-boot    Simulate OTA upgrade to v1.5.0 (one-time startup ceremony)\n"
            "  --headless            Run offscreen without SDL2 window\n"
            "  --record <out.mp4>    Record 720x1280 @ 30fps MP4 via FFmpeg\n"
            "  --duration <sec>      Exit gracefully after N seconds\n"
@@ -75,6 +77,8 @@ int main(int argc, char **argv)
             g_sim_cfg.boot_style = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--fel-first-boot") == 0) {
             g_sim_cfg.fel_first_boot = true;
+        } else if (strcmp(argv[i], "--ota-upgrade-boot") == 0) {
+            g_sim_cfg.ota_upgrade_boot = true;
         } else if (strcmp(argv[i], "--headless") == 0) {
             g_sim_cfg.headless = true;
         } else if (strcmp(argv[i], "--record") == 0 && i + 1 < argc) {
@@ -118,15 +122,23 @@ int main(int argc, char **argv)
         cfg->hw_configured = 1U;
         cfg->onboarding_done = 0U;
         cfg->first_boot_anim_done = 0U;
+        cfg->migration_flags &= (uint8_t)(~SYSCFG_MIG_V150_CEREMONY);
+        cfg_dirty = true;
+    } else if (g_sim_cfg.ota_upgrade_boot) {
+        cfg->hw_configured = 1U;
+        cfg->onboarding_done = 1U;
+        cfg->first_boot_anim_done = 0U;
+        cfg->migration_flags &= (uint8_t)(~SYSCFG_MIG_V150_CEREMONY);
         cfg_dirty = true;
     }
     if (cfg_dirty) {
         (void)vfs_save_syscfg();
     }
 
-    printf("[sim] Starting ArkEPass-RTOS PC Simulator (theme=%u, boot_style=%u, fel_first_boot=%d, headless=%d)\n",
+    printf("[sim] Starting ArkEPass-RTOS PC Simulator (theme=%u, boot_style=%u, fel_first_boot=%d, ota_upgrade_boot=%d, headless=%d)\n",
            (unsigned)cfg->ui_theme, (unsigned)cfg->boot_style,
-           g_sim_cfg.fel_first_boot ? 1 : 0, g_sim_cfg.headless ? 1 : 0);
+           g_sim_cfg.fel_first_boot ? 1 : 0, g_sim_cfg.ota_upgrade_boot ? 1 : 0,
+           g_sim_cfg.headless ? 1 : 0);
 
     if (sim_disp_start(g_sim_cfg.headless, g_sim_cfg.record_path) != 0) {
         fprintf(stderr, "[sim] sim_disp_start failed\n");

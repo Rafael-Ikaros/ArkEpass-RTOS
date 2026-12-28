@@ -709,6 +709,7 @@ static void finish_onboarding(qs_ctx_t *ctx)
     if (cfg && cfg->onboarding_done == 0U) {
         cfg->onboarding_done = 1U;
         cfg->first_boot_anim_done = 1U;
+        cfg->migration_flags |= SYSCFG_MIG_V150_CEREMONY;
         (void)vfs_save_syscfg();
     }
     if (should_play_ceremony) {
