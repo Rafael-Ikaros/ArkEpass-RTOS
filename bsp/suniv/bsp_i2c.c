@@ -195,6 +195,84 @@ int bsp_i2c0_write(uint8_t addr7, const uint8_t *buf, size_t len)
     return 0;
 }
 
+int bsp_i2c0_write_read(uint8_t addr7, const uint8_t *tx, size_t tx_len,
+                        uint8_t *rx, size_t rx_len)
+{
+    if (!s_i2c0_ready || (!tx && tx_len > 0U) || !rx || rx_len == 0U) {
+        return -1;
+    }
+
+    /* 1. START */
+    REG32(TWI_CNTR) = TWI_CNTR_BUS_EN | TWI_CNTR_M_STA | TWI_CNTR_INT_FLAG;
+    if (twi_wait_int(2000U) != 0) {
+        twi_send_stop();
+        return -2;
+    }
+    uint32_t st = REG32(TWI_STAT) & 0xFFU;
+    if (st != TWI_STAT_START && st != TWI_STAT_RSTART) {
+        twi_send_stop();
+        return -3;
+    }
+
+    /* 2. SLA+W */
+    REG32(TWI_DATA) = ((uint32_t)addr7 << 1);
+    REG32(TWI_CNTR) = TWI_CNTR_BUS_EN | TWI_CNTR_INT_FLAG;
+    if (twi_wait_int(2000U) != 0 || (REG32(TWI_STAT) & 0xFFU) != TWI_STAT_SLAW_ACK) {
+        twi_send_stop();
+        return -4;
+    }
+
+    /* 3. Write register / block address bytes */
+    for (size_t i = 0; i < tx_len; i++) {
+        REG32(TWI_DATA) = tx[i];
+        REG32(TWI_CNTR) = TWI_CNTR_BUS_EN | TWI_CNTR_INT_FLAG;
+        if (twi_wait_int(2000U) != 0 || (REG32(TWI_STAT) & 0xFFU) != TWI_STAT_DATA_TX_ACK) {
+            twi_send_stop();
+            return -5;
+        }
+    }
+
+    /* 4. Repeated-START */
+    REG32(TWI_CNTR) = TWI_CNTR_BUS_EN | TWI_CNTR_M_STA | TWI_CNTR_INT_FLAG;
+    if (twi_wait_int(2000U) != 0) {
+        twi_send_stop();
+        return -6;
+    }
+    st = REG32(TWI_STAT) & 0xFFU;
+    if (st != TWI_STAT_RSTART && st != TWI_STAT_START) {
+        twi_send_stop();
+        return -7;
+    }
+
+    /* 5. SLA+R */
+    REG32(TWI_DATA) = ((uint32_t)addr7 << 1) | 1U;
+    REG32(TWI_CNTR) = TWI_CNTR_BUS_EN | TWI_CNTR_INT_FLAG;
+    if (twi_wait_int(2000U) != 0 || (REG32(TWI_STAT) & 0xFFU) != TWI_STAT_SLAR_ACK) {
+        twi_send_stop();
+        return -8;
+    }
+
+    /* 6. Read rx[] bytes (ACK all except last byte) */
+    for (size_t i = 0; i < rx_len; i++) {
+        uint32_t ack = (i + 1U < rx_len) ? TWI_CNTR_A_ACK : 0U;
+        REG32(TWI_CNTR) = TWI_CNTR_BUS_EN | TWI_CNTR_INT_FLAG | ack;
+        if (twi_wait_int(2000U) != 0) {
+            twi_send_stop();
+            return -9;
+        }
+        st = REG32(TWI_STAT) & 0xFFU;
+        if (st != TWI_STAT_DATA_RX_ACK && st != TWI_STAT_DATA_RX_NAK) {
+            twi_send_stop();
+            return -10;
+        }
+        rx[i] = (uint8_t)(REG32(TWI_DATA) & 0xFFU);
+    }
+
+    /* 7. STOP */
+    twi_send_stop();
+    return 0;
+}
+
 bool bsp_cardkb_probe(void)
 {
     if (!s_i2c0_ready) {

@@ -77,6 +77,17 @@ static const epass_app_meta_t s_builtin_apps[EPASS_APP_BUILTIN_COUNT] = {
         .is_dynamic     = false,
         .from_sd        = false,
     },
+    {
+        .id             = EPASS_APP_NFC_WALLET,
+        .slug           = "nfc_wallet",
+        .name           = "NFC 卡包",
+        .desc           = "NT3H2111 Type-2 NDEF 标签卡包（预览版）",
+        .version        = "预览",
+        .icon_lvgl_path = "A:/root/apps/nfc_wallet/icon.png",
+        .needs_file     = false,
+        .is_dynamic     = false,
+        .from_sd        = false,
+    },
 #endif
 };
 
@@ -283,6 +294,7 @@ extern void ui_host_release_bg_dma(void);
 extern void ui_host_restore_bg_dma(void);
 extern int app_quick_start_main(void);
 extern int app_fido_key_main(void);
+extern int app_nfc_wallet_main(void);
 #else
 extern int app_bambu_panel_main(void);
 extern int app_usb_cast_main(void);
@@ -521,6 +533,8 @@ bool epass_apps_poll_and_run_pending(void)
         rc = app_system_maintenance_main();
     } else if (id == EPASS_APP_FIDO_KEY) {
         rc = app_fido_key_main();
+    } else if (id == EPASS_APP_NFC_WALLET) {
+        rc = app_nfc_wallet_main();
     } else if (id == EPASS_APP_FIRSTBOOT_HW) {
         rc = app_firstboot_hw_main();
     } else if (is_dyn) {

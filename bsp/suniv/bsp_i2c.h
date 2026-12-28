@@ -13,6 +13,8 @@ extern "C" {
 void bsp_i2c0_init(uint32_t bus_hz);
 int  bsp_i2c0_read(uint8_t addr7, uint8_t *buf, size_t len);
 int  bsp_i2c0_write(uint8_t addr7, const uint8_t *buf, size_t len);
+int  bsp_i2c0_write_read(uint8_t addr7, const uint8_t *tx, size_t tx_len,
+                         uint8_t *rx, size_t rx_len);
 
 /* CardKB (I2C 0x5F) helper: returns 0 if no key / absent, else key code */
 bool    bsp_cardkb_probe(void);

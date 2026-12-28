@@ -8,6 +8,7 @@
 #include "bsp_spinand.h"
 #include "bsp_timer.h"
 #include "bsp_wdt.h"
+#include "epass_apps_rtos.h"
 #include "mpy_app_host.h"
 #include "net_service.h"
 #include "ota_updater.h"
@@ -187,6 +188,10 @@ static void *sim_script_thread(void *arg)
         } else if (strncmp(tok, "scr:", 4) == 0) {
             printf("[sim_script] scr:%s\n", tok + 4);
             ui_host_show_screen(tok + 4);
+        } else if (strncmp(tok, "app:", 4) == 0) {
+            printf("[sim_script] app:%s\n", tok + 4);
+            epass_app_id_t aid = epass_apps_find_by_slug(tok + 4);
+            if (aid != EPASS_APP_NONE) epass_apps_request_launch(aid, "");
         } else if (strncmp(tok, "shot:", 5) == 0) {
             sim_disp_save_screenshot(tok + 5);
         }
@@ -296,6 +301,14 @@ static const mmc_card_info_t s_mmc_info = {
 const mmc_card_info_t *bsp_mmc_get_info(void) { return &s_mmc_info; }
 bool    bsp_cardkb_probe(void)    { return false; }
 uint8_t bsp_cardkb_read_key(void) { return 0U; }
+void bsp_i2c0_init(uint32_t bus_hz) { (void)bus_hz; }
+int  bsp_i2c0_read(uint8_t addr7, uint8_t *buf, size_t len) { (void)addr7; (void)buf; (void)len; return -1; }
+int  bsp_i2c0_write(uint8_t addr7, const uint8_t *buf, size_t len) { (void)addr7; (void)buf; (void)len; return -1; }
+int  bsp_i2c0_write_read(uint8_t addr7, const uint8_t *tx, size_t tx_len, uint8_t *rx, size_t rx_len)
+{
+    (void)addr7; (void)tx; (void)tx_len; (void)rx; (void)rx_len;
+    return -1;
+}
 int  bsp_i2c0_read_reg(uint8_t addr, uint8_t reg, uint8_t *val) { (void)addr; (void)reg; (void)val; return -1; }
 int  bsp_i2c0_write_reg(uint8_t addr, uint8_t reg, uint8_t val) { (void)addr; (void)reg; (void)val; return -1; }
 void bsp_reboot_to_fel(void) { sim_request_quit(); }

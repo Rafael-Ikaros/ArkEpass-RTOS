@@ -90,6 +90,7 @@ static const romfs_desc_t s_descs[] = {
 #else
     { "/root/apps/quick_start/icon.png",                           blob_app_icon_qs_start,       blob_app_icon_qs_end },
     { "/root/apps/fido_key/icon.png",                              blob_app_icon_fido_start,     blob_app_icon_fido_end },
+    { "/root/apps/nfc_wallet/icon.png",                            blob_defaulticon_start,       blob_defaulticon_end },
 #endif
     { "/root/res/epass-logo-1x.png",                               blob_next_logo_1x_start,      blob_next_logo_1x_end },
     { "/root/res/sable-tile-1x.png",                               blob_next_sable_tile_1x_start, blob_next_sable_tile_1x_end },

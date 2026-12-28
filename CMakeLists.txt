@@ -263,6 +263,19 @@ if(EPASS_BUILD_HOST_TESTS)
         PROPERTIES COMPILE_OPTIONS "-Wno-sign-compare;-Wno-unused-function;-Wno-implicit-fallthrough;-Wno-error"
     )
     add_test(NAME test_fido_key COMMAND test_fido_key)
+
+    add_executable(test_nt3h_ndef
+        tests/test_nt3h_ndef.c
+        port/epass_apps/nt3h_ndef.c
+        ${EPASS_ARCH_SRC}/utils/cJSON.c
+    )
+    target_compile_definitions(test_nt3h_ndef PRIVATE EPASS_HOST_TEST)
+    target_include_directories(test_nt3h_ndef PRIVATE
+        port/epass_apps
+        ${EPASS_ARCH_SRC}
+    )
+    target_compile_options(test_nt3h_ndef PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
+    add_test(NAME test_nt3h_ndef COMMAND test_nt3h_ndef)
     return()
 endif()
 
@@ -395,6 +408,8 @@ if(EPASS_BUILD_SIMULATOR)
         port/epass_apps/sysmaint_next.c
         port/epass_apps/firstboot_hw_wizard.c
         port/epass_apps/fido_key_rtos.c
+        port/epass_apps/nt3h_ndef.c
+        port/epass_apps/nfc_wallet_rtos.c
         port/fido/fido_argon2.c
         port/fido/fido_cbor.c
         port/fido/fido_vault.c
@@ -1269,6 +1284,8 @@ if(NOT EPASS_BIGSCREEN_LITE)
         ${NEXT_UI_SRC}/ui_screens/screens/screen_lockhint.c
         port/fido/fido_passvault.c
         port/epass_apps/fido_key_rtos.c
+        port/epass_apps/nt3h_ndef.c
+        port/epass_apps/nfc_wallet_rtos.c
         port/operator_catalog.c
         port/mp4_demux_rtos.c
         port/drm_warpper_rtos.c
