@@ -1046,42 +1046,94 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             ui_warning(UI_WARNING_NO_ASSETS);
             cli_printf(out, ctx, "UI warning -> NO_ASSETS\n");
         } else if (strcmp(argv[1], "theme") == 0) {
+            extern void ui_theme_refresh_list(void);
+            extern int ui_theme_find_by_id(const char *id);
             extern int ui_backend_theme_get(void);
             extern void ui_backend_theme_set(int id);
             extern int ui_theme_count(void);
             extern const char *ui_theme_id(int id);
             extern const char *ui_theme_name(int id);
+            ui_theme_refresh_list();
+            int cnt = ui_theme_count();
             if (argc >= 3) {
-                int tid = atoi(argv[2]);
-                if (tid < 0 || tid >= ui_theme_count()) {
-                    cli_printf(out, ctx, "Invalid theme id %d (valid: 0..%d)\n", tid, ui_theme_count() - 1);
+                if (strcmp(argv[2], "list") == 0) {
+                    int cur = ui_backend_theme_get();
+                    for (int i = 0; i < cnt; i++) {
+                        cli_printf(out, ctx, "  %c [%d] %s (%s)\n",
+                                   (i == cur) ? '*' : ' ', i, ui_theme_id(i), ui_theme_name(i));
+                    }
                 } else {
-                    ui_backend_theme_set(tid);
-                    cli_printf(out, ctx, "UI theme -> %d (%s: %s)\n", tid, ui_theme_id(tid), ui_theme_name(tid));
+                    int tid = -1;
+                    bool is_num = (argv[2][0] != '\0');
+                    for (const char *p = argv[2]; *p; p++) {
+                        if (!isdigit((unsigned char)*p)) { is_num = false; break; }
+                    }
+                    if (is_num) {
+                        tid = atoi(argv[2]);
+                    } else {
+                        tid = ui_theme_find_by_id(argv[2]);
+                    }
+                    if (tid < 0 || tid >= cnt) {
+                        cli_printf(out, ctx, "Invalid theme '%s' (valid: 0..%d or installed id; run 'ui theme list')\n",
+                                   argv[2], cnt - 1);
+                    } else {
+                        ui_backend_theme_set(tid);
+                        cli_printf(out, ctx, "UI theme -> %d (%s: %s)\n", tid, ui_theme_id(tid), ui_theme_name(tid));
+                    }
                 }
             } else {
                 int cur = ui_backend_theme_get();
                 cli_printf(out, ctx, "UI theme: %d (%s: %s) [0..%d]\n",
-                           cur, ui_theme_id(cur), ui_theme_name(cur), ui_theme_count() - 1);
+                           cur, ui_theme_id(cur), ui_theme_name(cur), cnt - 1);
             }
         } else if (strcmp(argv[1], "launch_anim") == 0) {
             if (fido_security_lock_is_active()) {
                 cli_printf(out, ctx, "[fido] blocked in hardware security mode\n");
                 return;
             }
+            extern void ui_theme_refresh_list(void);
+            extern int ui_theme_find_by_id(const char *id);
             extern int ui_backend_theme_get(void);
             extern int ui_theme_count(void);
             extern const char *ui_theme_id(int id);
-            extern void epass_play_theme_launch_anim(uint8_t theme_id);
-            int tid = (argc >= 3) ? atoi(argv[2]) : ui_backend_theme_get();
-            if (tid < 0 || tid >= ui_theme_count()) {
-                cli_printf(out, ctx, "Invalid theme id %d (valid: 0..%d)\n", tid, ui_theme_count() - 1);
+            extern void epass_play_theme_launch_anim_by_id(const char *theme_id);
+            ui_theme_refresh_list();
+            int cnt = ui_theme_count();
+            const char *target_tid = NULL;
+            int resolved_idx = -1;
+            if (argc >= 3) {
+                bool is_num = (argv[2][0] != '\0');
+                for (const char *p = argv[2]; *p; p++) {
+                    if (!isdigit((unsigned char)*p)) { is_num = false; break; }
+                }
+                if (is_num) {
+                    int idx = atoi(argv[2]);
+                    if (idx >= 0 && idx < cnt) {
+                        resolved_idx = idx;
+                        target_tid = ui_theme_id(idx);
+                    }
+                } else {
+                    int idx = ui_theme_find_by_id(argv[2]);
+                    if (idx >= 0) {
+                        resolved_idx = idx;
+                        target_tid = ui_theme_id(idx);
+                    } else if (syscfg_is_valid_theme_id(argv[2])) {
+                        target_tid = argv[2];
+                    }
+                }
             } else {
-                cli_printf(out, ctx, "UI launch_anim -> %d (%s)\n", tid, ui_theme_id(tid));
-                epass_play_theme_launch_anim((uint8_t)tid);
+                resolved_idx = ui_backend_theme_get();
+                target_tid = ui_theme_id(resolved_idx);
+            }
+            if (!target_tid || !target_tid[0]) {
+                cli_printf(out, ctx, "Invalid theme '%s' (valid: 0..%d or theme id)\n",
+                           (argc >= 3) ? argv[2] : "", cnt - 1);
+            } else {
+                cli_printf(out, ctx, "UI launch_anim -> %d (%s)\n", resolved_idx, target_tid);
+                epass_play_theme_launch_anim_by_id(target_tid);
             }
         } else {
-            cli_printf(out, ctx, "Usage: ui [start|status|scr <main|op|sys|sys2|set|app|file|img|shell|hide>|key <left|right|enter|esc|end>|warn|theme [<0..5>]|launch_anim [<0..5>]]\n");
+            cli_printf(out, ctx, "Usage: ui [start|status|scr <main|op|sys|sys2|set|app|file|img|shell|hide>|key <left|right|enter|esc|end>|warn|theme [list|<id|idx>]|launch_anim [<id|idx>]]\n");
         }
     } else if (strcmp(argv[0], "prts") == 0) {
 #ifdef EPASS_BIGSCREEN_LITE

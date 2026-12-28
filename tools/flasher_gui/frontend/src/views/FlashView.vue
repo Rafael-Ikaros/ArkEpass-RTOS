@@ -1,6 +1,14 @@
 <script setup lang="ts">
-import { ref } from 'vue';
-import { apiPost, apiUpload, OFFICIAL_THEMES, type AppStateResponse } from '../api/client';
+import { computed, onMounted, ref } from 'vue';
+import {
+  apiGet,
+  apiPost,
+  apiUpload,
+  OFFICIAL_THEMES,
+  type AppStateResponse,
+  type ThemeListResponse,
+  type ThemePackStatus,
+} from '../api/client';
 
 const props = defineProps<{
   state: AppStateResponse | null;
@@ -12,7 +20,87 @@ const emit = defineEmits<{
 }>();
 
 const fwInput = ref<HTMLInputElement | null>(null);
+const themeZipInput = ref<HTMLInputElement | null>(null);
 const sdBusy = ref(false);
+const importingTheme = ref(false);
+const themePacks = ref<ThemePackStatus[]>([]);
+
+const activeThemeId = computed(() => props.state?.flash?.theme_id || 'prts');
+
+const flashThemeChoices = computed(() => {
+  const byId = new Map<string, ThemePackStatus>();
+  for (const tp of themePacks.value) {
+    byId.set(tp.id, tp);
+  }
+  const items: Array<{ id: string; name: string; sub: string; accent: string; badge: string }> = [];
+  for (const t of OFFICIAL_THEMES) {
+    const st = byId.get(t.id);
+    items.push({
+      id: t.id,
+      name: t.name,
+      sub: t.builtin
+        ? '内置默认 · 免上传'
+        : st?.ready
+          ? '外置包已缓存 · 随 FEL 写入'
+          : '外置包 · 刷机时自动在线下载',
+      accent: t.accent,
+      badge: t.builtin ? '内置' : (st?.ready ? '已缓存' : '按需下载'),
+    });
+  }
+  const officialSet = new Set<string>(OFFICIAL_THEMES.map((t) => t.id));
+  for (const tp of themePacks.value) {
+    if (tp.is_custom) {
+      items.push({
+        id: tp.id,
+        name: tp.name || tp.id,
+        sub: `自定义主题 · ${tp.id}`,
+        accent: tp.accent || '#23ADE5',
+        badge: '自定义',
+      });
+    } else if (tp.is_store_theme && !officialSet.has(tp.id)) {
+      items.push({
+        id: tp.id,
+        name: tp.name || tp.id,
+        sub: tp.ready ? `云端社区主题已缓存 · ${tp.id}` : `云端社区主题 · 刷机时自动下载`,
+        accent: tp.accent || '#23ADE5',
+        badge: tp.ready ? '社区已缓存' : '云端社区',
+      });
+    }
+  }
+  return items;
+});
+
+async function loadThemePacks() {
+  try {
+    const res = await apiGet<ThemeListResponse>('/api/themes/list');
+    themePacks.value = res.themes || [];
+  } catch {
+    // non-fatal
+  }
+}
+
+async function onImportThemeZip(ev: Event) {
+  const inp = ev.target as HTMLInputElement;
+  const f = inp.files?.[0];
+  inp.value = '';
+  if (!f) return;
+  importingTheme.value = true;
+  const fd = new FormData();
+  fd.append('file', f);
+  fd.append('select_for_flash', 'true');
+  try {
+    const res = await apiUpload<{ message?: string }>('/api/themes/import', fd);
+    emit('toast', res.message || `已导入自定义主题 ${f.name}`);
+    await loadThemePacks();
+    emit('refresh');
+  } catch (err) {
+    emit('toast', `导入自定义主题失败: ${(err as Error).message}`);
+  } finally {
+    importingTheme.value = false;
+  }
+}
+
+onMounted(loadThemePacks);
 
 async function updateFlashConfig(patch: Record<string, unknown>) {
   try {
@@ -216,20 +304,31 @@ async function writeSD() {
     </div>
 
     <div class="field">
-      <label>预置开机主题（写入 RFJ1 <code>ui_theme</code> 字节）</label>
+      <div class="row spread" style="margin-bottom:6px">
+        <label style="margin:0">预置开机主题（内置默认 <code>PRTS</code>；选非 PRTS 或自定义主题时随 8 秒 FEL 一并写入 <code>1:/themes/&lt;id&gt;/</code>）</label>
+        <div class="row">
+          <button type="button" class="sm" :disabled="importingTheme" @click="themeZipInput?.click()">
+            {{ importingTheme ? '导入中…' : '导入自定义主题 (.zip)' }}
+          </button>
+          <input ref="themeZipInput" type="file" accept=".zip" style="display:none" @change="onImportThemeZip" />
+        </div>
+      </div>
       <div class="grid-3">
         <button
-          v-for="t in OFFICIAL_THEMES"
+          v-for="t in flashThemeChoices"
           :key="t.id"
           type="button"
           class="theme-pick"
-          :class="{ active: (state?.flash?.ui_theme ?? 0) === t.index }"
-          @click="updateFlashConfig({ ui_theme: t.index })"
+          :class="{ active: activeThemeId === t.id }"
+          @click="updateFlashConfig({ theme_id: t.id })"
         >
           <span class="swatch" :style="{ background: t.accent }"></span>
-          <div>
-            <div style="font-size:12.5px;font-weight:700">{{ t.name }}</div>
-            <div class="muted mono" style="font-size:10.5px">0{{ t.index }} · {{ t.sub }}</div>
+          <div style="min-width:0;flex:1">
+            <div class="row spread" style="gap:4px">
+              <span style="font-size:12.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ t.name }}</span>
+              <span class="badge" style="font-size:10px;padding:1px 5px">{{ t.badge }}</span>
+            </div>
+            <div class="muted mono" style="font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ t.sub }}</div>
           </div>
         </button>
       </div>

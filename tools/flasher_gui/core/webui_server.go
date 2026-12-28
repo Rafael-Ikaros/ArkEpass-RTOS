@@ -188,6 +188,7 @@ type AppState struct {
 	singleSwapBR    bool
 	singleBootMode  uint8
 	singleUITheme   uint8
+	singleThemeID   string
 
 	// SD image state
 	sdImg *SDImageInfo
@@ -248,7 +249,8 @@ func newAppStateWithOptions(opts AppStateOptions) *AppState {
 		singleScreen:    0, // laowu
 		singleSwapBR:    DefaultSwapBRForScreen(0),
 		singleBootMode:  rfjBootQuickStart,
-		singleUITheme:   0, // rhine
+		singleUITheme:   1, // prts
+		singleThemeID:   "prts",
 		progressStage:   "就绪：等待开始操作",
 		bambuClient:     NewBambuCloudClient(),
 		bambuStatus:     "输入拓竹邮箱或手机号 → 发验证码 → 登录，自动拉取名下打印机并探测局域网 IP。",
@@ -2643,6 +2645,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 				"swap_br":       a.singleSwapBR,
 				"boot_mode":     a.singleBootMode,
 				"ui_theme":      a.singleUITheme,
+				"theme_id":      a.singleThemeID,
 			},
 			"sd": map[string]any{
 				"has_img":  a.sdImg != nil,

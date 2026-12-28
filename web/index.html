@@ -359,12 +359,16 @@
           <div class="card card-accent">
             <div class="card-hdr">
               <div class="card-title">
-                官方 6 套视觉主题包
+                官方与云端主题包商店
+                <span class="badge info" id="themes-store-badge">加载中…</span>
                 <span class="badge info" id="themes-device-badge">设备当前：未读取</span>
               </div>
               <div class="row">
+                <button type="button" class="sm" id="btn-theme-refresh">刷新云端主题库</button>
                 <button type="button" class="sm" id="btn-theme-query" disabled>读取设备主题</button>
-                <button type="button" class="sm primary" id="btn-theme-push-all" disabled>一键推送全部 6 套主题包</button>
+                <button type="button" class="sm" id="btn-theme-import-zip" disabled>导入自定义主题包 (.zip)</button>
+                <input type="file" id="theme-zip-input" accept=".zip" style="display:none">
+                <button type="button" class="sm primary" id="btn-theme-push-all" disabled>一键推送全部 6 套官方主题包</button>
               </div>
             </div>
             <div class="card-sub">连接 EPM 设备后可直接热切换界面主题，或在线从仓库拉取完整媒体包（开机图标 / 快启微动画 / 9.6s 启动仪式 / 待机循环 / 彩蛋）推送到设备 <code>1:/themes/&lt;id&gt;/</code>。</div>

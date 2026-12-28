@@ -25,16 +25,98 @@ static uint32_t syscfg_wifi_ext_crc32(const syscfg_data_t *cfg)
     return syscfg_crc32(base, len);
 }
 
-static bool syscfg_wifi_ext_all_zero(const syscfg_data_t *cfg)
+static bool syscfg_region_all_zero(const void *ptr, size_t len)
 {
-    const uint8_t *p = (const uint8_t *)cfg + offsetof(syscfg_data_t, wifi_ext_magic);
-    size_t len = sizeof(syscfg_data_t) - offsetof(syscfg_data_t, wifi_ext_magic);
+    const uint8_t *p = (const uint8_t *)ptr;
     for (size_t i = 0; i < len; i++) {
         if (p[i] != 0U) {
             return false;
         }
     }
     return true;
+}
+
+static bool syscfg_wifi_ext_all_zero(const syscfg_data_t *cfg)
+{
+    const uint8_t *p = (const uint8_t *)cfg + offsetof(syscfg_data_t, wifi_ext_magic);
+    size_t len = SYSCFG_V1_WIFI_SIZE - offsetof(syscfg_data_t, wifi_ext_magic);
+    return syscfg_region_all_zero(p, len);
+}
+
+static uint32_t syscfg_theme_ext_crc32(const syscfg_data_t *cfg)
+{
+    const uint8_t *base = (const uint8_t *)cfg + offsetof(syscfg_data_t, theme_ext_magic);
+    size_t len = offsetof(syscfg_data_t, theme_ext_crc32) - offsetof(syscfg_data_t, theme_ext_magic);
+    return syscfg_crc32(base, len);
+}
+
+static bool syscfg_theme_ext_all_zero(const syscfg_data_t *cfg)
+{
+    const uint8_t *p = (const uint8_t *)cfg + offsetof(syscfg_data_t, theme_ext_magic);
+    size_t len = sizeof(syscfg_data_t) - offsetof(syscfg_data_t, theme_ext_magic);
+    return syscfg_region_all_zero(p, len);
+}
+
+bool syscfg_is_valid_theme_id(const char *id)
+{
+    if (!id || id[0] == '\0') {
+        return false;
+    }
+    size_t len = 0U;
+    for (const char *p = id; *p != '\0'; p++) {
+        unsigned char ch = (unsigned char)*p;
+        bool ok = ((ch >= 'a' && ch <= 'z') ||
+                   (ch >= '0' && ch <= '9') ||
+                   ch == '_' || ch == '-');
+        if (!ok) {
+            return false;
+        }
+        len++;
+        if (len > SYSCFG_THEME_ID_MAX) {
+            return false;
+        }
+    }
+    return len >= 1U;
+}
+
+static void syscfg_stamp_theme_ext(syscfg_data_t *cfg)
+{
+    cfg->theme_ext_magic = SYSCFG_THEME_EXT_MAGIC;
+    cfg->active_theme_id[SYSCFG_THEME_ID_MAX] = '\0';
+    if (!syscfg_is_valid_theme_id(cfg->active_theme_id)) {
+        memset(cfg->active_theme_id, 0, sizeof(cfg->active_theme_id));
+        memcpy(cfg->active_theme_id, "prts", 4U);
+    } else {
+        size_t len = strlen(cfg->active_theme_id);
+        if (len < sizeof(cfg->active_theme_id)) {
+            memset(cfg->active_theme_id + len, 0, sizeof(cfg->active_theme_id) - len);
+        }
+    }
+    cfg->theme_ext_crc32 = syscfg_theme_ext_crc32(cfg);
+}
+
+void syscfg_set_active_theme(syscfg_data_t *cfg, const char *id)
+{
+    if (!cfg) {
+        return;
+    }
+    memset(cfg->active_theme_id, 0, sizeof(cfg->active_theme_id));
+    if (syscfg_is_valid_theme_id(id)) {
+        size_t len = strlen(id);
+        memcpy(cfg->active_theme_id, id, len);
+        cfg->active_theme_id[len] = '\0';
+    } else {
+        memcpy(cfg->active_theme_id, "prts", 4U);
+    }
+    syscfg_stamp_theme_ext(cfg);
+}
+
+const char *syscfg_get_active_theme(const syscfg_data_t *cfg)
+{
+    if (cfg && syscfg_is_valid_theme_id(cfg->active_theme_id)) {
+        return cfg->active_theme_id;
+    }
+    return "prts";
 }
 
 static void syscfg_stamp_wifi_ext(syscfg_data_t *cfg)
@@ -66,6 +148,7 @@ void syscfg_defaults(syscfg_data_t *cfg)
     cfg->boot_slot = 0;
     cfg->boot_style = 0;       /* Default Style 0: Clean Logo + 18-frame fade */
     cfg->tz_offset_hours = 8;  /* Default UTC+8 */
+    cfg->ui_theme = 1U;        /* Legacy PRTS hint */
     cfg->boot_app = EPASS_BOOT_APP_NONE;
     cfg->migration_flags = SYSCFG_MIG_B01_DEFAULT_EPM;
     cfg->key_lock_enabled = 0U;
@@ -73,6 +156,7 @@ void syscfg_defaults(syscfg_data_t *cfg)
     cfg->unlock_hold_sec = 3U;
     cfg->crc32 = syscfg_crc32(cfg, offsetof(syscfg_data_t, crc32));
     syscfg_stamp_wifi_ext(cfg);
+    syscfg_set_active_theme(cfg, "prts");
 }
 
 void syscfg_set_wifi(syscfg_data_t *cfg, const char *ssid, const char *pass, bool auto_connect)
@@ -125,14 +209,37 @@ static bool syscfg_is_valid(const syscfg_data_t *cfg)
     if (cfg->crc32 != expect) {
         return false;
     }
-    /* Accept legacy 72-byte records where the appended Wi-Fi tail is all zeros */
+    /* Accept legacy 72-byte records where Wi-Fi & theme tails are all zeros */
     if (syscfg_wifi_ext_all_zero(cfg)) {
-        return true;
+        return syscfg_theme_ext_all_zero(cfg);
     }
-    if (cfg->wifi_ext_magic != SYSCFG_WIFI_EXT_MAGIC) {
+    if (cfg->wifi_ext_magic != SYSCFG_WIFI_EXT_MAGIC ||
+        cfg->wifi_ext_crc32 != syscfg_wifi_ext_crc32(cfg)) {
         return false;
     }
-    return cfg->wifi_ext_crc32 == syscfg_wifi_ext_crc32(cfg);
+    /* Accept legacy 184-byte records where only the THM1 tail is all zeros */
+    if (syscfg_theme_ext_all_zero(cfg)) {
+        return true;
+    }
+    if (cfg->theme_ext_magic != SYSCFG_THEME_EXT_MAGIC) {
+        return false;
+    }
+    return cfg->theme_ext_crc32 == syscfg_theme_ext_crc32(cfg);
+}
+
+static void syscfg_normalize_loaded(syscfg_data_t *cfg)
+{
+    uint32_t clean_scr = syscfg_sanitize_screen(cfg->screen_type);
+    if (clean_scr != cfg->screen_type) {
+        cfg->screen_type = clean_scr;
+        cfg->swap_br = syscfg_default_swap_br(clean_scr);
+    }
+    syscfg_stamp_wifi_ext(cfg);
+    if (syscfg_theme_ext_all_zero(cfg) || cfg->theme_ext_magic != SYSCFG_THEME_EXT_MAGIC) {
+        syscfg_set_active_theme(cfg, "prts");
+    } else {
+        syscfg_stamp_theme_ext(cfg);
+    }
 }
 
 int syscfg_load(const syscfg_backend_t *be, syscfg_data_t *out_cfg)
@@ -158,32 +265,17 @@ int syscfg_load(const syscfg_backend_t *be, syscfg_data_t *out_cfg)
 
     if (valid_a && valid_b) {
         *out_cfg = ((int32_t)(slot_a.seq - slot_b.seq) >= 0) ? slot_a : slot_b;
-        uint32_t clean_scr = syscfg_sanitize_screen(out_cfg->screen_type);
-        if (clean_scr != out_cfg->screen_type) {
-            out_cfg->screen_type = clean_scr;
-            out_cfg->swap_br = syscfg_default_swap_br(clean_scr);
-        }
-        syscfg_stamp_wifi_ext(out_cfg);
+        syscfg_normalize_loaded(out_cfg);
         return 0;
     }
     if (valid_a) {
         *out_cfg = slot_a;
-        uint32_t clean_scr = syscfg_sanitize_screen(out_cfg->screen_type);
-        if (clean_scr != out_cfg->screen_type) {
-            out_cfg->screen_type = clean_scr;
-            out_cfg->swap_br = syscfg_default_swap_br(clean_scr);
-        }
-        syscfg_stamp_wifi_ext(out_cfg);
+        syscfg_normalize_loaded(out_cfg);
         return 0;
     }
     if (valid_b) {
         *out_cfg = slot_b;
-        uint32_t clean_scr = syscfg_sanitize_screen(out_cfg->screen_type);
-        if (clean_scr != out_cfg->screen_type) {
-            out_cfg->screen_type = clean_scr;
-            out_cfg->swap_br = syscfg_default_swap_br(clean_scr);
-        }
-        syscfg_stamp_wifi_ext(out_cfg);
+        syscfg_normalize_loaded(out_cfg);
         return 0;
     }
 
@@ -204,6 +296,7 @@ int syscfg_save(const syscfg_backend_t *be, syscfg_data_t *cfg)
     cfg->seq++;
     cfg->crc32 = syscfg_crc32(cfg, offsetof(syscfg_data_t, crc32));
     syscfg_stamp_wifi_ext(cfg);
+    syscfg_stamp_theme_ext(cfg);
     target_slot = (int)(cfg->seq & 1U);
     return be->write_slot(be->ctx, target_slot, cfg, sizeof(*cfg));
 }
@@ -328,47 +421,13 @@ bool syscfg_migrate_b01_default_epm(syscfg_data_t *cfg)
 void syscfg_theme_splash_colors(uint8_t ui_theme, uint16_t *out_bg, uint16_t *out_accent,
                                 uint16_t *out_text, const char **out_tag)
 {
-    uint16_t bg, accent, text;
-    const char *tag;
-    switch (ui_theme) {
-    case 0U: /* 莱茵生命 · Rhine Lab (暖白底 + 莱茵橙 + 墨黑字) */
-        bg     = (uint16_t)(((0xF3U >> 3) << 11) | ((0xEDU >> 2) << 5) | (0xE2U >> 3));
-        accent = (uint16_t)(((0xE8U >> 3) << 11) | ((0x72U >> 2) << 5) | (0x2AU >> 3));
-        text   = (uint16_t)(((0x14U >> 3) << 11) | ((0x13U >> 2) << 5) | (0x0FU >> 3));
-        tag    = "RHINE LAB // 01";
-        break;
-    case 2U: /* 终末地 · Endfield (浅色 3A 工程蓝图冷灰白 + 工程黄 + 碳黑字) */
-        bg     = (uint16_t)(((0xECU >> 3) << 11) | ((0xEEU >> 2) << 5) | (0xF1U >> 3));
-        accent = (uint16_t)(((0xE0U >> 3) << 11) | ((0xB8U >> 2) << 5) | (0x00U >> 3));
-        text   = (uint16_t)(((0x14U >> 3) << 11) | ((0x15U >> 2) << 5) | (0x18U >> 3));
-        tag    = "ENDFIELD // IND";
-        break;
-    case 3U: /* 崩坏·星穹铁道 · Star Rail (星海深蓝 + 香槟星金 + 暖白字) */
-        bg     = (uint16_t)(((0x0DU >> 3) << 11) | ((0x13U >> 2) << 5) | (0x26U >> 3));
-        accent = (uint16_t)(((0xE6U >> 3) << 11) | ((0xC7U >> 2) << 5) | (0x75U >> 3));
-        text   = (uint16_t)(((0xF6U >> 3) << 11) | ((0xEEU >> 2) << 5) | (0xD8U >> 3));
-        tag    = "ASTRAL EXPRESS // 03";
-        break;
-    case 4U: /* 绝区零 · ZZZ (街潮碳黑 + 荧光酸绿 + 亮白字) */
-        bg     = (uint16_t)(((0x14U >> 3) << 11) | ((0x15U >> 2) << 5) | (0x18U >> 3));
-        accent = (uint16_t)(((0xC8U >> 3) << 11) | ((0xF9U >> 2) << 5) | (0x00U >> 3));
-        text   = (uint16_t)(((0xF6U >> 3) << 11) | ((0xF8U >> 2) << 5) | (0xF4U >> 3));
-        tag    = "NEW ERIDU // PROXY";
-        break;
-    case 5U: /* 原神 · Genshin (提瓦特月白 + 鎏金 + 墨褐字) */
-        bg     = (uint16_t)(((0xF5U >> 3) << 11) | ((0xF3U >> 2) << 5) | (0xEEU >> 3));
-        accent = (uint16_t)(((0xB8U >> 3) << 11) | ((0x98U >> 2) << 5) | (0x62U >> 3));
-        text   = (uint16_t)(((0x38U >> 3) << 11) | ((0x34U >> 2) << 5) | (0x2EU >> 3));
-        tag    = "TEYVAT // ARCHIVE";
-        break;
-    case 1U: /* 明日方舟 · PRTS (曜石黑 + 战术青 + 冷白字) */
-    default:
-        bg     = (uint16_t)(((0x0AU >> 3) << 11) | ((0x0DU >> 2) << 5) | (0x13U >> 3));
-        accent = (uint16_t)(((0x23U >> 3) << 11) | ((0xADU >> 2) << 5) | (0xE5U >> 3));
-        text   = (uint16_t)(((0xE8U >> 3) << 11) | ((0xEEU >> 2) << 5) | (0xF6U >> 3));
-        tag    = "PRTS // TERMINAL";
-        break;
-    }
+    (void)ui_theme;
+    /* Built-in default theme palette: PRTS (曜石黑 + 战术青 + 冷白字).
+     * External theme packs override splash colors via 1:/themes/<id>/theme.json. */
+    uint16_t bg     = (uint16_t)(((0x0AU >> 3) << 11) | ((0x0DU >> 2) << 5) | (0x13U >> 3));
+    uint16_t accent = (uint16_t)(((0x23U >> 3) << 11) | ((0xADU >> 2) << 5) | (0xE5U >> 3));
+    uint16_t text   = (uint16_t)(((0xE8U >> 3) << 11) | ((0xEEU >> 2) << 5) | (0xF6U >> 3));
+    const char *tag = "PRTS // TERMINAL";
     if (out_bg)     *out_bg = bg;
     if (out_accent) *out_accent = accent;
     if (out_text)   *out_text = text;

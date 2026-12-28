@@ -11,6 +11,7 @@
 #include "config.h"
 #include "epass_apps/epass_apps_rtos.h"
 #include "ff.h"
+#include "syscfg.h"
 #include "ui/runtime_state.h"
 #include "ui/ui_theme.h"
 #include "ui_screens/ui_services.h"
@@ -131,6 +132,14 @@ void app_theme_resolve_lvgl_path(char *dst, size_t dst_sz, const char *default_p
     }
 }
 
+static inline uint16_t theme_rgb888_to_565(uint32_t rgb)
+{
+    uint32_t r = (rgb >> 16) & 0xFFU;
+    uint32_t g = (rgb >> 8)  & 0xFFU;
+    uint32_t b = rgb & 0xFFU;
+    return (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+}
+
 static bool theme_parse_hex_rgb(const cJSON *obj, const char *key, uint32_t *out)
 {
     const cJSON *it = cJSON_GetObjectItemCaseSensitive(obj, key);
@@ -144,6 +153,80 @@ static bool theme_parse_hex_rgb(const cJSON *obj, const char *key, uint32_t *out
     if (!endp || *endp != '\0') return false;
     *out = (uint32_t)(v & 0xFFFFFFUL);
     return true;
+}
+
+static void theme_read_display_name(const char *dir_root, const char *tid,
+                                    char *out_name, size_t out_sz)
+{
+    snprintf(out_name, out_sz, "%s", tid);
+    char jpath[128];
+    snprintf(jpath, sizeof(jpath), "%s/%s/theme.json", dir_root, tid);
+    FIL fil;
+    if (f_open(&fil, jpath, FA_READ) != FR_OK) return;
+    FSIZE_t fsz = f_size(&fil);
+    if (fsz == 0U || fsz > 8192U) {
+        f_close(&fil);
+        return;
+    }
+    char *buf = (char *)malloc((size_t)fsz + 1U);
+    if (!buf) {
+        f_close(&fil);
+        return;
+    }
+    UINT br = 0;
+    FRESULT fr = f_read(&fil, buf, (UINT)fsz, &br);
+    f_close(&fil);
+    if (fr != FR_OK || br != (UINT)fsz) {
+        free(buf);
+        return;
+    }
+    buf[br] = '\0';
+    cJSON *root = cJSON_Parse(buf);
+    free(buf);
+    if (root && cJSON_IsObject(root)) {
+        const cJSON *nm = cJSON_GetObjectItemCaseSensitive(root, "name");
+        if (nm && cJSON_IsString(nm) && nm->valuestring && nm->valuestring[0]) {
+            snprintf(out_name, out_sz, "%s", nm->valuestring);
+        }
+    }
+    cJSON_Delete(root);
+}
+
+static int theme_scan_root(const char *root_dir)
+{
+    DIR dir;
+    if (f_opendir(&dir, root_dir) != FR_OK) {
+        return 0;
+    }
+    int added = 0;
+    FILINFO fno;
+    while (f_readdir(&dir, &fno) == FR_OK && fno.fname[0] != '\0') {
+        if (!(fno.fattrib & AM_DIR)) continue;
+        if (!syscfg_is_valid_theme_id(fno.fname)) continue;
+        if (strcmp(fno.fname, "prts") == 0) continue;
+
+        char chk_tj[128], chk_ep[128];
+        snprintf(chk_tj, sizeof(chk_tj), "%s/%s/theme.json", root_dir, fno.fname);
+        snprintf(chk_ep, sizeof(chk_ep), "%s/%s/epconfig.json", root_dir, fno.fname);
+        if (!theme_fatfs_exists(chk_tj) && !theme_fatfs_exists(chk_ep)) {
+            continue;
+        }
+        char disp_name[64];
+        theme_read_display_name(root_dir, fno.fname, disp_name, sizeof(disp_name));
+        if (ui_theme_register_external(fno.fname, disp_name)) {
+            added++;
+        }
+    }
+    f_closedir(&dir);
+    return added;
+}
+
+int ui_theme_scan_external_packs(void)
+{
+    int added = 0;
+    added += theme_scan_root("1:/themes");
+    added += theme_scan_root("0:/themes");
+    return added;
 }
 
 bool ui_theme_load_external_override(ui_theme_preset_t *preset)
@@ -165,7 +248,7 @@ bool ui_theme_load_external_override(ui_theme_preset_t *preset)
     if (!opened) return false;
 
     FSIZE_t fsz = f_size(&fil);
-    if (fsz == 0U || fsz > 4096U) {
+    if (fsz == 0U || fsz > 8192U) {
         f_close(&fil);
         return false;
     }
@@ -217,6 +300,35 @@ bool ui_theme_load_external_override(ui_theme_preset_t *preset)
     const cJSON *dk = cJSON_GetObjectItemCaseSensitive(root, "is_dark");
     if (dk && cJSON_IsBool(dk)) {
         preset->is_dark = cJSON_IsTrue(dk);
+    }
+    const cJSON *ct = cJSON_GetObjectItemCaseSensitive(root, "code_tag");
+    if (ct && cJSON_IsString(ct) && ct->valuestring && ct->valuestring[0]) {
+        ui_theme_set_preset_code_tag(preset, ct->valuestring);
+    }
+
+    uint32_t rgb = 0U;
+    if (theme_parse_hex_rgb(root, "splash_bg", &rgb)) {
+        preset->splash_bg_rgb565 = theme_rgb888_to_565(rgb);
+    }
+    if (theme_parse_hex_rgb(root, "splash_accent", &rgb)) {
+        preset->splash_accent_rgb565 = theme_rgb888_to_565(rgb);
+    }
+    if (theme_parse_hex_rgb(root, "splash_text", &rgb)) {
+        preset->splash_text_rgb565 = theme_rgb888_to_565(rgb);
+    }
+
+    const cJSON *ts = cJSON_GetObjectItemCaseSensitive(root, "tile_style");
+    if (ts && cJSON_IsString(ts) && ts->valuestring) {
+        if (strcmp(ts->valuestring, "light") == 0) {
+            preset->tile_path    = "lone-tile-1x.png";
+            preset->tile_path_2x = "lone-tile-2x.png";
+        } else if (strcmp(ts->valuestring, "dark") == 0) {
+            preset->tile_path    = "sable-tile-1x.png";
+            preset->tile_path_2x = "sable-tile-2x.png";
+        }
+    } else {
+        preset->tile_path    = preset->is_dark ? "sable-tile-1x.png" : "lone-tile-1x.png";
+        preset->tile_path_2x = preset->is_dark ? "sable-tile-2x.png" : "lone-tile-2x.png";
     }
 
     cJSON_Delete(root);

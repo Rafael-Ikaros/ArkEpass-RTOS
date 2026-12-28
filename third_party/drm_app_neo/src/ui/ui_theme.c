@@ -2,6 +2,8 @@
 #include "font_registry.h"
 #include "ui_metrics.h"
 #include "ui_screens/styles.h"
+#include <ctype.h>
+#include <stdio.h>
 #include <string.h>
 
 #define RGB888_TO_565(r, g, b) \
@@ -9,198 +11,48 @@
                 ((((uint32_t)(g) >> 2) & 0x3FU) << 5)  | \
                 (((uint32_t)(b) >> 3) & 0x1FU)))
 
-static const ui_theme_preset_t s_presets[] = {
-    /* 0: 莱茵生命 · Rhine Lab (浅色实验工业风) */
-    {
-        .id               = "rhine",
-        .name             = "莱茵生命 · Rhine Lab",
-        .code_tag         = "RHINE LAB // 01",
-        .is_dark          = false,
-        .tile_path        = "lone-tile-1x.png",
-        .tile_path_2x     = "lone-tile-2x.png",
-        .glass_opa        = 245U,
-        .border_opa       = 255U,
-        .accent_secondary = 0x3A6A8CU,
-        .splash_bg_rgb565     = RGB888_TO_565(0xF3, 0xED, 0xE2),
-        .splash_accent_rgb565 = RGB888_TO_565(0xE8, 0x72, 0x2A),
-        .splash_text_rgb565   = RGB888_TO_565(0x14, 0x13, 0x0F),
-        .pal = {
-            [UI_C_PRIMARY]       = 0xE8722AU,
-            [UI_C_PRIMARY_FOCUS] = 0xF38943U,
-            [UI_C_WARNING]       = 0xD18D31U,
-            [UI_C_DANGER]        = 0xBE5044U,
-            [UI_C_DANGER_FOCUS]  = 0xD45F53U,
-            [UI_C_SUCCESS]       = 0x367756U,
-            [UI_C_ACCENT]        = 0xE8722AU,
-            [UI_C_NEUTRAL]       = 0xD4C9B8U,
-            [UI_C_MUTED]         = 0x5B554BU,
-            [UI_C_SURFACE]       = 0xFBF8F2U,
-            [UI_C_INFO]          = 0x3A6A8CU,
-            [UI_C_ON_ACCENT]     = 0xFBF8F2U,
-            [UI_C_BG]            = 0xF3EDE2U,
-            [UI_C_TEXT]          = 0x14130FU,
-        },
-    },
-    /* 1: 明日方舟 · PRTS (深色罗德岛终端风) */
-    {
-        .id               = "prts",
-        .name             = "明日方舟 · PRTS",
-        .code_tag         = "PRTS // TERMINAL",
-        .is_dark          = true,
-        .tile_path        = "sable-tile-1x.png",
-        .tile_path_2x     = "sable-tile-2x.png",
-        .glass_opa        = 230U,
-        .border_opa       = 235U,
-        .accent_secondary = 0xFFA11FU,
-        .splash_bg_rgb565     = RGB888_TO_565(0x0A, 0x0D, 0x13),
-        .splash_accent_rgb565 = RGB888_TO_565(0x23, 0xAD, 0xE5),
-        .splash_text_rgb565   = RGB888_TO_565(0xE8, 0xEE, 0xF6),
-        .pal = {
-            [UI_C_PRIMARY]       = 0x23ADE5U,
-            [UI_C_PRIMARY_FOCUS] = 0x4BC4F5U,
-            [UI_C_WARNING]       = 0xFFA11FU,
-            [UI_C_DANGER]        = 0xC93B3BU,
-            [UI_C_DANGER_FOCUS]  = 0xE05252U,
-            [UI_C_SUCCESS]       = 0x31A37BU,
-            [UI_C_ACCENT]        = 0x23ADE5U,
-            [UI_C_NEUTRAL]       = 0x253245U,
-            [UI_C_MUTED]         = 0x7A8CA5U,
-            [UI_C_SURFACE]       = 0x11161FU,
-            [UI_C_INFO]          = 0x3F9DFFU,
-            [UI_C_ON_ACCENT]     = 0x0A0D13U,
-            [UI_C_BG]            = 0x0A0D13U,
-            [UI_C_TEXT]          = 0xE8EEF6U,
-        },
-    },
-    /* 2: 终末地 · Endfield (浅色 3A 工程蓝图风) */
-    {
-        .id               = "endfield",
-        .name             = "终末地 · Endfield",
-        .code_tag         = "ENDFIELD // IND",
-        .is_dark          = false,
-        .tile_path        = "lone-tile-1x.png",
-        .tile_path_2x     = "lone-tile-2x.png",
-        .glass_opa        = 244U,
-        .border_opa       = 255U,
-        .accent_secondary = 0x606670U,
-        .splash_bg_rgb565     = RGB888_TO_565(0xEC, 0xEE, 0xF1),
-        .splash_accent_rgb565 = RGB888_TO_565(0xE0, 0xB8, 0x00),
-        .splash_text_rgb565   = RGB888_TO_565(0x14, 0x15, 0x18),
-        .pal = {
-            [UI_C_PRIMARY]       = 0xE0B800U,
-            [UI_C_PRIMARY_FOCUS] = 0xFFE600U,
-            [UI_C_WARNING]       = 0xD98A00U,
-            [UI_C_DANGER]        = 0xC93838U,
-            [UI_C_DANGER_FOCUS]  = 0xE04E4EU,
-            [UI_C_SUCCESS]       = 0x2E8B57U,
-            [UI_C_ACCENT]        = 0xE0B800U,
-            [UI_C_NEUTRAL]       = 0xC8CDD5U,
-            [UI_C_MUTED]         = 0x606670U,
-            [UI_C_SURFACE]       = 0xF7F8FAU,
-            [UI_C_INFO]          = 0x606670U,
-            [UI_C_ON_ACCENT]     = 0x141518U,
-            [UI_C_BG]            = 0xECEEF1U,
-            [UI_C_TEXT]          = 0x141518U,
-        },
-    },
-    /* 3: 崩坏·星穹铁道 · Star Rail (深色星海列车风) */
-    {
-        .id               = "starrail",
-        .name             = "崩坏·星穹铁道 · Star Rail",
-        .code_tag         = "ASTRAL EXPRESS // 03",
-        .is_dark          = true,
-        .tile_path        = "sable-tile-1x.png",
-        .tile_path_2x     = "sable-tile-2x.png",
-        .glass_opa        = 232U,
-        .border_opa       = 240U,
-        .accent_secondary = 0x8EC5FCU,
-        .splash_bg_rgb565     = RGB888_TO_565(0x0D, 0x13, 0x26),
-        .splash_accent_rgb565 = RGB888_TO_565(0xE6, 0xC7, 0x75),
-        .splash_text_rgb565   = RGB888_TO_565(0xF6, 0xEE, 0xD8),
-        .pal = {
-            [UI_C_PRIMARY]       = 0xE6C775U,
-            [UI_C_PRIMARY_FOCUS] = 0xF5DC96U,
-            [UI_C_WARNING]       = 0xE8A848U,
-            [UI_C_DANGER]        = 0xD64B5AU,
-            [UI_C_DANGER_FOCUS]  = 0xEB6574U,
-            [UI_C_SUCCESS]       = 0x4EC496U,
-            [UI_C_ACCENT]        = 0xE6C775U,
-            [UI_C_NEUTRAL]       = 0x2A3658U,
-            [UI_C_MUTED]         = 0x91A0BEU,
-            [UI_C_SURFACE]       = 0x151D38U,
-            [UI_C_INFO]          = 0x8EC5FCU,
-            [UI_C_ON_ACCENT]     = 0x0D1326U,
-            [UI_C_BG]            = 0x0D1326U,
-            [UI_C_TEXT]          = 0xF6EED8U,
-        },
-    },
-    /* 4: 绝区零 · ZZZ (深色街潮荧光绿橙风) */
-    {
-        .id               = "zzz",
-        .name             = "绝区零 · ZZZ",
-        .code_tag         = "NEW ERIDU // PROXY",
-        .is_dark          = true,
-        .tile_path        = "sable-tile-1x.png",
-        .tile_path_2x     = "sable-tile-2x.png",
-        .glass_opa        = 236U,
-        .border_opa       = 245U,
-        .accent_secondary = 0xFF5A1FU,
-        .splash_bg_rgb565     = RGB888_TO_565(0x14, 0x15, 0x18),
-        .splash_accent_rgb565 = RGB888_TO_565(0xC8, 0xF9, 0x00),
-        .splash_text_rgb565   = RGB888_TO_565(0xF6, 0xF8, 0xF4),
-        .pal = {
-            [UI_C_PRIMARY]       = 0xC8F900U,
-            [UI_C_PRIMARY_FOCUS] = 0xDBFF4DU,
-            [UI_C_WARNING]       = 0xFF5A1FU,
-            [UI_C_DANGER]        = 0xF03E3EU,
-            [UI_C_DANGER_FOCUS]  = 0xFF5C5CU,
-            [UI_C_SUCCESS]       = 0x5CE65CU,
-            [UI_C_ACCENT]        = 0xC8F900U,
-            [UI_C_NEUTRAL]       = 0x353942U,
-            [UI_C_MUTED]         = 0x8F96A3U,
-            [UI_C_SURFACE]       = 0x1D1F24U,
-            [UI_C_INFO]          = 0xFF5A1FU,
-            [UI_C_ON_ACCENT]     = 0x141518U,
-            [UI_C_BG]            = 0x141518U,
-            [UI_C_TEXT]          = 0xF6F8F4U,
-        },
-    },
-    /* 5: 原神 · Genshin (浅色提瓦特月白鎏金风) */
-    {
-        .id               = "genshin",
-        .name             = "原神 · Genshin",
-        .code_tag         = "TEYVAT // ARCHIVE",
-        .is_dark          = false,
-        .tile_path        = "lone-tile-1x.png",
-        .tile_path_2x     = "lone-tile-2x.png",
-        .glass_opa        = 246U,
-        .border_opa       = 255U,
-        .accent_secondary = 0x7A89A6U,
-        .splash_bg_rgb565     = RGB888_TO_565(0xF5, 0xF3, 0xEE),
-        .splash_accent_rgb565 = RGB888_TO_565(0xB8, 0x98, 0x62),
-        .splash_text_rgb565   = RGB888_TO_565(0x38, 0x34, 0x2E),
-        .pal = {
-            [UI_C_PRIMARY]       = 0xB89862U,
-            [UI_C_PRIMARY_FOCUS] = 0xCEAF78U,
-            [UI_C_WARNING]       = 0xC48A3BU,
-            [UI_C_DANGER]        = 0xB84A4AU,
-            [UI_C_DANGER_FOCUS]  = 0xD06060U,
-            [UI_C_SUCCESS]       = 0x4E8A6DU,
-            [UI_C_ACCENT]        = 0xB89862U,
-            [UI_C_NEUTRAL]       = 0xD8D1C4U,
-            [UI_C_MUTED]         = 0x7A89A6U,
-            [UI_C_SURFACE]       = 0xFCFBF7U,
-            [UI_C_INFO]          = 0x7A89A6U,
-            [UI_C_ON_ACCENT]     = 0xFCFBF7U,
-            [UI_C_BG]            = 0xF5F3EEU,
-            [UI_C_TEXT]          = 0x38342EU,
-        },
+/* Sole built-in default preset at index 0: 明日方舟 · PRTS (深色罗德岛终端风).
+ * All other themes are dynamically discovered from 1:/themes/<id>/ or 0:/themes/<id>/. */
+static const ui_theme_preset_t s_builtin_prts = {
+    .id               = "prts",
+    .name             = "明日方舟 · PRTS",
+    .code_tag         = "PRTS // TERMINAL",
+    .is_dark          = true,
+    .tile_path        = "sable-tile-1x.png",
+    .tile_path_2x     = "sable-tile-2x.png",
+    .glass_opa        = 230U,
+    .border_opa       = 235U,
+    .accent_secondary = 0xFFA11FU,
+    .splash_bg_rgb565     = RGB888_TO_565(0x0A, 0x0D, 0x13),
+    .splash_accent_rgb565 = RGB888_TO_565(0x23, 0xAD, 0xE5),
+    .splash_text_rgb565   = RGB888_TO_565(0xE8, 0xEE, 0xF6),
+    .pal = {
+        [UI_C_PRIMARY]       = 0x23ADE5U,
+        [UI_C_PRIMARY_FOCUS] = 0x4BC4F5U,
+        [UI_C_WARNING]       = 0xFFA11FU,
+        [UI_C_DANGER]        = 0xC93B3BU,
+        [UI_C_DANGER_FOCUS]  = 0xE05252U,
+        [UI_C_SUCCESS]       = 0x31A37BU,
+        [UI_C_ACCENT]        = 0x23ADE5U,
+        [UI_C_NEUTRAL]       = 0x253245U,
+        [UI_C_MUTED]         = 0x7A8CA5U,
+        [UI_C_SURFACE]       = 0x11161FU,
+        [UI_C_INFO]          = 0x3F9DFFU,
+        [UI_C_ON_ACCENT]     = 0x0A0D13U,
+        [UI_C_BG]            = 0x0A0D13U,
+        [UI_C_TEXT]          = 0xE8EEF6U,
     },
 };
-#define UI_THEME_COUNT ((int)(sizeof(s_presets) / sizeof(s_presets[0])))
+
+static ui_theme_preset_t s_registry[UI_THEME_MAX_COUNT];
+static char              s_reg_ids[UI_THEME_MAX_COUNT][24];
+static char              s_reg_names[UI_THEME_MAX_COUNT][64];
+static char              s_reg_tags[UI_THEME_MAX_COUNT][48];
+static int               s_reg_count = 0;
 
 static int               g_id = 0;
 static ui_theme_preset_t s_active_preset;
+static char              s_active_code_tag[48];
 static bool              s_active_inited = false;
 
 __attribute__((weak)) bool ui_theme_load_external_override(ui_theme_preset_t *preset)
@@ -209,25 +61,150 @@ __attribute__((weak)) bool ui_theme_load_external_override(ui_theme_preset_t *pr
     return false;
 }
 
+__attribute__((weak)) int ui_theme_scan_external_packs(void)
+{
+    return 0;
+}
+
+static void ensure_registry_inited(void)
+{
+    if (s_reg_count <= 0) {
+        s_registry[0] = s_builtin_prts;
+        snprintf(s_reg_ids[0], sizeof(s_reg_ids[0]), "%s", s_builtin_prts.id);
+        snprintf(s_reg_names[0], sizeof(s_reg_names[0]), "%s", s_builtin_prts.name);
+        snprintf(s_reg_tags[0], sizeof(s_reg_tags[0]), "%s", s_builtin_prts.code_tag);
+        s_registry[0].id = s_reg_ids[0];
+        s_registry[0].name = s_reg_names[0];
+        s_registry[0].code_tag = s_reg_tags[0];
+        s_reg_count = 1;
+    }
+}
+
+void ui_theme_set_preset_code_tag(ui_theme_preset_t *preset, const char *tag)
+{
+    if (!preset || !tag || !tag[0]) return;
+    if (preset == &s_active_preset) {
+        snprintf(s_active_code_tag, sizeof(s_active_code_tag), "%s", tag);
+        preset->code_tag = s_active_code_tag;
+        return;
+    }
+    if (preset >= &s_registry[0] && preset < &s_registry[UI_THEME_MAX_COUNT]) {
+        ptrdiff_t idx = preset - &s_registry[0];
+        snprintf(s_reg_tags[idx], sizeof(s_reg_tags[idx]), "%s", tag);
+        preset->code_tag = s_reg_tags[idx];
+    }
+}
+
+bool ui_theme_register_external(const char *id, const char *display_name)
+{
+    ensure_registry_inited();
+    if (!id || !id[0]) return false;
+    if (strcmp(id, "prts") == 0) return false;
+    for (int i = 0; i < s_reg_count; i++) {
+        if (strcmp(s_reg_ids[i], id) == 0) {
+            return false; /* already registered */
+        }
+    }
+    if (s_reg_count >= UI_THEME_MAX_COUNT) {
+        return false;
+    }
+    int idx = s_reg_count++;
+    s_registry[idx] = s_builtin_prts;
+    snprintf(s_reg_ids[idx], sizeof(s_reg_ids[idx]), "%s", id);
+    snprintf(s_reg_names[idx], sizeof(s_reg_names[idx]), "%s",
+             (display_name && display_name[0]) ? display_name : id);
+    size_t j = 0U;
+    for (; id[j] && j + 1U < sizeof(s_reg_tags[idx]); j++) {
+        s_reg_tags[idx][j] = (char)toupper((unsigned char)id[j]);
+    }
+    s_reg_tags[idx][j] = '\0';
+    s_registry[idx].id = s_reg_ids[idx];
+    s_registry[idx].name = s_reg_names[idx];
+    s_registry[idx].code_tag = s_reg_tags[idx];
+    (void)ui_theme_load_external_override(&s_registry[idx]);
+    return true;
+}
+
+void ui_theme_refresh_list(void)
+{
+    char prev_id[24];
+    const char *cur = (s_reg_count > 0 && g_id >= 0 && g_id < s_reg_count)
+        ? s_reg_ids[g_id] : "prts";
+    snprintf(prev_id, sizeof(prev_id), "%s", cur);
+
+    s_reg_count = 0;
+    ensure_registry_inited();
+    (void)ui_theme_scan_external_packs();
+
+    int found = ui_theme_find_by_id(prev_id);
+    g_id = (found >= 0) ? found : 0;
+}
+
 static const ui_theme_preset_t *active_preset(void)
 {
+    ensure_registry_inited();
     if (!s_active_inited) {
-        s_active_preset = s_presets[g_id];
+        if (g_id < 0 || g_id >= s_reg_count) g_id = 0;
+        s_active_preset = s_registry[g_id];
+        snprintf(s_active_code_tag, sizeof(s_active_code_tag), "%s",
+                 s_active_preset.code_tag ? s_active_preset.code_tag : "PRTS // TERMINAL");
+        s_active_preset.code_tag = s_active_code_tag;
         s_active_inited = true;
     }
     return &s_active_preset;
 }
 
-int         ui_theme_count(void)   { return UI_THEME_COUNT; }
-const char *ui_theme_id(int id)    { return (id >= 0 && id < UI_THEME_COUNT) ? s_presets[id].id : ""; }
-const char *ui_theme_name(int id)  { return (id >= 0 && id < UI_THEME_COUNT) ? s_presets[id].name : ""; }
-int         ui_theme_current(void) { return g_id; }
-bool        ui_theme_is_dark(void) { return active_preset()->is_dark; }
+int ui_theme_count(void)
+{
+    ensure_registry_inited();
+    return s_reg_count;
+}
+
+const char *ui_theme_id(int id)
+{
+    ensure_registry_inited();
+    return (id >= 0 && id < s_reg_count) ? s_registry[id].id : "";
+}
+
+const char *ui_theme_name(int id)
+{
+    ensure_registry_inited();
+    return (id >= 0 && id < s_reg_count) ? s_registry[id].name : "";
+}
+
+int ui_theme_current(void)
+{
+    ensure_registry_inited();
+    if (g_id < 0 || g_id >= s_reg_count) g_id = 0;
+    return g_id;
+}
+
+const char *ui_theme_active_id(void)
+{
+    const char *id = ui_theme_id(ui_theme_current());
+    return (id && id[0]) ? id : "prts";
+}
+
+int ui_theme_find_by_id(const char *id)
+{
+    ensure_registry_inited();
+    if (!id || !id[0]) return -1;
+    for (int i = 0; i < s_reg_count; i++) {
+        if (strcmp(s_reg_ids[i], id) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+bool ui_theme_is_dark(void) { return active_preset()->is_dark; }
 
 const ui_theme_preset_t *ui_theme_get_preset(int id)
 {
-    if (id < 0 || id >= UI_THEME_COUNT) id = 0;
-    return &s_presets[id];
+    ensure_registry_inited();
+    if (id == 0) return &s_builtin_prts;
+    if (id < 0 || id >= s_reg_count) return &s_builtin_prts;
+    return &s_registry[id];
 }
 
 const ui_theme_preset_t *ui_theme_current_preset(void)
@@ -270,10 +247,13 @@ lv_color_t ui_color(ui_color_role_t r)
 
 void ui_theme_apply(int id)
 {
-    if (id < 0) id = 0;
-    if (id >= UI_THEME_COUNT) id = UI_THEME_COUNT - 1;
+    ensure_registry_inited();
+    if (id < 0 || id >= s_reg_count) id = 0;
     g_id = id;
-    s_active_preset = s_presets[id];
+    s_active_preset = s_registry[id];
+    snprintf(s_active_code_tag, sizeof(s_active_code_tag), "%s",
+             s_active_preset.code_tag ? s_active_preset.code_tag : "PRTS // TERMINAL");
+    s_active_preset.code_tag = s_active_code_tag;
     s_active_inited = true;
     (void)ui_theme_load_external_override(&s_active_preset);
 
@@ -295,4 +275,15 @@ void ui_theme_apply(int id)
 
     styles_apply_palette();          // 共享 style 按新表重着色
     lv_obj_report_style_change(NULL); // 刷新全场
+}
+
+bool ui_theme_apply_by_id(const char *id)
+{
+    int idx = ui_theme_find_by_id(id);
+    if (idx < 0) {
+        ui_theme_apply(0);
+        return false;
+    }
+    ui_theme_apply(idx);
+    return true;
 }

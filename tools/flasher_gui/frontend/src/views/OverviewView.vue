@@ -51,10 +51,10 @@ async function sendCmd(cmd: string, confirmMsg?: string) {
   }
 }
 
-async function quickTheme(idx: number) {
+async function quickTheme(themeId: string) {
   try {
-    const res = await apiPost<{ message?: string }>('/api/themes/apply', { theme: idx });
-    emit('toast', res.message || `已切换主题 #${idx}`);
+    const res = await apiPost<{ message?: string }>('/api/themes/apply', { theme_id: themeId });
+    emit('toast', res.message || `已切换主题：${themeId}`);
   } catch (err) {
     emit('toast', `切换主题失败: ${(err as Error).message}`);
   }
@@ -127,10 +127,10 @@ async function discoverLan() {
             type="button"
             class="sm"
             :disabled="!state?.epm?.connected"
-            @click="quickTheme(t.index)"
+            @click="quickTheme(t.id)"
           >
             <span class="dot" :style="{ background: t.accent }"></span>
-            <span>{{ t.name }}</span>
+            <span>{{ t.name }}{{ t.builtin ? ' (内置默认)' : '' }}</span>
           </button>
         </div>
       </div>

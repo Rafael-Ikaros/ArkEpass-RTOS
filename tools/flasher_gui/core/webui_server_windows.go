@@ -163,6 +163,7 @@ type platformState struct {
 	preSwapBR    bool
 	preBootMode  uint8
 	preUITheme   uint8
+	preThemeID   string
 	batchActive  bool
 	batchWaiting bool
 	batchOK      int
@@ -184,6 +185,8 @@ func (a *AppState) initPlatform() {
 	a.preScreen = 0   // laowu
 	a.preSwapBR = DefaultSwapBRForScreen(a.preScreen)
 	a.preBootMode = rfjBootQuickStart
+	a.preUITheme = 1
+	a.preThemeID = "prts"
 	a.batchStatus = "待机：选好出厂配置后点击「启动批量自动连刷」即可插机即刷"
 }
 
@@ -313,6 +316,10 @@ func (a *AppState) currentBatchOpts() FlashOptions {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	scr := SanitizeScreenType(a.preScreen)
+	tid := a.preThemeID
+	if tid == "" {
+		tid = "prts"
+	}
 	return FlashOptions{
 		TurboRAM:     true,
 		FactoryClean: true,
@@ -323,6 +330,7 @@ func (a *AppState) currentBatchOpts() FlashOptions {
 		BootMode:     a.preBootMode,
 		Brightness:   6,
 		UITheme:      a.preUITheme,
+		ThemeID:      tid,
 	}
 }
 
@@ -339,11 +347,14 @@ func (a *AppState) startBatchSingle() {
 	a.mu.Unlock()
 
 	opts := a.currentBatchOpts()
-	a.appendLog(fmt.Sprintf("[批量预配置] 单次烧录: 主板=%s 屏幕=%s 红蓝反转=%v 开机=%s",
-		BoardRevName(opts.BoardRev), ScreenName(opts.ScreenType), opts.SwapBR, BootModeName(opts.BootMode)))
+	a.appendLog(fmt.Sprintf("[批量预配置] 单次烧录: 主板=%s 屏幕=%s 红蓝反转=%v 开机=%s 主题=%s",
+		BoardRevName(opts.BoardRev), ScreenName(opts.ScreenType), opts.SwapBR, BootModeName(opts.BootMode), opts.ThemeID))
 
 	go func() {
-		err := FlashSpinandOpts(pkg, opts, a.setProgress)
+		err := a.prepareFlashThemePack(&opts)
+		if err == nil {
+			err = FlashSpinandOpts(pkg, opts, a.setProgress)
+		}
 		a.mu.Lock()
 		a.busy = false
 		if err != nil {
@@ -426,7 +437,10 @@ func (a *AppState) toggleBatchMode() {
 			a.batchStatus = fmt.Sprintf("正在自动烧录第 %d 台 (%s)...", a.batchOK+a.batchFail+1, st.SocName)
 			a.mu.Unlock()
 
-			err := FlashSpinandOpts(pkg, opts, a.setProgress)
+			err := a.prepareFlashThemePack(&opts)
+			if err == nil {
+				err = FlashSpinandOpts(pkg, opts, a.setProgress)
+			}
 			a.mu.Lock()
 			a.busy = false
 			a.batchWaiting = true
@@ -612,6 +626,7 @@ func (a *AppState) fillPlatformStateLocked(resp map[string]any) {
 		"pre_boot_mode": a.preBootMode,
 		"pre_ui_theme":  a.preUITheme,
 		"ui_theme":      a.preUITheme,
+		"pre_theme_id":  a.preThemeID,
 		"active":        a.batchActive,
 		"ok":            a.batchOK,
 		"fail":          a.batchFail,
@@ -775,14 +790,15 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("/api/flash/config", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			FactoryClean *bool  `json:"factory_clean"`
-			TurboRAM     *bool  `json:"turbo_ram"`
-			Preconfig    *bool  `json:"preconfig"`
-			BoardRev     *uint8 `json:"board_rev"`
-			ScreenType   *uint8 `json:"screen_type"`
-			SwapBR       *bool  `json:"swap_br"`
-			BootMode     *uint8 `json:"boot_mode"`
-			UITheme      *uint8 `json:"ui_theme"`
+			FactoryClean *bool   `json:"factory_clean"`
+			TurboRAM     *bool   `json:"turbo_ram"`
+			Preconfig    *bool   `json:"preconfig"`
+			BoardRev     *uint8  `json:"board_rev"`
+			ScreenType   *uint8  `json:"screen_type"`
+			SwapBR       *bool   `json:"swap_br"`
+			BootMode     *uint8  `json:"boot_mode"`
+			UITheme      *uint8  `json:"ui_theme"`
+			ThemeID      *string `json:"theme_id"`
 		}
 		readJSON(r, &req)
 		a.mu.Lock()
@@ -814,8 +830,14 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 		if req.BootMode != nil {
 			a.singleBootMode = *req.BootMode
 		}
-		if req.UITheme != nil && *req.UITheme <= 5 {
-			a.singleUITheme = *req.UITheme
+		if req.ThemeID != nil || req.UITheme != nil {
+			tid := ""
+			if req.ThemeID != nil {
+				tid = *req.ThemeID
+			}
+			resID, resIdx := resolveFlashThemeSelection(tid, req.UITheme)
+			a.singleThemeID = resID
+			a.singleUITheme = resIdx
 		}
 		a.mu.Unlock()
 		writeJSON(w, map[string]any{"ok": true})
@@ -829,6 +851,10 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 		}
 		pkg := a.fwPkg
 		scr := SanitizeScreenType(a.singleScreen)
+		tid := a.singleThemeID
+		if tid == "" {
+			tid = "prts"
+		}
 		opts := FlashOptions{
 			TurboRAM:     a.turboRAM,
 			FactoryClean: a.factoryClean,
@@ -839,17 +865,21 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 			BootMode:     a.singleBootMode,
 			Brightness:   6,
 			UITheme:      a.singleUITheme,
+			ThemeID:      tid,
 		}
 		a.busy = true
 		a.progressPct = 1
 		a.progressStage = "准备开始烧录 SPI-NAND..."
 		a.mu.Unlock()
 		if opts.Preconfig {
-			a.appendLog(fmt.Sprintf("[单机预配置烧录] 主板=%s 屏幕=%s 红蓝反转=%v 开机=%s",
-				BoardRevName(opts.BoardRev), ScreenName(opts.ScreenType), opts.SwapBR, BootModeName(opts.BootMode)))
+			a.appendLog(fmt.Sprintf("[单机预配置烧录] 主板=%s 屏幕=%s 红蓝反转=%v 开机=%s 主题=%s",
+				BoardRevName(opts.BoardRev), ScreenName(opts.ScreenType), opts.SwapBR, BootModeName(opts.BootMode), opts.ThemeID))
 		}
 		go func() {
-			err := FlashSpinandOpts(pkg, opts, a.setProgress)
+			err := a.prepareFlashThemePack(&opts)
+			if err == nil {
+				err = FlashSpinandOpts(pkg, opts, a.setProgress)
+			}
 			a.mu.Lock()
 			a.busy = false
 			if err != nil {
@@ -867,12 +897,14 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 	// Batch preconfig (standard boards v0.2..v0.6 only; B0.1 excluded)
 	mux.HandleFunc("/api/batch/config", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Rev        *uint8 `json:"pre_board_rev"`
-			Screen     *uint8 `json:"pre_screen"`
-			SwapBR     *bool  `json:"pre_swap_br"`
-			BootMode   *uint8 `json:"pre_boot_mode"`
-			PreUITheme *uint8 `json:"pre_ui_theme"`
-			UITheme    *uint8 `json:"ui_theme"`
+			Rev        *uint8  `json:"pre_board_rev"`
+			Screen     *uint8  `json:"pre_screen"`
+			SwapBR     *bool   `json:"pre_swap_br"`
+			BootMode   *uint8  `json:"pre_boot_mode"`
+			PreUITheme *uint8  `json:"pre_ui_theme"`
+			UITheme    *uint8  `json:"ui_theme"`
+			PreThemeID *string `json:"pre_theme_id"`
+			ThemeID    *string `json:"theme_id"`
 		}
 		readJSON(r, &req)
 		a.mu.Lock()
@@ -886,10 +918,20 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 		if req.BootMode != nil {
 			a.preBootMode = *req.BootMode
 		}
-		if req.PreUITheme != nil && *req.PreUITheme <= 5 {
-			a.preUITheme = *req.PreUITheme
-		} else if req.UITheme != nil && *req.UITheme <= 5 {
-			a.preUITheme = *req.UITheme
+		if req.PreThemeID != nil || req.ThemeID != nil || req.PreUITheme != nil || req.UITheme != nil {
+			tid := ""
+			if req.PreThemeID != nil {
+				tid = *req.PreThemeID
+			} else if req.ThemeID != nil {
+				tid = *req.ThemeID
+			}
+			legacyIdx := req.PreUITheme
+			if legacyIdx == nil {
+				legacyIdx = req.UITheme
+			}
+			resID, resIdx := resolveFlashThemeSelection(tid, legacyIdx)
+			a.preThemeID = resID
+			a.preUITheme = resIdx
 		}
 		a.mu.Unlock()
 		writeJSON(w, map[string]any{"ok": true})

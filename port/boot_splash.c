@@ -377,12 +377,91 @@ int boot_splash_logo_text_y(uint32_t fb_w, uint32_t fb_h, uint8_t boot_style)
     return y;
 }
 
+#ifndef EPASS_HOST_TEST
+static bool splash_json_get_str(const char *json, const char *key, char *out, size_t out_sz)
+{
+    if (!json || !key || !out || out_sz == 0U) return false;
+    char pat[48];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    const char *p = strstr(json, pat);
+    if (!p) return false;
+    p += strlen(pat);
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != ':') return false;
+    p++;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != '"') return false;
+    p++;
+    size_t n = 0U;
+    while (*p && *p != '"' && n + 1U < out_sz) {
+        if (*p == '\\' && p[1]) {
+            p++;
+        }
+        out[n++] = *p++;
+    }
+    if (*p != '"') return false;
+    out[n] = '\0';
+    return n > 0U;
+}
+
+static bool splash_json_get_rgb565(const char *json, const char *key, uint16_t *out565)
+{
+    char val[16];
+    if (!splash_json_get_str(json, key, val, sizeof(val))) return false;
+    const char *s = val;
+    if (s[0] == '#') s++;
+    else if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+    if (strlen(s) != 6U) return false;
+    char *endp = NULL;
+    unsigned long v = strtoul(s, &endp, 16);
+    if (!endp || *endp != '\0') return false;
+    uint32_t r = (v >> 16) & 0xFFU;
+    uint32_t g = (v >> 8)  & 0xFFU;
+    uint32_t b = v & 0xFFU;
+    if (out565) {
+        *out565 = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+    }
+    return true;
+}
+#endif
+
 static void get_active_splash_palette(uint16_t *bg, uint16_t *accent, uint16_t *text, const char **tag)
 {
 #ifndef EPASS_HOST_TEST
+    static char s_splash_tag_buf[48];
     syscfg_data_t *cfg = vfs_get_syscfg();
-    uint8_t th = cfg ? cfg->ui_theme : 1U;
-    syscfg_theme_splash_colors(th, bg, accent, text, tag);
+    syscfg_theme_splash_colors(1U, bg, accent, text, tag);
+
+    const char *tid = syscfg_get_active_theme(cfg);
+    if (tid && tid[0]) {
+        char paths[2][96];
+        snprintf(paths[0], sizeof(paths[0]), "1:/themes/%s/theme.json", tid);
+        snprintf(paths[1], sizeof(paths[1]), "0:/themes/%s/theme.json", tid);
+        for (int i = 0; i < 2; i++) {
+            FIL fil;
+            if (f_open(&fil, paths[i], FA_READ) != FR_OK) continue;
+            FSIZE_t fsz = f_size(&fil);
+            if (fsz > 0U && fsz <= 8192U) {
+                char *buf = (char *)malloc((size_t)fsz + 1U);
+                if (buf) {
+                    UINT br = 0;
+                    FRESULT fr = f_read(&fil, buf, (UINT)fsz, &br);
+                    if (fr == FR_OK && br == (UINT)fsz) {
+                        buf[br] = '\0';
+                        if (bg)     (void)splash_json_get_rgb565(buf, "splash_bg", bg);
+                        if (accent) (void)splash_json_get_rgb565(buf, "splash_accent", accent);
+                        if (text)   (void)splash_json_get_rgb565(buf, "splash_text", text);
+                        if (tag && splash_json_get_str(buf, "code_tag", s_splash_tag_buf, sizeof(s_splash_tag_buf))) {
+                            *tag = s_splash_tag_buf;
+                        }
+                    }
+                    free(buf);
+                }
+            }
+            f_close(&fil);
+            break;
+        }
+    }
 #else
     if (bg)     *bg     = 0x0862U;
     if (accent) *accent = 0x257CU;
@@ -614,19 +693,6 @@ static void format_bios_hw_line(char *out, size_t sz)
              ni ? ni->name : "NAND", (unsigned long)up_ms);
 }
 
-static const char *splash_theme_id(uint8_t ui_theme)
-{
-    switch (ui_theme) {
-    case 0U: return "rhine";
-    case 1U: return "prts";
-    case 2U: return "endfield";
-    case 3U: return "starrail";
-    case 4U: return "zzz";
-    case 5U: return "genshin";
-    default: return "prts";
-    }
-}
-
 static bool try_load_png_logo(const char *logical_path, uint8_t **out_rgba,
                               uint32_t *out_w, uint32_t *out_h)
 {
@@ -668,7 +734,7 @@ static bool show_logo_internal(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h
      * 2) Active theme official logo (/mnt/epass-data/themes/<tid>/boot_logo.png or /sd/themes/<tid>/boot_logo.png)
      * 3) Built-in blob_boot_logo_zlib */
     syscfg_data_t *cfg = vfs_get_syscfg();
-    const char *tid = splash_theme_id(cfg ? cfg->ui_theme : 1U);
+    const char *tid = syscfg_get_active_theme(cfg);
     char cand_paths[4][96];
     snprintf(cand_paths[0], sizeof(cand_paths[0]), "/mnt/epass-data/boot-animation/logo.png");
     snprintf(cand_paths[1], sizeof(cand_paths[1]), "/sd/boot-animation/logo.png");

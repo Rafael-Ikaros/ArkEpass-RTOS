@@ -49,10 +49,14 @@ typedef struct {
 lv_color_t ui_color(ui_color_role_t r);
 
 // 配色方案数量 / 名称 / 完整描述器访问器。
+#define UI_THEME_MAX_COUNT 16
+
 int                       ui_theme_count(void);
 const char               *ui_theme_id(int id);
 const char               *ui_theme_name(int id);
 int                       ui_theme_current(void);
+const char               *ui_theme_active_id(void);
+int                       ui_theme_find_by_id(const char *id);
 bool                      ui_theme_is_dark(void);
 const ui_theme_preset_t  *ui_theme_get_preset(int id);
 const ui_theme_preset_t  *ui_theme_current_preset(void);
@@ -62,6 +66,12 @@ lv_opa_t                  ui_theme_glass_opa(void);
 lv_opa_t                  ui_theme_border_opa(void);
 lv_color_t                ui_theme_accent_secondary(void);
 
+// 动态外置主题注册与刷新（扫描 1:/themes/*/ 与 0:/themes/*/）。
+void ui_theme_refresh_list(void);
+bool ui_theme_register_external(const char *id, const char *display_name);
+void ui_theme_set_preset_code_tag(ui_theme_preset_t *preset, const char *tag);
+int  ui_theme_scan_external_packs(void);
+
 // 外部主题覆盖钩子（可由平台层提供，读取 1:/themes/<id>/theme.json 覆盖配色，失败静默回退）。
 bool ui_theme_load_external_override(ui_theme_preset_t *preset);
 
@@ -69,6 +79,7 @@ bool ui_theme_load_external_override(ui_theme_preset_t *preset);
 // 重着色共享 style -> report_style_change。依赖 font_registry，须在 font_registry_init() 之后调用。
 // id 越界会被夹到有效范围。
 void ui_theme_apply(int id);
+bool ui_theme_apply_by_id(const char *id);
 
 #ifdef __cplusplus
 }

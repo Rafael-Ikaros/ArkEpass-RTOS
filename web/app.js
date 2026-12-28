@@ -61,8 +61,11 @@ const state = {
   mirror: (typeof localStorage !== 'undefined' && localStorage.getItem('arkepass_web_mirror')) || '',
   devInfo: null,
   felInfo: null,
-  felUITheme: 0,
+  felUITheme: 1,
   deviceTheme: -1,
+  deviceThemeId: '',
+  themesCatalog: [],
+  themesStoreLoaded: false,
   appsTarget: 'flash',
   opsTarget: 'flash',
   appsCatalog: [],
@@ -418,7 +421,7 @@ function updateConnectionUI() {
     'rng-brightness', 'btn-apply-brightness', 'sel-usb-mode', 'btn-switch-usb',
     'btn-apps-list-dev', 'btn-app-stop', 'btn-dbg-install',
     'btn-local-ops-refresh', 'btn-prts-reload',
-    'btn-theme-query', 'btn-theme-push-all',
+    'btn-theme-query', 'btn-theme-import-zip', 'btn-theme-push-all',
     'btn-wifi-status', 'btn-wifi-scan', 'wifi-ssid', 'wifi-pass',
     'btn-wifi-connect', 'btn-wifi-disconnect', 'btn-wifi-clear',
     'btn-fm-refresh', 'btn-fm-mkdir', 'btn-fm-upload',
@@ -1470,29 +1473,131 @@ function renderFelThemePicker() {
   }
 }
 
+function getMergedThemesCatalog() {
+  const byId = new Map();
+  const list = [];
+  for (const t of OFFICIAL_THEMES) {
+    const entry = {
+      id: t.id,
+      index: t.index,
+      name: t.name,
+      sub: t.sub,
+      accent: t.accent,
+      bg: t.bg,
+      dark: t.dark,
+      egg: t.egg,
+      isOfficial: true,
+      isStore: false,
+      author: '',
+      version: '',
+      description: '',
+      pack_path: '',
+      pack_size: 0,
+      pack_sha256: '',
+      download_url: '',
+      preview_path: '',
+    };
+    byId.set(t.id, entry);
+    list.push(entry);
+  }
+  for (const st of state.themesCatalog) {
+    const tid = String(st && st.id ? st.id : '').toLowerCase().trim();
+    if (!tid) continue;
+    const existing = byId.get(tid);
+    if (existing) {
+      existing.isStore = true;
+      if (st.author) existing.author = st.author;
+      if (st.version) existing.version = st.version;
+      if (st.description) existing.description = st.description;
+      if (st.pack_path) existing.pack_path = st.pack_path;
+      if (st.pack_size) existing.pack_size = Number(st.pack_size) || 0;
+      if (st.pack_sha256) existing.pack_sha256 = st.pack_sha256;
+      if (st.download_url) existing.download_url = st.download_url;
+      if (st.preview_path) existing.preview_path = st.preview_path;
+    } else {
+      const dark = st.is_dark !== false;
+      const item = {
+        id: tid,
+        index: -1,
+        name: st.name || tid,
+        sub: st.author ? `社区主题 · ${st.author}` : '云端社区主题',
+        accent: st.accent || '#23ADE5',
+        bg: dark ? '#0D1320' : '#F3F5F8',
+        dark,
+        egg: st.easter_egg_name || '',
+        isOfficial: false,
+        isStore: true,
+        author: st.author || '',
+        version: st.version || '',
+        description: st.description || '',
+        pack_path: st.pack_path || `themes/${tid}/pack.zip`,
+        pack_size: Number(st.pack_size) || 0,
+        pack_sha256: st.pack_sha256 || '',
+        download_url: st.download_url || '',
+        preview_path: st.preview_path || '',
+      };
+      byId.set(tid, item);
+      list.push(item);
+    }
+  }
+  return list;
+}
+
+async function loadCloudThemes(showToast = false) {
+  const sBadge = $('themes-store-badge');
+  if (sBadge) sBadge.textContent = '同步中…';
+  try {
+    const bytes = await fetchBranchAssetWithMirrors('store-themes', 'index.json');
+    const data = JSON.parse(new TextDecoder().decode(bytes));
+    state.themesCatalog = Array.isArray(data.themes) ? data.themes : [];
+    state.themesStoreLoaded = true;
+    if (sBadge) sBadge.textContent = `store-themes (${state.themesCatalog.length} 套云端主题)`;
+    renderThemesTab();
+    if (showToast) toast(`云端主题库已同步（共 ${state.themesCatalog.length} 套主题）`);
+  } catch (err) {
+    state.themesStoreLoaded = false;
+    if (sBadge) sBadge.textContent = '内置官方 6 套（云端回退）';
+    renderThemesTab();
+    if (showToast) toast(`拉取 store-themes/index.json 失败，已回退官方列表: ${err.message}`);
+  }
+}
+
 function renderThemesTab() {
   const grid = $('themes-grid');
   if (!grid) return;
+  const catalog = getMergedThemesCatalog();
   const badge = $('themes-device-badge');
   if (badge) {
-    const cur = OFFICIAL_THEMES.find((t) => t.index === state.deviceTheme);
-    badge.textContent = cur ? `设备当前：${cur.name} (#${cur.index})` : (client.connected ? '设备当前：未读取' : '未连接设备');
+    const cur = catalog.find((t) => (state.deviceThemeId ? t.id === state.deviceThemeId : t.index === state.deviceTheme));
+    if (cur) {
+      badge.textContent = `设备当前：${cur.name} (${cur.id})`;
+    } else if (state.deviceThemeId) {
+      badge.textContent = `设备当前：${state.deviceThemeId}`;
+    } else {
+      badge.textContent = client.connected ? '设备当前：未读取' : '未连接设备';
+    }
   }
   grid.innerHTML = '';
-  for (const t of OFFICIAL_THEMES) {
-    const isCur = state.deviceTheme === t.index;
+  for (const t of catalog) {
+    const isCur = state.deviceThemeId ? (state.deviceThemeId === t.id) : (t.index >= 0 && state.deviceTheme === t.index);
     const card = document.createElement('div');
     card.className = `theme-card${isCur ? ' active' : ''}`;
+    const swText = t.id === 'prts' ? '默认' : (t.isOfficial ? `0${t.index}` : '云端');
+    const metaParts = [t.sub];
+    if (t.version) metaParts.push(`v${t.version}`);
+    if (t.egg) metaParts.push(`彩蛋：${t.egg}`);
+    if (t.pack_size) metaParts.push(fmtSize(t.pack_size));
     card.innerHTML = `
       <div class="theme-swatch-row">
-        <span class="theme-swatch" style="background:${t.bg};color:${t.accent};border-color:${t.accent}">0${t.index}</span>
+        <span class="theme-swatch" style="background:${t.bg};color:${t.accent};border-color:${t.accent}">${escapeHtml(swText)}</span>
         <div>
           <div style="font-weight:700;font-size:13.5px">${escapeHtml(t.name)}</div>
-          <div class="card-sub" style="font-family:var(--mono);font-size:11px">${escapeHtml(t.sub)} · 彩蛋：${escapeHtml(t.egg)}</div>
+          <div class="card-sub" style="font-family:var(--mono);font-size:11px">${escapeHtml(metaParts.join(' · '))}</div>
         </div>
       </div>
+      ${t.description ? `<div class="card-sub" style="font-size:12px">${escapeHtml(t.description)}</div>` : ''}
       <div class="row">
-        <button type="button" class="sm" data-theme-apply="${t.index}" ${client.connected ? '' : 'disabled'}>立即切换</button>
+        <button type="button" class="sm" data-theme-apply="${t.id}" ${client.connected ? '' : 'disabled'}>立即切换</button>
         <button type="button" class="sm primary" data-theme-push="${t.id}" ${client.connected ? '' : 'disabled'}>推送并应用</button>
       </div>
     `;
@@ -1504,35 +1609,144 @@ async function queryDeviceTheme() {
   if (!client.connected) return;
   try {
     const res = await client.execCommand('ui theme', 4000);
-    const m = String(res.stdout || '').match(/UI\s+theme\s*[:->]+\s*(\d+)/i);
+    const stdout = String(res.stdout || '');
+    const mId = stdout.match(/UI\s+theme\s*[:->]+\s*(\d+)\s*\(\s*([a-z0-9_-]+)/i);
+    if (mId) {
+      state.deviceTheme = Number(mId[1]);
+      state.deviceThemeId = mId[2].toLowerCase();
+      renderThemesTab();
+      return;
+    }
+    const m = stdout.match(/UI\s+theme\s*[:->]+\s*(\d+)/i);
     if (m) {
       state.deviceTheme = Number(m[1]);
+      const meta = OFFICIAL_THEMES.find((t) => t.index === state.deviceTheme);
+      state.deviceThemeId = meta ? meta.id : '';
       renderThemesTab();
     }
   } catch (_) {}
 }
 
-async function applyDeviceTheme(idx) {
+async function applyDeviceTheme(themeIdOrIdx) {
   if (!client.connected) return;
-  const meta = OFFICIAL_THEMES.find((t) => t.index === Number(idx));
+  const raw = String(themeIdOrIdx || '').trim().toLowerCase();
+  const meta = OFFICIAL_THEMES.find((t) => t.id === raw || String(t.index) === raw);
+  const tid = meta ? meta.id : raw;
+  if (!tid) return;
   try {
-    await client.execCommand(`ui theme ${Number(idx)}`, 5000);
-    state.deviceTheme = Number(idx);
+    await client.execCommand(`ui theme ${tid}`, 5000);
+    state.deviceThemeId = tid;
+    if (meta) state.deviceTheme = meta.index;
     renderThemesTab();
-    toast(`已切换设备主题：${meta ? meta.name : idx}`);
+    toast(`已切换设备主题：${meta ? meta.name : tid}`);
   } catch (err) {
     toast(`切换主题失败: ${err.message}`);
   }
 }
 
-async function fetchRepoAssetWithMirrors(relPath) {
-  const rawUrl = `${RAW_BASE}/master/${relPath}`;
+async function importCustomThemeZip(file) {
+  if (!file || !client.connected) return;
+  try {
+    setProgress('themes', true, 5, `正在解析自定义主题压缩包 ${file.name}…`);
+    const ab = await file.arrayBuffer();
+    const rawEntries = await extractZipRawEntries(ab);
+    if (!rawEntries.length) {
+      throw new Error('ZIP 压缩包内没有有效文件');
+    }
+    const cleanEntries = rawEntries.filter((e) => {
+      const base = e.path.split('/').pop() || '';
+      return !e.path.startsWith('__MACOSX/') && base !== '.DS_Store' && !base.startsWith('._');
+    });
+    if (!cleanEntries.length) {
+      throw new Error('ZIP 压缩包内没有有效主题文件');
+    }
+    let commonTop = '';
+    let canStrip = true;
+    for (const e of cleanEntries) {
+      const idx = e.path.indexOf('/');
+      if (idx <= 0) { canStrip = false; break; }
+      const top = e.path.slice(0, idx);
+      if (!commonTop) commonTop = top;
+      else if (commonTop !== top) { canStrip = false; break; }
+    }
+    const files = [];
+    let totalBytes = 0;
+    for (const e of cleanEntries) {
+      const rel = canStrip && commonTop ? e.path.slice(commonTop.length + 1) : e.path;
+      if (!rel || rel.includes('/') || rel.includes('..')) {
+        throw new Error(`自定义主题包仅支持扁平文件结构，包含非法路径: ${rel}`);
+      }
+      totalBytes += e.bytes.length;
+      if (totalBytes > 7 * 1024 * 1024) {
+        throw new Error('自定义主题包解压总大小超过 7 MiB 限制');
+      }
+      files.push({ name: rel, bytes: e.bytes });
+    }
+    const tjEntry = files.find((f) => f.name === 'theme.json');
+    const epEntry = files.find((f) => f.name === 'epconfig.json');
+    if (!tjEntry && !epEntry) {
+      throw new Error('主题包缺少必需的 theme.json 或 epconfig.json');
+    }
+
+    let rawId = '';
+    let displayName = '';
+    if (tjEntry) {
+      let doc;
+      try {
+        doc = JSON.parse(new TextDecoder().decode(tjEntry.bytes));
+      } catch {
+        throw new Error('theme.json 不是合法 JSON');
+      }
+      if (doc && typeof doc.id === 'string') rawId = doc.id;
+      if (doc && typeof doc.name === 'string') displayName = doc.name;
+    }
+    if (!rawId) {
+      rawId = (canStrip && commonTop) ? commonTop : file.name.replace(/\.zip$/i, '');
+    }
+    const themeId = rawId.toLowerCase().trim().replace(/[^a-z0-9_-]+/g, '_').replace(/^[_-]+|[_-]+$/g, '').slice(0, 23);
+    if (!/^[a-z0-9_-]{1,23}$/.test(themeId)) {
+      throw new Error(`无法解析合法主题 ID（需 1..23 位 [a-z0-9_-]）: ${rawId}`);
+    }
+
+    await client.fileMkdir('themes', true).catch(() => {});
+    await client.fileMkdir(`themes/${themeId}`, true).catch(() => {});
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const pct = Math.round(15 + (i / Math.max(1, files.length)) * 75);
+      setProgress('themes', true, pct, `正在推送自定义主题 ${themeId}/${f.name} (${i + 1}/${files.length})…`);
+      await client.filePut(`themes/${themeId}/${f.name}`, f.bytes);
+    }
+
+    setProgress('themes', true, 95, `正在切换并重载主题 ${displayName || themeId}…`);
+    await client.execCommand(`ui theme ${themeId}`, 5000);
+    await client.execCommand('prts reload', 8000).catch(() => {});
+    state.deviceThemeId = themeId;
+    const off = OFFICIAL_THEMES.find((t) => t.id === themeId);
+    state.deviceTheme = off ? off.index : -1;
+    state.fmMetaCache.clear();
+    setProgress('themes', true, 100, '自定义主题包导入完成！');
+    setTimeout(() => setProgress('themes', false), 1500);
+    renderThemesTab();
+    toast(`已导入并应用自定义主题：${displayName || themeId} (${themeId})`);
+  } catch (err) {
+    setProgress('themes', false);
+    toast(`导入自定义主题失败: ${err.message}`);
+  }
+}
+
+async function fetchBranchAssetWithMirrors(branch, relPath, explicitUrl = '') {
+  const rawUrl = explicitUrl || `${RAW_BASE}/${branch}/${relPath}`;
   const urls = [];
   if (state.mirror) urls.push(applyMirror(rawUrl));
   urls.push(rawUrl);
   for (const m of FALLBACK_MIRRORS) {
     const u = applyMirrorWithPrefix(rawUrl, m);
     if (!urls.includes(u)) urls.push(u);
+  }
+  if (!explicitUrl) {
+    const jsdHost = 'cdn.' + 'jsdelivr.net';
+    const jsdUrl = `https://${jsdHost}/gh/${REPO}@${branch}/${relPath}`;
+    if (!urls.includes(jsdUrl)) urls.push(jsdUrl);
   }
   let lastErr = null;
   for (const u of urls) {
@@ -1544,40 +1758,107 @@ async function fetchRepoAssetWithMirrors(relPath) {
       lastErr = e;
     }
   }
-  throw lastErr || new Error(`下载失败: ${relPath}`);
+  throw lastErr || new Error(`下载失败: ${relPath || explicitUrl}`);
+}
+
+async function fetchRepoAssetWithMirrors(relPath) {
+  return fetchBranchAssetWithMirrors('main', relPath);
+}
+
+async function unpackThemeZipBuffer(arrayBuffer) {
+  const rawEntries = await extractZipRawEntries(arrayBuffer);
+  const cleanEntries = rawEntries.filter((e) => {
+    const base = e.path.split('/').pop() || '';
+    return !e.path.startsWith('__MACOSX/') && base !== '.DS_Store' && !base.startsWith('._');
+  });
+  if (!cleanEntries.length) {
+    throw new Error('主题 pack.zip 内没有有效文件');
+  }
+  let commonTop = '';
+  let canStrip = true;
+  for (const e of cleanEntries) {
+    const idx = e.path.indexOf('/');
+    if (idx <= 0) { canStrip = false; break; }
+    const top = e.path.slice(0, idx);
+    if (!commonTop) commonTop = top;
+    else if (commonTop !== top) { canStrip = false; break; }
+  }
+  const files = [];
+  let totalBytes = 0;
+  for (const e of cleanEntries) {
+    const rel = canStrip && commonTop ? e.path.slice(commonTop.length + 1) : e.path;
+    if (!rel || rel.includes('/') || rel.includes('..')) {
+      throw new Error(`主题包包含非法路径: ${rel}`);
+    }
+    totalBytes += e.bytes.length;
+    if (totalBytes > 7 * 1024 * 1024) {
+      throw new Error('主题包解压总大小超过 7 MiB 限制');
+    }
+    files.push({ name: rel, bytes: e.bytes });
+  }
+  if (!files.some((f) => f.name === 'theme.json' || f.name === 'epconfig.json')) {
+    throw new Error('主题包缺少必需的 theme.json 或 epconfig.json');
+  }
+  return files;
 }
 
 async function pushThemePacksToDevice(themeId, applyAfter = true) {
   if (!client.connected) return;
+  const catalog = getMergedThemesCatalog();
   const targets = themeId === 'all'
-    ? OFFICIAL_THEMES
-    : OFFICIAL_THEMES.filter((t) => t.id === themeId);
+    ? catalog.filter((t) => t.isOfficial)
+    : catalog.filter((t) => t.id === themeId);
   if (!targets.length) return;
 
   try {
     await client.fileMkdir('themes', true).catch(() => {});
-    let totalFiles = 0;
-    for (const t of targets) {
-      totalFiles += THEME_PACK_FILES.length + (t.id === 'prts' ? 1 : 0);
-    }
-    let doneFiles = 0;
-    for (const t of targets) {
-      const files = t.id === 'prts' ? [...THEME_PACK_FILES, 'pr_glitch.jpg'] : THEME_PACK_FILES;
+    for (let ti = 0; ti < targets.length; ti++) {
+      const t = targets[ti];
+      const basePct = Math.round((ti / Math.max(1, targets.length)) * 90);
+      const spanPct = Math.max(10, Math.round(90 / Math.max(1, targets.length)));
       await client.fileMkdir(`themes/${t.id}`, true).catch(() => {});
-      for (const fname of files) {
-        const pct = Math.round((doneFiles / Math.max(1, totalFiles)) * 100);
-        setProgress('themes', true, pct, `正在拉取并推送 ${t.name}/${fname} (${doneFiles + 1}/${totalFiles})…`);
-        const bytes = await fetchRepoAssetWithMirrors(`assets/theme_packs/${t.id}/${fname}`);
-        await client.filePut(`themes/${t.id}/${fname}`, bytes);
-        doneFiles++;
+
+      let pushedViaStore = false;
+      if (t.isStore && (t.pack_path || t.download_url)) {
+        try {
+          setProgress('themes', true, basePct + 2, `正在从 store-themes 拉取 ${t.name} (pack.zip)…`);
+          const zipBytes = await fetchBranchAssetWithMirrors('store-themes', t.pack_path || `themes/${t.id}/pack.zip`, t.download_url || '');
+          if (t.pack_sha256) {
+            const gotSha = await sha256Hex(zipBytes);
+            if (gotSha && gotSha.toLowerCase() !== String(t.pack_sha256).toLowerCase()) {
+              throw new Error(`SHA-256 校验失败: got ${gotSha.slice(0, 12)}, want ${t.pack_sha256.slice(0, 12)}`);
+            }
+          }
+          const files = await unpackThemeZipBuffer(zipBytes.buffer.slice(zipBytes.byteOffset, zipBytes.byteOffset + zipBytes.byteLength));
+          for (let fi = 0; fi < files.length; fi++) {
+            const pct = basePct + Math.round(((fi + 1) / Math.max(1, files.length)) * spanPct);
+            setProgress('themes', true, pct, `正在推送 ${t.name}/${files[fi].name} (${fi + 1}/${files.length})…`);
+            await client.filePut(`themes/${t.id}/${files[fi].name}`, files[fi].bytes);
+          }
+          pushedViaStore = true;
+        } catch (storeErr) {
+          if (!t.isOfficial) throw storeErr;
+        }
+      }
+
+      if (!pushedViaStore) {
+        const files = t.id === 'prts' ? [...THEME_PACK_FILES, 'pr_glitch.jpg'] : THEME_PACK_FILES;
+        for (let fi = 0; fi < files.length; fi++) {
+          const fname = files[fi];
+          const pct = basePct + Math.round(((fi + 1) / Math.max(1, files.length)) * spanPct);
+          setProgress('themes', true, pct, `正在拉取并推送 ${t.name}/${fname} (${fi + 1}/${files.length})…`);
+          const bytes = await fetchRepoAssetWithMirrors(`assets/theme_packs/${t.id}/${fname}`);
+          await client.filePut(`themes/${t.id}/${fname}`, bytes);
+        }
       }
     }
     if (applyAfter && targets.length === 1) {
       const t = targets[0];
       setProgress('themes', true, 96, `正在切换并重载主题 ${t.name}…`);
-      await client.execCommand(`ui theme ${t.index}`, 5000);
+      await client.execCommand(`ui theme ${t.id}`, 5000);
       await client.execCommand('prts reload', 8000).catch(() => {});
       state.deviceTheme = t.index;
+      state.deviceThemeId = t.id;
     }
     state.fmMetaCache.clear();
     setProgress('themes', true, 100, '主题包推送完成！');
@@ -2262,14 +2543,23 @@ function init() {
   $('btn-refresh-overview').addEventListener('click', () => refreshDeviceOverview());
   $('btn-snap').addEventListener('click', () => captureScreenshot(false));
 
-  // Tab 04: Official Themes
+  // Tab 04: Official & Custom Themes
+  if ($('btn-theme-refresh')) $('btn-theme-refresh').addEventListener('click', () => loadCloudThemes(true));
   if ($('btn-theme-query')) $('btn-theme-query').addEventListener('click', () => queryDeviceTheme());
   if ($('btn-theme-push-all')) $('btn-theme-push-all').addEventListener('click', () => pushThemePacksToDevice('all', false));
+  if ($('btn-theme-import-zip') && $('theme-zip-input')) {
+    $('btn-theme-import-zip').addEventListener('click', () => $('theme-zip-input').click());
+    $('theme-zip-input').addEventListener('change', async () => {
+      const f = $('theme-zip-input').files?.[0];
+      $('theme-zip-input').value = '';
+      if (f) await importCustomThemeZip(f);
+    });
+  }
   if ($('themes-grid')) {
     $('themes-grid').addEventListener('click', (e) => {
       const appBtn = e.target.closest('[data-theme-apply]');
       if (appBtn && !appBtn.disabled) {
-        applyDeviceTheme(Number(appBtn.dataset.themeApply));
+        applyDeviceTheme(appBtn.dataset.themeApply);
         return;
       }
       const pushBtn = e.target.closest('[data-theme-push]');
@@ -2703,6 +2993,7 @@ function init() {
 
   updateConnectionUI();
   loadCloudApps();
+  loadCloudThemes(false);
 }
 
 if (typeof document !== 'undefined') {

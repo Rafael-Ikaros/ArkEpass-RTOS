@@ -258,6 +258,9 @@ func FlashSpinandOpts(pkg *FirmwarePackage, opts FlashOptions, cb ProgressFn) er
 	}
 
 	if canTurbo {
+		if len(opts.ThemePack) > rfjThemeMaxSize {
+			return fmt.Errorf("外置主题包体积超出 7 MiB 限制 (%d B)", len(opts.ThemePack))
+		}
 		epuFile := filepath.Join(tmpDir, "epass.epu")
 		jobFile := filepath.Join(tmpDir, "rfj.bin")
 		blRawFile := filepath.Join(tmpDir, "bl_raw.bin")
@@ -280,8 +283,24 @@ func FlashSpinandOpts(pkg *FirmwarePackage, opts FlashOptions, cb ProgressFn) er
 			return fmt.Errorf("上传固件包至内存失败: %w", err)
 		}
 
+		if len(opts.ThemePack) > 0 {
+			themeFile := filepath.Join(tmpDir, "theme.tpk1")
+			if err := os.WriteFile(themeFile, opts.ThemePack, 0600); err != nil {
+				return err
+			}
+			tid := opts.ThemeID
+			if tid == "" {
+				tid = "custom"
+			}
+			report(34, fmt.Sprintf("正在上传外置主题包 %s (0x80700000)...", tid),
+				fmt.Sprintf("[FEL] 上传外置主题包 %s (%d KiB) -> 0x%08x...", tid, (len(opts.ThemePack)+1023)/1024, rfjThemeAddr))
+			if _, err := runXfelHiddenTimeout(st.XfelPath, 30*time.Second, "write", fmt.Sprintf("0x%x", rfjThemeAddr), themeFile); err != nil {
+				return fmt.Errorf("上传外置主题包至内存失败: %w", err)
+			}
+		}
+
 		report(38, "正在写入任务配置块 (0x80F00000)...",
-			fmt.Sprintf("写入 RFJ1 烧录参数 (整片擦除=%v, 预配置=%v)...", opts.FactoryClean, opts.Preconfig))
+			fmt.Sprintf("写入 RFJ1 烧录参数 (整片擦除=%v, 预配置=%v, 外置主题=%v)...", opts.FactoryClean, opts.Preconfig, len(opts.ThemePack) > 0))
 		if opts.Preconfig {
 			report(40, "写入预选出厂硬件配置...",
 				fmt.Sprintf("预选配置: 主板 %s · 屏幕 %s · 红蓝反转=%v · %s",
@@ -315,6 +334,9 @@ func FlashSpinandOpts(pkg *FirmwarePackage, opts FlashOptions, cb ProgressFn) er
 			waitSecs = 8
 		}
 		if opts.Preconfig {
+			waitSecs += 1
+		}
+		if len(opts.ThemePack) > 0 {
 			waitSecs += 1
 		}
 		for s := 1; s <= waitSecs; s++ {

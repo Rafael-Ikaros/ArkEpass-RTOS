@@ -182,6 +182,12 @@ jobs:
             --xfel-dir build-arm/xfel-win \
             --gui-exe build-arm/ArkEPass-Flasher.exe \
             --append-sha256sums
+          python3 tools/package_release.py \
+            --tools-dir tools \
+            --out-dir dist \
+            --version "${{ steps.ver.outputs.tag }}" \
+            --themes-dir assets/theme_packs \
+            --append-sha256sums
           python3 tools/gen_update_manifest.py \
             --dist-dir dist \
             --version "${{ steps.ver.outputs.tag }}" \
@@ -199,6 +205,7 @@ jobs:
               print(f"Desktop ZIP contents ({dpaths[0]}):", names)
               for req in ("ArkEPass-Flasher.exe", "xfel.exe", "libusb-1.0.dll", "SHA256SUMS"):
                   assert req in names, f"Missing {req} in {dpaths[0]}"
+              assert not any("theme_packs/" in n for n in names), f"Desktop ZIP must NOT bundle theme_packs/: {names}"
           bpaths = sorted(glob.glob("dist/ArkEPass-RTOS-Firmware-*.zip"))
           assert len(bpaths) == 2, f"Expected 2 firmware bundle zips, got {bpaths}"
           for bpath in bpaths:
@@ -207,6 +214,16 @@ jobs:
                   print(f"Firmware ZIP contents ({bpath}):", names)
                   for req in ("epass-universal.epu", "epass-sdcard.img", "SHA256SUMS"):
                       assert req in names, f"Missing {req} in {bpath}"
+                  assert not any("theme_packs/" in n for n in names), f"Firmware ZIP must NOT bundle theme_packs/: {names}"
+          tpaths = sorted(glob.glob("dist/ArkEPass-Themes-*.zip"))
+          assert len(tpaths) == 1, f"Expected 1 standalone themes zip, got {tpaths}"
+          with zipfile.ZipFile(tpaths[0]) as zf:
+              names = zf.namelist()
+              print(f"Themes ZIP entries ({tpaths[0]}): {len(names)} files")
+              assert "README.txt" in names and "SHA256SUMS" in names, f"Missing README/SHA256SUMS in {tpaths[0]}"
+              for tid in ("rhine", "prts", "endfield", "starrail", "zzz", "genshin"):
+                  req = f"assets/theme_packs/{tid}/theme.json"
+                  assert req in names, f"Missing {req} in {tpaths[0]}"
           with open("dist/update-manifest.json", encoding="utf-8") as mf:
               m = json.load(mf)
               assert m["schema"] == 1
@@ -249,6 +266,7 @@ jobs:
             dist/ArkEPass-Desktop-Win64-*.zip
             dist/ArkEPass-Desktop-Linux-amd64-*.tar.gz
             dist/ArkEPass-RTOS-Firmware-*.zip
+            dist/ArkEPass-Themes-*.zip
             dist/update-manifest.json
             dist/SHA256SUMS
           if-no-files-found: error
@@ -273,7 +291,10 @@ jobs:
             echo "- **标准完整版固件包**：\`ArkEPass-RTOS-Firmware-Standard-${REL_TAG}.zip\`（含完整中文字库、PRTS、MicroPython 与动态 \`.epapp\` 商店，推荐电子通行证使用）"
             echo "- **大屏精简版固件包（BigScreen Lite）**：\`ArkEPass-RTOS-Firmware-Lite-${REL_TAG}.zip\`（专为 B0.1 10 寸价签 / 拓竹副屏与 USB 投屏优化，释放更大 DMA 池）"
             echo ""
-            echo "#### 3. 校验与在线更新清单"
+            echo "#### 3. 独立外置官方主题包（离线备份 / 按需下载）"
+            echo "- **全 6 套官方外置主题合集**：\`ArkEPass-Themes-${REL_TAG}.zip\`（固件仅内置 PRTS 默认主题，其他主题可由桌面工具箱/WebUSB 在线按需拉取，也可下载本包离线导入）"
+            echo ""
+            echo "#### 4. 校验与在线更新清单"
             echo "- \`update-manifest.json\`（供桌面端与 Android 端自动识别软件/固件更新及 SHA-256 校验）"
             echo "- \`SHA256SUMS\`（全部发布产物的统一 SHA-256 校验文件）"
             echo ""
@@ -306,6 +327,7 @@ jobs:
             dist/ArkEPass-Desktop-Win64-*.zip
             dist/ArkEPass-Desktop-Linux-amd64-*.tar.gz
             dist/ArkEPass-RTOS-Firmware-*.zip
+            dist/ArkEPass-Themes-*.zip
             dist/update-manifest.json
             dist/SHA256SUMS
 
@@ -328,6 +350,7 @@ jobs:
             "ArkEPass-Desktop-Linux-amd64-${REL_TAG}.tar.gz"
             "ArkEPass-RTOS-Firmware-Standard-${REL_TAG}.zip"
             "ArkEPass-RTOS-Firmware-Lite-${REL_TAG}.zip"
+            "ArkEPass-Themes-${REL_TAG}.zip"
             "ArkEPass-Android-${REL_TAG}.apk"
             "update-manifest.json"
             "SHA256SUMS"

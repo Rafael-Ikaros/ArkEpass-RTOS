@@ -3,6 +3,7 @@
 Generate & validate cloud store index.json for ArkEPass RTOS orphan branches:
   - store-apps      : third-party & optional .epapp packages under apps/<slug>/
   - store-operators : operator asset packs under operators/<op_id>/
+  - store-themes    : official & community theme packs under themes/<id>/
 
 Supports:
   1. Generating deterministic index.json with SHA-256 / CRC32 / file sizes
@@ -35,7 +36,11 @@ DEFAULT_REPO = "Rafael-Ikaros/ArkEpass-RTOS"
 
 RE_SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 RE_OP_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+RE_THEME_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,22}$")
 RE_SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
+
+MAX_THEME_PACK_FILES = 32
+MAX_THEME_UNCOMPRESSED_BYTES = 7 * 1024 * 1024  # 7 MiB TPK1 / RFJ1 DRAM limit
 
 PREVIEW_CANDIDATES = ("preview.png", "preview.jpg", "preview.jpeg", "preview.webp")
 
@@ -141,6 +146,90 @@ def validate_operator_pack_zip(zip_path: Path) -> tuple[int, int]:
         if not has_epconfig:
             raise ValueError(
                 f"zip archive {zip_path.name} must contain epconfig.json "
+                f"(at archive root or inside a single top-level directory)"
+            )
+        return len(file_entries), total_uncompressed
+
+
+def validate_theme_pack_zip(zip_path: Path) -> tuple[int, int]:
+    """
+    Validate a theme pack.zip archive:
+      - Must be a readable zip archive
+      - No path traversal (..), absolute paths, or Windows drive letters (skip __MACOSX/.DS_Store)
+      - Must contain at least one of theme.json or epconfig.json (at root or under a single common top-level directory)
+      - Total uncompressed size <= 7 MiB (TPK1 / RFJ1 DRAM limit)
+      - File count 1..32
+    Returns (file_count, total_uncompressed_bytes).
+    """
+    if not zip_path.is_file():
+        raise ValueError(f"theme pack archive not found: {zip_path}")
+
+    try:
+        zf = zipfile.ZipFile(zip_path, "r")
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f"invalid zip archive {zip_path.name}: {exc}") from exc
+
+    with zf:
+        file_entries: list[tuple[str, zipfile.ZipInfo]] = []
+        for info in zf.infolist():
+            raw_name = info.filename.replace("\\", "/")
+            if not raw_name or raw_name.endswith("/"):
+                continue
+            if raw_name.startswith("/") or re.match(r"^[a-zA-Z]:", raw_name):
+                raise ValueError(f"unsafe absolute path in {zip_path.name}: {info.filename!r}")
+            parts = [p for p in raw_name.split("/") if p not in ("", ".")]
+            if any(p == ".." for p in parts):
+                raise ValueError(f"unsafe path traversal in {zip_path.name}: {info.filename!r}")
+            if parts and (parts[0] == "__MACOSX" or parts[-1] == ".DS_Store" or parts[-1].startswith("._")):
+                continue
+            norm = posixpath.join(*parts)
+            file_entries.append((norm, info))
+
+        if not file_entries:
+            raise ValueError(f"zip archive {zip_path.name} contains no files")
+        if len(file_entries) > MAX_THEME_PACK_FILES:
+            raise ValueError(
+                f"zip archive {zip_path.name} has {len(file_entries)} files (max {MAX_THEME_PACK_FILES})"
+            )
+
+        top_dirs = {p.split("/", 1)[0] for p, _ in file_entries if "/" in p}
+        has_root_file = any("/" not in p for p, _ in file_entries)
+        strip_prefix = ""
+        if not has_root_file and len(top_dirs) == 1:
+            strip_prefix = next(iter(top_dirs)) + "/"
+
+        has_theme_json = False
+        has_epconfig = False
+        total_uncompressed = 0
+        for rel, info in file_entries:
+            eff = rel[len(strip_prefix):] if strip_prefix and rel.startswith(strip_prefix) else rel
+            if "/" in eff or len(eff) == 0 or len(eff) >= 40 or ":" in eff or ".." in eff:
+                raise ValueError(
+                    f"theme pack {zip_path.name} requires flat safe basenames (<40 chars): {eff!r}"
+                )
+            low = eff.lower()
+            if low == "theme.json":
+                has_theme_json = True
+                try:
+                    json.loads(zf.read(info).decode("utf-8"))
+                except Exception as exc:
+                    raise ValueError(f"{zip_path.name}: invalid theme.json ({exc})") from exc
+            elif low == "epconfig.json":
+                has_epconfig = True
+                try:
+                    json.loads(zf.read(info).decode("utf-8"))
+                except Exception as exc:
+                    raise ValueError(f"{zip_path.name}: invalid epconfig.json ({exc})") from exc
+            total_uncompressed += info.file_size
+            if total_uncompressed > MAX_THEME_UNCOMPRESSED_BYTES:
+                raise ValueError(
+                    f"theme pack {zip_path.name} uncompressed size {total_uncompressed} exceeds "
+                    f"7 MiB TPK1 limit ({MAX_THEME_UNCOMPRESSED_BYTES})"
+                )
+
+        if not (has_theme_json or has_epconfig):
+            raise ValueError(
+                f"zip archive {zip_path.name} must contain theme.json or epconfig.json "
                 f"(at archive root or inside a single top-level directory)"
             )
         return len(file_entries), total_uncompressed
@@ -489,6 +578,137 @@ def build_operators_index(root: Path, repo: str, branch: str) -> tuple[dict[str,
     return payload, errors
 
 
+def index_themes(root: Path, repo: str, branch: str) -> tuple[dict[str, Any], list[str]]:
+    themes_dir = root / "themes"
+    errors: list[str] = []
+    items: list[dict[str, Any]] = []
+
+    if themes_dir.is_dir():
+        for entry in sorted(themes_dir.iterdir(), key=lambda p: p.name.lower()):
+            if not entry.is_dir() or entry.name.startswith("."):
+                continue
+            theme_id = entry.name
+            if not RE_THEME_ID.match(theme_id):
+                errors.append(
+                    f"themes/{theme_id}: invalid theme id (must match {RE_THEME_ID.pattern})"
+                )
+                continue
+
+            meta_path = entry / "meta.json"
+            if not meta_path.is_file():
+                errors.append(f"themes/{theme_id}: missing required meta.json")
+                continue
+
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except Exception as exc:
+                errors.append(f"themes/{theme_id}/meta.json: invalid JSON ({exc})")
+                continue
+
+            if not isinstance(meta, dict):
+                errors.append(f"themes/{theme_id}/meta.json: root must be a JSON object")
+                continue
+
+            meta_id = str(meta.get("id") or theme_id).strip()
+            if meta_id != theme_id:
+                errors.append(
+                    f"themes/{theme_id}/meta.json: id {meta_id!r} does not match directory {theme_id!r}"
+                )
+                continue
+
+            name = str(meta.get("name") or "").strip()
+            if not name:
+                errors.append(f"themes/{theme_id}/meta.json: missing non-empty 'name'")
+                continue
+
+            pack_name = str(meta.get("pack_file") or "pack.zip").strip()
+            pack_path = entry / pack_name
+            download_url = str(meta.get("download_url") or "").strip()
+            pack_rel = ""
+            pack_size = 0
+            pack_sha = ""
+            file_count = int(meta.get("file_count") or 0)
+            uncompressed_size = int(meta.get("uncompressed_size") or 0)
+
+            if pack_path.is_file():
+                try:
+                    file_count, uncompressed_size = validate_theme_pack_zip(pack_path)
+                except ValueError as exc:
+                    errors.append(f"themes/{theme_id}: {exc}")
+                    continue
+                pack_rel = f"themes/{theme_id}/{pack_name}"
+                pack_size = pack_path.stat().st_size
+                pack_sha = sha256_file(pack_path)
+            elif download_url:
+                pack_size = int(meta.get("pack_size") or meta.get("size") or 0)
+                pack_sha = str(meta.get("pack_sha256") or meta.get("sha256") or "").strip().lower()
+                if pack_sha and not RE_SHA256.match(pack_sha):
+                    errors.append(f"themes/{theme_id}/meta.json: invalid external sha256")
+                    continue
+                if uncompressed_size > MAX_THEME_UNCOMPRESSED_BYTES:
+                    errors.append(
+                        f"themes/{theme_id}/meta.json: uncompressed_size {uncompressed_size} exceeds 7 MiB"
+                    )
+                    continue
+            else:
+                errors.append(
+                    f"themes/{theme_id}: missing {pack_name} (and meta.json has no download_url)"
+                )
+                continue
+
+            preview_rel = ""
+            explicit_preview = str(meta.get("preview_file") or "").strip()
+            cand_list = ([explicit_preview] if explicit_preview else []) + list(PREVIEW_CANDIDATES)
+            for cand in cand_list:
+                if not cand:
+                    continue
+                pf = entry / cand
+                if pf.is_file() and pf.stat().st_size > 0:
+                    preview_rel = f"themes/{theme_id}/{cand}"
+                    break
+
+            try:
+                launch_dur = int(meta.get("launch_duration_ms") or 9600)
+            except (TypeError, ValueError):
+                errors.append(f"themes/{theme_id}/meta.json: invalid launch_duration_ms")
+                continue
+
+            desc = str(meta.get("description") or meta.get("desc") or "").strip()
+            items.append(
+                {
+                    "id": theme_id,
+                    "name": name,
+                    "author": str(meta.get("author") or "").strip(),
+                    "version": str(meta.get("version") or "1.0.0").strip(),
+                    "description": desc,
+                    "is_dark": bool(meta.get("is_dark", True)),
+                    "accent": str(meta.get("accent") or "#23ADE5").strip(),
+                    "easter_egg_name": str(meta.get("easter_egg_name") or "").strip(),
+                    "launch_duration_ms": launch_dur,
+                    "tags": _clean_str_list(meta.get("tags")),
+                    "preview_path": preview_rel,
+                    "pack_path": pack_rel,
+                    "pack_size": pack_size,
+                    "pack_sha256": pack_sha,
+                    "uncompressed_size": uncompressed_size,
+                    "file_count": file_count,
+                    "download_url": download_url,
+                }
+            )
+
+    items.sort(key=lambda x: (x["id"].lower(), x["name"].lower()))
+    payload: dict[str, Any] = {
+        "schema": STORE_INDEX_SCHEMA,
+        "kind": "themes",
+        "branch": branch,
+        "repo": repo,
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "total": len(items),
+        "themes": items,
+    }
+    return payload, errors
+
+
 def semantic_payload(data: dict[str, Any]) -> dict[str, Any]:
     out = dict(data)
     out.pop("generated_at", None)
@@ -519,6 +739,38 @@ def init_skeleton(root: Path, kind: str, repo: str, branch: str) -> None:
                 f"合并后 GitHub Actions 会自动校验并更新 `index.json`，无需手动修改 `index.json`。\n",
                 encoding="utf-8",
             )
+    elif kind == "themes":
+        (root / "themes").mkdir(parents=True, exist_ok=True)
+        keep = root / "themes" / ".gitkeep"
+        if not any(root.joinpath("themes").iterdir()):
+            keep.write_text("", encoding="utf-8")
+        readme = root / "README.md"
+        if not readme.exists():
+            readme.write_text(
+                f"# ArkEPass RTOS 云端主题包商店 (`{branch}`)\n\n"
+                f"本分支是 `{repo}` 的独立外置主题包孤儿支线，与 `main` 主线固件代码历史完全隔离。\n"
+                f"固件仅内置默认 `prts` 主题；ArkEPass 桌面工具箱与 WebUSB 控制台会自动拉取本分支根目录的 `index.json`，支持官方与社区主题包的一键按需下载、SHA-256 校验、EPM 热推送至 `1:/themes/<id>/` 及 FEL 8 秒极速刷机写入。\n\n"
+                f"## 目录结构与投稿规范\n\n"
+                f"在 `themes/<id>/` 目录下放置以下文件并向 `{branch}` 分支提交 PR（`<id>` 仅允许 1..23 位小写字母、数字、下划线或连字符，匹配 `^[a-z0-9][a-z0-9_-]{{0,22}}$`）：\n\n"
+                f"```text\n"
+                f"themes/<id>/\n"
+                f"├── meta.json     # 必填：id/name/author/version/description/is_dark/accent/easter_egg_name/launch_duration_ms/tags\n"
+                f"├── preview.png   # 推荐：主题预览图（支持 png/jpg/jpeg/webp）\n"
+                f"└── pack.zip      # 必填：扁平主题资源包（也可留空并在 meta.json 填写 download_url + size + sha256）\n"
+                f"```\n\n"
+                f"## `pack.zip` 与 `theme.json` 规范\n\n"
+                f"- **解压总大小上限**：必须 `<= 7 MiB`（`7,340,032` 字节），以确保兼容 F1C100s 32 MiB DRAM 的 RFJ1/TPK1 极速烧录窗口；\n"
+                f"- **文件数量与路径**：1..32 个扁平文件（允许包内顶层嵌套一层同名文件夹，禁止 `..` 路径穿越或绝对路径）；\n"
+                f"- **必需清单**：至少包含 `theme.json` 或 `epconfig.json` 之一；\n"
+                f"- **`theme.json` 字段示例**：\n"
+                f"  - 基础：`id`, `name`, `code_tag`, `easter_egg_name`, `launch_duration_ms`, `is_dark`, `glass_opa`, `border_opa`, `tile_style` (`\"dark\"` / `\"light\"`)\n"
+                f"  - 全局色板：`primary`, `primary_focus`, `warning`, `danger`, `danger_focus`, `success`, `accent`, `accent_secondary`, `neutral`, `muted`, `surface`, `info`, `on_accent`, `bg`, `text`\n"
+                f"  - 开机画面：`splash_bg`, `splash_accent`, `splash_text`\n"
+                f"  - 快速上手覆盖（可选嵌套 `qs` 对象）：`brand_tag`, `intro_lead`, `canvas`, `card`, `card_sub`, `border`, `track`, `accent`, `on_accent`, `accent_soft`, `sec`, `on_sec`, `sec_soft`, `ok`, `ok_soft`, `ink`, `muted`, `radius`, `stripe_h`, `bar_w`, `dual_stripe_mode`\n\n"
+                f"## PR 自动校验\n\n"
+                f"提交 PR 后 GitHub Actions 会自动运行 `tools/gen_store_index.py --kind themes --check` 校验 ID、JSON 合法性、zip-slip 安全性及 7 MiB 体积上限；合并后会自动更新 `index.json`，无需手动编辑 `index.json`。\n",
+                encoding="utf-8",
+            )
     else:
         (root / "operators").mkdir(parents=True, exist_ok=True)
         keep = root / "operators" / ".gitkeep"
@@ -547,7 +799,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
         "--kind",
-        choices=("apps", "operators"),
+        choices=("apps", "operators", "themes"),
         required=True,
         help="Store catalog type to scan",
     )
@@ -581,7 +833,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--init-skeleton",
         action="store_true",
-        help="Create skeleton README.md and apps/ or operators/ directory before indexing",
+        help="Create skeleton README.md and apps/, operators/, or themes/ directory before indexing",
     )
     args = ap.parse_args(argv)
 
@@ -595,6 +847,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.kind == "apps":
         payload, errors = build_apps_index(root, repo, branch)
+    elif args.kind == "themes":
+        payload, errors = index_themes(root, repo, branch)
     else:
         payload, errors = build_operators_index(root, repo, branch)
 

@@ -657,6 +657,7 @@ void ui_backend_no_overlay_set(bool v)
 }
 static bool s_pending_theme_launch_anim = false;
 static uint8_t s_pending_theme_launch_id = 0U;
+static char s_pending_theme_launch_tid[SYSCFG_THEME_ID_MAX + 1U] = "prts";
 #ifndef EPASS_BIGSCREEN_LITE
 static atomic_bool s_theme_launch_anim_active = false;
 #endif
@@ -670,10 +671,19 @@ bool epass_theme_launch_anim_is_active(void)
 #endif
 }
 
+void ui_backend_schedule_theme_launch_anim_by_id(const char *theme_id)
+{
+    const char *tid = (theme_id && syscfg_is_valid_theme_id(theme_id)) ? theme_id : "prts";
+    snprintf(s_pending_theme_launch_tid, sizeof(s_pending_theme_launch_tid), "%s", tid);
+    int idx = ui_theme_find_by_id(tid);
+    s_pending_theme_launch_id = (idx >= 0) ? (uint8_t)idx : 0U;
+    s_pending_theme_launch_anim = true;
+}
+
 void ui_backend_schedule_theme_launch_anim(uint8_t theme_id)
 {
-    s_pending_theme_launch_id = theme_id;
-    s_pending_theme_launch_anim = true;
+    const char *tid = ui_theme_id((int)theme_id);
+    ui_backend_schedule_theme_launch_anim_by_id((tid && tid[0]) ? tid : "prts");
 }
 
 bool ui_backend_has_pending_theme_launch_anim(void)
@@ -697,7 +707,7 @@ static const char *theme_id_for_index(uint8_t th)
 const char *prts_get_fallback_dir(void)
 {
     static char s_fb_dir[96];
-    const char *tid = theme_id_for_index(cfg_ptr()->ui_theme);
+    const char *tid = syscfg_get_active_theme(cfg_ptr());
     char check[128];
 
     /* 1. External theme pack on SPI-NAND (1:/themes/<id>/epconfig.json -> /mnt/epass-data/themes/<id>) */
@@ -714,6 +724,19 @@ const char *prts_get_fallback_dir(void)
     }
     /* 3. Graceful built-in fallback (PRTS in ROMFS) */
     return "/root/res/fallback";
+}
+
+bool ui_backend_consume_theme_launch_anim_id(char *out_id, size_t out_sz)
+{
+    if (!s_pending_theme_launch_anim) {
+        return false;
+    }
+    s_pending_theme_launch_anim = false;
+    if (out_id && out_sz > 0U) {
+        snprintf(out_id, out_sz, "%s",
+                 s_pending_theme_launch_tid[0] ? s_pending_theme_launch_tid : "prts");
+    }
+    return true;
 }
 
 bool ui_backend_consume_theme_launch_anim(uint8_t *out_theme_id)
@@ -761,7 +784,7 @@ static uint32_t theme_read_launch_duration_ms(const char *tid, uint32_t fallback
 }
 #endif
 
-void epass_play_theme_launch_anim(uint8_t theme_id)
+void epass_play_theme_launch_anim_by_id(const char *theme_id)
 {
 #ifdef EPASS_BIGSCREEN_LITE
     (void)theme_id;
@@ -773,7 +796,8 @@ void epass_play_theme_launch_anim(uint8_t theme_id)
     /* Clear any pending flag so launch animation strictly plays once */
     s_pending_theme_launch_anim = false;
 
-    const char *tid = theme_id_for_index(theme_id);
+    const char *tid = (theme_id && syscfg_is_valid_theme_id(theme_id))
+        ? theme_id : syscfg_get_active_theme(cfg_ptr());
     char path_buf[128];
     char check[128];
     const char *path = "/root/res/fallback/intro.mp4";
@@ -864,12 +888,25 @@ void epass_play_theme_launch_anim(uint8_t theme_id)
 #endif
 }
 
-int  ui_backend_theme_get(void)        { return (int)cfg_ptr()->ui_theme; }
+void epass_play_theme_launch_anim(uint8_t theme_id)
+{
+    epass_play_theme_launch_anim_by_id(theme_id_for_index(theme_id));
+}
+
+int ui_backend_theme_get(void)
+{
+    int idx = ui_theme_find_by_id(syscfg_get_active_theme(cfg_ptr()));
+    return (idx >= 0) ? idx : 0;
+}
+
 void ui_backend_theme_set(int id)
 {
-    if (id < 0) id = 0;
-    if (id >= ui_theme_count()) id = ui_theme_count() - 1;
-    cfg_ptr()->ui_theme = (uint8_t)id;
+    int cnt = ui_theme_count();
+    if (id < 0 || id >= cnt) id = 0;
+    const char *tid = ui_theme_id(id);
+    if (!tid || !tid[0]) tid = "prts";
+    syscfg_set_active_theme(cfg_ptr(), tid);
+    cfg_ptr()->ui_theme = (strcmp(tid, "prts") == 0) ? 1U : 0U;
     save_cfg_best_effort();
 #ifndef EPASS_BIGSCREEN_LITE
     prts_t *prts = s_prts ? s_prts : &g_prts;

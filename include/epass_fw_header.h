@@ -156,6 +156,8 @@ _Static_assert(sizeof(epass_epu_hdr_t) == 192U, "epass_epu_hdr_t must be 192 byt
 #define EPASS_RAMFLASH_MAGIC            0x314A4652UL /* "RFJ1" LE */
 #define EPASS_RAMFLASH_VERSION          1U
 #define EPASS_RAMFLASH_EPU_ADDR         0x80008000UL
+#define EPASS_RAMFLASH_THEME_ADDR       0x80700000UL
+#define EPASS_RAMFLASH_THEME_MAX_SIZE   (7U * 1024U * 1024U)
 #define EPASS_RAMFLASH_JOB_ADDR         0x80F00000UL
 
 #define EPASS_RAMFLASH_FLAG_ERASE_ALL   (1U << 0) /* Whole-chip SPI-NAND erase (skip bad blocks) */
@@ -173,14 +175,55 @@ typedef struct {
     uint32_t epu_addr;       /* DRAM address of uploaded .epu blob (0x80008000) */
     uint32_t epu_size;       /* Byte length of uploaded .epu blob */
     uint32_t epu_crc32;      /* IEEE CRC32 of uploaded .epu blob */
-    uint8_t  board_rev;      /* EPASS_BOARD_REV_0_2..0_6 */
-    uint8_t  screen_type;    /* EPASS_SCREEN_LAOWU..HG4274 */
+    uint8_t  board_rev;      /* EPASS_BOARD_REV_0_2..B0_1 */
+    uint8_t  screen_type;    /* EPASS_SCREEN_LAOWU..LCD10_SSD2828 */
     uint8_t  swap_br;        /* 0 or 1 */
     uint8_t  boot_mode;      /* EPASS_RAMFLASH_BOOT_* */
     uint8_t  brightness;     /* 1..9 (0 => default 6) */
-    uint8_t  ui_theme;       /* 0..5 = preset theme; 0xFF = keep default (0) */
-    uint8_t  reserved[30];
-    uint32_t crc32;          /* IEEE CRC32 of bytes [0 .. offsetof(crc32)) */
+    uint8_t  ui_theme;       /* Legacy hint (0xFF = keep default / use theme pack) */
+    uint8_t  reserved_pad[2];/* bytes 30..31: explicit 4-byte alignment padding */
+    uint32_t theme_addr;     /* bytes 32..35: Optional DRAM address of TPK1 theme bundle (0 = none) */
+    uint32_t theme_size;     /* bytes 36..39: Byte length of TPK1 bundle (0 = none / built-in PRTS) */
+    uint32_t theme_crc32;    /* bytes 40..43: IEEE CRC32 of entire TPK1 bundle */
+    uint8_t  reserved[16];   /* bytes 44..59 */
+    uint32_t crc32;          /* bytes 60..63: IEEE CRC32 of bytes [0 .. offsetof(crc32)) */
 } epass_ramflash_job_t;
 
 _Static_assert(sizeof(epass_ramflash_job_t) == 64U, "epass_ramflash_job_t must be 64 bytes");
+
+/* ============================================================================
+ * Flat External Theme Pack Container ("TPK1") for RAM-assisted FEL flashing
+ * Layout: [epass_theme_pack_hdr_t (48B)]
+ *         [epass_theme_pack_entry_t * file_count (56B each)]
+ *         [raw file payloads ...]
+ * - header_crc32  = IEEE CRC32 of hdr bytes [0 .. offsetof(header_crc32))
+ * - payload_crc32 = IEEE CRC32 of payload bytes [sizeof(hdr) + file_count*sizeof(entry) .. total_size)
+ * - entry.data_offset is absolute byte offset within TPK1 blob (>= data region start)
+ * - entry.data_crc32  = IEEE CRC32 of [data_offset .. data_offset + data_size)
+ * ============================================================================ */
+#define EPASS_THEME_PACK_MAGIC      0x314B5054UL /* "TPK1" LE */
+#define EPASS_THEME_PACK_VERSION    1U
+#define EPASS_THEME_ID_MAX          23U
+#define EPASS_THEME_PACK_MAX_FILES  32U
+
+typedef struct {
+    uint32_t magic;                      /* EPASS_THEME_PACK_MAGIC ("TPK1") */
+    uint32_t version;                    /* EPASS_THEME_PACK_VERSION (1) */
+    char     theme_id[EPASS_THEME_ID_MAX + 1U]; /* 24B null-terminated [a-z0-9_-] */
+    uint32_t file_count;                 /* 1 .. EPASS_THEME_PACK_MAX_FILES */
+    uint32_t total_size;                 /* Total byte size of TPK1 blob */
+    uint32_t payload_crc32;              /* IEEE CRC32 of payload region after hdr+entries */
+    uint32_t header_crc32;               /* IEEE CRC32 of hdr bytes [0 .. offsetof(header_crc32)) */
+} epass_theme_pack_hdr_t;
+
+_Static_assert(sizeof(epass_theme_pack_hdr_t) == 48U, "epass_theme_pack_hdr_t must be 48 bytes");
+
+typedef struct {
+    char     filename[40];               /* Safe basename (no '/', '\\', "..") */
+    uint32_t data_offset;                /* Offset from start of TPK1 blob */
+    uint32_t data_size;                  /* Byte size of this file */
+    uint32_t data_crc32;                 /* IEEE CRC32 of this file's bytes */
+    uint32_t reserved;                   /* Must be 0 */
+} epass_theme_pack_entry_t;
+
+_Static_assert(sizeof(epass_theme_pack_entry_t) == 56U, "epass_theme_pack_entry_t must be 56 bytes");

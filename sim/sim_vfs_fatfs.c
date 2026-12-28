@@ -508,12 +508,13 @@ static int sim_syscfg_read(void *ctx, int slot, void *buf, size_t len)
 {
     (void)ctx;
     char p[600];
+    memset(buf, 0, len);
     snprintf(p, sizeof(p), "%s/.epass/syscfg_%c.bin", s_nand_dir, slot ? 'b' : 'a');
     FILE *f = __real_fopen(p, "rb");
     if (!f) return -1;
     size_t n = fread(buf, 1, len, f);
     fclose(f);
-    return (n > 0U) ? (int)n : -1;
+    return (n == len || n == SYSCFG_V1_WIFI_SIZE || n == SYSCFG_V1_BASE_SIZE) ? 0 : -1;
 }
 
 static int sim_syscfg_write(void *ctx, int slot, const void *buf, size_t len)
@@ -555,7 +556,7 @@ int sim_vfs_setup(const char *nand_dir, const char *sd_dir, const char *repo_roo
         s_syscfg.hw_configured = 1U;
         s_syscfg.onboarding_done = 1U;
         s_syscfg.first_boot_anim_done = 1U;
-        s_syscfg.ui_theme = 0U;
+        syscfg_set_active_theme(&s_syscfg, "prts");
     }
     if (!g_sim_cfg.fel_first_boot && !g_sim_cfg.ota_upgrade_boot) {
         s_syscfg.migration_flags |= SYSCFG_MIG_V150_CEREMONY;

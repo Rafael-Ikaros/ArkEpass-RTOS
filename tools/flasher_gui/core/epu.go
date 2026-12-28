@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -34,6 +35,8 @@ const (
 	rfjMagic           = 0x314A4652 // "RFJ1"
 	rfjVersion         = 1
 	rfjEpuAddr         = 0x80008000
+	rfjThemeAddr       = 0x80700000
+	rfjThemeMaxSize    = 7 * 1024 * 1024
 	rfjJobAddr         = 0x80F00000
 	rfjBlLoadAddr      = 0x81008000
 	rfjFlagEraseAll    = 1 << 0
@@ -42,18 +45,111 @@ const (
 	rfjBootHwWizard    = 0
 	rfjBootQuickStart  = 1
 	rfjBootMainScreen  = 2
+
+	// Flat External Theme Pack Container ("TPK1")
+	tpkMagic      = 0x314B5054 // "TPK1" LE
+	tpkVersion    = 1
+	tpkHeaderSize = 48
+	tpkEntrySize  = 56
+	tpkMaxFiles   = 32
 )
 
 type FlashOptions struct {
 	TurboRAM     bool
 	FactoryClean bool
 	Preconfig    bool
-	BoardRev     uint8 // 0=v0.2, 1=v0.3, 2=v0.5, 3=v0.6, 4=B0.1
-	ScreenType   uint8 // 0=laowu, 1=hsd, 2=boe, 5=hg4274, 6=lcd10
+	BoardRev     uint8  // 0=v0.2, 1=v0.3, 2=v0.5, 3=v0.6, 4=B0.1
+	ScreenType   uint8  // 0=laowu, 1=hsd, 2=boe, 5=hg4274, 6=lcd10
 	SwapBR       bool
-	BootMode     uint8 // 0=hw_wizard, 1=quick_start, 2=main_screen
-	Brightness   uint8 // 1..9
-	UITheme      uint8 // 0=rhine, 1=prts, 2=endfield, 3=starrail, 4=zzz, 5=genshin, 0xFF=default
+	BootMode     uint8  // 0=hw_wizard, 1=quick_start, 2=main_screen
+	Brightness   uint8  // 1..9
+	UITheme      uint8  // Legacy hint: 0=rhine, 1=prts, ..., 0xFF=default
+	ThemeID      string // Preferred string theme ID ("prts", "rhine", or custom); empty -> "prts"
+	ThemePack    []byte // Optional pre-built TPK1 bundle uploaded to 0x80700000
+}
+
+// IsValidThemeID validates a theme ID matching ^[a-z0-9_-]{1,23}$.
+func IsValidThemeID(id string) bool {
+	if len(id) < 1 || len(id) > 23 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func isSafeThemeFilename(name string) bool {
+	if len(name) < 1 || len(name) > 39 {
+		return false
+	}
+	if name == "." || name == ".." || strings.Contains(name, "..") {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c < 0x20 || c == 0x7F || c == '/' || c == '\\' || c == ':' {
+			return false
+		}
+	}
+	return true
+}
+
+// BuildThemePackTPK1 encodes a flat uncompressed TPK1 theme bundle matching include/epass_fw_header.h.
+func BuildThemePackTPK1(themeID string, files map[string][]byte) ([]byte, error) {
+	if !IsValidThemeID(themeID) {
+		return nil, fmt.Errorf("无效的主题 ID %q（仅允许 1..23 位小写字母、数字、下划线或连字符）", themeID)
+	}
+	if len(files) < 1 || len(files) > tpkMaxFiles {
+		return nil, fmt.Errorf("主题包文件数量无效: %d（允许 1..%d 个文件）", len(files), tpkMaxFiles)
+	}
+
+	names := make([]string, 0, len(files))
+	for name := range files {
+		if !isSafeThemeFilename(name) {
+			return nil, fmt.Errorf("主题包包含非法文件名: %q", name)
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	dataRegionStart := uint64(tpkHeaderSize + len(names)*tpkEntrySize)
+	totalSize := dataRegionStart
+	for _, name := range names {
+		totalSize += uint64(len(files[name]))
+		if totalSize > rfjThemeMaxSize {
+			return nil, fmt.Errorf("主题包体积超出 7 MiB 限制（当前 > %.2f MiB）", float64(totalSize)/(1024*1024))
+		}
+	}
+
+	buf := make([]byte, int(totalSize))
+	curOff := uint32(dataRegionStart)
+	for i, name := range names {
+		data := files[name]
+		copy(buf[curOff:curOff+uint32(len(data))], data)
+
+		eOff := tpkHeaderSize + i*tpkEntrySize
+		copy(buf[eOff:eOff+40], []byte(name))
+		binary.LittleEndian.PutUint32(buf[eOff+40:eOff+44], curOff)
+		binary.LittleEndian.PutUint32(buf[eOff+44:eOff+48], uint32(len(data)))
+		binary.LittleEndian.PutUint32(buf[eOff+48:eOff+52], crc32.ChecksumIEEE(data))
+		binary.LittleEndian.PutUint32(buf[eOff+52:eOff+56], 0)
+		curOff += uint32(len(data))
+	}
+
+	payloadCRC := crc32.ChecksumIEEE(buf[dataRegionStart:totalSize])
+	binary.LittleEndian.PutUint32(buf[0:4], tpkMagic)
+	binary.LittleEndian.PutUint32(buf[4:8], tpkVersion)
+	copy(buf[8:32], []byte(themeID))
+	binary.LittleEndian.PutUint32(buf[32:36], uint32(len(names)))
+	binary.LittleEndian.PutUint32(buf[36:40], uint32(totalSize))
+	binary.LittleEndian.PutUint32(buf[40:44], payloadCRC)
+	binary.LittleEndian.PutUint32(buf[44:48], crc32.ChecksumIEEE(buf[0:44]))
+	return buf, nil
 }
 
 // SanitizeScreenType maps deprecated screen IDs (3=boe_035, 4=hsd_nv3052) or invalid IDs
@@ -103,7 +199,16 @@ func BuildRamFlashJob(epuBytes []byte, opts FlashOptions) []byte {
 		swap = 1
 	}
 	uiTheme := opts.UITheme
-	if uiTheme > 5 {
+	if opts.ThemeID != "" {
+		tid := strings.ToLower(strings.TrimSpace(opts.ThemeID))
+		if tid == "prts" {
+			uiTheme = 1
+		} else if meta, ok := OfficialThemeByID(tid); ok {
+			uiTheme = meta.Index
+		} else {
+			uiTheme = 0xFF
+		}
+	} else if uiTheme > 5 {
 		uiTheme = 0xFF
 	}
 	binary.LittleEndian.PutUint32(buf[0:4], rfjMagic)
@@ -118,6 +223,13 @@ func BuildRamFlashJob(epuBytes []byte, opts FlashOptions) []byte {
 	buf[27] = opts.BootMode
 	buf[28] = bright
 	buf[29] = uiTheme
+	buf[30] = 0
+	buf[31] = 0
+	if len(opts.ThemePack) > 0 && len(opts.ThemePack) <= rfjThemeMaxSize {
+		binary.LittleEndian.PutUint32(buf[32:36], rfjThemeAddr)
+		binary.LittleEndian.PutUint32(buf[36:40], uint32(len(opts.ThemePack)))
+		binary.LittleEndian.PutUint32(buf[40:44], crc32.ChecksumIEEE(opts.ThemePack))
+	}
 	binary.LittleEndian.PutUint32(buf[60:64], crc32.ChecksumIEEE(buf[0:60]))
 	return buf
 }

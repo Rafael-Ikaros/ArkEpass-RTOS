@@ -107,7 +107,8 @@ static int fatfs_syscfg_read(void *ctx, int slot, void *buf, size_t len)
     }
     FRESULT fr = f_read(&fil, buf, (UINT)len, &br);
     f_close(&fil);
-    return (fr == FR_OK && (br == len || br == SYSCFG_V1_BASE_SIZE)) ? 0 : -1;
+    return (fr == FR_OK &&
+            (br == len || br == SYSCFG_V1_WIFI_SIZE || br == SYSCFG_V1_BASE_SIZE)) ? 0 : -1;
 }
 
 static int fatfs_syscfg_write(void *ctx, int slot, const void *buf, size_t len)

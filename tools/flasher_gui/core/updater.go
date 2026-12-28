@@ -22,6 +22,7 @@ const (
 	UpdateManifestSchema   = 1
 	DefaultAppsBranch      = "store-apps"
 	DefaultOperatorsBranch = "store-operators"
+	DefaultThemesBranch    = "store-themes"
 )
 
 // BuiltinMirrorPreset describes a selectable GitHub download accelerator preset.
@@ -47,6 +48,7 @@ type UpdaterConfig struct {
 	CustomManifest  string `json:"custom_manifest"`
 	AppsBranch      string `json:"apps_branch,omitempty"`
 	OperatorsBranch string `json:"operators_branch,omitempty"`
+	ThemesBranch    string `json:"themes_branch,omitempty"`
 	AutoCheck       bool   `json:"auto_check"`
 }
 
@@ -55,6 +57,7 @@ func DefaultUpdaterConfig() UpdaterConfig {
 		Repo:            DefaultGitHubRepo,
 		AppsBranch:      DefaultAppsBranch,
 		OperatorsBranch: DefaultOperatorsBranch,
+		ThemesBranch:    DefaultThemesBranch,
 		AutoCheck:       true,
 	}
 }
@@ -77,6 +80,10 @@ func (c UpdaterConfig) normalized() UpdaterConfig {
 	out.OperatorsBranch = strings.Trim(strings.TrimSpace(out.OperatorsBranch), "/")
 	if out.OperatorsBranch == "" {
 		out.OperatorsBranch = DefaultOperatorsBranch
+	}
+	out.ThemesBranch = strings.Trim(strings.TrimSpace(out.ThemesBranch), "/")
+	if out.ThemesBranch == "" {
+		out.ThemesBranch = DefaultThemesBranch
 	}
 	return out
 }

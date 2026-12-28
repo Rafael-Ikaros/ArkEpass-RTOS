@@ -1,16 +1,15 @@
 /*
- * ArkEPass FreeRTOS Next — 6-Theme Adaptive "快速上手" (5-Page Onboarding Guide)
+ * ArkEPass FreeRTOS Next — Dynamic Theme-Adaptive "快速上手" (5-Page Onboarding Guide)
  *
- * Dynamically adapts its complete visual language (canvas, cards, borders,
- * corner radius, header stripe, left accent bar, typography contrast & brand
- * copy) to the active official theme (0..5):
- *   0 = Rhine Lab   1 = PRTS   2 = Endfield
- *   3 = Star Rail   4 = ZZZ    5 = Genshin
+ * Built-in default visual spec is PRTS; when an external theme pack under
+ * 1:/themes/<id>/theme.json or 0:/themes/<id>/theme.json provides a "qs"
+ * object, its colors, geometry and copy override the defaults cleanly.
  */
 
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "FreeRTOS.h"
@@ -20,6 +19,7 @@
 #include "bsp_disp.h"
 #include "bsp_lradc.h"
 #include "bsp_timer.h"
+#include "ff.h"
 #include "hal_input.h"
 #include "icons.h"
 #include "plat_soc.h"
@@ -27,13 +27,13 @@
 #include "syscfg.h"
 #include "ui/font_registry.h"
 #include "usb_service.h"
+#include "utils/cJSON.h"
 #include "vfs_storage.h"
 
 extern prts_t g_prts;
 extern bool hal_freertos_stop_requested(void);
 
 #define QS_PAGE_COUNT   5
-#define QS_THEME_COUNT  6
 #define QS_WEBUSB_URL   "https:" "//" "rafael-ikaros." "github.io/" "ArkEpass-RTOS/"
 
 #ifndef EPASS_VERSION_STR
@@ -64,156 +64,37 @@ typedef struct {
     uint8_t     dual_stripe_mode; /* 0=single accent, 1=Endfield(sec 68% + accent 32%), 2=ZZZ(accent 68% + sec 32%) */
 } qs_theme_spec_t;
 
-static const qs_theme_spec_t k_qs_themes[QS_THEME_COUNT] = {
-    /* 0: 莱茵生命 · Rhine Lab */
-    {
-        .brand_tag        = "RHINE LAB // QUICK START",
-        .intro_lead       = "ArkEPass RTOS 已接入莱茵生命终端，以下为设备硬件与存储概况：",
-        .canvas           = 0xF3EDE2U,
-        .card             = 0xFBF8F2U,
-        .card_sub         = 0xEFE7D8U,
-        .border           = 0xD4C9B8U,
-        .track            = 0xDED5C5U,
-        .accent           = 0xE8722AU,
-        .on_accent        = 0xFFFFFFU,
-        .accent_soft      = 0xF8E3D4U,
-        .sec              = 0x3A6A8CU,
-        .on_sec           = 0xFFFFFFU,
-        .sec_soft         = 0xDCE7EEU,
-        .ok               = 0x367756U,
-        .ok_soft          = 0xDCEBE2U,
-        .ink              = 0x14130FU,
-        .muted            = 0x5B554BU,
-        .radius           = 0,
-        .stripe_h         = 3,
-        .bar_w            = 4,
-        .dual_stripe_mode = 0U,
-    },
-    /* 1: 明日方舟 · PRTS */
-    {
-        .brand_tag        = "PRTS // TERMINAL SETUP",
-        .intro_lead       = "PRTS 神经网络终端已就绪，博士，请确认当前硬件与存储概况：",
-        .canvas           = 0x0A0D13U,
-        .card             = 0x111822U,
-        .card_sub         = 0x16202EU,
-        .border           = 0x26384EU,
-        .track            = 0x1D2B3DU,
-        .accent           = 0x23ADE5U,
-        .on_accent        = 0x0A0D13U,
-        .accent_soft      = 0x112B3BU,
-        .sec              = 0xF0B429U,
-        .on_sec           = 0x0A0D13U,
-        .sec_soft         = 0x2B2414U,
-        .ok               = 0x2ECC71U,
-        .ok_soft          = 0x122E22U,
-        .ink              = 0xE8EEF6U,
-        .muted            = 0x8EA5BCU,
-        .radius           = 0,
-        .stripe_h         = 3,
-        .bar_w            = 3,
-        .dual_stripe_mode = 0U,
-    },
-    /* 2: 明日方舟：终末地 · Endfield */
-    {
-        .brand_tag        = "ENDFIELD // PROTOCOL INIT",
-        .intro_lead       = "塔卫二 AIC 协议终端初始化完成，管理员，以下为设备概况：",
-        .canvas           = 0xECEEF1U,
-        .card             = 0xFFFFFFU,
-        .card_sub         = 0xF3F5F8U,
-        .border           = 0xC5CCD6U,
-        .track            = 0xD5DBE3U,
-        .accent           = 0xE0B800U,
-        .on_accent        = 0x141518U,
-        .accent_soft      = 0xFAF1C8U,
-        .sec              = 0x1E222AU,
-        .on_sec           = 0xFFFFFFU,
-        .sec_soft         = 0xE2E6ECU,
-        .ok               = 0x2B8A57U,
-        .ok_soft          = 0xDDF2E6U,
-        .ink              = 0x141518U,
-        .muted            = 0x58606BU,
-        .radius           = 0,
-        .stripe_h         = 4,
-        .bar_w            = 4,
-        .dual_stripe_mode = 1U,
-    },
-    /* 3: 崩坏：星穹铁道 · Star Rail */
-    {
-        .brand_tag        = "ASTRAL EXPRESS // GUIDE",
-        .intro_lead       = "星穹列车跃迁终端已联机，开拓者，请查收当前设备概况：",
-        .canvas           = 0x0D1326U,
-        .card             = 0x151E38U,
-        .card_sub         = 0x1B2747U,
-        .border           = 0x3B4D75U,
-        .track            = 0x253459U,
-        .accent           = 0xE6C775U,
-        .on_accent        = 0x0D1326U,
-        .accent_soft      = 0x2B2622U,
-        .sec              = 0x7EB8FFU,
-        .on_sec           = 0x0D1326U,
-        .sec_soft         = 0x19294AU,
-        .ok               = 0x4AD295U,
-        .ok_soft          = 0x14332CU,
-        .ink              = 0xF6EED8U,
-        .muted            = 0xA6B4CEU,
-        .radius           = 6,
-        .stripe_h         = 2,
-        .bar_w            = 3,
-        .dual_stripe_mode = 0U,
-    },
-    /* 4: 绝区零 · ZZZ */
-    {
-        .brand_tag        = "H.D.D. // PROXY SETUP",
-        .intro_lead       = "绳网 H.D.D. 系统接入成功，绳匠，当前终端硬件与存储状态：",
-        .canvas           = 0x141518U,
-        .card             = 0x1D1F24U,
-        .card_sub         = 0x262930U,
-        .border           = 0x3D424DU,
-        .track            = 0x2D313AU,
-        .accent           = 0xC8F900U,
-        .on_accent        = 0x141518U,
-        .accent_soft      = 0x283012U,
-        .sec              = 0xFF5E1AU,
-        .on_sec           = 0x141518U,
-        .sec_soft         = 0x331D14U,
-        .ok               = 0x58E874U,
-        .ok_soft          = 0x18301EU,
-        .ink              = 0xF6F8F4U,
-        .muted            = 0x9DA3ACU,
-        .radius           = 4,
-        .stripe_h         = 4,
-        .bar_w            = 4,
-        .dual_stripe_mode = 2U,
-    },
-    /* 5: 原神 · Genshin */
-    {
-        .brand_tag        = "TEYVAT // TRAVELER GUIDE",
-        .intro_lead       = "提瓦特星海链路已建立，旅行者，请查阅当前设备与存储概况：",
-        .canvas           = 0xF5F3EEU,
-        .card             = 0xFFFEFAU,
-        .card_sub         = 0xEFECE3U,
-        .border           = 0xD5CBB6U,
-        .track            = 0xE2DACBU,
-        .accent           = 0xB89862U,
-        .on_accent        = 0xFFFFFFU,
-        .accent_soft      = 0xEFE6D3U,
-        .sec              = 0x4C8875U,
-        .on_sec           = 0xFFFFFFU,
-        .sec_soft         = 0xDFEEE8U,
-        .ok               = 0x3D8065U,
-        .ok_soft          = 0xDFEEE7U,
-        .ink              = 0x38342EU,
-        .muted            = 0x787062U,
-        .radius           = 8,
-        .stripe_h         = 2,
-        .bar_w            = 3,
-        .dual_stripe_mode = 0U,
-    },
+/* Sole built-in default QuickStart theme spec: PRTS */
+static const qs_theme_spec_t k_qs_default_prts = {
+    .brand_tag        = "PRTS // TERMINAL SETUP",
+    .intro_lead       = "PRTS 神经网络终端已就绪，博士，请确认当前硬件与存储概况：",
+    .canvas           = 0x0A0D13U,
+    .card             = 0x111822U,
+    .card_sub         = 0x16202EU,
+    .border           = 0x26384EU,
+    .track            = 0x1D2B3DU,
+    .accent           = 0x23ADE5U,
+    .on_accent        = 0x0A0D13U,
+    .accent_soft      = 0x112B3BU,
+    .sec              = 0xF0B429U,
+    .on_sec           = 0x0A0D13U,
+    .sec_soft         = 0x2B2414U,
+    .ok               = 0x2ECC71U,
+    .ok_soft          = 0x122E22U,
+    .ink              = 0xE8EEF6U,
+    .muted            = 0x8EA5BCU,
+    .radius           = 0,
+    .stripe_h         = 3,
+    .bar_w            = 3,
+    .dual_stripe_mode = 0U,
 };
 
 typedef struct {
+    qs_theme_spec_t        th_buf;
     const qs_theme_spec_t *th;
-    uint8_t                theme_id;
+    char                   brand_tag_buf[64];
+    char                   intro_lead_buf[192];
+    char                   active_tid[SYSCFG_THEME_ID_MAX + 1U];
 
     int      page;
     bool     first_boot;
@@ -402,6 +283,17 @@ static void update_key_test_visuals(qs_ctx_t *ctx)
     }
 }
 
+static bool qs_is_light_high_luma_accent(const qs_theme_spec_t *th)
+{
+    uint32_t c_lum = ((((th->canvas >> 16) & 0xFFU) * 299U) +
+                      (((th->canvas >> 8)  & 0xFFU) * 587U) +
+                      ((th->canvas & 0xFFU) * 114U)) / 1000U;
+    uint32_t a_lum = ((((th->accent >> 16) & 0xFFU) * 299U) +
+                      (((th->accent >> 8)  & 0xFFU) * 587U) +
+                      ((th->accent & 0xFFU) * 114U)) / 1000U;
+    return (c_lum > 180U && a_lum > 170U);
+}
+
 static void update_live_page_data(qs_ctx_t *ctx)
 {
     const qs_theme_spec_t *th = ctx->th;
@@ -414,8 +306,8 @@ static void update_live_page_data(qs_ctx_t *ctx)
         lv_label_set_text(ctx->usb_lbl, buf);
         lv_obj_set_style_bg_color(ctx->usb_pill, lv_color_hex(cfg_ok ? th->ok_soft : th->accent_soft), 0);
         lv_obj_set_style_border_color(ctx->usb_pill, lv_color_hex(cfg_ok ? th->ok : th->accent), 0);
-        /* On high-luminance light soft pills (Endfield yellow soft), ensure text stays legible */
-        uint32_t txt_col = cfg_ok ? th->ok : ((ctx->theme_id == 2U) ? th->ink : th->accent);
+        /* On light canvases with high-luminance accents (e.g. bright yellow), use th->ink for contrast */
+        uint32_t txt_col = cfg_ok ? th->ok : (qs_is_light_high_luma_accent(th) ? th->ink : th->accent);
         lv_obj_set_style_text_color(ctx->usb_lbl, lv_color_hex(txt_col), 0);
     }
 }
@@ -704,7 +596,7 @@ static void render_page(qs_ctx_t *ctx)
 static void finish_onboarding(qs_ctx_t *ctx)
 {
     syscfg_data_t *cfg = vfs_get_syscfg();
-    uint8_t th = cfg ? cfg->ui_theme : 0U;
+    const char *tid = syscfg_get_active_theme(cfg);
     bool should_play_ceremony = (cfg != NULL && cfg->onboarding_done == 0U && cfg->first_boot_anim_done == 0U);
     if (cfg && cfg->onboarding_done == 0U) {
         cfg->onboarding_done = 1U;
@@ -713,8 +605,8 @@ static void finish_onboarding(qs_ctx_t *ctx)
         (void)vfs_save_syscfg();
     }
     if (should_play_ceremony) {
-        extern void ui_backend_schedule_theme_launch_anim(uint8_t theme_id);
-        ui_backend_schedule_theme_launch_anim(th);
+        extern void ui_backend_schedule_theme_launch_anim_by_id(const char *theme_id);
+        ui_backend_schedule_theme_launch_anim_by_id(tid);
     }
     ctx->running = false;
 }
@@ -802,18 +694,127 @@ static void handle_key_event(qs_ctx_t *ctx, hal_key_t k)
     }
 }
 
+static bool qs_parse_hex_rgb(const cJSON *obj, const char *key, uint32_t *out)
+{
+    const cJSON *it = cJSON_GetObjectItemCaseSensitive(obj, key);
+    if (!it || !cJSON_IsString(it) || !it->valuestring) return false;
+    const char *s = it->valuestring;
+    if (s[0] == '#') s++;
+    else if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+    if (strlen(s) != 6U) return false;
+    char *endp = NULL;
+    unsigned long v = strtoul(s, &endp, 16);
+    if (!endp || *endp != '\0') return false;
+    *out = (uint32_t)(v & 0xFFFFFFUL);
+    return true;
+}
+
+static void qs_load_theme_spec(qs_ctx_t *ctx, const char *tid)
+{
+    ctx->th_buf = k_qs_default_prts;
+    snprintf(ctx->brand_tag_buf, sizeof(ctx->brand_tag_buf), "%s", k_qs_default_prts.brand_tag);
+    snprintf(ctx->intro_lead_buf, sizeof(ctx->intro_lead_buf), "%s", k_qs_default_prts.intro_lead);
+    ctx->th_buf.brand_tag  = ctx->brand_tag_buf;
+    ctx->th_buf.intro_lead = ctx->intro_lead_buf;
+    ctx->th = &ctx->th_buf;
+
+    if (!tid || !tid[0]) return;
+    char paths[2][96];
+    snprintf(paths[0], sizeof(paths[0]), "1:/themes/%s/theme.json", tid);
+    snprintf(paths[1], sizeof(paths[1]), "0:/themes/%s/theme.json", tid);
+
+    FIL fil;
+    bool opened = false;
+    for (int i = 0; i < 2; i++) {
+        if (f_open(&fil, paths[i], FA_READ) == FR_OK) {
+            opened = true;
+            break;
+        }
+    }
+    if (!opened) return;
+
+    FSIZE_t fsz = f_size(&fil);
+    if (fsz == 0U || fsz > 8192U) {
+        f_close(&fil);
+        return;
+    }
+    char *buf = (char *)malloc((size_t)fsz + 1U);
+    if (!buf) {
+        f_close(&fil);
+        return;
+    }
+    UINT br = 0;
+    FRESULT fr = f_read(&fil, buf, (UINT)fsz, &br);
+    f_close(&fil);
+    if (fr != FR_OK || br != (UINT)fsz) {
+        free(buf);
+        return;
+    }
+    buf[br] = '\0';
+
+    cJSON *root = cJSON_Parse(buf);
+    free(buf);
+    if (!root || !cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        return;
+    }
+
+    const cJSON *qs = cJSON_GetObjectItemCaseSensitive(root, "qs");
+    if (qs && cJSON_IsObject(qs)) {
+        const cJSON *bt = cJSON_GetObjectItemCaseSensitive(qs, "brand_tag");
+        if (bt && cJSON_IsString(bt) && bt->valuestring && bt->valuestring[0]) {
+            snprintf(ctx->brand_tag_buf, sizeof(ctx->brand_tag_buf), "%s", bt->valuestring);
+        }
+        const cJSON *il = cJSON_GetObjectItemCaseSensitive(qs, "intro_lead");
+        if (il && cJSON_IsString(il) && il->valuestring && il->valuestring[0]) {
+            snprintf(ctx->intro_lead_buf, sizeof(ctx->intro_lead_buf), "%s", il->valuestring);
+        }
+        (void)qs_parse_hex_rgb(qs, "canvas",      &ctx->th_buf.canvas);
+        (void)qs_parse_hex_rgb(qs, "card",        &ctx->th_buf.card);
+        (void)qs_parse_hex_rgb(qs, "card_sub",    &ctx->th_buf.card_sub);
+        (void)qs_parse_hex_rgb(qs, "border",      &ctx->th_buf.border);
+        (void)qs_parse_hex_rgb(qs, "track",       &ctx->th_buf.track);
+        (void)qs_parse_hex_rgb(qs, "accent",      &ctx->th_buf.accent);
+        (void)qs_parse_hex_rgb(qs, "on_accent",   &ctx->th_buf.on_accent);
+        (void)qs_parse_hex_rgb(qs, "accent_soft", &ctx->th_buf.accent_soft);
+        (void)qs_parse_hex_rgb(qs, "sec",         &ctx->th_buf.sec);
+        (void)qs_parse_hex_rgb(qs, "on_sec",      &ctx->th_buf.on_sec);
+        (void)qs_parse_hex_rgb(qs, "sec_soft",    &ctx->th_buf.sec_soft);
+        (void)qs_parse_hex_rgb(qs, "ok",          &ctx->th_buf.ok);
+        (void)qs_parse_hex_rgb(qs, "ok_soft",     &ctx->th_buf.ok_soft);
+        (void)qs_parse_hex_rgb(qs, "ink",         &ctx->th_buf.ink);
+        (void)qs_parse_hex_rgb(qs, "muted",       &ctx->th_buf.muted);
+
+        const cJSON *n;
+        n = cJSON_GetObjectItemCaseSensitive(qs, "radius");
+        if (n && cJSON_IsNumber(n) && n->valueint >= 0 && n->valueint <= 16) {
+            ctx->th_buf.radius = n->valueint;
+        }
+        n = cJSON_GetObjectItemCaseSensitive(qs, "stripe_h");
+        if (n && cJSON_IsNumber(n) && n->valueint >= 1 && n->valueint <= 8) {
+            ctx->th_buf.stripe_h = n->valueint;
+        }
+        n = cJSON_GetObjectItemCaseSensitive(qs, "bar_w");
+        if (n && cJSON_IsNumber(n) && n->valueint >= 1 && n->valueint <= 8) {
+            ctx->th_buf.bar_w = n->valueint;
+        }
+        n = cJSON_GetObjectItemCaseSensitive(qs, "dual_stripe_mode");
+        if (n && cJSON_IsNumber(n) && n->valueint >= 0 && n->valueint <= 2) {
+            ctx->th_buf.dual_stripe_mode = (uint8_t)n->valueint;
+        }
+    }
+    cJSON_Delete(root);
+}
+
 int app_quick_start_main(void)
 {
     qs_ctx_t ctx;
     memset(&ctx, 0, sizeof(ctx));
 
     syscfg_data_t *cfg = vfs_get_syscfg();
-    uint8_t tid = cfg ? cfg->ui_theme : 1U;
-    if (tid >= QS_THEME_COUNT) {
-        tid = 1U;
-    }
-    ctx.theme_id = tid;
-    ctx.th = &k_qs_themes[tid];
+    const char *tid = syscfg_get_active_theme(cfg);
+    snprintf(ctx.active_tid, sizeof(ctx.active_tid), "%s", tid);
+    qs_load_theme_spec(&ctx, ctx.active_tid);
     const qs_theme_spec_t *th = ctx.th;
 
     ctx.page = 0;
@@ -917,7 +918,7 @@ int app_quick_start_main(void)
     lv_obj_set_style_pad_row(hleft, 2 * sc, 0);
     lv_obj_set_scrollable(hleft, false);
 
-    uint32_t brand_col = (tid == 2U) ? th->sec : th->accent;
+    uint32_t brand_col = qs_is_light_high_luma_accent(th) ? th->sec : th->accent;
     add_lbl(hleft, th->brand_tag, qs_fdisplay(13), brand_col, 0);
     ctx.hdr_tag = add_lbl(hleft, "WELCOME // 01", qs_fdisplay(17), th->ink, 0);
 

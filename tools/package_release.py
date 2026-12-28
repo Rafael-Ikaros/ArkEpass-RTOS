@@ -57,10 +57,11 @@ def main() -> None:
     ap.add_argument("--xfel-win", type=Path, default=None, help="Optional Windows xfel.exe (legacy single-file flag)")
     ap.add_argument("--xfel-dir", type=Path, default=None, help="Directory with extracted Windows xfel (xfel.exe, libusb-1.0.dll, Drivers/zadig-*.exe)")
     ap.add_argument("--gui-exe", type=Path, default=None, help="Standalone ArkEPass-Flasher.exe Windows GUI (packages Desktop-Win64 ZIP)")
+    ap.add_argument("--themes-dir", type=Path, default=None, help="Path to assets/theme_packs (packages standalone ArkEPass-Themes-<ver>.zip)")
     args = ap.parse_args()
 
-    if args.images_dir is None and args.gui_exe is None:
-        raise SystemExit("Must provide at least one of --images-dir or --gui-exe")
+    if args.images_dir is None and args.gui_exe is None and args.themes_dir is None:
+        raise SystemExit("Must provide at least one of --images-dir, --gui-exe, or --themes-dir")
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     kit_dir = args.tools_dir / "flash_kit"
@@ -135,6 +136,42 @@ def main() -> None:
                 zf.write(src, arcname=arc, compress_type=zipfile.ZIP_DEFLATED)
             zf.writestr("SHA256SUMS", inner_sums)
         deliverables.append(desktop_zip)
+
+    # 2b. Standalone Official Theme Packs ZIP (never bundled into firmware or desktop zip)
+    if args.themes_dir is not None:
+        troot = args.themes_dir
+        if not troot.is_dir():
+            raise SystemExit(f"Missing required themes directory: {troot}")
+        themes_zip = args.out_dir / f"ArkEPass-Themes-{args.version}.zip"
+        theme_readme = (
+            "ArkEPass RTOS Official & Custom Theme Packs\n"
+            "===========================================\n\n"
+            "Firmware only embeds the built-in PRTS default theme to keep SPI-NAND images lean.\n"
+            "All 6 official theme packs are provided under assets/theme_packs/<id>/:\n"
+            "  - prts / rhine / endfield / starrail / zzz / genshin\n\n"
+            "How to use:\n"
+            "  1. Desktop Toolbox / WebUSB Console -> '主题外观' -> '导入自定义主题包 (.zip)'\n"
+            "     (compress a single theme folder such as rhine/ into rhine.zip).\n"
+            "  2. Or copy assets/theme_packs/<id>/ directly onto device 1:/themes/<id>/ or 0:/themes/<id>/,\n"
+            "     then switch via device menu or CLI `ui theme <id>`.\n"
+            "  3. Desktop Toolbox also downloads official packs on demand during FEL 8s RAM flash or EPM push.\n"
+        )
+        theme_files: list[tuple[Path, str]] = []
+        for sub in sorted(troot.iterdir()):
+            if not sub.is_dir():
+                continue
+            for fp in sorted(sub.iterdir()):
+                if fp.is_file():
+                    theme_files.append((fp, f"assets/theme_packs/{sub.name}/{fp.name}"))
+        if not theme_files:
+            raise SystemExit(f"No theme pack files found under {troot}")
+        inner_sums = "\n".join(f"{sha256_file(src)}  {arc}" for src, arc in theme_files) + "\n"
+        with zipfile.ZipFile(themes_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            zf.writestr("README.txt", theme_readme)
+            for src, arc in theme_files:
+                zf.write(src, arcname=arc, compress_type=zipfile.ZIP_DEFLATED)
+            zf.writestr("SHA256SUMS", inner_sums)
+        deliverables.append(themes_zip)
 
     # 3. Top-level SHA256SUMS
     write_sha256sums(deliverables, args.out_dir / "SHA256SUMS", append=args.append_sha256sums)

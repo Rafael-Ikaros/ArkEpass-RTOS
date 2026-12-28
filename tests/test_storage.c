@@ -256,21 +256,14 @@ static void test_syscfg_ab_recovery(void)
     assert(syscfg_default_swap_br(EPASS_SCREEN_HG4274) == 0U);
     assert(syscfg_default_swap_br(EPASS_SCREEN_LCD10_SSD2828) == 1U);
 
-    /* Verify all 6 built-in theme splash color profiles (0=Rhine, 1=PRTS, 2=Endfield, 3=StarRail, 4=ZZZ, 5=Genshin) */
+    /* Verify built-in PRTS default splash color profile (external themes override via theme.json) */
     uint16_t sp_bg = 0, sp_acc = 0, sp_txt = 0;
     const char *sp_tag = NULL;
     syscfg_theme_splash_colors(0U, &sp_bg, &sp_acc, &sp_txt, &sp_tag);
-    assert(sp_bg > 0x8000U && strcmp(sp_tag, "RHINE LAB // 01") == 0);
+    assert(sp_bg < 0x2000U && strcmp(sp_tag, "PRTS // TERMINAL") == 0);
     syscfg_theme_splash_colors(1U, &sp_bg, &sp_acc, &sp_txt, &sp_tag);
     assert(sp_bg < 0x2000U && strcmp(sp_tag, "PRTS // TERMINAL") == 0);
-    syscfg_theme_splash_colors(2U, &sp_bg, &sp_acc, &sp_txt, &sp_tag);
-    assert(sp_bg > 0x8000U && strcmp(sp_tag, "ENDFIELD // IND") == 0);
-    syscfg_theme_splash_colors(3U, &sp_bg, &sp_acc, &sp_txt, &sp_tag);
-    assert(sp_bg < 0x2000U && strcmp(sp_tag, "ASTRAL EXPRESS // 03") == 0);
-    syscfg_theme_splash_colors(4U, &sp_bg, &sp_acc, &sp_txt, &sp_tag);
-    assert(sp_bg < 0x2000U && strcmp(sp_tag, "NEW ERIDU // PROXY") == 0);
-    syscfg_theme_splash_colors(5U, &sp_bg, &sp_acc, &sp_txt, &sp_tag);
-    assert(sp_bg > 0x8000U && strcmp(sp_tag, "TEYVAT // ARCHIVE") == 0);
+    assert(strcmp(syscfg_get_active_theme(&cfg), "prts") == 0);
     cfg.brightness = 42;
     cfg.board_rev = EPASS_BOARD_REV_0_6;
     cfg.screen_type = EPASS_SCREEN_HG4274;
@@ -327,6 +320,49 @@ static void test_syscfg_ab_recovery(void)
     assert(loaded_wifi.board_rev == EPASS_BOARD_REV_B0_1);
     assert(!syscfg_has_wifi(&loaded_wifi));
     assert(loaded_wifi.wifi_auto_connect == 0U);
+    assert(strcmp(syscfg_get_active_theme(&loaded_wifi), "prts") == 0);
+
+    /* Simulate legacy 184-byte record (valid Wi-Fi tail, zero-filled THM1 tail) -> preserves Wi-Fi & defaults "prts" */
+    assert(SYSCFG_V1_WIFI_SIZE == 184U);
+    mem_syscfg_t legacy184 = {0};
+    syscfg_data_t rec184;
+    syscfg_defaults(&rec184);
+    rec184.seq = 7U;
+    syscfg_set_wifi(&rec184, "PRTS-5G", "Doctor#150", true);
+    rec184.crc32 = syscfg_crc32(&rec184, offsetof(syscfg_data_t, crc32));
+    memset((uint8_t *)&rec184 + SYSCFG_V1_WIFI_SIZE, 0, sizeof(rec184) - SYSCFG_V1_WIFI_SIZE);
+    legacy184.slots[0] = rec184;
+    legacy184.present[0] = true;
+    syscfg_backend_t lbe184 = { mem_cfg_read, mem_cfg_write, &legacy184 };
+    syscfg_data_t loaded184;
+    assert(syscfg_load(&lbe184, &loaded184) == 0);
+    assert(loaded184.seq == 7U);
+    assert(strcmp(loaded184.wifi_ssid, "PRTS-5G") == 0);
+    assert(strcmp(loaded184.wifi_pass, "Doctor#150") == 0);
+    assert(loaded184.wifi_auto_connect == 1U);
+    assert(strcmp(syscfg_get_active_theme(&loaded184), "prts") == 0);
+
+    /* Full THM1 roundtrip preserves arbitrary custom theme ID & rejects invalid IDs */
+    assert(syscfg_is_valid_theme_id("my_custom_01"));
+    assert(syscfg_is_valid_theme_id("rhine-v2"));
+    assert(!syscfg_is_valid_theme_id("../x"));
+    assert(!syscfg_is_valid_theme_id("a/b"));
+    assert(!syscfg_is_valid_theme_id("a\\b"));
+    assert(!syscfg_is_valid_theme_id(""));
+    assert(!syscfg_is_valid_theme_id("UpperCase"));
+
+    syscfg_set_active_theme(&loaded184, "my_custom_01");
+    assert(syscfg_save(&be, &loaded184) == 0);
+    syscfg_data_t loaded_thm;
+    assert(syscfg_load(&be, &loaded_thm) == 0);
+    assert(strcmp(syscfg_get_active_theme(&loaded_thm), "my_custom_01") == 0);
+
+    syscfg_set_active_theme(&loaded_thm, "../x");
+    assert(strcmp(syscfg_get_active_theme(&loaded_thm), "prts") == 0);
+    syscfg_set_active_theme(&loaded_thm, "a/b");
+    assert(strcmp(syscfg_get_active_theme(&loaded_thm), "prts") == 0);
+    syscfg_set_active_theme(&loaded_thm, "");
+    assert(strcmp(syscfg_get_active_theme(&loaded_thm), "prts") == 0);
 
     syscfg_clear_wifi(&loaded_wifi);
     assert(!syscfg_has_wifi(&loaded_wifi));

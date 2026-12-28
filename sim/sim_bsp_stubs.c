@@ -16,11 +16,14 @@
 #include "power_gov.h"
 #include "screenshot_rtos.h"
 #include "sim_internal.h"
+#include "syscfg.h"
+#include "ui/ui_theme.h"
 #include "ui_host.h"
 #include "ui_screens/ui_backend.h"
 #include "usb_service.h"
 #include "wifi/wifi_sta.h"
 
+#include <ctype.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -177,14 +180,36 @@ static void *sim_script_thread(void *arg)
                 bsp_mdelay(140U);
             }
         } else if (strncmp(tok, "theme:", 6) == 0) {
-            int th = atoi(tok + 6);
-            printf("[sim_script] theme:%d\n", th);
-            ui_backend_theme_set(th);
+            const char *arg = tok + 6;
+            ui_theme_refresh_list();
+            int th = -1;
+            bool is_num = (arg[0] != '\0');
+            for (const char *p = arg; *p; p++) {
+                if (!isdigit((unsigned char)*p)) { is_num = false; break; }
+            }
+            th = is_num ? atoi(arg) : ui_theme_find_by_id(arg);
+            if (th >= 0 && th < ui_theme_count()) {
+                printf("[sim_script] theme:%s -> idx=%d (%s)\n", arg, th, ui_theme_id(th));
+                ui_backend_theme_set(th);
+            } else {
+                printf("[sim_script] theme:%s not found\n", arg);
+            }
         } else if (strncmp(tok, "launch_anim:", 12) == 0) {
-            int th = atoi(tok + 12);
-            printf("[sim_script] launch_anim:%d\n", th);
-            extern void epass_play_theme_launch_anim(uint8_t theme_id);
-            epass_play_theme_launch_anim((uint8_t)th);
+            const char *arg = tok + 12;
+            extern void epass_play_theme_launch_anim_by_id(const char *theme_id);
+            ui_theme_refresh_list();
+            const char *tid = NULL;
+            bool is_num = (arg[0] != '\0');
+            for (const char *p = arg; *p; p++) {
+                if (!isdigit((unsigned char)*p)) { is_num = false; break; }
+            }
+            if (is_num) {
+                tid = ui_theme_id(atoi(arg));
+            } else if (syscfg_is_valid_theme_id(arg)) {
+                tid = arg;
+            }
+            printf("[sim_script] launch_anim:%s -> %s\n", arg, (tid && tid[0]) ? tid : "prts");
+            epass_play_theme_launch_anim_by_id((tid && tid[0]) ? tid : "prts");
         } else if (strncmp(tok, "scr:", 4) == 0) {
             printf("[sim_script] scr:%s\n", tok + 4);
             ui_host_show_screen(tok + 4);

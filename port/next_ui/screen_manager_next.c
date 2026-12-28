@@ -458,11 +458,11 @@ void screen_show(screen_id_t id)
         load(SCREEN_SPINNER);
 #ifndef EPASS_BIGSCREEN_LITE
         {
-            extern bool ui_backend_consume_theme_launch_anim(uint8_t *out_theme_id);
-            extern void epass_play_theme_launch_anim(uint8_t theme_id);
-            uint8_t anim_th = 0U;
-            if (ui_backend_consume_theme_launch_anim(&anim_th)) {
-                epass_play_theme_launch_anim(anim_th);
+            extern bool ui_backend_consume_theme_launch_anim_id(char *out_id, size_t out_sz);
+            extern void epass_play_theme_launch_anim_by_id(const char *theme_id);
+            char anim_tid[24];
+            if (ui_backend_consume_theme_launch_anim_id(anim_tid, sizeof(anim_tid))) {
+                epass_play_theme_launch_anim_by_id(anim_tid);
             }
         }
         lock_st.holding = false;
@@ -572,11 +572,11 @@ void screens_restore_after_app(screen_id_t target)
         ui_plane_release();
 #ifndef EPASS_BIGSCREEN_LITE
         {
-            extern bool ui_backend_consume_theme_launch_anim(uint8_t *out_theme_id);
-            extern void epass_play_theme_launch_anim(uint8_t theme_id);
-            uint8_t anim_th = 0U;
-            if (ui_backend_consume_theme_launch_anim(&anim_th)) {
-                epass_play_theme_launch_anim(anim_th);
+            extern bool ui_backend_consume_theme_launch_anim_id(char *out_id, size_t out_sz);
+            extern void epass_play_theme_launch_anim_by_id(const char *theme_id);
+            char anim_tid[24];
+            if (ui_backend_consume_theme_launch_anim_id(anim_tid, sizeof(anim_tid))) {
+                epass_play_theme_launch_anim_by_id(anim_tid);
             }
         }
         lock_st.holding = false;

@@ -47,7 +47,7 @@ static SDL_Renderer   *s_ren = NULL;
 static SDL_Texture    *s_tex = NULL;
 static FILE           *s_rec_pipe = NULL;
 static int             s_shot_idx = 0;
-static int             s_last_title_theme = -1;
+static char            s_last_title_theme_id[24] = "";
 
 /* ---- Layer compositor helpers ---- */
 
@@ -154,8 +154,9 @@ static void update_window_title(void)
 {
     if (!s_win) return;
     int th = ui_theme_current();
-    if (th == s_last_title_theme) return;
-    s_last_title_theme = th;
+    const char *tid = ui_theme_active_id();
+    if (strcmp(tid, s_last_title_theme_id) == 0) return;
+    snprintf(s_last_title_theme_id, sizeof(s_last_title_theme_id), "%s", tid);
     char title[256];
     snprintf(title, sizeof(title),
              "ArkEPass-RTOS Sim [%s]  |  1/Up=KEY1  2/Dn=KEY2  3/Enter=KEY3  4/Esc=KEY4  0/P=KEY0  F5=Reboot  F6=FirstBoot  F12=Shot",

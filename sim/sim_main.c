@@ -2,9 +2,11 @@
 #include "bsp_timer.h"
 #include "sim_internal.h"
 #include "syscfg.h"
+#include "ui/ui_theme.h"
 #include "ui_host.h"
 #include "vfs_storage.h"
 
+#include <ctype.h>
 #include <execinfo.h>
 #include <signal.h>
 #include <stdio.h>
@@ -14,7 +16,7 @@
 #include <unistd.h>
 
 sim_config_t g_sim_cfg = {
-    .theme = -1,
+    .theme = NULL,
     .boot_style = -1,
     .fel_first_boot = false,
     .ota_upgrade_boot = false,
@@ -45,14 +47,14 @@ static void on_signal(int sig)
 static void print_usage(const char *prog)
 {
     printf("Usage: %s [options]\n"
-           "  --theme <0..5>        Initial theme (0=rhine,1=prts,2=endfield,3=starrail,4=zzz,5=genshin)\n"
+           "  --theme <id|idx>      Initial theme id (e.g. prts, rhine, endfield) or numeric index\n"
            "  --boot-style <0|1>    Boot splash style (0=clean logo, 1=BIOS progress)\n"
            "  --fel-first-boot      Simulate fresh FEL flash (QuickStart -> 9.6s startup ceremony)\n"
            "  --ota-upgrade-boot    Simulate OTA upgrade to v1.5.0 (one-time startup ceremony)\n"
            "  --headless            Run offscreen without SDL2 window\n"
            "  --record <out.mp4>    Record 720x1280 @ 30fps MP4 via FFmpeg\n"
            "  --duration <sec>      Exit gracefully after N seconds\n"
-           "  --script <cmds>       Comma-separated commands: wait:<ms>,key:<0..4>,theme:<0..5>,launch_anim:<0..5>,scr:<name>\n"
+           "  --script <cmds>       Comma-separated commands: wait:<ms>,key:<0..4>,theme:<id|idx>,launch_anim:<id|idx>,scr:<name>\n"
            "  --nand-dir <dir>      Virtual SPI-NAND directory (default: build-sim/sim_nand)\n"
            "  --sd-dir <dir>        Virtual TF/SD directory (default: build-sim/sim_sd)\n"
            "  --repo-root <dir>     Repository root for syncing assets/theme_packs (default: .)\n",
@@ -72,7 +74,7 @@ int main(int argc, char **argv)
             print_usage(argv[0]);
             return 0;
         } else if (strcmp(argv[i], "--theme") == 0 && i + 1 < argc) {
-            g_sim_cfg.theme = atoi(argv[++i]);
+            g_sim_cfg.theme = argv[++i];
         } else if (strcmp(argv[i], "--boot-style") == 0 && i + 1 < argc) {
             g_sim_cfg.boot_style = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--fel-first-boot") == 0) {
@@ -110,8 +112,20 @@ int main(int argc, char **argv)
 
     syscfg_data_t *cfg = vfs_get_syscfg();
     bool cfg_dirty = false;
-    if (g_sim_cfg.theme >= 0 && g_sim_cfg.theme <= 5) {
-        cfg->ui_theme = (uint8_t)g_sim_cfg.theme;
+    if (g_sim_cfg.theme && g_sim_cfg.theme[0]) {
+        bool is_num = true;
+        for (const char *p = g_sim_cfg.theme; *p; p++) {
+            if (!isdigit((unsigned char)*p)) { is_num = false; break; }
+        }
+        if (is_num) {
+            ui_theme_refresh_list();
+            int idx = atoi(g_sim_cfg.theme);
+            const char *tid = ui_theme_id(idx);
+            syscfg_set_active_theme(cfg, (tid && tid[0]) ? tid : "prts");
+        } else if (syscfg_is_valid_theme_id(g_sim_cfg.theme)) {
+            syscfg_set_active_theme(cfg, g_sim_cfg.theme);
+        }
+        cfg->ui_theme = (strcmp(syscfg_get_active_theme(cfg), "prts") == 0) ? 1U : 0U;
         cfg_dirty = true;
     }
     if (g_sim_cfg.boot_style == 0 || g_sim_cfg.boot_style == 1) {
@@ -135,8 +149,8 @@ int main(int argc, char **argv)
         (void)vfs_save_syscfg();
     }
 
-    printf("[sim] Starting ArkEPass-RTOS PC Simulator (theme=%u, boot_style=%u, fel_first_boot=%d, ota_upgrade_boot=%d, headless=%d)\n",
-           (unsigned)cfg->ui_theme, (unsigned)cfg->boot_style,
+    printf("[sim] Starting ArkEPass-RTOS PC Simulator (theme=%s, boot_style=%u, fel_first_boot=%d, ota_upgrade_boot=%d, headless=%d)\n",
+           syscfg_get_active_theme(cfg), (unsigned)cfg->boot_style,
            g_sim_cfg.fel_first_boot ? 1 : 0, g_sim_cfg.ota_upgrade_boot ? 1 : 0,
            g_sim_cfg.headless ? 1 : 0);
 

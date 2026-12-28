@@ -152,7 +152,8 @@ static int bl_syscfg_read(void *ctx, int slot, void *buf, size_t len)
     if (f_open(&fil, path, FA_READ) != FR_OK) return -1;
     FRESULT fr = f_read(&fil, buf, (UINT)len, &br);
     f_close(&fil);
-    return (fr == FR_OK && (br == len || br == SYSCFG_V1_BASE_SIZE)) ? 0 : -1;
+    return (fr == FR_OK &&
+            (br == len || br == SYSCFG_V1_WIFI_SIZE || br == SYSCFG_V1_BASE_SIZE)) ? 0 : -1;
 }
 
 static int bl_syscfg_write(void *ctx, int slot, const void *buf, size_t len)
@@ -696,6 +697,165 @@ static int flash_nand_from_ram(const uint8_t *src, uint32_t total_len,
     return 0;
 }
 
+static bool bl_is_safe_theme_filename(const char *name)
+{
+    if (!name || name[0] == '\0') return false;
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return false;
+    size_t len = 0U;
+    for (const char *p = name; *p != '\0'; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c < 0x20U || c == 0x7FU || c == '/' || c == '\\' || c == ':') {
+            return false;
+        }
+        len++;
+        if (len >= 40U) return false;
+    }
+    if (strstr(name, "..") != NULL) return false;
+    return len > 0U;
+}
+
+static int bl_install_ram_theme_pack(const epass_ramflash_job_t *job,
+                                     char *out_theme_id, size_t out_sz)
+{
+    if (!job || job->theme_size == 0U) {
+        return -1;
+    }
+    if (job->theme_size < sizeof(epass_theme_pack_hdr_t) ||
+        job->theme_size > EPASS_RAMFLASH_THEME_MAX_SIZE) {
+        printf("[RFJ] Theme pack size out of range (%lu B)\n", (unsigned long)job->theme_size);
+        return -2;
+    }
+    const plat_soc_info_t *soc = plat_soc_get_info();
+    uint64_t dram_bytes = (soc && soc->dram_mib >= 32U)
+        ? ((uint64_t)soc->dram_mib * 1024ULL * 1024ULL)
+        : (32ULL * 1024ULL * 1024ULL);
+    uint64_t dram_end = 0x80000000ULL + dram_bytes;
+    uint64_t t_start = (uint64_t)job->theme_addr;
+    uint64_t t_end   = t_start + (uint64_t)job->theme_size;
+    uint64_t j_start = (uint64_t)EPASS_RAMFLASH_JOB_ADDR;
+    uint64_t j_end   = j_start + sizeof(epass_ramflash_job_t);
+
+    if (t_start < 0x80000000ULL || t_end > dram_end || t_end < t_start ||
+        (t_start < j_end && t_end > j_start)) {
+        printf("[RFJ] Theme pack DRAM range invalid (0x%08lx + %lu)\n",
+               (unsigned long)job->theme_addr, (unsigned long)job->theme_size);
+        return -3;
+    }
+
+    const uint8_t *blob = (const uint8_t *)(uintptr_t)job->theme_addr;
+    uint32_t blob_crc = crc32_update(0xFFFFFFFFUL, blob, job->theme_size) ^ 0xFFFFFFFFUL;
+    if (blob_crc != job->theme_crc32) {
+        printf("[RFJ] Theme pack CRC32 mismatch (got=0x%08lx exp=0x%08lx)\n",
+               (unsigned long)blob_crc, (unsigned long)job->theme_crc32);
+        return -4;
+    }
+
+    epass_theme_pack_hdr_t hdr;
+    memcpy(&hdr, blob, sizeof(hdr));
+    if (hdr.magic != EPASS_THEME_PACK_MAGIC || hdr.version != EPASS_THEME_PACK_VERSION) {
+        printf("[RFJ] Theme pack bad magic/version (0x%08lx v%lu)\n",
+               (unsigned long)hdr.magic, (unsigned long)hdr.version);
+        return -5;
+    }
+    uint32_t expect_hcrc = crc32_update(0xFFFFFFFFUL, (const uint8_t *)&hdr,
+                                        offsetof(epass_theme_pack_hdr_t, header_crc32)) ^ 0xFFFFFFFFUL;
+    if (hdr.header_crc32 != expect_hcrc) {
+        printf("[RFJ] Theme pack header CRC mismatch (got=0x%08lx exp=0x%08lx)\n",
+               (unsigned long)hdr.header_crc32, (unsigned long)expect_hcrc);
+        return -6;
+    }
+    if (hdr.total_size != job->theme_size ||
+        hdr.file_count == 0U || hdr.file_count > EPASS_THEME_PACK_MAX_FILES) {
+        printf("[RFJ] Theme pack invalid total_size=%lu or file_count=%lu\n",
+               (unsigned long)hdr.total_size, (unsigned long)hdr.file_count);
+        return -7;
+    }
+    if (hdr.theme_id[EPASS_THEME_ID_MAX] != '\0' || !syscfg_is_valid_theme_id(hdr.theme_id)) {
+        printf("[RFJ] Theme pack invalid theme_id\n");
+        return -8;
+    }
+
+    uint64_t data_region_start = (uint64_t)sizeof(epass_theme_pack_hdr_t) +
+                                 (uint64_t)hdr.file_count * (uint64_t)sizeof(epass_theme_pack_entry_t);
+    if (data_region_start > (uint64_t)hdr.total_size) {
+        printf("[RFJ] Theme pack entry table exceeds total_size\n");
+        return -9;
+    }
+    uint32_t pay_crc = crc32_update(0xFFFFFFFFUL, blob + (size_t)data_region_start,
+                                    hdr.total_size - (uint32_t)data_region_start) ^ 0xFFFFFFFFUL;
+    if (pay_crc != hdr.payload_crc32) {
+        printf("[RFJ] Theme pack payload CRC mismatch (got=0x%08lx exp=0x%08lx)\n",
+               (unsigned long)pay_crc, (unsigned long)hdr.payload_crc32);
+        return -10;
+    }
+
+    bl_ui_draw_progress("极速烧录模式", "正在写入外置主题包...", 92, hdr.theme_id);
+    (void)f_mkdir("1:/themes");
+    char dir_path[64];
+    snprintf(dir_path, sizeof(dir_path), "1:/themes/%s", hdr.theme_id);
+    (void)f_mkdir(dir_path);
+
+    const uint8_t *ent_ptr = blob + sizeof(epass_theme_pack_hdr_t);
+    for (uint32_t i = 0U; i < hdr.file_count; i++) {
+        epass_theme_pack_entry_t ent;
+        memcpy(&ent, ent_ptr + (size_t)i * sizeof(ent), sizeof(ent));
+        if (ent.filename[sizeof(ent.filename) - 1U] != '\0' ||
+            !bl_is_safe_theme_filename(ent.filename)) {
+            printf("[RFJ] Theme pack entry %lu unsafe filename\n", (unsigned long)i);
+            return -11;
+        }
+        uint64_t off64 = (uint64_t)ent.data_offset;
+        uint64_t sz64  = (uint64_t)ent.data_size;
+        if (off64 < data_region_start || off64 + sz64 > (uint64_t)hdr.total_size || off64 + sz64 < off64) {
+            printf("[RFJ] Theme pack entry '%s' out of bounds\n", ent.filename);
+            return -12;
+        }
+        const uint8_t *fdata = blob + ent.data_offset;
+        uint32_t fcrc = crc32_update(0xFFFFFFFFUL, fdata, ent.data_size) ^ 0xFFFFFFFFUL;
+        if (fcrc != ent.data_crc32) {
+            printf("[RFJ] Theme pack entry '%s' CRC mismatch\n", ent.filename);
+            return -13;
+        }
+
+        char fpath[112];
+        snprintf(fpath, sizeof(fpath), "1:/themes/%s/%s", hdr.theme_id, ent.filename);
+        FIL fil;
+        if (f_open(&fil, fpath, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) {
+            printf("[RFJ] Theme pack open failed: %s\n", fpath);
+            return -14;
+        }
+        uint32_t written = 0U;
+        while (written < ent.data_size) {
+            uint32_t chunk = ent.data_size - written;
+            if (chunk > 16384U) chunk = 16384U;
+            UINT bw = 0;
+            FRESULT fr = f_write(&fil, fdata + written, chunk, &bw);
+            if (fr != FR_OK || bw != chunk) {
+                f_close(&fil);
+                printf("[RFJ] Theme pack write failed: %s (fr=%d)\n", fpath, (int)fr);
+                return -15;
+            }
+            written += chunk;
+        }
+        if (f_sync(&fil) != FR_OK) {
+            f_close(&fil);
+            printf("[RFJ] Theme pack sync failed: %s\n", fpath);
+            return -16;
+        }
+        f_close(&fil);
+    }
+
+    dhara_error_t derr = DHARA_E_NONE;
+    (void)nand_dhara_sync(&s_nand_dhara, &derr);
+
+    if (out_theme_id && out_sz > 0U) {
+        snprintf(out_theme_id, out_sz, "%s", hdr.theme_id);
+    }
+    printf("[RFJ] Theme pack '%s' installed (%lu files, %lu B)\n",
+           hdr.theme_id, (unsigned long)hdr.file_count, (unsigned long)hdr.total_size);
+    return 0;
+}
+
 static int bl_execute_ramflash_job(const epass_ramflash_job_t *job)
 {
     uint64_t t0 = bsp_timer_get_us64();
@@ -799,8 +959,9 @@ static int bl_execute_ramflash_job(const epass_ramflash_job_t *job)
     bootctrl_request_skip_bl_key(&bc);
     (void)save_bootctrl(&bc);
 
-    /* 6. Optional Pre-Configuration (format clean FAT on 1: + write syscfg) */
-    if (preconfig) {
+    /* 6. Optional Pre-Configuration & External Theme Pack Installation (1:/themes/<id> + syscfg) */
+    bool has_theme_pack = (job->theme_size > 0U);
+    if (preconfig || has_theme_pack) {
         bl_ui_draw_progress("极速烧录模式", "正在写入预选硬件配置...", 88, "初始化 80 MiB 数据区并保存主板与屏驱配置");
         if (s_nand_fs_ok) {
             (void)f_mount(NULL, "1:", 0);
@@ -839,47 +1000,80 @@ static int bl_execute_ramflash_job(const epass_ramflash_job_t *job)
                     mounted = true;
                 }
             }
-            if (mounted) {
+            if (!mounted) {
+                if (has_theme_pack) {
+                    bl_ui_draw_message("极速烧录失败", "数据区挂载失败，无法写入主题包", "请重试或检查 SPI-NAND 状态", BL_COL_RED);
+                    return -50;
+                }
+            } else {
                 s_nand_fs_ok = true;
-                syscfg_data_t cfg;
-                syscfg_defaults(&cfg);
-                cfg.board_rev       = (job->board_rev <= EPASS_BOARD_REV_B0_1) ? job->board_rev : EPASS_BOARD_REV_0_6;
-                cfg.screen_type     = (job->screen_type <= EPASS_SCREEN_LCD10_SSD2828) ? job->screen_type : EPASS_SCREEN_LAOWU;
-                cfg.swap_br         = job->swap_br ? 1U : 0U;
-                cfg.brightness      = (job->brightness >= 1U && job->brightness <= 9U) ? (int32_t)job->brightness : 6;
-                if (job->ui_theme <= 5U) {
-                    cfg.ui_theme = job->ui_theme;
+                (void)f_mkdir("1:/themes");
+
+                char installed_tid[EPASS_THEME_ID_MAX + 1U];
+                installed_tid[0] = '\0';
+                if (has_theme_pack) {
+                    int trc = bl_install_ram_theme_pack(job, installed_tid, sizeof(installed_tid));
+                    if (trc != 0) {
+                        char err_sub[64];
+                        snprintf(err_sub, sizeof(err_sub), "主题包校验或写入失败 (rc=%d)", trc);
+                        bl_ui_draw_message("极速烧录失败", "外置主题包写入失败", err_sub, BL_COL_RED);
+                        return trc - 60;
+                    }
                 }
-                cfg.hw_configured   = (job->boot_mode >= EPASS_RAMFLASH_BOOT_QUICK_START) ? 1U : 0U;
-                cfg.onboarding_done = (job->boot_mode >= EPASS_RAMFLASH_BOOT_MAIN_SCREEN) ? 1U : 0U;
-                if (job->boot_mode >= EPASS_RAMFLASH_BOOT_MAIN_SCREEN) {
-                    cfg.first_boot_anim_done = 1U;
-                    cfg.migration_flags |= SYSCFG_MIG_V150_CEREMONY;
-                }
-                if (cfg.board_rev == EPASS_BOARD_REV_B0_1) {
-                    cfg.screen_type = EPASS_SCREEN_LCD10_SSD2828;
-                    cfg.swap_br = syscfg_default_swap_br(EPASS_SCREEN_LCD10_SSD2828);
-                    cfg.usb_mode = 5U; /* USB_SVC_MODE_EPASS (default EPM for all devices) */
-                    cfg.hw_configured = 1U;
-                    cfg.onboarding_done = 1U;
-                    cfg.first_boot_anim_done = 1U;
-                    cfg.migration_flags |= SYSCFG_MIG_V150_CEREMONY;
-                }
+
                 syscfg_backend_t be = {
                     .read_slot  = bl_syscfg_read,
                     .write_slot = bl_syscfg_write,
                     .ctx        = (void *)"1:",
                 };
+                syscfg_data_t cfg;
+                if (preconfig) {
+                    syscfg_defaults(&cfg);
+                    cfg.board_rev       = (job->board_rev <= EPASS_BOARD_REV_B0_1) ? job->board_rev : EPASS_BOARD_REV_0_6;
+                    cfg.screen_type     = (job->screen_type <= EPASS_SCREEN_LCD10_SSD2828) ? job->screen_type : EPASS_SCREEN_LAOWU;
+                    cfg.swap_br         = job->swap_br ? 1U : 0U;
+                    cfg.brightness      = (job->brightness >= 1U && job->brightness <= 9U) ? (int32_t)job->brightness : 6;
+                    cfg.hw_configured   = (job->boot_mode >= EPASS_RAMFLASH_BOOT_QUICK_START) ? 1U : 0U;
+                    cfg.onboarding_done = (job->boot_mode >= EPASS_RAMFLASH_BOOT_MAIN_SCREEN) ? 1U : 0U;
+                    if (job->boot_mode >= EPASS_RAMFLASH_BOOT_MAIN_SCREEN) {
+                        cfg.first_boot_anim_done = 1U;
+                        cfg.migration_flags |= SYSCFG_MIG_V150_CEREMONY;
+                    }
+                    if (cfg.board_rev == EPASS_BOARD_REV_B0_1) {
+                        cfg.screen_type = EPASS_SCREEN_LCD10_SSD2828;
+                        cfg.swap_br = syscfg_default_swap_br(EPASS_SCREEN_LCD10_SSD2828);
+                        cfg.usb_mode = 5U; /* USB_SVC_MODE_EPASS (default EPM for all devices) */
+                        cfg.hw_configured = 1U;
+                        cfg.onboarding_done = 1U;
+                        cfg.first_boot_anim_done = 1U;
+                        cfg.migration_flags |= SYSCFG_MIG_V150_CEREMONY;
+                    }
+                } else if (syscfg_load(&be, &cfg) != 0) {
+                    syscfg_defaults(&cfg);
+                }
+
+                if (installed_tid[0] != '\0') {
+                    syscfg_set_active_theme(&cfg, installed_tid);
+                    cfg.ui_theme = (strcmp(installed_tid, "prts") == 0) ? 1U : 0U;
+                } else {
+                    syscfg_set_active_theme(&cfg, "prts");
+                    cfg.ui_theme = 1U;
+                }
+
                 if (syscfg_save(&be, &cfg) != 0) {
                     printf("[RFJ] WARNING: syscfg_save failed!\n");
                 } else {
-                    printf("[RFJ] Preconfig saved: rev=v%s screen=%s swap=%lu boot_mode=%u\n",
+                    printf("[RFJ] Preconfig saved: rev=v%s screen=%s swap=%lu boot_mode=%u theme=%s\n",
                            syscfg_board_rev_name(cfg.board_rev),
                            syscfg_screen_name(cfg.screen_type),
                            (unsigned long)cfg.swap_br,
-                           (unsigned)job->boot_mode);
+                           (unsigned)job->boot_mode,
+                           syscfg_get_active_theme(&cfg));
                 }
             }
+        } else if (has_theme_pack) {
+            bl_ui_draw_message("极速烧录失败", "FTL 初始化失败，无法写入主题包", "请检查 SPI-NAND 状态", BL_COL_RED);
+            return -51;
         }
     }
 

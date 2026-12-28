@@ -165,7 +165,14 @@ static void test_epfw_and_epu_soc_isolation(void)
     assert(!bootctrl_consume_skip_bl_key(&bc));
     assert(bc.boot_mode == EPASS_BOOT_MODE_NORMAL);
 
-    /* RAM-assisted high-speed FEL flash job descriptor ("RFJ1") validation */
+    /* RAM-assisted high-speed FEL flash job descriptor ("RFJ1") validation & layout */
+    assert(sizeof(epass_ramflash_job_t) == 64U);
+    assert(offsetof(epass_ramflash_job_t, theme_addr) == 32U);
+    assert(offsetof(epass_ramflash_job_t, theme_size) == 36U);
+    assert(offsetof(epass_ramflash_job_t, theme_crc32) == 40U);
+    assert(sizeof(epass_theme_pack_hdr_t) == 48U);
+    assert(sizeof(epass_theme_pack_entry_t) == 56U);
+
     epass_ramflash_job_t rfj;
     memset(&rfj, 0, sizeof(rfj));
     rfj.flags = EPASS_RAMFLASH_FLAG_ERASE_ALL | EPASS_RAMFLASH_FLAG_PRECONFIG | EPASS_RAMFLASH_FLAG_AUTO_REBOOT;
@@ -177,10 +184,54 @@ static void test_epfw_and_epu_soc_isolation(void)
     rfj.swap_br = 1U;
     rfj.boot_mode = EPASS_RAMFLASH_BOOT_QUICK_START;
     rfj.brightness = 6U;
+    rfj.theme_addr = EPASS_RAMFLASH_THEME_ADDR;
+    rfj.theme_size = 2048U;
+    rfj.theme_crc32 = 0xCAFEBABEUL;
     ramflash_job_seal(&rfj);
     assert(ramflash_job_is_valid(&rfj));
     rfj.boot_mode = 2U;
     assert(!ramflash_job_is_valid(&rfj));
+
+    /* TPK1 theme pack container header & entry CRC32 verification */
+    {
+        const char sample_payload[] = "{\"id\":\"my_custom_01\",\"name\":\"Custom\"}";
+        uint32_t plen = (uint32_t)(sizeof(sample_payload) - 1U);
+        uint32_t data_off = (uint32_t)(sizeof(epass_theme_pack_hdr_t) + sizeof(epass_theme_pack_entry_t));
+        uint32_t total_sz = data_off + plen;
+        uint8_t blob[256];
+        memset(blob, 0, sizeof(blob));
+        memcpy(blob + data_off, sample_payload, plen);
+
+        epass_theme_pack_entry_t ent;
+        memset(&ent, 0, sizeof(ent));
+        memcpy(ent.filename, "theme.json", 10U);
+        ent.data_offset = data_off;
+        ent.data_size   = plen;
+        ent.data_crc32  = bootctrl_crc32(blob + data_off, plen);
+        memcpy(blob + sizeof(epass_theme_pack_hdr_t), &ent, sizeof(ent));
+
+        epass_theme_pack_hdr_t thdr;
+        memset(&thdr, 0, sizeof(thdr));
+        thdr.magic         = EPASS_THEME_PACK_MAGIC;
+        thdr.version       = EPASS_THEME_PACK_VERSION;
+        memcpy(thdr.theme_id, "my_custom_01", 12U);
+        thdr.file_count    = 1U;
+        thdr.total_size    = total_sz;
+        thdr.payload_crc32 = bootctrl_crc32(blob + data_off, total_sz - data_off);
+        thdr.header_crc32  = bootctrl_crc32(&thdr, offsetof(epass_theme_pack_hdr_t, header_crc32));
+        memcpy(blob, &thdr, sizeof(thdr));
+
+        epass_theme_pack_hdr_t rd_hdr;
+        epass_theme_pack_entry_t rd_ent;
+        memcpy(&rd_hdr, blob, sizeof(rd_hdr));
+        memcpy(&rd_ent, blob + sizeof(rd_hdr), sizeof(rd_ent));
+        assert(rd_hdr.magic == EPASS_THEME_PACK_MAGIC && rd_hdr.version == EPASS_THEME_PACK_VERSION);
+        assert(rd_hdr.header_crc32 == bootctrl_crc32(&rd_hdr, offsetof(epass_theme_pack_hdr_t, header_crc32)));
+        assert(rd_hdr.payload_crc32 == bootctrl_crc32(blob + data_off, rd_hdr.total_size - data_off));
+        assert(rd_ent.data_crc32 == bootctrl_crc32(blob + rd_ent.data_offset, rd_ent.data_size));
+        assert(strcmp(rd_hdr.theme_id, "my_custom_01") == 0);
+        assert(strcmp(rd_ent.filename, "theme.json") == 0);
+    }
 
     /* Strict A/B OTA trial confirmation health gate */
     bootctrl_trial_health_t th = {

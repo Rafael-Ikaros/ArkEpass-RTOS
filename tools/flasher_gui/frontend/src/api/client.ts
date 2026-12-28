@@ -54,9 +54,19 @@ export interface ThemePackStatus {
   accent: string;
   is_dark: boolean;
   easter_egg: string;
+  author?: string;
+  version?: string;
+  description?: string;
+  is_custom?: boolean;
+  is_builtin?: boolean;
+  is_store_theme?: boolean;
+  cached?: boolean;
   ready: boolean;
+  downloadable?: boolean;
   file_count: number;
   total_bytes: number;
+  preview_url?: string;
+  source?: string;
 }
 
 export interface ThemeListResponse {
@@ -64,7 +74,11 @@ export interface ThemeListResponse {
   packs_root: string;
   packs_ready: boolean;
   device_theme: number;
+  device_theme_id?: string;
   flash_theme: number;
+  flash_theme_id?: string;
+  store_loaded?: boolean;
+  store_branch?: string;
   themes: ThemePackStatus[];
 }
 
@@ -218,6 +232,7 @@ export interface AppStateResponse {
     swap_br: boolean;
     boot_mode: number;
     ui_theme: number;
+    theme_id: string;
   };
   fel?: {
     connected: boolean;
@@ -293,10 +308,10 @@ export function fmtSize(bytes: number | undefined): string {
 }
 
 export const OFFICIAL_THEMES = [
-  { id: 'rhine', index: 0, name: '莱茵生命', sub: 'RHINE LAB', accent: '#E8722A', bg: '#F3EDE2', egg: '克丽斯腾' },
-  { id: 'prts', index: 1, name: '明日方舟 PRTS', sub: 'PRTS OS', accent: '#23ADE5', bg: '#0A0D13', egg: '普瑞赛斯' },
-  { id: 'endfield', index: 2, name: '明日方舟：终末地', sub: 'ENDFIELD', accent: '#E0B800', bg: '#ECEEF1', egg: '佩丽卡' },
-  { id: 'starrail', index: 3, name: '崩坏：星穹铁道', sub: 'STAR RAIL', accent: '#E6C775', bg: '#0D1326', egg: '开拓星神' },
-  { id: 'zzz', index: 4, name: '绝区零', sub: 'H.D.D.', accent: '#C8F900', bg: '#141518', egg: '挽昼' },
-  { id: 'genshin', index: 5, name: '原神', sub: 'TEYVAT', accent: '#B89862', bg: '#F5F3EE', egg: '天理维系者' },
+  { id: 'prts', index: 1, name: '明日方舟 PRTS', sub: '内置默认 · PRTS OS', accent: '#23ADE5', bg: '#0A0D13', egg: '普瑞赛斯', builtin: true },
+  { id: 'rhine', index: 0, name: '莱茵生命', sub: '外置包 · RHINE LAB', accent: '#E8722A', bg: '#F3EDE2', egg: '克丽斯腾', builtin: false },
+  { id: 'endfield', index: 2, name: '明日方舟：终末地', sub: '外置包 · ENDFIELD', accent: '#E0B800', bg: '#ECEEF1', egg: '佩丽卡', builtin: false },
+  { id: 'starrail', index: 3, name: '崩坏：星穹铁道', sub: '外置包 · STAR RAIL', accent: '#E6C775', bg: '#0D1326', egg: '开拓星神', builtin: false },
+  { id: 'zzz', index: 4, name: '绝区零', sub: '外置包 · H.D.D.', accent: '#C8F900', bg: '#141518', egg: '挽昼', builtin: false },
+  { id: 'genshin', index: 5, name: '原神', sub: '外置包 · TEYVAT', accent: '#B89862', bg: '#F5F3EE', egg: '天理维系者', builtin: false },
 ] as const;

@@ -1,16 +1,18 @@
-name: Update Cloud Store Index (store-apps / store-operators)
+name: Update Cloud Store Index (store-apps / store-operators / store-themes)
 
 on:
   push:
     branches:
       - store-apps
       - store-operators
+      - store-themes
     paths-ignore:
       - "index.json"
   pull_request:
     branches:
       - store-apps
       - store-operators
+      - store-themes
   workflow_dispatch:
     inputs:
       target_branch:
@@ -21,7 +23,9 @@ on:
         options:
           - store-apps
           - store-operators
+          - store-themes
           - both
+          - all
       init_if_missing:
         description: "Initialize orphan branch(es) automatically if they do not exist yet"
         type: boolean
@@ -62,6 +66,8 @@ jobs:
             KIND="apps"
           elif [[ "$TARGET" == "store-operators" ]]; then
             KIND="operators"
+          elif [[ "$TARGET" == "store-themes" ]]; then
+            KIND="themes"
           else
             echo "Unsupported store branch: $TARGET"
             exit 1
@@ -82,6 +88,8 @@ jobs:
             KIND="apps"
           elif [[ "$BRANCH" == "store-operators" ]]; then
             KIND="operators"
+          elif [[ "$BRANCH" == "store-themes" ]]; then
+            KIND="themes"
           else
             echo "Skipping non-store branch: $BRANCH"
             exit 0
@@ -117,6 +125,8 @@ jobs:
           TARGETS="${{ inputs.target_branch }}"
           if [[ "$TARGETS" == "both" ]]; then
             LIST=(store-apps store-operators)
+          elif [[ "$TARGETS" == "all" ]]; then
+            LIST=(store-apps store-operators store-themes)
           else
             LIST=("$TARGETS")
           fi
@@ -124,6 +134,8 @@ jobs:
           for BRANCH in "${LIST[@]}"; do
             if [[ "$BRANCH" == "store-apps" ]]; then
               KIND="apps"
+            elif [[ "$BRANCH" == "store-themes" ]]; then
+              KIND="themes"
             else
               KIND="operators"
             fi

@@ -9,6 +9,8 @@
 #define SYSCFG_WIFI_EXT_MAGIC   0x31464957UL /* "WIF1" */
 #define SYSCFG_WIFI_SSID_MAX    32U
 #define SYSCFG_WIFI_PASS_MAX    64U
+#define SYSCFG_THEME_EXT_MAGIC  0x314D4854UL /* "THM1" LE */
+#define SYSCFG_THEME_ID_MAX     23U
 #define SYSCFG_MIG_B01_DEFAULT_EPM (1U << 0) /* Legacy B0.1 usb_mode=2 -> 5 (EPM) one-time migration */
 #define SYSCFG_MIG_V150_CEREMONY   (1U << 1) /* v1.5.0 one-time startup ceremony for OTA upgraders */
 
@@ -72,9 +74,16 @@ typedef struct {
     char     wifi_pass[SYSCFG_WIFI_PASS_MAX + 1U];
     uint8_t  wifi_pad[2];
     uint32_t wifi_ext_crc32;    /* CRC32 of [wifi_ext_magic .. wifi_pad] */
+
+    /* Appended v1.5 Theme ID extension (offset 184..215, independent CRC32 so
+     * legacy 72-byte and 184-byte epass_cfg_a/b.bin files stay 100% compatible). */
+    uint32_t theme_ext_magic;   /* SYSCFG_THEME_EXT_MAGIC when present */
+    char     active_theme_id[SYSCFG_THEME_ID_MAX + 1U]; /* 24 bytes: "" or "prts" = built-in PRTS */
+    uint32_t theme_ext_crc32;   /* CRC32 of [theme_ext_magic .. active_theme_id] */
 } syscfg_data_t;
 
 #define SYSCFG_V1_BASE_SIZE     (offsetof(syscfg_data_t, crc32) + sizeof(uint32_t))
+#define SYSCFG_V1_WIFI_SIZE     (offsetof(syscfg_data_t, wifi_ext_crc32) + sizeof(uint32_t))
 
 typedef struct {
     int (*read_slot)(void *ctx, int slot, void *buf, size_t len);
@@ -96,5 +105,8 @@ uint32_t    syscfg_default_swap_br(uint32_t screen);
 const char *syscfg_boot_app_name(uint8_t boot_app);
 bool syscfg_parse_boot_app(const char *str, uint8_t *out_boot_app);
 bool syscfg_migrate_b01_default_epm(syscfg_data_t *cfg);
+bool syscfg_is_valid_theme_id(const char *id);
+void syscfg_set_active_theme(syscfg_data_t *cfg, const char *id);
+const char *syscfg_get_active_theme(const syscfg_data_t *cfg);
 void syscfg_theme_splash_colors(uint8_t ui_theme, uint16_t *out_bg, uint16_t *out_accent,
                                 uint16_t *out_text, const char **out_tag);

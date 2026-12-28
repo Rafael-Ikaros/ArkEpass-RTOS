@@ -210,6 +210,95 @@ func TestBuildRamFlashJob(t *testing.T) {
 	if crc32.ChecksumIEEE(jobInvalidTheme[0:60]) != binary.LittleEndian.Uint32(jobInvalidTheme[60:64]) {
 		t.Fatalf("RFJ1 invalid-theme CRC32 mismatch")
 	}
+
+	// RFJ1 with attached TPK1 theme pack populates bytes [32:44] and preserves CRC32 over [0:60]
+	tpk, err := BuildThemePackTPK1("my_custom_01", map[string][]byte{
+		"theme.json":    []byte(`{"id":"my_custom_01","name":"Custom"}`),
+		"epconfig.json": []byte(`{"version":1}`),
+	})
+	if err != nil {
+		t.Fatalf("BuildThemePackTPK1 failed: %v", err)
+	}
+	jobTPK := BuildRamFlashJob(epu, FlashOptions{
+		TurboRAM:   true,
+		Preconfig:  true,
+		BoardRev:   3,
+		ScreenType: 5,
+		ThemeID:    "my_custom_01",
+		ThemePack:  tpk,
+	})
+	if jobTPK[29] != 0xFF || jobTPK[30] != 0 || jobTPK[31] != 0 {
+		t.Fatalf("unexpected theme hint / pad bytes: %v", jobTPK[29:32])
+	}
+	if gotAddr := binary.LittleEndian.Uint32(jobTPK[32:36]); gotAddr != rfjThemeAddr {
+		t.Fatalf("theme_addr = 0x%08X, want 0x%08X", gotAddr, rfjThemeAddr)
+	}
+	if gotSz := binary.LittleEndian.Uint32(jobTPK[36:40]); gotSz != uint32(len(tpk)) {
+		t.Fatalf("theme_size = %d, want %d", gotSz, len(tpk))
+	}
+	if gotCRC := binary.LittleEndian.Uint32(jobTPK[40:44]); gotCRC != crc32.ChecksumIEEE(tpk) {
+		t.Fatalf("theme_crc32 mismatch: 0x%08X != 0x%08X", gotCRC, crc32.ChecksumIEEE(tpk))
+	}
+	if crc32.ChecksumIEEE(jobTPK[0:60]) != binary.LittleEndian.Uint32(jobTPK[60:64]) {
+		t.Fatalf("RFJ1 TPK1 CRC32 mismatch")
+	}
+}
+
+func TestBuildThemePackTPK1(t *testing.T) {
+	files := map[string][]byte{
+		"theme.json":    []byte(`{"id":"rhine_v2","name":"Rhine V2"}`),
+		"boot_logo.png": []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A},
+	}
+	tpk, err := BuildThemePackTPK1("rhine_v2", files)
+	if err != nil {
+		t.Fatalf("BuildThemePackTPK1 failed: %v", err)
+	}
+	dataStart := tpkHeaderSize + 2*tpkEntrySize
+	wantTotal := dataStart + len(files["boot_logo.png"]) + len(files["theme.json"])
+	if len(tpk) != wantTotal {
+		t.Fatalf("tpk len = %d, want %d", len(tpk), wantTotal)
+	}
+	if binary.LittleEndian.Uint32(tpk[0:4]) != tpkMagic || binary.LittleEndian.Uint32(tpk[4:8]) != tpkVersion {
+		t.Fatalf("bad TPK1 magic/version")
+	}
+	if cstr(tpk[8:32]) != "rhine_v2" {
+		t.Fatalf("bad TPK1 theme_id: %q", cstr(tpk[8:32]))
+	}
+	if binary.LittleEndian.Uint32(tpk[32:36]) != 2 || binary.LittleEndian.Uint32(tpk[36:40]) != uint32(wantTotal) {
+		t.Fatalf("bad TPK1 file_count/total_size")
+	}
+	if binary.LittleEndian.Uint32(tpk[40:44]) != crc32.ChecksumIEEE(tpk[dataStart:]) {
+		t.Fatalf("bad TPK1 payload_crc32")
+	}
+	if binary.LittleEndian.Uint32(tpk[44:48]) != crc32.ChecksumIEEE(tpk[0:44]) {
+		t.Fatalf("bad TPK1 header_crc32")
+	}
+	e0 := tpk[tpkHeaderSize : tpkHeaderSize+tpkEntrySize]
+	e1 := tpk[tpkHeaderSize+tpkEntrySize : tpkHeaderSize+2*tpkEntrySize]
+	if cstr(e0[0:40]) != "boot_logo.png" || cstr(e1[0:40]) != "theme.json" {
+		t.Fatalf("unexpected entry ordering: %q, %q", cstr(e0[0:40]), cstr(e1[0:40]))
+	}
+	off0 := binary.LittleEndian.Uint32(e0[40:44])
+	sz0 := binary.LittleEndian.Uint32(e0[44:48])
+	if binary.LittleEndian.Uint32(e0[48:52]) != crc32.ChecksumIEEE(tpk[off0:off0+sz0]) {
+		t.Fatalf("entry 0 data_crc32 mismatch")
+	}
+
+	if _, err := BuildThemePackTPK1("../evil", files); err == nil {
+		t.Fatalf("expected error for traversal theme ID")
+	}
+	if _, err := BuildThemePackTPK1("UpperBad", files); err == nil {
+		t.Fatalf("expected error for uppercase theme ID")
+	}
+	if _, err := BuildThemePackTPK1("ok_id", map[string][]byte{"../evil.json": []byte("{}")}); err == nil {
+		t.Fatalf("expected error for traversal filename")
+	}
+	if _, err := BuildThemePackTPK1("ok_id", map[string][]byte{"sub/a.json": []byte("{}")}); err == nil {
+		t.Fatalf("expected error for nested path filename")
+	}
+	if _, err := BuildThemePackTPK1("ok_id", map[string][]byte{}); err == nil {
+		t.Fatalf("expected error for empty file map")
+	}
 }
 
 func TestDefaultSwapBRForScreen(t *testing.T) {

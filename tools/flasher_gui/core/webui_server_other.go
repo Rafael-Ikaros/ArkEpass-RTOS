@@ -163,6 +163,7 @@ func (a *AppState) fillPlatformStateLocked(resp map[string]any) {
 		"pre_screen":    0,
 		"pre_swap_br":   DefaultSwapBRForScreen(0),
 		"pre_boot_mode": rfjBootQuickStart,
+		"pre_theme_id":  "prts",
 		"active":        false,
 		"ok":            0,
 		"fail":          0,
@@ -235,14 +236,15 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("/api/flash/config", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			FactoryClean *bool  `json:"factory_clean"`
-			TurboRAM     *bool  `json:"turbo_ram"`
-			Preconfig    *bool  `json:"preconfig"`
-			BoardRev     *uint8 `json:"board_rev"`
-			ScreenType   *uint8 `json:"screen_type"`
-			SwapBR       *bool  `json:"swap_br"`
-			BootMode     *uint8 `json:"boot_mode"`
-			UITheme      *uint8 `json:"ui_theme"`
+			FactoryClean *bool   `json:"factory_clean"`
+			TurboRAM     *bool   `json:"turbo_ram"`
+			Preconfig    *bool   `json:"preconfig"`
+			BoardRev     *uint8  `json:"board_rev"`
+			ScreenType   *uint8  `json:"screen_type"`
+			SwapBR       *bool   `json:"swap_br"`
+			BootMode     *uint8  `json:"boot_mode"`
+			UITheme      *uint8  `json:"ui_theme"`
+			ThemeID      *string `json:"theme_id"`
 		}
 		readJSON(r, &req)
 		a.mu.Lock()
@@ -274,8 +276,14 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 		if req.BootMode != nil {
 			a.singleBootMode = *req.BootMode
 		}
-		if req.UITheme != nil && *req.UITheme <= 5 {
-			a.singleUITheme = *req.UITheme
+		if req.ThemeID != nil || req.UITheme != nil {
+			tid := ""
+			if req.ThemeID != nil {
+				tid = *req.ThemeID
+			}
+			resID, resIdx := resolveFlashThemeSelection(tid, req.UITheme)
+			a.singleThemeID = resID
+			a.singleUITheme = resIdx
 		}
 		a.mu.Unlock()
 		writeJSON(w, map[string]any{"ok": true})
@@ -293,6 +301,10 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 		}
 		pkg := a.fwPkg
 		scr := SanitizeScreenType(a.singleScreen)
+		tid := a.singleThemeID
+		if tid == "" {
+			tid = "prts"
+		}
 		opts := FlashOptions{
 			TurboRAM:     true,
 			FactoryClean: a.factoryClean,
@@ -303,6 +315,7 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 			BootMode:     a.singleBootMode,
 			Brightness:   6,
 			UITheme:      a.singleUITheme,
+			ThemeID:      tid,
 		}
 		a.busy = true
 		a.progressPct = 1
@@ -310,7 +323,10 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 		a.mu.Unlock()
 
 		go func() {
-			err := FlashSpinandViaFELTransport(pkg, opts, a.setProgress)
+			err := a.prepareFlashThemePack(&opts)
+			if err == nil {
+				err = FlashSpinandViaFELTransport(pkg, opts, a.setProgress)
+			}
 			a.mu.Lock()
 			a.busy = false
 			a.mu.Unlock()

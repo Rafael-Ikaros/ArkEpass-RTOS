@@ -334,6 +334,48 @@ func TestFELRFJ1ChunkedUploadAndRunSequence(t *testing.T) {
 			sawDDRRun, sawEpu0, sawEpu1, sawJob, sawBL, sawBLRun)
 	}
 
+	// Verify ThemePack is uploaded to rfjThemeAddr (0x80700000) BEFORE RFJ1 (0x80F00000)
+	tpk, err := BuildThemePackTPK1("rhine", map[string][]byte{
+		"theme.json":    []byte(`{"id":"rhine","name":"Rhine"}`),
+		"epconfig.json": []byte(`{"version":1}`),
+	})
+	if err != nil {
+		t.Fatalf("BuildThemePackTPK1 failed: %v", err)
+	}
+	devTPK := newMockFELDevice(0x00166300, 64)
+	SetFELTransportOpener(func() (FELBulkTransport, error) {
+		return devTPK, nil
+	})
+	if err := FlashSpinandViaFELTransport(pkg, FlashOptions{
+		TurboRAM:  true,
+		Preconfig: true,
+		ThemeID:   "rhine",
+		ThemePack: tpk,
+	}, nil); err != nil {
+		t.Fatalf("FlashSpinandViaFELTransport with ThemePack failed: %v", err)
+	}
+	themeIdx, jobIdx := -1, -1
+	for i, a := range devTPK.actions {
+		if a.cmd == awFELWrite && a.addr == rfjThemeAddr && themeIdx < 0 {
+			themeIdx = i
+		}
+		if a.cmd == awFELWrite && a.addr == rfjJobAddr && jobIdx < 0 {
+			jobIdx = i
+		}
+	}
+	if themeIdx < 0 || jobIdx < 0 || themeIdx >= jobIdx {
+		t.Fatalf("expected ThemePack write (0x%08X) before RFJ1 write (0x%08X), got themeIdx=%d jobIdx=%d",
+			rfjThemeAddr, rfjJobAddr, themeIdx, jobIdx)
+	}
+	if !bytes.Equal(devTPK.mem[rfjThemeAddr], tpk) {
+		t.Fatalf("uploaded ThemePack bytes mismatch at 0x%08X", rfjThemeAddr)
+	}
+	rfjUploaded := devTPK.mem[rfjJobAddr]
+	if len(rfjUploaded) != 64 || binary.LittleEndian.Uint32(rfjUploaded[32:36]) != rfjThemeAddr ||
+		binary.LittleEndian.Uint32(rfjUploaded[36:40]) != uint32(len(tpk)) {
+		t.Fatalf("uploaded RFJ1 did not reference ThemePack properly")
+	}
+
 	// Verify DDR failure (0 MiB) is caught cleanly
 	badDev := newMockFELDevice(0x00166300, 0)
 	badClient := NewFELClient(badDev)

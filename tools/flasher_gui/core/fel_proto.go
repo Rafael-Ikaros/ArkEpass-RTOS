@@ -469,6 +469,9 @@ func FlashSpinandViaFELTransport(pkg *FirmwarePackage, opts FlashOptions, cb fun
 	if pkg == nil || !pkg.IsEPU {
 		return errors.New("USB OTG FEL 极速刷机需要完整的 .epu 通用固件包（内置中文 Bootloader）")
 	}
+	if len(opts.ThemePack) > rfjThemeMaxSize {
+		return fmt.Errorf("外置主题包体积超出 7 MiB 限制 (%d B)", len(opts.ThemePack))
+	}
 
 	tStart := time.Now()
 	report(2, "正在通过 USB OTG 连接全志 FEL 设备...", "[OTG FEL] 正在打开 USB OTG FEL 通道...")
@@ -519,9 +522,21 @@ func FlashSpinandViaFELTransport(pkg *FirmwarePackage, opts FlashOptions, cb fun
 		return fmt.Errorf("上传固件包至内存失败: %w", err)
 	}
 
+	if len(opts.ThemePack) > 0 {
+		tid := opts.ThemeID
+		if tid == "" {
+			tid = "custom"
+		}
+		report(44, fmt.Sprintf("正在上传外置主题包 %s (0x80700000)...", tid),
+			fmt.Sprintf("[FEL] 上传外置主题包 %s (%d KiB) -> 0x%08x...", tid, (len(opts.ThemePack)+1023)/1024, rfjThemeAddr))
+		if err := c.Download(rfjThemeAddr, opts.ThemePack, nil); err != nil {
+			return fmt.Errorf("上传外置主题包至内存失败: %w", err)
+		}
+	}
+
 	rfjBytes := BuildRamFlashJob(pkg.Raw, opts)
 	report(46, "正在写入 RFJ1 烧录任务配置 (0x80F00000)...",
-		fmt.Sprintf("[OTG FEL] 写入 RFJ1 任务块 (整片擦除=%v, 预配置=%v)...", opts.FactoryClean, opts.Preconfig))
+		fmt.Sprintf("[OTG FEL] 写入 RFJ1 任务块 (整片擦除=%v, 预配置=%v, 外置主题=%v)...", opts.FactoryClean, opts.Preconfig, len(opts.ThemePack) > 0))
 	if err := c.Download(rfjJobAddr, rfjBytes, nil); err != nil {
 		return fmt.Errorf("写入 RFJ1 任务块失败: %w", err)
 	}
@@ -545,6 +560,9 @@ func FlashSpinandViaFELTransport(pkg *FirmwarePackage, opts FlashOptions, cb fun
 		waitSecs = 8
 	}
 	if opts.Preconfig {
+		waitSecs++
+	}
+	if len(opts.ThemePack) > 0 {
 		waitSecs++
 	}
 	for s := 1; s <= waitSecs; s++ {

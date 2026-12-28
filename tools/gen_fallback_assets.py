@@ -8,7 +8,7 @@ Each external theme pack under assets/theme_packs/{rhine,prts,endfield,starrail,
   - intro.mp4        (one-time theme launch animation, H.264 Constrained Baseline L3.1 yuv420p 30fps)
   - loop.mp4         (seamless standby loop, H.264 Constrained Baseline L3.1 yuv420p 30fps)
   - epconfig.json    (v1 config with intro.enabled=false and transition_in -> easter_egg.jpg)
-  - theme.json       (metadata: id, name, theme_index, easter_egg_name)
+  - theme.json       (full visual spec: id, name, code_tag, colors, splash, nested qs)
 
 Only assets/fallback/prts/{epconfig.json, intro.jpg, pr_glitch.jpg, intro.mp4, loop.mp4} is kept
 for built-in firmware ROMFS to save > 1.0 MiB of SPI-NAND slot space.
@@ -114,6 +114,112 @@ def write_epconfig(
     return p
 
 
+THEME_VISUAL_SPECS = {
+    "rhine": {
+        "code_tag": "RHINE LAB // 01", "is_dark": False, "glass_opa": 245, "border_opa": 255, "tile_style": "light",
+        "primary": "#E8722A", "primary_focus": "#F38943", "warning": "#D18D31", "danger": "#BE5044",
+        "danger_focus": "#D45F53", "success": "#367756", "accent": "#E8722A", "accent_secondary": "#3A6A8C",
+        "neutral": "#D4C9B8", "muted": "#5B554B", "surface": "#FBF8F2", "info": "#3A6A8C",
+        "on_accent": "#FBF8F2", "bg": "#F3EDE2", "text": "#14130F",
+        "splash_bg": "#F3EDE2", "splash_accent": "#E8722A", "splash_text": "#14130F",
+        "qs": {
+            "brand_tag": "RHINE LAB // QUICK START",
+            "intro_lead": "ArkEPass RTOS 已接入莱茵生命终端，以下为设备硬件与存储概况：",
+            "canvas": "#F3EDE2", "card": "#FBF8F2", "card_sub": "#EFE7D8", "border": "#D4C9B8", "track": "#DED5C5",
+            "accent": "#E8722A", "on_accent": "#FFFFFF", "accent_soft": "#F8E3D4",
+            "sec": "#3A6A8C", "on_sec": "#FFFFFF", "sec_soft": "#DCE7EE",
+            "ok": "#367756", "ok_soft": "#DCEBE2", "ink": "#14130F", "muted": "#5B554B",
+            "radius": 0, "stripe_h": 3, "bar_w": 4, "dual_stripe_mode": 0,
+        },
+    },
+    "prts": {
+        "code_tag": "PRTS // TERMINAL", "is_dark": True, "glass_opa": 230, "border_opa": 235, "tile_style": "dark",
+        "primary": "#23ADE5", "primary_focus": "#4BC4F5", "warning": "#FFA11F", "danger": "#C93B3B",
+        "danger_focus": "#E05252", "success": "#31A37B", "accent": "#23ADE5", "accent_secondary": "#FFA11F",
+        "neutral": "#253245", "muted": "#7A8CA5", "surface": "#11161F", "info": "#3F9DFF",
+        "on_accent": "#0A0D13", "bg": "#0A0D13", "text": "#E8EEF6",
+        "splash_bg": "#0A0D13", "splash_accent": "#23ADE5", "splash_text": "#E8EEF6",
+        "qs": {
+            "brand_tag": "PRTS // TERMINAL SETUP",
+            "intro_lead": "PRTS 神经网络终端已就绪，博士，请确认当前硬件与存储概况：",
+            "canvas": "#0A0D13", "card": "#111822", "card_sub": "#16202E", "border": "#26384E", "track": "#1D2B3D",
+            "accent": "#23ADE5", "on_accent": "#0A0D13", "accent_soft": "#112B3B",
+            "sec": "#F0B429", "on_sec": "#0A0D13", "sec_soft": "#2B2414",
+            "ok": "#2ECC71", "ok_soft": "#122E22", "ink": "#E8EEF6", "muted": "#8EA5BC",
+            "radius": 0, "stripe_h": 3, "bar_w": 3, "dual_stripe_mode": 0,
+        },
+    },
+    "endfield": {
+        "code_tag": "ENDFIELD // IND", "is_dark": False, "glass_opa": 244, "border_opa": 255, "tile_style": "light",
+        "primary": "#E0B800", "primary_focus": "#FFE600", "warning": "#D98A00", "danger": "#C93838",
+        "danger_focus": "#E04E4E", "success": "#2E8B57", "accent": "#E0B800", "accent_secondary": "#606670",
+        "neutral": "#C8CDD5", "muted": "#606670", "surface": "#F7F8FA", "info": "#606670",
+        "on_accent": "#141518", "bg": "#ECEEF1", "text": "#141518",
+        "splash_bg": "#ECEEF1", "splash_accent": "#E0B800", "splash_text": "#141518",
+        "qs": {
+            "brand_tag": "ENDFIELD // PROTOCOL INIT",
+            "intro_lead": "塔卫二 AIC 协议终端初始化完成，管理员，以下为设备概况：",
+            "canvas": "#ECEEF1", "card": "#FFFFFF", "card_sub": "#F3F5F8", "border": "#C5CCD6", "track": "#D5DBE3",
+            "accent": "#E0B800", "on_accent": "#141518", "accent_soft": "#FAF1C8",
+            "sec": "#1E222A", "on_sec": "#FFFFFF", "sec_soft": "#E2E6EC",
+            "ok": "#2B8A57", "ok_soft": "#DDF2E6", "ink": "#141518", "muted": "#58606B",
+            "radius": 0, "stripe_h": 4, "bar_w": 4, "dual_stripe_mode": 1,
+        },
+    },
+    "starrail": {
+        "code_tag": "ASTRAL EXPRESS // 03", "is_dark": True, "glass_opa": 232, "border_opa": 240, "tile_style": "dark",
+        "primary": "#E6C775", "primary_focus": "#F5DC96", "warning": "#E8A848", "danger": "#D64B5A",
+        "danger_focus": "#EB6574", "success": "#4EC496", "accent": "#E6C775", "accent_secondary": "#8EC5FC",
+        "neutral": "#2A3658", "muted": "#91A0BE", "surface": "#151D38", "info": "#8EC5FC",
+        "on_accent": "#0D1326", "bg": "#0D1326", "text": "#F6EED8",
+        "splash_bg": "#0D1326", "splash_accent": "#E6C775", "splash_text": "#F6EED8",
+        "qs": {
+            "brand_tag": "ASTRAL EXPRESS // GUIDE",
+            "intro_lead": "星穹列车跃迁终端已联机，开拓者，请查收当前设备概况：",
+            "canvas": "#0D1326", "card": "#151E38", "card_sub": "#1B2747", "border": "#3B4D75", "track": "#253459",
+            "accent": "#E6C775", "on_accent": "#0D1326", "accent_soft": "#2B2622",
+            "sec": "#7EB8FF", "on_sec": "#0D1326", "sec_soft": "#19294A",
+            "ok": "#4AD295", "ok_soft": "#14332C", "ink": "#F6EED8", "muted": "#A6B4CE",
+            "radius": 6, "stripe_h": 2, "bar_w": 3, "dual_stripe_mode": 0,
+        },
+    },
+    "zzz": {
+        "code_tag": "NEW ERIDU // PROXY", "is_dark": True, "glass_opa": 236, "border_opa": 245, "tile_style": "dark",
+        "primary": "#C8F900", "primary_focus": "#DBFF4D", "warning": "#FF5A1F", "danger": "#F03E3E",
+        "danger_focus": "#FF5C5C", "success": "#5CE65C", "accent": "#C8F900", "accent_secondary": "#FF5A1F",
+        "neutral": "#353942", "muted": "#8F96A3", "surface": "#1D1F24", "info": "#FF5A1F",
+        "on_accent": "#141518", "bg": "#141518", "text": "#F6F8F4",
+        "splash_bg": "#141518", "splash_accent": "#C8F900", "splash_text": "#F6F8F4",
+        "qs": {
+            "brand_tag": "H.D.D. // PROXY SETUP",
+            "intro_lead": "绳网 H.D.D. 系统接入成功，绳匠，当前终端硬件与存储状态：",
+            "canvas": "#141518", "card": "#1D1F24", "card_sub": "#262930", "border": "#3D424D", "track": "#2D313A",
+            "accent": "#C8F900", "on_accent": "#141518", "accent_soft": "#283012",
+            "sec": "#FF5E1A", "on_sec": "#141518", "sec_soft": "#331D14",
+            "ok": "#58E874", "ok_soft": "#18301E", "ink": "#F6F8F4", "muted": "#9DA3AC",
+            "radius": 4, "stripe_h": 4, "bar_w": 4, "dual_stripe_mode": 2,
+        },
+    },
+    "genshin": {
+        "code_tag": "TEYVAT // ARCHIVE", "is_dark": False, "glass_opa": 246, "border_opa": 255, "tile_style": "light",
+        "primary": "#B89862", "primary_focus": "#CEAF78", "warning": "#C48A3B", "danger": "#B84A4A",
+        "danger_focus": "#D06060", "success": "#4E8A6D", "accent": "#B89862", "accent_secondary": "#7A89A6",
+        "neutral": "#D8D1C4", "muted": "#7A89A6", "surface": "#FCFBF7", "info": "#7A89A6",
+        "on_accent": "#FCFBF7", "bg": "#F5F3EE", "text": "#38342E",
+        "splash_bg": "#F5F3EE", "splash_accent": "#B89862", "splash_text": "#38342E",
+        "qs": {
+            "brand_tag": "TEYVAT // TRAVELER GUIDE",
+            "intro_lead": "提瓦特星海链路已建立，旅行者，请查阅当前设备与存储概况：",
+            "canvas": "#F5F3EE", "card": "#FFFEFA", "card_sub": "#EFECE3", "border": "#D5CBB6", "track": "#E2DACB",
+            "accent": "#B89862", "on_accent": "#FFFFFF", "accent_soft": "#EFE6D3",
+            "sec": "#4C8875", "on_sec": "#FFFFFF", "sec_soft": "#DFEEE8",
+            "ok": "#3D8065", "ok_soft": "#DFEEE7", "ink": "#38342E", "muted": "#787062",
+            "radius": 8, "stripe_h": 2, "bar_w": 3, "dual_stripe_mode": 0,
+        },
+    },
+}
+
+
 def write_theme_meta(
     out_dir: Path,
     theme_id: str,
@@ -122,13 +228,18 @@ def write_theme_meta(
     egg_name: str,
     launch_duration_ms: int = 9600,
 ) -> Path:
+    del theme_index  # Themes are identified by string id, not hardcoded index
+    vis = THEME_VISUAL_SPECS.get(theme_id, {})
     meta = {
         "id": theme_id,
         "name": name,
-        "theme_index": theme_index,
+        "code_tag": vis.get("code_tag", theme_id.upper()),
         "easter_egg_name": egg_name,
         "launch_duration_ms": launch_duration_ms,
     }
+    for k, v in vis.items():
+        if k != "code_tag":
+            meta[k] = v
     p = out_dir / "theme.json"
     p.write_text(json.dumps(meta, ensure_ascii=False, indent=4) + "\n", encoding="utf-8")
     return p

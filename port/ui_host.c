@@ -629,24 +629,9 @@ static void ui_task_entry(void *arg)
          cfg->onboarding_done == 1U &&
          cfg->boot_app == EPASS_BOOT_APP_NONE &&
          (cfg->migration_flags & SYSCFG_MIG_V150_CEREMONY) == 0U);
-    if (pending_ota_ceremony && cfg->ui_theme != 1U) {
-        const char *tid = ui_theme_id((int)cfg->ui_theme);
-        if (tid && tid[0]) {
-            char p_nand[96], p_sd[96];
-            FILINFO fno_n, fno_s;
-            snprintf(p_nand, sizeof(p_nand), "1:/themes/%s/epconfig.json", tid);
-            snprintf(p_sd, sizeof(p_sd), "0:/themes/%s/epconfig.json", tid);
-            bool has_nand = (f_stat(p_nand, &fno_n) == FR_OK) && !(fno_n.fattrib & AM_DIR);
-            bool has_sd   = (f_stat(p_sd, &fno_s) == FR_OK) && !(fno_s.fattrib & AM_DIR);
-            if (!has_nand && !has_sd) {
-                cfg->ui_theme = 1U;
-                printf("[ui] Migrated legacy ui_theme -> 1 (PRTS) because external pack '%s' is absent\n", tid);
-                (void)vfs_save_syscfg();
-            }
-        }
-    }
 #endif
-    ui_theme_apply(cfg ? (int)cfg->ui_theme : 0);
+    ui_theme_refresh_list();
+    (void)ui_theme_apply_by_id(syscfg_get_active_theme(cfg));
     ui_services_init();
     filemanager_init(&g_apps);
 
@@ -765,12 +750,13 @@ static void ui_task_entry(void *arg)
 
 #ifndef EPASS_BIGSCREEN_LITE
     if (pending_ota_ceremony) {
-        extern void epass_play_theme_launch_anim(uint8_t theme_id);
+        extern void epass_play_theme_launch_anim_by_id(const char *theme_id);
+        const char *active_tid = syscfg_get_active_theme(cfg);
         cfg->migration_flags |= SYSCFG_MIG_V150_CEREMONY;
         cfg->first_boot_anim_done = 1U;
         (void)vfs_save_syscfg();
-        printf("[ui] OTA upgrade one-time startup ceremony (theme=%u)\n", (unsigned)cfg->ui_theme);
-        epass_play_theme_launch_anim(cfg->ui_theme);
+        printf("[ui] OTA upgrade one-time startup ceremony (theme=%s)\n", active_tid);
+        epass_play_theme_launch_anim_by_id(active_tid);
     }
 #endif
 

@@ -6,7 +6,7 @@
 #include "bsp_lradc.h"
 
 typedef struct {
-    int         theme;           /* -1 = keep existing syscfg, 0..5 = override */
+    const char *theme;           /* NULL = keep existing syscfg, or theme id ("rhine"/"prts"/...) / numeric idx */
     int         boot_style;      /* -1 = keep existing syscfg, 0 or 1 */
     bool        fel_first_boot;  /* Reset onboarding_done=0, first_boot_anim_done=0, hw_configured=1 */
     bool        ota_upgrade_boot; /* Simulate OTA upgrade to v1.5.0 (one-time startup ceremony) */
