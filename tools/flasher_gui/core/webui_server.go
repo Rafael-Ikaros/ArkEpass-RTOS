@@ -2559,6 +2559,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		resp := map[string]any{
 			"app_version":  DisplayAppVersion(),
 			"platform":     caps.Platform,
+			"mobile_mode":  a.mobileMode || caps.Mobile,
 			"capabilities": caps,
 			"busy":         a.busy,
 			"is_admin":     a.isAdmin,

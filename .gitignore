@@ -20,6 +20,10 @@ Thumbs.db
 .vscode/
 .idea/
 
+# Node / Frontend dependencies
+node_modules/
+tools/flasher_gui/frontend/node_modules/
+
 # Local Antigravity <-> Gemini Web Bridge queue
 .agent-bridge/
 AGENTS.md

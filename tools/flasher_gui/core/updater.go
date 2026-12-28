@@ -191,6 +191,7 @@ type UpdateSnapshot struct {
 	ToolboxLatest       ToolboxUpdateInfo     `json:"toolbox_latest"`
 	AndroidUpdateAvail  bool                  `json:"android_update_available"`
 	AndroidLatest       AndroidUpdateInfo     `json:"android_latest"`
+	AppUpdateAvail      bool                  `json:"app_update_available"`
 	AndroidCached       bool                  `json:"android_cached"`
 	AndroidCachedSize   int64                 `json:"android_cached_size,omitempty"`
 	FirmwareLatestVer   string                `json:"firmware_latest_version"`
@@ -1847,6 +1848,11 @@ func (m *UpdateManager) SnapshotWithOptions(localAppVer string, ota OTAStatusInf
 			if lv := ParseSemVer(localAppVer); !lv.Valid || CompareSemVer(m.manifest.Android.Version, localAppVer) > 0 {
 				snap.AndroidUpdateAvail = true
 			}
+		}
+		if mobileMode {
+			snap.AppUpdateAvail = snap.AndroidUpdateAvail
+		} else {
+			snap.AppUpdateAvail = snap.ToolboxUpdateAvail
 		}
 		if m.manifest.Android.URL != "" {
 			snap.AndroidCached, snap.AndroidCachedSize = m.checkAndroidAPKCacheLocked(m.manifest.Android)
