@@ -8,6 +8,7 @@ import (
 	"hash/crc32"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -154,7 +155,31 @@ func (f *fakeAndroidBulk) ReadBulk(maxLen int32, timeoutMs int32) ([]byte, error
 	return out, nil
 }
 
+func preserveEnv(t *testing.T) {
+	t.Helper()
+	keys := []string{"HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "TMPDIR"}
+	type saved struct {
+		val string
+		ok  bool
+	}
+	orig := make(map[string]saved, len(keys))
+	for _, k := range keys {
+		v, ok := os.LookupEnv(k)
+		orig[k] = saved{val: v, ok: ok}
+	}
+	t.Cleanup(func() {
+		for _, k := range keys {
+			if s := orig[k]; s.ok {
+				_ = os.Setenv(k, s.val)
+			} else {
+				_ = os.Unsetenv(k)
+			}
+		}
+	})
+}
+
 func TestMobileServerAndBulkBridge(t *testing.T) {
+	preserveEnv(t)
 	fake := &fakeAndroidBulk{connected: true}
 	tmpDir := t.TempDir()
 
@@ -290,6 +315,7 @@ func TestMobileServerAndBulkBridge(t *testing.T) {
 }
 
 func TestSetAppVersionAndMobileModeState(t *testing.T) {
+	preserveEnv(t)
 	origVer := core.AppVersion
 	defer func() { core.AppVersion = origVer }()
 
