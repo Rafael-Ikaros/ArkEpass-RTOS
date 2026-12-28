@@ -19,7 +19,7 @@
 关键固定物理地址（`include/epass_fw_header.h`）：
 - `0x80003F00`：`EPASS_BOOT_HANDOFF_ADDR`（64 B `EPBH`，位于 MMU L1 页表 `0x80004000` 之下，SPL 写入、FreeRTOS 读取）
 - `0x80008000`：`EPASS_FW_LOAD_ADDR`（主固件加载与入口；亦为 RAM 线刷 `.epu` 缓存区）
-- `0x80F00000`：`EPASS_RAMFLASH_JOB_ADDR`（64 B `RFJ1` RAM 辅助 FEL 烧录作业描述符）
+- `0x80F00000`：`EPASS_RAMFLASH_JOB_ADDR`（64 B `RFJ1` RAM 辅助 FEL 烧录作业描述符；字节偏移 `[24..29]` 依次为 `board_rev`、`screen_type`、`swap_br`、`boot_mode`、`brightness`、`ui_theme`（`0..5` 对应 6 套官方主题，`0xFF` 保持默认），末尾 `[60..63]` 为 IEEE CRC32）
 - `0x81008000`：`EPASS_BL_LOAD_ADDR`（Stage-1.5 独立中文 Bootloader 加载与入口）
 
 ---
@@ -63,8 +63,10 @@ Allwinner BROM
 > [!NOTE]
 > **DEBE 末行 1px 白线硬件规避（Issue #22）**：F1C100s/F1C200s DEBE 硅片在扫描帧末行（正装 `y=h-1` / 倒装 BOE `y=0`）时，会将行末像素（`x=w-1`）复制到整行。`bsp/suniv/bsp_disp.h` 提供 `bsp_disp_pin_debe_lastline_argb32()`，同时将 `(w-1, 0)` 与 `(w-1, h-1)` 钉为不透明纯黑 `0xFF000000U` 并执行 ARM926 D-Cache MVA Clean，已全面接入 Layer 1、Layer 2 与 `game_platform_rtos.c` ARGB8888 路径（并由 `test_debe_pin_lastline_argb32` 覆盖）。
 
-### Cedrus VE 硬解与 `SDROT`
+### Cedrus VE 硬解、`SDROT` 与精简屏驱
 - `bsp/suniv/bsp_cedrus.c` 驱动 F1C Video Engine，支持 H.264 切片硬解、VE `0x501` 1/2 降采样与 `SDROT` 硬件旋转，支撑 360×640 @ 60 FPS 干员循环、USB 投屏及 B0.1 1080p RTSPS 实时解码。
+- 已清理废弃屏驱，当前仅保留手持 4 款（`0=laowu`、`1=hsd`、`2=boe`、`5=hg4274`）与 10 寸 B0.1（`6=lcd10`），由 `DefaultSwapBRForScreen()` 自动确定 `swap_br`（`laowu`/`lcd10` 为 `1`，其余为 `0`）。
+- TWI0 裸机驱动（`bsp/suniv/bsp_i2c.{h,c}`，PD0 SCK / PD12 SDA）新增联合写后重发起始读接口 `bsp_i2c0_write_read()`，支持 `NT3H2111`（`0x55`）Block 0 探测与 16 B 分页回读校验；NDEF 编解码器与预览应用位于 `port/epass_apps/nt3h_ndef.{h,c}` 及 `nfc_wallet_rtos.c`。
 
 ---
 
@@ -115,27 +117,32 @@ Bulk OUT `0x02` / Bulk IN `0x81`，实现于 `port/usb_epm_responder.c`、`tools
 - **`fido_passvault.{h,c}`**：独立 64 组离线账户密码库（`1:/fido/passvault.bin`，`EPPW` v1，本地密钥由主库 `master_seed` + 16B UID 经 HKDF 派生）；支持管道 TXT 与 Chrome/Edge/Bitwarden CSV 批量解析，以及不绑本机 UID 的跨设备 Argon2id 加密备份 `passvault.enc`（`EPPB` v2，向后兼容读取 v1 PBKDF2 备份）。
 - **`fido_ctap.{h,c}`**：CTAPHID 分帧重组、`KEEPALIVE(UPNEEDED)` 保活、CTAP2.1（`GetInfo`、`ClientPIN`、`MakeCredential`、`GetAssertion`、`GetNextAssertion`、`hmac-secret`、`credProtect`、`CredentialManagement 0x0A/0x41`、`Reset`、`Selection`）与 `U2F_V2` 完整状态机。
 
-### 云端商店扩展包与客户端分页接口（`tools/flasher_gui/core/`）
+### 跨平台工具箱前端、云端商店扩展包与分页接口（`tools/flasher_gui/`）
+- **Vue 3 + TypeScript + Vite 单文件前端（`tools/flasher_gui/frontend/`）**：通过 `vite-plugin-singlefile` 编译为单一零外链静态文件 `tools/flasher_gui/core/webui/index.html` 供 Go `//go:embed` 嵌入，统一服务 Windows / Linux 桌面端与 Android WebView（`?mobile=1` 与后端 `mobile_mode` 自动分流）；新增 `/api/themes/{list,install,apply}` 6 主题管理、`/api/files/thumb` 64 项 LRU 缩略图缓存及 `EPMFileEntry` 中文元数据丰富化。
 - **`store-apps` `data_packs` 架构**：`index.json` 中每个应用条目支持可选 `data_packs` 数组（区分默认必装基础包与按需勾选扩展包，如 `lilith_pet` 的 13 套主题穿搭），客户端按依赖递归下载、校验 SHA-256 并向用户提示目标存储盘空间。
 - **干员素材库真分页与限流**：`cloud_store.go` 提供 `SnapshotLite`（移除 `/api/state` 心跳中的全量 1,180 条干员数组，改为 `operators_rev` / `installed_ops_sig` 修订号驱动）、`QueryOperatorsPage` 与 6 路预览图并发信号量 + 同 ID 单飞去重；`webui_server.go` 暴露 `GET /api/store/operators/page?kind=&faction=&q=&page=&page_size=` 并将预览图缓存头设为 `Cache-Control: public, max-age=86400`。
 
 ---
 
-## 5. 双固件边界与本地构建
+## 5. 双固件边界、PC 模拟器与本地构建
 
 | 特性 | 标准版 (`LITE=OFF`) | 精简版 (`LITE=ON`) |
 | --- | --- | --- |
-| 内置应用 | `quick_start`、`system_maintenance`、`fido_key`（3 款） | `bambu_panel`、`usb_cast`、`system_maintenance`（3 款） |
+| 内置应用 | `quick_start`、`system_maintenance`、`fido_key`、`nfc_wallet`（4 款） | `bambu_panel`、`usb_cast`、`system_maintenance`（3 款） |
 | PRTS / MicroPython | 启用 | 裁剪 |
 | `.epapp` 动态应用 | 启用（上限 `32`） | 裁剪 |
 | 主界面按键锁 | 启用 | 裁剪（无物理按键） |
 
 ```bash
-# 1. 宿主单元测试（17 项 ctest，含 test_fido_key 10 组 FIDO2/Argon2id/PassVault/安全锁单测）
+# 1. 宿主单元测试（18 项 ctest，含 test_fido_key 与 test_nt3h_ndef）
 cmake -S . -B build-host -G Ninja -DEPASS_BUILD_HOST_TESTS=ON
 cmake --build build-host -j && ctest --test-dir build-host --output-on-failure
 
-# 2. 双版本 ARM 固件编译
+# 2. 原生 PC 模拟器（sim/，SDL2 + FFmpeg + LVGL 9，支持 --script 自动化截屏）
+cmake -S . -B build-sim -G Ninja -DEPASS_BUILD_SIMULATOR=ON
+cmake --build build-sim -j && ./build-sim/arkepass-sim
+
+# 3. 双版本 ARM 固件编译
 cmake -S . -B build-arm -G Ninja -DCMAKE_TOOLCHAIN_FILE=toolchain-arm-suniv.cmake -DEPASS_BIGSCREEN_LITE=OFF
 cmake --build build-arm -j
 
