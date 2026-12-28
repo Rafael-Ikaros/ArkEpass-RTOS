@@ -154,7 +154,7 @@ onBeforeUnmount(() => {
         <img class="brand-logo" :src="'/logo.png'" alt="ArkEPass" />
         <div>
           <div class="brand-title">EP设备管理器</div>
-          <div class="brand-ver">{{ state?.app_version || 'v1.4.1' }}</div>
+          <div class="brand-ver">{{ state?.app_version || 'v1.5.0' }}</div>
         </div>
       </div>
 

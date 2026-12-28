@@ -47,7 +47,7 @@ onBeforeUnmount(() => {
       <div class="rhine-bar-top"></div>
       <div class="rhine-hdr">
         <span>HARNESS OS // TOOLBOX</span>
-        <span>v1.4.1</span>
+        <span>v1.5.0</span>
       </div>
       <div class="rhine-emblem">
         <svg width="116" height="44" viewBox="0 0 116 44" fill="none" aria-hidden="true">

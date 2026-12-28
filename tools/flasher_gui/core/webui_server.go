@@ -3425,6 +3425,38 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 	})
 
 	mux.HandleFunc("/api/remote/screenshot", func(w http.ResponseWriter, r *http.Request) {
+		if a.appStore != nil {
+			_, dev, _, _, _ := a.appStore.Snapshot()
+			if dev.Connected {
+				var bmpData []byte
+				epmErr := a.appStore.withClient(func(c *EPMClient) error {
+					out, err := c.ExecCommandTimeout("screenshot 1:/screenshot.bmp", 15000)
+					if err != nil {
+						return err
+					}
+					if !strings.Contains(strings.ToUpper(out), "OK") {
+						return fmt.Errorf("screenshot cmd failed: %s", strings.TrimSpace(out))
+					}
+					data, err := c.GetFile("screenshot.bmp")
+					_ = c.DeletePath("screenshot.bmp")
+					if err != nil {
+						return err
+					}
+					if len(data) <= 54 || data[0] != 'B' || data[1] != 'M' {
+						return fmt.Errorf("invalid bmp screenshot (%d bytes)", len(data))
+					}
+					bmpData = data
+					return nil
+				})
+				if epmErr == nil && len(bmpData) > 54 {
+					w.Header().Set("Content-Type", "image/bmp")
+					w.Header().Set("Cache-Control", "no-store")
+					_, _ = w.Write(bmpData)
+					return
+				}
+			}
+		}
+
 		ip := a.getTargetIP()
 		cli := deviceHTTPClient(15 * time.Second)
 		resp, err := cli.Get("http://" + ip + "/api/screenshot")

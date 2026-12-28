@@ -2,6 +2,38 @@
 
 本项目遵循语义化版本号规则，从 **`1.0.0`** 起依次递增发布。GitHub Actions 会自动识别本文件顶部最新版本号与对应日志内容并发布正式版 GitHub Release。
 
+## [1.5.0] - 2026-12-28
+
+### 新增特性
+- **6 套官方定制主题与电影级首次启动仪式**：
+  - 完整内置 **莱茵生命 (`rhine`)**、**明日方舟 PRTS (`prts`，1:1 复刻 `BV1Gx4y1V747` 三段徽标与空心转实心字体)**、**明日方舟：终末地 (`endfield`)**、**崩坏：星穹铁道 (`starrail`)**、**绝区零 (`zzz`)**、**原神 (`genshin`)** 6 套独立主题体系；
+  - 每套主题均配有官方透明开机 Logo（Alpha 混合渲染）、FEL 全新刷机后独享的 **9.6 秒启动仪式动画**、日常开机 **1.2 秒快速过渡微动画**、动态待机循环，以及 **6 套对应主题风格的「快速上手」新手教程**；
+  - `RFJ1` 刷机协议扩展 `ui_theme` 预置字节（`buf[29]`），支持在 FEL 刷机时直接写入出厂主题，亦可通过桌面工具箱 / WebUSB / Android 端一键热推主题包至 `1:/themes/<id>/` 或即时切换。
+- **NT3H2111 NFC 标签卡包（预览版）**：
+  - 全志 F1C200s TWI0 裸机驱动新增联合写后重发起始读接口 `bsp_i2c0_write_read()`，带 2 ms 超时保护且缺芯绝不卡死总线；
+  - 新增纯 C 主机可测 Type-2 NDEF 编解码器 `port/epass_apps/nt3h_ndef.{h,c}`（完整支持 URI 前缀压缩、UTF-8 Text、Wi-Fi WSC WPA2/Open 凭证编码、回读解码校验与 `1:/nfc/cards.json` 解析，并由 `test_nt3h_ndef` 覆盖）；
+  - 标准版内置核心应用扩展至 **4 款**，新增 **`nfc_wallet`（NFC 卡包）**：硬件未焊接 `NT3H2111`（`0x55`）时无缝进入 **880 B 模拟预览模式**，待新板焊芯后零改动自动识别真实 UID 与 EEPROM 写入校验（仅支持 Type-2 NDEF 标签，不支持加密门禁卡或银行卡模拟）。
+- **原生 PC 模拟器（`sim/` + `tools/run_simulator.ps1`）**：
+  - 基于 **SDL2 + FFmpeg + LVGL 9** 实现免真机原生 PC 模拟器（`build-sim/arkepass-sim`），支持 6 套主题、FEL 首次启动仪式、4 款内置应用预览及 `--script`（含 `app:<slug>`、`theme:<id>`、`shot:<path>`）自动化截屏验收。
+
+### 界面与客户端重构
+- **Vue 3 + TypeScript + Vite 全新桌面工具箱（Windows / Linux）**：
+  - 使用 Vue 3 + TypeScript + `vite-plugin-singlefile` 彻底重写 `tools/flasher_gui/frontend/`，单文件产物瘦身 **51%+**（`148.5 KB`，gzip `50.3 KB`），采用统一的 **莱茵生命浅色图纸风 / PRTS 深色战术终端风** 双工业主题与可跳过双风格开场动画；
+  - 固件刷机页收口为极简 3 步向导（在线拉取最新标准版固件、自动反色与 6 主题 RFJ1 预选、一键 FEL / OTA / TF 写卡），新增「主题外观」一键推送管理页，CI 工作流同步自动执行 `npm ci && npm run build`。
+- **GitHub Pages WebUSB 在线控制台 (`web/`) 全面重构**：
+  - 对标克制工业美学重做为莱茵浅色 / PRTS 深色双主题与 PC / 手机双端自适应布局，支持**一键在线拉取最新标准版固件**直刷 A/B OTA 或 WebUSB FEL、6 主题预选与推送，并修复含空格 Wi-Fi SSID/密码转义引用。
+- **设备文件管理中文名与实时缩略图预览**：
+  - 桌面端、Android 端与 WebUSB 网页端浏览 `assets` / `apps` / `themes` / `dispimg` 时，自动解析并展示干员/应用/主题的中文名、简介与真实缩略图（Go 后端内置 60s 元数据缓存 + 64 项 LRU 缩略图缓存 `/api/files/thumb`）。
+- **Android 配套端（EP设备管理器）精简与版本修复**：
+  - 聚焦日常随身管理（OTG EPM / Wi-Fi、6 套主题、干员/应用/缩略图文件管理与标准版免拆机 A/B OTA），彻底移除 Android FEL（含 `UsbFelManager.kt` 与 `7994:61416` USB 过滤）与大屏 Lite 固件展示；
+  - 启动时自动读取已安装 APK 真实 `PackageInfo.versionName` 注入 Go 后端并严格按 `app_update_available === true` 渲染横幅，彻底根治虚假 APK 更新提示，补齐硬件返回键与主题包入口。
+
+### 修复与优化
+- **HG4274 Bootloader → RTOS 无闪烁热接管**：在 `bsp/suniv/bsp_disp.c` 中新增 `live_hg4274` 实时扫描接管，命中 Bootloader 已点亮的 `360×640 @ 21 MHz` TCON0 状态时原子静默旧 DEBE 图层并免重跑 `g6_run_init_seq()`，消除跳转时的 ~330 ms 黑屏闪烁。
+- **屏驱精简与自动反色**：彻底移除废弃屏驱 `boe_035` / `hsd_nv3052`，手持通行证收敛为 4 款真实屏幕（`laowu` / `hsd` / `boe` / `hg4274`）外加桌面端 10 寸 `lcd10`，由系统自动匹配红蓝反色。
+- **Bootloader 瘦身与运行稳定性**：独立中文 Bootloader 瘦身至 `261 KB`；解耦 OTA 自动确认与用户素材错误；修复蓝屏闪帧与卡入场动画并发竞争；异常素材日志统一写入 `1:/log/asset.log`；开机底部文字统一为 `Power By Ikaros` 并清理旧版 `Momo` 残留。
+- **面向新手重写官方文档**：全面重写 `docs/wiki/Home.md`、`docs/wiki/User-Manual.md`、`tools/flash_kit/FLASH_GUIDE.md`、`README.md` 并对齐 `docs/wiki/Developer-Architecture.md`。
+
 ## [1.4.1] - 2026-12-27
 
 ### 新增特性

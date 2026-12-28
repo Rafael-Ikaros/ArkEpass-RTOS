@@ -46,7 +46,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 1
-        versionName = (project.findProperty("appVersionName") as String?) ?: "1.4.1"
+        versionName = (project.findProperty("appVersionName") as String?) ?: "1.5.0"
 
         ndk {
             abiFilters += abiFilterList

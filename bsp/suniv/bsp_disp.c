@@ -1162,6 +1162,48 @@ int bsp_disp_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
         return 0;
     }
 
+    /* Live scanout handover for HG4274 (GC9503):
+     * If Bootloader already initialized HG4274 @ 360x640 (21 MHz = PLL_VIDEO 336 MHz / 16),
+     * preserve live TCON0 & GC9503 panel state to eliminate the ~330 ms black-screen blink. */
+    bool live_hg4274 =
+        is_hg4274 &&
+        (REG32(CCU_BUS_CLK_GATING1) & (BIT(4) | BIT(12))) == (BIT(4) | BIT(12)) &&
+        (REG32(TCON_GCTL) & BIT(31)) != 0U &&
+        (REG32(TCON0_CTL) & BIT(31)) != 0U &&
+        REG32(TCON0_BASIC0) == ((359U << 16) | 639U) &&
+        REG32(TCON0_DCLK) == ((0xFUL << 28) | 16U) &&
+        (REG32(CCU_PLL_VIDEO_CTRL) & 0x00007F0FUL) == ((13UL << 8) | 0UL);
+
+    if (live_hg4274) {
+        s_panel_w = 360U;
+        s_panel_h = 640U;
+        s_yflip = true;
+        bsp_dram_qos_set_for_panel(s_panel_w);
+        memset(s_layers, 0, sizeof(s_layers));
+
+        /* Quiet existing DEBE layers atomically at VBlank without resetting TCON0 or GC9503 */
+        REG32(DEBE_REGBUFFCTL) = BIT(1);
+        REG32(DEBE_MODCTL) = BIT(0) | BIT(1);
+        REG32(DEBE_BACKCOLOR) = 0x00000000UL;
+        REG32(DEBE_DISSIZE) = ((640U - 1U) << 16) | (360U - 1U);
+        REG32(DEBE_REGBUFFCTL) = BIT(1) | BIT(0);
+        bsp_mdelay(20);
+
+        for (uint32_t i = 0; i < 256U; i++) {
+            uint32_t c = 0xFF000000UL | (i << 16) | (i << 8) | i;
+            s_palette[i] = c;
+            REG32(DEBE_LAY_PALETTE(i)) = c;
+        }
+        REG32(TCON_FRM_CTL) = 0U;
+        bsp_disp_set_swap_br(swap_br);
+
+        s_vsync_count = 0;
+        bsp_intc_register(SUNIV_IRQ_TCON0, tcon0_vsync_isr, NULL);
+        bsp_intc_enable(SUNIV_IRQ_TCON0);
+        REG32(TCON_GINT0) = BIT(31);
+        return 0;
+    }
+
     /* 1. For B0.1 SSD2828 cold/full init, ensure TCON0 is OFF & RGB lines tristated BEFORE
      *    resetting SSD2828 so DSI PLL locks cleanly with zero spurious PCLK transitions
      *    (exact U-Boot 0015 -> 0007/0023 sequence).
