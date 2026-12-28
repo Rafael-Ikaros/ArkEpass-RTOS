@@ -353,7 +353,7 @@ static void render_page(qs_ctx_t *ctx)
 
         lv_obj_t *c2 = make_panel(ctx->body, cw, 14, 12, RL_CARD_SUB, RL_BORDER, RL_STEEL);
         add_section_head(c2, UI_ICON_BOLT, "核心特性", RL_STEEL, cw - 28 * sc);
-        add_lbl(c2, "秒级冷启动、60FPS 干员硬解播放、三套官方视觉主题，以及免拆机 A/B 安全升级。",
+        add_lbl(c2, "秒级冷启动、60FPS 干员硬解播放、六套官方视觉主题，以及免拆机 A/B 安全升级。",
                 qs_fbody(13), RL_MUTED, cw - 28 * sc);
 
         lv_label_set_text(ctx->footer_lbl, "KEY2 下一页   |   KEY4 跳过向导");

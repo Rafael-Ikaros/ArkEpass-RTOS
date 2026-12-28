@@ -41,6 +41,7 @@ static uint32_t        s_comp_argb[SIM_W * SIM_H];
 static atomic_uint     s_vsync_count = 0;
 
 static bool            s_headless = false;
+static bool            s_has_presented_frame = false;
 static SDL_Window     *s_win = NULL;
 static SDL_Renderer   *s_ren = NULL;
 static SDL_Texture    *s_tex = NULL;
@@ -165,6 +166,7 @@ static void update_window_title(void)
 int sim_disp_start(bool headless, const char *record_path)
 {
     s_headless = headless;
+    s_has_presented_frame = false;
     memset(s_layers, 0, sizeof(s_layers));
     memset(s_video_rgba, 0, sizeof(s_video_rgba));
     memset(s_comp_rgb24, 0, sizeof(s_comp_rgb24));
@@ -278,7 +280,15 @@ void sim_disp_compose_and_present(void)
 {
     pthread_mutex_lock(&s_disp_mtx);
     compose_frame_locked();
-    if (s_rec_pipe) {
+    if (!s_has_presented_frame) {
+        for (size_t i = 0; i < sizeof(s_comp_rgb24); i += 64U) {
+            if (s_comp_rgb24[i] != 0U) {
+                s_has_presented_frame = true;
+                break;
+            }
+        }
+    }
+    if (s_rec_pipe && s_has_presented_frame) {
         (void)fwrite(s_comp_rgb24, 1, sizeof(s_comp_rgb24), s_rec_pipe);
     }
     if (!s_headless && s_tex && s_ren) {

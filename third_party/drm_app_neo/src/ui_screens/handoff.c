@@ -219,5 +219,10 @@ lv_obj_t *hf_logo(lv_obj_t *parent, int x, int y, int width)
     lv_image_set_pivot(img, 0, 0);
     lv_image_set_scale(img, width * LV_SCALE_NONE / 180);
     lv_obj_set_pos(img, S(x), S(y));
+    const ui_theme_preset_t *th = ui_theme_current_preset();
+    if (th && !th->is_dark) {
+        lv_obj_set_style_image_recolor(img, ui_color(UI_C_TEXT), 0);
+        lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
+    }
     return img;
 }
