@@ -5,9 +5,7 @@
     "description": "原神主题高清待机空素材",
     "screen": "360x640",
     "intro": {
-        "enabled": true,
-        "file": "quick_intro.mp4",
-        "duration": 1200000
+        "enabled": false
     },
     "loop": {
         "file": "loop.mp4"

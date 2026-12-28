@@ -7,11 +7,11 @@ extern "C" {
 #endif
 
 #ifndef CLOCK_REALTIME
-#define CLOCK_REALTIME 0
+#define CLOCK_REALTIME ((clockid_t) 1)
 #endif
 
 #ifndef CLOCK_MONOTONIC
-#define CLOCK_MONOTONIC 1
+#define CLOCK_MONOTONIC ((clockid_t) 4)
 #endif
 
 #ifndef TIMER_ABSTIME

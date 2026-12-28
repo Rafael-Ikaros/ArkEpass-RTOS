@@ -263,6 +263,9 @@ int pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex,
         return ETIMEDOUT;
     }
     uint64_t diff_ms = (target_us - now_us + 999ULL) / 1000ULL;
+    if (diff_ms > 0x7FFFFFFFULL) {
+        return cond_wait_ticks(cond, mutex, portMAX_DELAY);
+    }
     return cond_wait_ticks(cond, mutex, pdMS_TO_TICKS((uint32_t)diff_ms));
 }
 

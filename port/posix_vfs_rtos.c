@@ -487,6 +487,8 @@ int _gettimeofday(struct timeval *tv, void *tz)
     return 0;
 }
 
+_Static_assert(CLOCK_MONOTONIC != CLOCK_REALTIME, "CLOCK_MONOTONIC must differ from CLOCK_REALTIME");
+
 int clock_gettime(clockid_t clk_id, struct timespec *tp)
 {
     if (!tp) {
@@ -494,6 +496,11 @@ int clock_gettime(clockid_t clk_id, struct timespec *tp)
         return -1;
     }
     uint64_t now_us = bsp_timer_get_us64();
+    if (clk_id == CLOCK_MONOTONIC) {
+        tp->tv_sec = (time_t)(now_us / 1000000ULL);
+        tp->tv_nsec = (long)((now_us % 1000000ULL) * 1000ULL);
+        return 0;
+    }
     if (clk_id == CLOCK_REALTIME && soft_clock_is_set()) {
         tp->tv_sec = (time_t)soft_clock_get_epoch_at(now_us);
         tp->tv_nsec = (long)((now_us % 1000000ULL) * 1000ULL);

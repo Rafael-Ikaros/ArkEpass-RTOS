@@ -33,6 +33,9 @@ inline static bool should_switch_by_interval(prts_t* prts){
     if(atomic_load(&prts->is_auto_switch_blocked) != 0){
         return false;
     }
+    if (prts->operator_count <= 1) {
+        return false;
+    }
     switch(g_settings.switch_interval){
         case sw_interval_t_SW_INTERVAL_1MIN:
             interval_us = 1 * 60 * 1000 * 1000;
