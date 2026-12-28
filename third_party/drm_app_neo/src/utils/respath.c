@@ -31,7 +31,7 @@ void respath_init(void)
     if (fwd > slash) slash = fwd;
     if (slash) *slash = '\0';
     snprintf(s_res_dir, sizeof(s_res_dir), "%s/%s", exe, RES_SUBDIR);
-#elif defined(__linux__)
+#elif defined(__linux__) && !defined(EPASS_SIMULATOR)
     char exe[RESPATH_MAX];
     ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
     if (n <= 0) {

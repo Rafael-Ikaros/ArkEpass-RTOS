@@ -97,7 +97,11 @@ static void status_bar_timer_cb(lv_timer_t *t)
     screen_id_t cur = screens_current();
 
     /* 1. Update LVGL lv_layer_top() status bar (visible on all Next menu screens) */
-    bool show_bar = s_bar_visible && !app_running && (cur != SCREEN_SPINNER);
+    bool show_bar = s_bar_visible && !app_running && (cur != SCREEN_SPINNER) && (cur != SCREEN_WARNING)
+#ifndef EPASS_BIGSCREEN_LITE
+                    && (cur != SCREEN_LOCKHINT)
+#endif
+        ;
     if (s_bat_lbl && s_clk_lbl) {
         lv_obj_set_hidden(s_bat_lbl, !show_bar);
         lv_obj_set_hidden(s_clk_lbl, !show_bar);

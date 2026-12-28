@@ -5,6 +5,7 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
 option(EPASS_BUILD_HOST_TESTS "Build host unit tests instead of ARM firmware" OFF)
+option(EPASS_BUILD_SIMULATOR "Build native PC simulator (SDL2 + FFmpeg + real ArkEpass-RTOS UI/PRTS)" OFF)
 option(EPASS_EMBED_CJK_FONTS "Embed CJK OTF fonts inside firmware romfs" ON)
 option(EPASS_ENABLE_MICROPYTHON "Build embedded MicroPython runtime and host" ON)
 option(EPASS_BIGSCREEN_LITE "Build stripped big-screen firmware (Bambu Panel + USB Cast built-in, no PRTS/MPy/dynamic .epapp)" OFF)
@@ -262,6 +263,272 @@ if(EPASS_BUILD_HOST_TESTS)
         PROPERTIES COMPILE_OPTIONS "-Wno-sign-compare;-Wno-unused-function;-Wno-implicit-fallthrough;-Wno-error"
     )
     add_test(NAME test_fido_key COMMAND test_fido_key)
+    return()
+endif()
+
+if(EPASS_BUILD_SIMULATOR)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(SIM_PKGS REQUIRED sdl2 libavformat libavcodec libswscale libavutil)
+
+    set(FT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/freetype")
+    set(EPASS_ARCH_SRC "${CMAKE_CURRENT_SOURCE_DIR}/third_party/epass_shared/src")
+    set(EPASS_ARCH_INC "${CMAKE_CURRENT_SOURCE_DIR}/third_party/epass_shared/include")
+    set(NEXT_UI_SRC "${CMAKE_CURRENT_SOURCE_DIR}/third_party/drm_app_neo/src")
+    set(EPASS_APPS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/epass-applications")
+
+    add_library(freetype_sim STATIC
+        ${FT_DIR}/src/autofit/autofit.c
+        ${FT_DIR}/src/base/ftbase.c
+        ${FT_DIR}/src/base/ftbbox.c
+        ${FT_DIR}/src/base/ftbitmap.c
+        ${FT_DIR}/src/base/ftdebug.c
+        ${FT_DIR}/src/base/ftgasp.c
+        ${FT_DIR}/src/base/ftglyph.c
+        ${FT_DIR}/src/base/ftinit.c
+        ${FT_DIR}/src/base/ftmm.c
+        ${FT_DIR}/src/base/ftstroke.c
+        ${FT_DIR}/src/base/ftsynth.c
+        ${FT_DIR}/src/cache/ftcache.c
+        ${FT_DIR}/src/cff/cff.c
+        ${FT_DIR}/src/gzip/ftgzip.c
+        ${FT_DIR}/src/psaux/psaux.c
+        ${FT_DIR}/src/pshinter/pshinter.c
+        ${FT_DIR}/src/psnames/psnames.c
+        ${FT_DIR}/src/sfnt/sfnt.c
+        ${FT_DIR}/src/smooth/smooth.c
+        ${FT_DIR}/src/truetype/truetype.c
+    )
+    target_include_directories(freetype_sim PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/ft_config
+        ${FT_DIR}/include
+    )
+    target_compile_definitions(freetype_sim PRIVATE
+        FT2_BUILD_LIBRARY
+        "FT_CONFIG_MODULES_H=<ftmodule.h>"
+    )
+    target_compile_options(freetype_sim PRIVATE
+        -O2 -Wno-sign-compare -Wno-unused-function -Wno-unused-but-set-variable
+        -Wno-shift-negative-value -Wno-implicit-fallthrough
+    )
+
+    set(LV_BUILD_CONF_PATH "${CMAKE_CURRENT_SOURCE_DIR}/sim/lv_conf_sim.h" CACHE PATH "lv_conf.h path" FORCE)
+    set(CONFIG_LV_BUILD_EXAMPLES OFF CACHE BOOL "Build LVGL examples" FORCE)
+    set(CONFIG_LV_BUILD_DEMOS OFF CACHE BOOL "Build LVGL demos" FORCE)
+    set(CONFIG_LV_USE_FREETYPE OFF CACHE BOOL "Disable LVGL find_package(Freetype)" FORCE)
+    set(LV_FETCH_DEPENDENCIES OFF CACHE BOOL "Never fetch deps" FORCE)
+    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/third_party/lvgl ${CMAKE_CURRENT_BINARY_DIR}/lvgl-sim-build)
+    target_include_directories(lvgl PUBLIC
+        ${FT_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/sim/inc
+    )
+    target_link_libraries(lvgl PUBLIC freetype_sim pthread)
+    target_compile_definitions(lvgl PRIVATE FT2_BUILD_LIBRARY)
+    target_compile_options(lvgl PRIVATE -O2)
+
+    file(GLOB MBEDTLS_SIM_SRCS CONFIGURE_DEPENDS
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/library/*.c
+    )
+    add_library(mbedtls_sim STATIC ${MBEDTLS_SIM_SRCS})
+    target_include_directories(mbedtls_sim PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/library
+        ${CMAKE_CURRENT_SOURCE_DIR}/port
+    )
+    target_compile_definitions(mbedtls_sim PUBLIC
+        "MBEDTLS_CONFIG_FILE=\"mbedtls_config_epass.h\""
+    )
+    target_compile_options(mbedtls_sim PRIVATE
+        -O2 -Wno-unused-parameter -Wno-sign-compare -Wno-unused-function -Wno-implicit-fallthrough
+    )
+
+    set(SPLASH_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    set(SPLASH_LOGO_ZLIB "${SPLASH_GEN_DIR}/boot_logo.zlib")
+    set(SPLASH_DEFAULTS_H "${SPLASH_GEN_DIR}/boot_splash_defaults.h")
+    add_custom_command(
+        OUTPUT ${SPLASH_LOGO_ZLIB} ${SPLASH_DEFAULTS_H}
+        COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_splash_blobs.py
+                --logo-bmp ${CMAKE_CURRENT_SOURCE_DIR}/assets/splash/logo.bmp
+                --splash-txt ${CMAKE_CURRENT_SOURCE_DIR}/assets/splash/splash.txt
+                --out-dir ${SPLASH_GEN_DIR}
+        DEPENDS
+                ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_splash_blobs.py
+                ${CMAKE_CURRENT_SOURCE_DIR}/assets/splash/logo.bmp
+                ${CMAKE_CURRENT_SOURCE_DIR}/assets/splash/splash.txt
+        COMMENT "Generating compressed Buildroot boot logo blob for simulator"
+    )
+    add_custom_target(epass_splash_blobs DEPENDS ${SPLASH_LOGO_ZLIB} ${SPLASH_DEFAULTS_H})
+
+    add_executable(arkepass-sim
+        sim/sim_main.c
+        sim/sim_freertos.c
+        sim/sim_bsp_disp.c
+        sim/sim_mediaplayer.c
+        sim/sim_vfs_fatfs.c
+        sim/sim_bsp_stubs.c
+
+        port/bootctrl.c
+        port/syscfg.c
+        port/romfs_assets.c
+        port/romfs_blobs.S
+        port/boot_splash.c
+        port/soft_clock.c
+        port/lv_fs_epass.c
+        port/timer_rtos.c
+        port/settings_rtos.c
+        port/key_rtos.c
+        port/operator_catalog.c
+        port/drm_warpper_rtos.c
+        port/ui_host.c
+        port/epass_shims_rtos.c
+        port/next_ui/ui_plane_next.c
+        port/next_ui/ui_services_next.c
+        port/next_ui/ui_backend_next.c
+        port/next_ui/filemanager_next.c
+        port/next_ui/screen_manager_next.c
+        port/next_ui/screen_shell_next.c
+        port/next_ui/ui_status_bar_next.c
+
+        port/epass_apps/hal_freertos.c
+        port/epass_apps/app_launcher_rtos.c
+        port/epass_apps/quick_start_next.c
+        port/epass_apps/sysmaint_next.c
+        port/epass_apps/firstboot_hw_wizard.c
+        port/epass_apps/fido_key_rtos.c
+        port/fido/fido_argon2.c
+        port/fido/fido_cbor.c
+        port/fido/fido_vault.c
+        port/fido/fido_ctap.c
+        port/fido/fido_passvault.c
+
+        ${EPASS_ARCH_SRC}/utils/cJSON.c
+        ${EPASS_ARCH_SRC}/utils/spsc_queue.c
+        ${NEXT_UI_SRC}/utils/misc.c
+        ${NEXT_UI_SRC}/utils/uuid.c
+        ${NEXT_UI_SRC}/utils/respath.c
+        ${NEXT_UI_SRC}/utils/code128.c
+        ${NEXT_UI_SRC}/utils/imgscale.c
+        ${NEXT_UI_SRC}/utils/cacheassets.c
+        ${NEXT_UI_SRC}/ui/ui_theme.c
+        ${NEXT_UI_SRC}/ui/font_registry.c
+        ${NEXT_UI_SRC}/ui_screens/handoff.c
+        ${NEXT_UI_SRC}/ui_screens/styles.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_common.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_mainmenu.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_oplist.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_applist.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_filemanager.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_settings.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_sysinfo.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_displayimg.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_spinner.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_warning.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_confirm.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_usbselect.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_maintain.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_clock.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_lockhint.c
+        ${NEXT_UI_SRC}/render/layer_animation.c
+        ${NEXT_UI_SRC}/render/fbdraw.c
+        ${NEXT_UI_SRC}/overlay/overlay.c
+        ${NEXT_UI_SRC}/overlay/opinfo.c
+        ${NEXT_UI_SRC}/overlay/transitions.c
+        ${NEXT_UI_SRC}/overlay/pass_cards.c
+        ${NEXT_UI_SRC}/overlay/pass_theme.c
+        ${NEXT_UI_SRC}/overlay/pass_stage.c
+        ${NEXT_UI_SRC}/overlay/pass_signal.c
+        ${NEXT_UI_SRC}/overlay/pass_celestial.c
+        ${NEXT_UI_SRC}/overlay/pass_verdict.c
+        ${NEXT_UI_SRC}/prts/operators.c
+        ${NEXT_UI_SRC}/prts/prts.c
+    )
+    add_dependencies(arkepass-sim epass_splash_blobs)
+    target_include_directories(arkepass-sim PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/sim
+        ${CMAKE_CURRENT_SOURCE_DIR}/sim/inc
+        ${SPLASH_GEN_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/bsp/suniv
+        ${CMAKE_CURRENT_SOURCE_DIR}/port
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/fido
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/epass_apps
+        ${EPASS_APPS_DIR}
+        ${EPASS_APPS_DIR}/hal/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/wifi
+        ${CMAKE_CURRENT_SOURCE_DIR}/app
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/dhara/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fatfs/source
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/next_ui/compat
+        ${NEXT_UI_SRC}
+        ${NEXT_UI_SRC}/ui_screens
+        ${EPASS_ARCH_SRC}
+        ${EPASS_ARCH_SRC}/ui_screens
+        ${EPASS_ARCH_INC}
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party
+        ${SIM_PKGS_INCLUDE_DIRS}
+    )
+    target_compile_definitions(arkepass-sim PRIVATE
+        EPASS_SIMULATOR=1
+        EPASS_EMBED_CJK_FONTS=1
+        PATH_MAX=256
+        FONT_REGISTRY_DIR="A:/usr/share/fonts/epass"
+        FONT_BODY_PATH="A:/usr/share/fonts/epass/SourceHanSansSC-Regular.otf"
+        FONT_TITLE_PATH="A:/usr/share/fonts/epass/SourceHanSerifSC-Heavy.otf"
+        HAVE_V4L2_VDEC=1
+        USE_360_640_SCREEN=1
+        EPASS_PLATFORM_F1C=1
+        EPASS_MENU_ROW_CACHE=0
+        EPASS_GIT_TAG="Simulator"
+        EPASS_GIT_VERSION="SIM"
+        EPASS_VERSION_STR="${EPASS_VERSION_STR}"
+        RES_SUBDIR="res"
+        STBI_NO_THREAD_LOCALS
+    )
+    set_source_files_properties(
+        port/next_ui/screen_manager_next.c
+        port/next_ui/screen_shell_next.c
+        port/next_ui/ui_status_bar_next.c
+        ${NEXT_UI_SRC}/ui/ui_theme.c
+        ${NEXT_UI_SRC}/ui_screens/handoff.c
+        ${NEXT_UI_SRC}/ui_screens/styles.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_common.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_mainmenu.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_oplist.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_applist.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_filemanager.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_settings.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_sysinfo.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_displayimg.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_spinner.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_warning.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_confirm.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_usbselect.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_maintain.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_clock.c
+        ${NEXT_UI_SRC}/ui_screens/screens/screen_lockhint.c
+        PROPERTIES COMPILE_DEFINITIONS EPASS_RUNTIME_UI_SCALE=1
+    )
+    target_compile_options(arkepass-sim PRIVATE
+        $<$<COMPILE_LANGUAGE:C>:-O2;-g;-Wall;-Wno-unused-parameter;-Wno-sign-compare;-Wno-unused-function;-Wno-format-truncation;-include;${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h>
+        $<$<COMPILE_LANGUAGE:ASM>:-Wa,-I${CMAKE_CURRENT_SOURCE_DIR};-Wa,-I${CMAKE_CURRENT_BINARY_DIR}>
+    )
+    target_link_libraries(arkepass-sim PRIVATE
+        lvgl
+        freetype_sim
+        mbedtls_sim
+        ${SIM_PKGS_LIBRARIES}
+        pthread
+        m
+        dl
+    )
+    target_link_options(arkepass-sim PRIVATE
+        -Wl,--wrap=fopen
+        -Wl,--wrap=open
+        -Wl,--wrap=open64
+        -Wl,--wrap=opendir
+        -Wl,--wrap=stat
+        -Wl,--wrap=access
+    )
     return()
 endif()
 

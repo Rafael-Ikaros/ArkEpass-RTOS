@@ -1,0 +1,7 @@
+#pragma once
+#include <stdint.h>
+#define DRM_FORMAT_ARGB8888 0x34325241U
+#define DRM_FORMAT_XRGB8888 0x34325258U
+#define DRM_FORMAT_RGB565   0x36314752U
+#define DRM_FORMAT_NV12     0x3231564EU
+#define DRM_FORMAT_C8       0x20203843U
