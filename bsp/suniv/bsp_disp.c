@@ -644,19 +644,18 @@ static const uint8_t s_g6_gamma[52] = {
     0x03, 0x99, 0x03, 0xBC, 0x03, 0xD7, 0x03, 0xFA, 0x03, 0xFF
 };
 
+/* HG4274 (GC9503): SPI Mode 3 — idle high CS/SCL, falling-edge sample,
+ * release CS between every 9-bit word (matches upstream epass_g6.h & test_spi.c). */
 static void g6_write_9bit(uint16_t word)
 {
-    spi_gpio_set_scl(0);
     spi_gpio_set_cs(0);
-    bsp_udelay(5);
     for (int bit = 8; bit >= 0; --bit) {
-        spi_gpio_set_scl(0);
         spi_gpio_set_sda((word >> bit) & 1);
-        bsp_udelay(5); /* t_DS setup time */
+        bsp_udelay(5);
+        spi_gpio_set_scl(0);
+        bsp_udelay(5);
         spi_gpio_set_scl(1);
-        bsp_udelay(5); /* t_DH hold time after rising edge */
     }
-    spi_gpio_set_scl(0);
     bsp_udelay(5);
     spi_gpio_set_cs(1);
     bsp_udelay(5);
@@ -717,14 +716,9 @@ static void g6_run_init_seq(void)
     static const uint8_t d_7b[] = {0x08, 0x13};
 
     spi_gpio_set_cs(1);
-    spi_gpio_set_scl(0);
+    spi_gpio_set_scl(1);
     spi_gpio_set_sda(0);
-    bsp_mdelay(10);
-
-    /* Ensure GC9503 exits active display state cleanly on hot re-init / BL->RTOS handoff */
-    g6_send_cmd(0x28, NULL, 0);
-    g6_send_cmd(0x10, NULL, 0);
-    bsp_mdelay(120);
+    bsp_mdelay(150);
 
     g6_send_cmd(0xF0, d_f0, sizeof(d_f0));
     g6_send_cmd(0xF6, d_f6, sizeof(d_f6));
@@ -758,7 +752,7 @@ static void g6_run_init_seq(void)
     bsp_mdelay(35);
 }
 
-static void spi_3wire_cfg_gpios(uint32_t board_rev)
+static void spi_3wire_cfg_gpios(uint32_t board_rev, bool idle_scl_high)
 {
     uint32_t val;
 
@@ -766,6 +760,12 @@ static void spi_3wire_cfg_gpios(uint32_t board_rev)
 
     /* Enable PIO clock */
     REG32(CCU_BUS_CLK_GATING2) |= BIT(19);
+
+    /* Pre-load output data latches BEFORE switching pins to gpio_out so HG4274 (SPI Mode 3)
+     * never sees a spurious low glitch on PD19 (SCL) or PE3/PE11 (CS). */
+    spi_gpio_set_cs(1);
+    spi_gpio_set_sda(0);
+    spi_gpio_set_scl(idle_scl_high ? 1 : 0);
 
     /* PD19 (SCL) -> gpio_out */
     val = REG32(PIO_PD_CFG2);
@@ -795,7 +795,7 @@ static void spi_3wire_cfg_gpios(uint32_t board_rev)
 
 static void st7701_run_init_seq(uint32_t board_rev, uint32_t screen_type)
 {
-    spi_3wire_cfg_gpios(board_rev);
+    spi_3wire_cfg_gpios(board_rev, screen_type == EPASS_SCREEN_HG4274);
 
     if (screen_type == EPASS_SCREEN_HG4274) {
         g6_run_init_seq();
@@ -1164,7 +1164,8 @@ int bsp_disp_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
 
     /* Live scanout handover for HG4274 (GC9503):
      * If Bootloader already initialized HG4274 @ 360x640 (21 MHz = PLL_VIDEO 336 MHz / 16),
-     * preserve live TCON0 & GC9503 panel state to eliminate the ~330 ms black-screen blink. */
+     * preserve live TCON0 & GC9503 panel state to eliminate the ~330 ms black-screen blink
+     * and avoid re-running SPI init once panel is already up. */
     bool live_hg4274 =
         is_hg4274 &&
         (REG32(CCU_BUS_CLK_GATING1) & (BIT(4) | BIT(12))) == (BIT(4) | BIT(12)) &&
@@ -1300,8 +1301,8 @@ int bsp_disp_init(uint32_t board_rev, uint32_t screen_type, bool swap_br)
     REG32(TCON0_IO_POL) = 0;
 
     /* For HG4274 (GC9503), keep TCON0 disabled and RGB bus tristated while running
-     * 3-wire SPI init so 21 MHz RGB toggling cannot couple into CS/SCL/SDA and GC9503
-     * finishes gamma/timing setup before pixel scanout starts. */
+     * 3-wire SPI Mode 3 init so 21 MHz RGB toggling cannot couple into CS/SCL/SDA
+     * and GC9503 finishes gamma/timing setup before pixel scanout starts. */
     if (is_hg4274) {
         REG32(TCON0_CTL) = 0U;
         REG32(TCON_GCTL) = 0U;
@@ -1379,7 +1380,7 @@ void bsp_disp_set_lcd_drv(uint32_t level)
 
 void bsp_disp_hg4274_send_cmd(uint32_t board_rev, uint8_t cmd, const uint8_t *data, size_t len)
 {
-    spi_3wire_cfg_gpios(board_rev);
+    spi_3wire_cfg_gpios(board_rev, true);
     g6_send_cmd(cmd, data, len);
 }
 
