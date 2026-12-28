@@ -182,8 +182,16 @@ function readCString(bytes) {
   return textDecoder.decode(bytes.subarray(0, end)).trim();
 }
 
-export function defaultSwapBRForScreen(screen) {
+export function sanitizeScreenType(screen) {
   const s = Number(screen);
+  if (s === 0 || s === 1 || s === 2 || s === 5 || s === 6) return s;
+  if (s === 3) return 2; // deprecated boe_035 -> boe
+  if (s === 4) return 1; // deprecated hsd_nv3052 -> hsd
+  return 0;
+}
+
+export function defaultSwapBRForScreen(screen) {
+  const s = sanitizeScreenType(screen);
   return s === 0 || s === 6;
 }
 
@@ -199,6 +207,17 @@ export function buildRamFlashJob(epuBytes, opts = {}) {
   let bright = Number(opts.brightness || 6);
   if (!Number.isFinite(bright) || bright < 1 || bright > 9) bright = 6;
 
+  const scr = sanitizeScreenType(opts.screenType ?? 0);
+  const swap = defaultSwapBRForScreen(scr) ? 1 : 0;
+
+  let uiTheme = 0xff;
+  if (opts.uiTheme !== undefined && opts.uiTheme !== null) {
+    const t = Number(opts.uiTheme);
+    if (Number.isInteger(t) && t >= 0 && t <= 5) {
+      uiTheme = t;
+    }
+  }
+
   view.setUint32(0, RFJ_MAGIC, true);
   view.setUint32(4, RFJ_VERSION, true);
   view.setUint32(8, flags >>> 0, true);
@@ -206,10 +225,11 @@ export function buildRamFlashJob(epuBytes, opts = {}) {
   view.setUint32(16, raw.length >>> 0, true);
   view.setUint32(20, crc32(raw) >>> 0, true);
   buf[24] = Number(opts.boardRev ?? 3) & 0xff;
-  buf[25] = Number(opts.screenType ?? 0) & 0xff;
-  buf[26] = opts.swapBR ? 1 : 0;
+  buf[25] = scr & 0xff;
+  buf[26] = swap;
   buf[27] = Number(opts.bootMode ?? 1) & 0xff;
   buf[28] = bright & 0xff;
+  buf[29] = uiTheme & 0xff;
   view.setUint32(60, crc32(buf.subarray(0, 60)) >>> 0, true);
   return buf;
 }

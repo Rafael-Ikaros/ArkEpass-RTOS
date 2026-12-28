@@ -8,14 +8,61 @@ const GH_RELEASES_PAGE = `https://github.com/${REPO}/releases`;
 const FALLBACK_MIRRORS = ['https://ghfast.top/', 'https://gh-proxy.com/'];
 const OPS_PAGE_SIZE = 24;
 
+const OFFICIAL_THEMES = [
+  { id: 'rhine', index: 0, name: '莱茵生命', sub: 'RHINE LAB', accent: '#E8722A', bg: '#F3EDE2', dark: false, egg: '克丽斯腾' },
+  { id: 'prts', index: 1, name: '明日方舟 PRTS', sub: 'PRTS OS', accent: '#23ADE5', bg: '#0A0D13', dark: true, egg: '普瑞赛斯' },
+  { id: 'endfield', index: 2, name: '明日方舟：终末地', sub: 'ENDFIELD', accent: '#E0B800', bg: '#ECEEF1', dark: false, egg: '佩丽卡' },
+  { id: 'starrail', index: 3, name: '崩坏：星穹铁道', sub: 'STAR RAIL', accent: '#E6C775', bg: '#0D1326', dark: true, egg: '开拓星神' },
+  { id: 'zzz', index: 4, name: '绝区零', sub: 'H.D.D.', accent: '#C8F900', bg: '#141518', dark: true, egg: '挽昼' },
+  { id: 'genshin', index: 5, name: '原神', sub: 'TEYVAT', accent: '#B89862', bg: '#F5F3EE', dark: false, egg: '天理维系者' },
+];
+
+const THEME_PACK_FILES = [
+  'boot_logo.png', 'intro.mp4', 'quick_intro.mp4', 'loop.mp4',
+  'intro.jpg', 'easter_egg.jpg', 'epconfig.json', 'theme.json',
+];
+
+const BUILTIN_APP_NAMES = {
+  quick_start: '快速上手',
+  system_maintenance: '系统维护',
+  fido_key: '物理安全密钥',
+  video_player: '视频播放器',
+  image_viewer: '图片查看器',
+  ebook_reader: '电子书阅读器',
+  usb_cast: 'USB 副屏投屏',
+  pc_monitor: '电脑性能监控',
+  bilibili: 'bilibili',
+  bambu_panel: '拓竹副屏',
+  flappy_bird: 'Flappy Bird',
+  game_2048: '2048',
+  snake: '贪吃蛇',
+  tetris: '俄罗斯方块',
+  epniccc: 'EP-NICCC',
+  lilith_pet: '莉莉丝桌宠',
+};
+
+const TAB_META = {
+  overview: { code: '01 //', title: '设备概览' },
+  operators: { code: '02 //', title: '干员素材' },
+  apps: { code: '03 //', title: '应用商店' },
+  themes: { code: '04 //', title: '主题外观' },
+  files: { code: '05 //', title: '文件管理' },
+  flash: { code: '06 //', title: '固件刷机' },
+  wifi: { code: '07 //', title: 'Wi-Fi 配网' },
+  cli: { code: '08 //', title: '工具终端' },
+};
+
 const client = new EPMWebUSBClient();
 const felClient = new FELWebUSBClient();
 
 const state = {
   activeTab: 'overview',
+  webTheme: (typeof localStorage !== 'undefined' && localStorage.getItem('arkepass_web_theme')) || 'rhine',
   mirror: (typeof localStorage !== 'undefined' && localStorage.getItem('arkepass_web_mirror')) || '',
   devInfo: null,
   felInfo: null,
+  felUITheme: 0,
+  deviceTheme: -1,
   appsTarget: 'flash',
   opsTarget: 'flash',
   appsCatalog: [],
@@ -30,11 +77,23 @@ const state = {
   opsPage: 1,
   fmDrive: '1:',
   fmPath: '1:/',
+  fmMetaCache: new Map(),
+  fmThumbCache: new Map(),
+  fmLoadSeq: 0,
   loadedFw: null, // { name, bytes, pkg }
   snapBlobUrl: null,
   cliHistory: [],
   cliHistIdx: -1,
 };
+
+function quoteCliArg(s) {
+  const str = String(s ?? '');
+  if (!str) return '""';
+  if (/[\s"'\\]/.test(str)) {
+    return `"${str.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  }
+  return str;
+}
 
 const $ = (id) => (typeof document !== 'undefined' ? document.getElementById(id) : null);
 
@@ -355,10 +414,11 @@ function updateConnectionUI() {
   $('btn-disconnect').style.display = on ? 'inline-flex' : 'none';
 
   const epmOnlyIds = [
-    'btn-sync-time', 'btn-refresh-overview', 'btn-snap',
+    'btn-sync-time', 'btn-ov-sync-time', 'btn-refresh-overview', 'btn-snap',
     'rng-brightness', 'btn-apply-brightness', 'sel-usb-mode', 'btn-switch-usb',
     'btn-apps-list-dev', 'btn-app-stop', 'btn-dbg-install',
     'btn-local-ops-refresh', 'btn-prts-reload',
+    'btn-theme-query', 'btn-theme-push-all',
     'btn-wifi-status', 'btn-wifi-scan', 'wifi-ssid', 'wifi-pass',
     'btn-wifi-connect', 'btn-wifi-disconnect', 'btn-wifi-clear',
     'btn-fm-refresh', 'btn-fm-mkdir', 'btn-fm-upload',
@@ -368,27 +428,37 @@ function updateConnectionUI() {
     const el = $(id);
     if (el) el.disabled = !on;
   }
-  document.querySelectorAll('[data-cmd], [data-cli], [data-fm-jump]').forEach((btn) => {
+  document.querySelectorAll('[data-cmd], [data-cli], [data-fm-jump], [data-theme-apply], [data-theme-push]').forEach((btn) => {
     btn.disabled = !on;
   });
 
-  $('btn-ota-start').disabled = !(on && state.loadedFw);
+  if ($('btn-ota-start')) $('btn-ota-start').disabled = !(on && state.loadedFw);
   updateFelUI();
 
+  const pill = $('side-conn-pill');
+  const pillTxt = $('side-conn-txt');
   if (!on || !state.devInfo) {
-    $('st-conn').textContent = '未连接（请切至 EPASS 模式）';
-    $('st-conn').style.color = 'var(--muted)';
-    $('st-serial').textContent = '—';
-    $('st-model').textContent = '—';
-    $('st-battery').textContent = '—';
-    $('st-storage').textContent = '—';
-    $('local-ops-badge').textContent = '未连接';
+    if (pill) pill.classList.remove('online');
+    if (pillTxt) pillTxt.textContent = 'OFFLINE';
+    if ($('st-conn')) {
+      $('st-conn').textContent = '未连接';
+      $('st-conn').style.color = 'var(--muted)';
+    }
+    if ($('st-serial')) $('st-serial').textContent = '—';
+    if ($('st-model')) $('st-model').textContent = '—';
+    if ($('st-battery')) $('st-battery').textContent = '—';
+    if ($('st-storage')) $('st-storage').textContent = '—';
+    if ($('local-ops-badge')) $('local-ops-badge').textContent = '未连接';
     return;
   }
 
   const d = state.devInfo;
-  $('st-conn').textContent = 'WebUSB EPM 已连接';
-  $('st-conn').style.color = 'var(--ok)';
+  if (pill) pill.classList.add('online');
+  if (pillTxt) pillTxt.textContent = d.serial ? `EPM · ${d.serial.slice(-8)}` : 'EPM ONLINE';
+  if ($('st-conn')) {
+    $('st-conn').textContent = 'EPM 已连接';
+    $('st-conn').style.color = 'var(--ok)';
+  }
   $('st-serial').textContent = d.serial || '—';
   $('st-model').textContent = [d.model, d.screen].filter(Boolean).join(' · ') || 'ArkEPass';
   const flashTxt = d.nandTotalBytes
@@ -1312,7 +1382,354 @@ async function scanWifiAPs() {
   }
 }
 
-// ---- Tab 5: File Manager ----
+// ---- Tab 4.5: Dual Web Theme, Intro Overlay & 6 Official Theme Packs ----
+
+let splashTimer = null;
+
+function applyWebTheme(theme) {
+  const t = theme === 'prts' ? 'prts' : 'rhine';
+  state.webTheme = t;
+  if (typeof document !== 'undefined') {
+    document.documentElement.setAttribute('data-theme', t);
+  }
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem('arkepass_web_theme', t);
+  }
+  const btn = $('btn-web-theme');
+  if (btn) {
+    btn.textContent = t === 'prts' ? '主题：PRTS 深色' : '主题：莱茵浅色';
+  }
+}
+
+function dismissBootIntro() {
+  clearTimeout(splashTimer);
+  const el = $('boot-splash');
+  if (!el || el.classList.contains('gone')) return;
+  el.classList.add('hidden');
+  setTimeout(() => el.classList.add('gone'), 320);
+}
+
+function playBootIntro(force = false) {
+  const el = $('boot-splash');
+  if (!el) return;
+  const skipPref = typeof localStorage !== 'undefined' && localStorage.getItem('arkepass_web_skip_intro') === '1';
+  if (!force && skipPref) {
+    el.classList.add('gone');
+    return;
+  }
+  const chk = $('chk-splash-disable');
+  if (chk) chk.checked = skipPref;
+
+  const isPrts = state.webTheme === 'prts';
+  el.classList.remove('gone', 'hidden', 'mode-rhine', 'mode-prts');
+  el.classList.add(isPrts ? 'mode-prts' : 'mode-rhine');
+  $('splash-rhine-view').style.display = isPrts ? 'none' : 'block';
+  $('splash-prts-view').style.display = isPrts ? 'flex' : 'none';
+
+  // Restart CSS animations cleanly on replay
+  const fill = $('splash-rhine-fill');
+  if (fill) {
+    fill.style.animation = 'none';
+    void fill.offsetWidth;
+    fill.style.animation = '';
+  }
+  const diam = $('splash-prts-diamond');
+  const wm = $('splash-prts-wordmark');
+  if (diam && wm) {
+    diam.style.animation = 'none';
+    wm.style.animation = 'none';
+    void diam.offsetWidth;
+    diam.style.animation = '';
+    wm.style.animation = '';
+  }
+
+  clearTimeout(splashTimer);
+  splashTimer = setTimeout(() => dismissBootIntro(), 2050);
+}
+
+function renderFelThemePicker() {
+  const grid = $('fel-theme-grid');
+  if (!grid) return;
+  grid.innerHTML = '';
+  for (const t of OFFICIAL_THEMES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `fel-theme-opt${state.felUITheme === t.index ? ' active' : ''}`;
+    btn.innerHTML = `
+      <span class="fel-theme-dot" style="background:${t.accent}"></span>
+      <div>
+        <div class="fel-theme-name">${escapeHtml(t.name)}</div>
+        <div class="fel-theme-sub">${t.index} · ${escapeHtml(t.sub)}</div>
+      </div>
+    `;
+    btn.addEventListener('click', () => {
+      state.felUITheme = t.index;
+      renderFelThemePicker();
+    });
+    grid.appendChild(btn);
+  }
+}
+
+function renderThemesTab() {
+  const grid = $('themes-grid');
+  if (!grid) return;
+  const badge = $('themes-device-badge');
+  if (badge) {
+    const cur = OFFICIAL_THEMES.find((t) => t.index === state.deviceTheme);
+    badge.textContent = cur ? `设备当前：${cur.name} (#${cur.index})` : (client.connected ? '设备当前：未读取' : '未连接设备');
+  }
+  grid.innerHTML = '';
+  for (const t of OFFICIAL_THEMES) {
+    const isCur = state.deviceTheme === t.index;
+    const card = document.createElement('div');
+    card.className = `theme-card${isCur ? ' active' : ''}`;
+    card.innerHTML = `
+      <div class="theme-swatch-row">
+        <span class="theme-swatch" style="background:${t.bg};color:${t.accent};border-color:${t.accent}">0${t.index}</span>
+        <div>
+          <div style="font-weight:700;font-size:13.5px">${escapeHtml(t.name)}</div>
+          <div class="card-sub" style="font-family:var(--mono);font-size:11px">${escapeHtml(t.sub)} · 彩蛋：${escapeHtml(t.egg)}</div>
+        </div>
+      </div>
+      <div class="row">
+        <button type="button" class="sm" data-theme-apply="${t.index}" ${client.connected ? '' : 'disabled'}>立即切换</button>
+        <button type="button" class="sm primary" data-theme-push="${t.id}" ${client.connected ? '' : 'disabled'}>推送并应用</button>
+      </div>
+    `;
+    grid.appendChild(card);
+  }
+}
+
+async function queryDeviceTheme() {
+  if (!client.connected) return;
+  try {
+    const res = await client.execCommand('ui theme', 4000);
+    const m = String(res.stdout || '').match(/UI\s+theme\s*[:->]+\s*(\d+)/i);
+    if (m) {
+      state.deviceTheme = Number(m[1]);
+      renderThemesTab();
+    }
+  } catch (_) {}
+}
+
+async function applyDeviceTheme(idx) {
+  if (!client.connected) return;
+  const meta = OFFICIAL_THEMES.find((t) => t.index === Number(idx));
+  try {
+    await client.execCommand(`ui theme ${Number(idx)}`, 5000);
+    state.deviceTheme = Number(idx);
+    renderThemesTab();
+    toast(`已切换设备主题：${meta ? meta.name : idx}`);
+  } catch (err) {
+    toast(`切换主题失败: ${err.message}`);
+  }
+}
+
+async function fetchRepoAssetWithMirrors(relPath) {
+  const rawUrl = `${RAW_BASE}/master/${relPath}`;
+  const urls = [];
+  if (state.mirror) urls.push(applyMirror(rawUrl));
+  urls.push(rawUrl);
+  for (const m of FALLBACK_MIRRORS) {
+    const u = applyMirrorWithPrefix(rawUrl, m);
+    if (!urls.includes(u)) urls.push(u);
+  }
+  let lastErr = null;
+  for (const u of urls) {
+    try {
+      const r = await fetch(u, { cache: 'no-store' });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return new Uint8Array(await r.arrayBuffer());
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr || new Error(`下载失败: ${relPath}`);
+}
+
+async function pushThemePacksToDevice(themeId, applyAfter = true) {
+  if (!client.connected) return;
+  const targets = themeId === 'all'
+    ? OFFICIAL_THEMES
+    : OFFICIAL_THEMES.filter((t) => t.id === themeId);
+  if (!targets.length) return;
+
+  try {
+    await client.fileMkdir('themes', true).catch(() => {});
+    let totalFiles = 0;
+    for (const t of targets) {
+      totalFiles += THEME_PACK_FILES.length + (t.id === 'prts' ? 1 : 0);
+    }
+    let doneFiles = 0;
+    for (const t of targets) {
+      const files = t.id === 'prts' ? [...THEME_PACK_FILES, 'pr_glitch.jpg'] : THEME_PACK_FILES;
+      await client.fileMkdir(`themes/${t.id}`, true).catch(() => {});
+      for (const fname of files) {
+        const pct = Math.round((doneFiles / Math.max(1, totalFiles)) * 100);
+        setProgress('themes', true, pct, `正在拉取并推送 ${t.name}/${fname} (${doneFiles + 1}/${totalFiles})…`);
+        const bytes = await fetchRepoAssetWithMirrors(`assets/theme_packs/${t.id}/${fname}`);
+        await client.filePut(`themes/${t.id}/${fname}`, bytes);
+        doneFiles++;
+      }
+    }
+    if (applyAfter && targets.length === 1) {
+      const t = targets[0];
+      setProgress('themes', true, 96, `正在切换并重载主题 ${t.name}…`);
+      await client.execCommand(`ui theme ${t.index}`, 5000);
+      await client.execCommand('prts reload', 8000).catch(() => {});
+      state.deviceTheme = t.index;
+    }
+    state.fmMetaCache.clear();
+    setProgress('themes', true, 100, '主题包推送完成！');
+    setTimeout(() => setProgress('themes', false), 1500);
+    renderThemesTab();
+    toast(targets.length === 1 ? `已推送并应用主题：${targets[0].name}` : '已推送全部 6 套官方主题包');
+  } catch (err) {
+    setProgress('themes', false);
+    toast(`推送主题包失败: ${err.message}`);
+  }
+}
+
+// ---- Tab 5: File Manager (with Enriched Names & Lazy Thumbnails) ----
+
+function fmSectionOfPath(dispPath) {
+  const p = String(dispPath || '').replace(/\/+$/, '').toLowerCase();
+  if (p.startsWith('1:/')) return p.slice(3);
+  if (p.startsWith('0:/')) return p.slice(3);
+  return p;
+}
+
+function fmImageMime(name) {
+  const low = String(name || '').toLowerCase();
+  if (low.endsWith('.jpg') || low.endsWith('.jpeg')) return 'image/jpeg';
+  if (low.endsWith('.png')) return 'image/png';
+  if (low.endsWith('.bmp')) return 'image/bmp';
+  if (low.endsWith('.gif')) return 'image/gif';
+  if (low.endsWith('.webp')) return 'image/webp';
+  return '';
+}
+
+function lookupWebAppName(slug) {
+  const low = String(slug || '').toLowerCase().trim();
+  if (BUILTIN_APP_NAMES[low]) return BUILTIN_APP_NAMES[low];
+  const hit = state.appsCatalog.find((a) => String(a.slug || '').toLowerCase() === low);
+  return hit && hit.name ? hit.name : '';
+}
+
+async function loadThumbBlobUrl(relPath, mime) {
+  if (state.fmThumbCache.has(relPath)) return state.fmThumbCache.get(relPath);
+  const bytes = await client.fileGet(relPath);
+  if (!bytes || !bytes.length || bytes.length > 2 * 1024 * 1024) return '';
+  const url = URL.createObjectURL(new Blob([bytes], { type: mime || 'image/jpeg' }));
+  state.fmThumbCache.set(relPath, url);
+  return url;
+}
+
+function applyRowEnrichment(row, meta) {
+  if (!row || !meta) return;
+  const titleEl = row.querySelector('.fm-display-name');
+  const subEl = row.querySelector('.fm-sub');
+  const thumbSlot = row.querySelector('.fm-thumb-slot');
+  if (titleEl && meta.displayName) {
+    titleEl.textContent = meta.displayName;
+  }
+  if (subEl) {
+    const parts = [];
+    if (meta.subtitle) parts.push(meta.subtitle);
+    if (meta.rawName && meta.displayName && meta.displayName !== meta.rawName) parts.push(meta.rawName);
+    subEl.textContent = parts.join(' · ');
+  }
+  if (thumbSlot && meta.thumbUrl) {
+    thumbSlot.innerHTML = `<img class="fm-thumb" src="${meta.thumbUrl}" alt="">`;
+  }
+}
+
+async function enrichFileManagerRows(seq, section, entries, rowByPath) {
+  const decoder = new TextDecoder();
+  for (const e of entries) {
+    if (seq !== state.fmLoadSeq || !client.connected) return;
+    const row = rowByPath.get(e.path);
+    if (!row) continue;
+
+    try {
+      if (!e.isDir && section === 'dispimg') {
+        const mime = fmImageMime(e.name);
+        if (mime) {
+          const thumbUrl = await loadThumbBlobUrl(e.relPath, mime);
+          if (seq === state.fmLoadSeq && thumbUrl) {
+            applyRowEnrichment(row, { thumbUrl });
+          }
+        }
+        continue;
+      }
+
+      if (!e.isDir && section === 'apps' && /\.epapp$/i.test(e.name)) {
+        const dn = lookupWebAppName(e.name.replace(/\.epapp$/i, ''));
+        if (dn) applyRowEnrichment(row, { displayName: dn, rawName: e.name });
+        continue;
+      }
+
+      if (!e.isDir) continue;
+      if (section !== 'assets' && section !== 'apps' && section !== 'themes') continue;
+
+      if (state.fmMetaCache.has(e.path)) {
+        applyRowEnrichment(row, state.fmMetaCache.get(e.path));
+        continue;
+      }
+
+      const meta = { displayName: '', subtitle: '', rawName: e.name, thumbUrl: '' };
+      if (section === 'assets') {
+        try {
+          const raw = await client.fileGet(`${e.relPath}/epconfig.json`);
+          const cfg = JSON.parse(decoder.decode(raw));
+          if (cfg && cfg.name) meta.displayName = String(cfg.name).trim();
+          if (cfg && cfg.description) meta.subtitle = String(cfg.description).trim();
+        } catch (_) {}
+        for (const cand of ['intro.jpg', 'icon.png', 'cover.jpg']) {
+          try {
+            const url = await loadThumbBlobUrl(`${e.relPath}/${cand}`, fmImageMime(cand));
+            if (url) { meta.thumbUrl = url; break; }
+          } catch (_) {}
+        }
+      } else if (section === 'apps') {
+        meta.displayName = lookupWebAppName(e.name);
+        try {
+          const raw = await client.fileGet(`${e.relPath}/manifest.json`);
+          const mf = JSON.parse(decoder.decode(raw));
+          if (mf && mf.name) meta.displayName = String(mf.name).trim();
+          if (mf && mf.desc) meta.subtitle = String(mf.desc).trim();
+        } catch (_) {}
+        try {
+          const url = await loadThumbBlobUrl(`${e.relPath}/icon.png`, 'image/png');
+          if (url) meta.thumbUrl = url;
+        } catch (_) {}
+      } else if (section === 'themes') {
+        const known = OFFICIAL_THEMES.find((t) => t.id === e.name.toLowerCase());
+        if (known) {
+          meta.displayName = known.name;
+          meta.subtitle = `彩蛋：${known.egg}`;
+        }
+        try {
+          const raw = await client.fileGet(`${e.relPath}/theme.json`);
+          const tj = JSON.parse(decoder.decode(raw));
+          if (tj && tj.name) meta.displayName = String(tj.name).trim();
+          if (tj && tj.easter_egg_name) meta.subtitle = `彩蛋：${String(tj.easter_egg_name).trim()}`;
+        } catch (_) {}
+        for (const cand of ['boot_logo.png', 'intro.jpg']) {
+          try {
+            const url = await loadThumbBlobUrl(`${e.relPath}/${cand}`, fmImageMime(cand));
+            if (url) { meta.thumbUrl = url; break; }
+          } catch (_) {}
+        }
+      }
+
+      state.fmMetaCache.set(e.path, meta);
+      if (seq === state.fmLoadSeq) {
+        applyRowEnrichment(row, meta);
+      }
+    } catch (_) {}
+  }
+}
 
 function renderBreadcrumbs() {
   const box = $('fm-breadcrumbs');
@@ -1346,8 +1763,10 @@ function renderBreadcrumbs() {
 
 async function loadFileManagerDir(rawPath) {
   if (!client.connected) return;
+  const seq = ++state.fmLoadSeq;
   try {
     const res = await client.listEntries(rawPath);
+    if (seq !== state.fmLoadSeq) return;
     state.fmDrive = res.drive;
     state.fmPath = res.displayPath;
     document.querySelectorAll('#fm-drive-seg button').forEach((b) => {
@@ -1360,15 +1779,33 @@ async function loadFileManagerDir(rawPath) {
       tbody.innerHTML = '<tr><td colspan="3" class="card-sub">当前目录为空。</td></tr>';
       return;
     }
+    const section = fmSectionOfPath(state.fmPath);
+    const rowByPath = new Map();
     tbody.innerHTML = '';
     for (const e of res.entries) {
       const tr = document.createElement('tr');
+      const cached = state.fmMetaCache.get(e.path);
+      const tag = e.isDir ? (section === 'assets' ? 'OP' : section === 'apps' ? 'APP' : section === 'themes' ? 'THM' : 'DIR') : (fmImageMime(e.name) ? 'IMG' : 'FILE');
+      const dispName = (cached && cached.displayName) || e.name;
+      const subText = cached
+        ? [cached.subtitle, cached.displayName && cached.displayName !== e.name ? e.name : ''].filter(Boolean).join(' · ')
+        : '';
+      const thumbHtml = cached && cached.thumbUrl
+        ? `<img class="fm-thumb" src="${cached.thumbUrl}" alt="">`
+        : `<span class="fm-thumb-ph">${tag}</span>`;
+
       tr.innerHTML = `
         <td>
-          <span class="file-name ${e.isDir ? 'dir' : ''}" data-fm-open="${escapeHtml(e.path)}" data-fm-isdir="${e.isDir ? '1' : '0'}">
-            ${e.isDir ? '📁' : '📄'} ${escapeHtml(e.name)}
-          </span>
-          ${e.protected ? ' <span class="badge warn">系统保护</span>' : ''}
+          <div class="fm-item">
+            <span class="fm-thumb-slot">${thumbHtml}</span>
+            <div class="fm-meta">
+              <span class="file-name ${e.isDir ? 'dir' : ''}" data-fm-open="${escapeHtml(e.path)}" data-fm-isdir="${e.isDir ? '1' : '0'}">
+                <span class="fm-display-name">${escapeHtml(dispName)}</span>
+              </span>
+              <span class="fm-sub">${escapeHtml(subText)}</span>
+              ${e.protected ? '<span><span class="badge warn">系统保护</span></span>' : ''}
+            </div>
+          </div>
         </td>
         <td style="font-family:var(--mono);color:var(--muted)">${e.isDir ? 'DIR' : fmtSize(e.size)}</td>
         <td>
@@ -1379,6 +1816,11 @@ async function loadFileManagerDir(rawPath) {
         </td>
       `;
       tbody.appendChild(tr);
+      rowByPath.set(e.path, tr);
+    }
+
+    if (section === 'assets' || section === 'apps' || section === 'themes' || section === 'dispimg') {
+      void enrichFileManagerRows(seq, section, res.entries, rowByPath);
     }
   } catch (err) {
     toast(`读取目录失败: ${err.message}`);
@@ -1387,49 +1829,129 @@ async function loadFileManagerDir(rawPath) {
 
 // ---- Tab 6: Unified Firmware Loader (OTA + WebUSB FEL 8s Flasher) & Cloud Releases API ----
 
-async function handleSelectedFirmwareFile(file) {
+async function handleLoadedFirmwareBytes(fwName, rawAb) {
   const badge = $('fw-loaded-badge');
   const label = $('ota-file-label');
-  try {
-    badge.textContent = '解析校验中…';
-    badge.className = 'badge info';
-    let fwBytes;
-    let fwName = file.name;
-    const rawAb = await file.arrayBuffer();
+  badge.textContent = '解析校验中…';
+  badge.className = 'badge info';
 
-    if (/\.zip$/i.test(file.name)) {
-      const entries = await extractZipRawEntries(rawAb);
-      const epuEntry = entries.find((e) => /\.epu$/i.test(e.rel));
-      const epfwEntry = entries.find((e) => /\.epfw$/i.test(e.rel) && !/bootloader/i.test(e.rel));
-      const picked = epuEntry || epfwEntry;
-      if (!picked) {
-        throw new Error('ZIP 固件包内未找到 .epu 或 .epfw 文件');
-      }
-      fwBytes = picked.data;
-      fwName = `${file.name} -> ${picked.rel}`;
-    } else {
-      fwBytes = new Uint8Array(rawAb);
+  let fwBytes;
+  let finalName = fwName;
+  if (/\.zip$/i.test(fwName)) {
+    const entries = await extractZipRawEntries(rawAb);
+    const epuEntry = entries.find((e) => /\.epu$/i.test(e.rel));
+    const epfwEntry = entries.find((e) => /\.epfw$/i.test(e.rel) && !/bootloader/i.test(e.rel));
+    const picked = epuEntry || epfwEntry;
+    if (!picked) {
+      throw new Error('ZIP 固件包内未找到 .epu 或 .epfw 文件');
     }
+    fwBytes = picked.data;
+    finalName = `${fwName} -> ${picked.rel}`;
+  } else {
+    fwBytes = rawAb instanceof Uint8Array ? rawAb : new Uint8Array(rawAb);
+  }
 
-    const pkg = parseEPU(fwBytes);
-    state.loadedFw = { name: fwName, bytes: pkg.raw, pkg };
-    const blDesc = pkg.blSize > 0 ? `含中文 Bootloader (${Math.round(pkg.blSize / 1024)} KiB)` : '不含 Bootloader（仅支持 OTA）';
-    badge.textContent = `${pkg.releaseTag || '已校验'} · ${fmtSize(pkg.raw.length)}`;
-    badge.className = 'badge ok';
-    label.textContent = `已加载：${fwName} · ${pkg.isEPU ? '通用 EPU1' : '单槽 EPFW'} · ${blDesc}`;
-    $('ota-log').textContent = `[固件就绪] ${pkg.releaseTag} (${fmtSize(pkg.raw.length)}) · ${blDesc}`;
-    $('fel-log').textContent = pkg.isEPU
-      ? `[FEL 固件就绪] ${pkg.releaseTag} (${fmtSize(pkg.raw.length)}) · ${blDesc}，连接 FEL 芯片后即可开始 8 秒线刷。`
-      : '[提示] 当前为单槽 .epfw，FEL 8 秒线刷需要完整 epass-universal.epu。';
-    updateConnectionUI();
-    toast(`固件校验通过: ${pkg.releaseTag}`);
+  const pkg = parseEPU(fwBytes);
+  state.loadedFw = { name: finalName, bytes: pkg.raw, pkg };
+  const blDesc = pkg.blSize > 0 ? `含中文 Bootloader (${Math.round(pkg.blSize / 1024)} KiB)` : '不含 Bootloader（仅支持 OTA）';
+  badge.textContent = `${pkg.releaseTag || '已校验'} · ${fmtSize(pkg.raw.length)}`;
+  badge.className = 'badge ok';
+  label.textContent = `已加载：${finalName} · ${pkg.isEPU ? '通用 EPU1' : '单槽 EPFW'} · ${blDesc}`;
+  $('ota-log').textContent = `[固件就绪] ${pkg.releaseTag} (${fmtSize(pkg.raw.length)}) · ${blDesc}`;
+  $('fel-log').textContent = pkg.isEPU
+    ? `[FEL 固件就绪] ${pkg.releaseTag} (${fmtSize(pkg.raw.length)}) · ${blDesc}，连接 FEL 芯片后即可开始 8 秒线刷。`
+    : '[提示] 当前为单槽 .epfw，FEL 8 秒线刷需要完整 epass-universal.epu。';
+  updateConnectionUI();
+  toast(`固件校验通过: ${pkg.releaseTag}`);
+}
+
+async function handleSelectedFirmwareFile(file) {
+  try {
+    const rawAb = await file.arrayBuffer();
+    await handleLoadedFirmwareBytes(file.name, rawAb);
   } catch (err) {
     state.loadedFw = null;
-    badge.textContent = '解析失败';
-    badge.className = 'badge danger';
-    label.textContent = `固件解析失败：${err.message}`;
+    $('fw-loaded-badge').textContent = '解析失败';
+    $('fw-loaded-badge').className = 'badge danger';
+    $('ota-file-label').textContent = `固件解析失败：${err.message}`;
     updateConnectionUI();
     toast(`固件无效: ${err.message}`);
+  }
+}
+
+async function fetchLatestStandardFirmware() {
+  const btn = $('btn-fetch-latest-fw');
+  if (btn) btn.disabled = true;
+  setProgress('fw-fetch', true, 5, '正在查询 GitHub Releases 最新标准版固件…');
+  try {
+    const resp = await fetch(GH_API_LATEST, {
+      headers: { Accept: 'application/vnd.github+json' },
+      cache: 'no-store',
+    });
+    if (!resp.ok) throw new Error(`GitHub API HTTP ${resp.status}`);
+    const rel = await resp.json();
+    const assets = Array.isArray(rel.assets) ? rel.assets : [];
+    const pick =
+      assets.find((a) => /epass-universal\.epu$/i.test(a.name) && !/lite/i.test(a.name)) ||
+      assets.find((a) => /OTA.*\.epu$/i.test(a.name) && !/lite/i.test(a.name)) ||
+      assets.find((a) => /Firmware-Standard.*\.zip$/i.test(a.name)) ||
+      assets.find((a) => /\.epu$/i.test(a.name) && !/lite/i.test(a.name));
+    if (!pick) {
+      throw new Error('最新 Release 中未找到标准版 .epu / Firmware-Standard.zip 附件');
+    }
+
+    const candidates = [];
+    if (state.mirror) candidates.push(applyMirror(pick.browser_download_url));
+    for (const m of FALLBACK_MIRRORS) {
+      const u = applyMirrorWithPrefix(pick.browser_download_url, m);
+      if (!candidates.includes(u)) candidates.push(u);
+    }
+    candidates.push(pick.browser_download_url);
+
+    let dlBuf = null;
+    let lastErr = null;
+    for (let i = 0; i < candidates.length; i++) {
+      const url = candidates[i];
+      try {
+        setProgress('fw-fetch', true, 12, `正在下载 ${pick.name} (通道 ${i + 1}/${candidates.length})…`);
+        const r = await fetch(url, { cache: 'no-store' });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const total = Number(r.headers.get('content-length') || pick.size || 0);
+        if (r.body && r.body.getReader) {
+          const reader = r.body.getReader();
+          const chunks = [];
+          let got = 0;
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            got += value.length;
+            const pct = total > 0 ? Math.min(92, 12 + Math.round((got / total) * 80)) : 55;
+            setProgress('fw-fetch', true, pct, `正在下载 ${pick.name} (${fmtSize(got)}${total ? ' / ' + fmtSize(total) : ''})…`);
+          }
+          const out = new Uint8Array(got);
+          let off = 0;
+          for (const c of chunks) { out.set(c, off); off += c.length; }
+          dlBuf = out.buffer;
+        } else {
+          dlBuf = await r.arrayBuffer();
+        }
+        break;
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    if (!dlBuf) throw lastErr || new Error('所有下载通道均失败');
+
+    setProgress('fw-fetch', true, 96, '正在校验 CRC32 并解析固件包…');
+    await handleLoadedFirmwareBytes(pick.name, dlBuf);
+    setProgress('fw-fetch', true, 100, `已在线拉取并校验 ${pick.name}`);
+    setTimeout(() => setProgress('fw-fetch', false), 1500);
+  } catch (err) {
+    setProgress('fw-fetch', false);
+    toast(`在线拉取标准版固件失败: ${err.message}`);
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -1494,18 +2016,21 @@ async function runFelFlashFlow() {
   if (!felClient.connected || !state.loadedFw || !state.loadedFw.pkg.isEPU) return;
   const factoryClean = $('fel-erase-all').checked;
   const preconfig = $('fel-preconfig').checked;
+  const screenType = Number($('fel-screen-type').value || 0);
+  const themeMeta = OFFICIAL_THEMES.find((t) => t.index === state.felUITheme);
   const opts = {
     factoryClean,
     preconfig,
     boardRev: Number($('fel-board-rev').value || 3),
-    screenType: Number($('fel-screen-type').value || 0),
-    swapBR: $('fel-swap-br').checked,
+    screenType,
+    swapBR: defaultSwapBRForScreen(screenType),
     bootMode: Number($('fel-boot-mode').value || 1),
     brightness: Number($('fel-brightness').value || 6),
+    uiTheme: state.felUITheme,
   };
   if (
     !confirm(
-      `确定启动 WebUSB FEL 8 秒极速线刷吗？\n\n固件：${state.loadedFw.pkg.releaseTag}\n整片擦除：${factoryClean ? '是（清空板载数据）' : '否（保留数据升级）'}\n硬件预配置：${preconfig ? '启用' : '关闭'}`
+      `确定启动 WebUSB FEL 8 秒极速线刷吗？\n\n固件：${state.loadedFw.pkg.releaseTag}\n整片擦除：${factoryClean ? '是（清空板载数据）' : '否（保留数据升级）'}\n硬件与主题预配置：${preconfig ? `启用（预置主题：${themeMeta ? themeMeta.name : state.felUITheme}）` : '关闭'}`
     )
   ) {
     return;
@@ -1652,26 +2177,78 @@ function init() {
     toast(state.mirror ? `已切换加速镜像: ${state.mirror}` : '已切换为 GitHub 直连');
   });
 
-  // 7 Tabs
-  document.querySelectorAll('.tab-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const target = btn.dataset.tab;
-      state.activeTab = target;
-      document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
-      document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${target}`));
-      if (target === 'apps') {
-        if (state.appsCatalog.length === 0) loadCloudApps();
-        if (client.connected) scanInstalledAppsOnDevice();
-      }
-      if (target === 'operators') {
-        if (state.opsCatalog.length === 0) loadCloudOperators();
-        if (client.connected) loadLocalOperators();
-      }
-      if (target === 'wifi' && client.connected) refreshWifiAndBambuStatus();
-      if (target === 'files' && client.connected) loadFileManagerDir(state.fmPath);
-      if (target === 'flash' && $('ota-cloud-box').textContent.includes('点击')) loadCloudLatestRelease();
+  applyWebTheme(state.webTheme);
+  renderThemesTab();
+  renderFelThemePicker();
+
+  if ($('btn-web-theme')) {
+    $('btn-web-theme').addEventListener('click', () => {
+      applyWebTheme(state.webTheme === 'prts' ? 'rhine' : 'prts');
     });
+  }
+  if ($('btn-replay-intro')) {
+    $('btn-replay-intro').addEventListener('click', () => playBootIntro(true));
+  }
+  if ($('btn-splash-skip')) {
+    $('btn-splash-skip').addEventListener('click', () => dismissBootIntro());
+  }
+  if ($('chk-splash-disable')) {
+    $('chk-splash-disable').addEventListener('change', (e) => {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('arkepass_web_skip_intro', e.target.checked ? '1' : '0');
+      }
+    });
+  }
+  playBootIntro(false);
+
+  const switchTab = (target) => {
+    if (!target || !$(`tab-${target}`)) return;
+    state.activeTab = target;
+    document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === target));
+    document.querySelectorAll('[data-mob-tab]').forEach((b) => b.classList.toggle('active', b.dataset.mobTab === target));
+    document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${target}`));
+    const meta = TAB_META[target];
+    if (meta) {
+      if ($('topbar-code')) $('topbar-code').textContent = meta.code;
+      if ($('topbar-title')) $('topbar-title').textContent = meta.title;
+    }
+    if ($('mobile-more-sheet')) $('mobile-more-sheet').classList.remove('open');
+    if (target === 'apps') {
+      if (state.appsCatalog.length === 0) loadCloudApps();
+      if (client.connected) scanInstalledAppsOnDevice();
+    }
+    if (target === 'operators') {
+      if (state.opsCatalog.length === 0) loadCloudOperators();
+      if (client.connected) loadLocalOperators();
+    }
+    if (target === 'themes' && client.connected) queryDeviceTheme();
+    if (target === 'wifi' && client.connected) refreshWifiAndBambuStatus();
+    if (target === 'files' && client.connected) loadFileManagerDir(state.fmPath);
+    if (target === 'flash' && $('ota-cloud-box') && $('ota-cloud-box').textContent.includes('点击')) loadCloudLatestRelease();
+  };
+
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
+  document.querySelectorAll('[data-mob-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.mobTab));
+  });
+  if ($('btn-mob-more')) {
+    $('btn-mob-more').addEventListener('click', () => {
+      if ($('mobile-more-sheet')) $('mobile-more-sheet').classList.toggle('open');
+    });
+  }
+  if ($('btn-mob-more-close')) {
+    $('btn-mob-more-close').addEventListener('click', () => {
+      if ($('mobile-more-sheet')) $('mobile-more-sheet').classList.remove('open');
+    });
+  }
+  if ($('btn-top-fel')) {
+    $('btn-top-fel').addEventListener('click', () => {
+      switchTab('flash');
+      if (!felClient.connected) connectFelDevice();
+    });
+  }
 
   // Topbar
   $('btn-connect').addEventListener('click', () => connectDevice(false));
@@ -1681,8 +2258,26 @@ function init() {
   });
   $('btn-disconnect').addEventListener('click', () => disconnectDevice());
   $('btn-sync-time').addEventListener('click', () => syncDeviceTime(true));
+  if ($('btn-ov-sync-time')) $('btn-ov-sync-time').addEventListener('click', () => syncDeviceTime(true));
   $('btn-refresh-overview').addEventListener('click', () => refreshDeviceOverview());
   $('btn-snap').addEventListener('click', () => captureScreenshot(false));
+
+  // Tab 04: Official Themes
+  if ($('btn-theme-query')) $('btn-theme-query').addEventListener('click', () => queryDeviceTheme());
+  if ($('btn-theme-push-all')) $('btn-theme-push-all').addEventListener('click', () => pushThemePacksToDevice('all', false));
+  if ($('themes-grid')) {
+    $('themes-grid').addEventListener('click', (e) => {
+      const appBtn = e.target.closest('[data-theme-apply]');
+      if (appBtn && !appBtn.disabled) {
+        applyDeviceTheme(Number(appBtn.dataset.themeApply));
+        return;
+      }
+      const pushBtn = e.target.closest('[data-theme-push]');
+      if (pushBtn && !pushBtn.disabled) {
+        pushThemePacksToDevice(pushBtn.dataset.themePush, true);
+      }
+    });
+  }
 
   // Tab 1: Remote & Quick Controls
   document.querySelectorAll('[data-cmd]').forEach((btn) => {
@@ -1903,8 +2498,10 @@ function init() {
     }
     try {
       toast(`正在保存并连接「${ssid}」…`);
-      const saveCmd = pass ? `wifi save ${ssid} ${pass}` : `wifi save ${ssid}`;
-      const joinCmd = pass ? `wifi join ${ssid} ${pass}` : `wifi join ${ssid}`;
+      const qSsid = quoteCliArg(ssid);
+      const qPass = quoteCliArg(pass);
+      const saveCmd = pass ? `wifi save ${qSsid} ${qPass}` : `wifi save ${qSsid}`;
+      const joinCmd = pass ? `wifi join ${qSsid} ${qPass}` : `wifi join ${qSsid}`;
       await client.execCommand(saveCmd, 6000);
       const joinRes = await client.execCommand(joinCmd, 20000);
       toast((joinRes.stdout || '连接命令已执行').trim().slice(0, 90));
@@ -2024,6 +2621,9 @@ function init() {
 
   // Tab 6: Flash (OTA + FEL)
   bindDropzone($('ota-dropzone'), $('ota-file-input'), handleSelectedFirmwareFile);
+  if ($('btn-fetch-latest-fw')) {
+    $('btn-fetch-latest-fw').addEventListener('click', () => fetchLatestStandardFirmware());
+  }
   $('btn-ota-start').addEventListener('click', () => runOTAFlow());
   $('btn-ota-reboot').addEventListener('click', async () => {
     if (!client.connected) return;
@@ -2053,26 +2653,9 @@ function init() {
   });
   $('btn-fel-flash').addEventListener('click', () => runFelFlashFlow());
 
-  // Hardware preconfig auto-linkage: B0.1 -> lcd10, screenType -> defaultSwapBRForScreen
-  $('fel-board-rev').addEventListener('change', (e) => {
-    const rev = Number(e.target.value);
-    const scrSel = $('fel-screen-type');
-    if (rev === 4) {
-      scrSel.value = '6';
-      $('fel-swap-br').checked = defaultSwapBRForScreen(6);
-    } else if (Number(scrSel.value) === 6) {
-      scrSel.value = '0';
-      $('fel-swap-br').checked = defaultSwapBRForScreen(0);
-    }
-  });
-  $('fel-screen-type').addEventListener('change', (e) => {
-    const scr = Number(e.target.value);
-    $('fel-swap-br').checked = defaultSwapBRForScreen(scr);
-  });
   $('fel-preconfig').addEventListener('change', (e) => {
     $('fel-preconfig-fields').style.opacity = e.target.checked ? '1' : '0.45';
   });
-  $('fel-swap-br').checked = defaultSwapBRForScreen(Number($('fel-screen-type').value));
 
   // Tab 7: CLI
   document.querySelectorAll('[data-cli]').forEach((b) => {
