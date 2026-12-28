@@ -53,12 +53,28 @@ type FlashOptions struct {
 	SwapBR       bool
 	BootMode     uint8 // 0=hw_wizard, 1=quick_start, 2=main_screen
 	Brightness   uint8 // 1..9
+	UITheme      uint8 // 0=rhine, 1=prts, 2=endfield, 3=starrail, 4=zzz, 5=genshin, 0xFF=default
+}
+
+// SanitizeScreenType maps deprecated screen IDs (3=boe_035, 4=hsd_nv3052) or invalid IDs
+// to supported panel types (0=laowu, 1=hsd, 2=boe, 5=hg4274, 6=lcd10).
+func SanitizeScreenType(screen uint8) uint8 {
+	switch screen {
+	case 0, 1, 2, 5, 6:
+		return screen
+	case 3: // deprecated boe_035 -> boe
+		return 2
+	case 4: // deprecated hsd_nv3052 -> hsd
+		return 1
+	default:
+		return 0
+	}
 }
 
 // DefaultSwapBRForScreen returns the hardware-matched TCON0 swap_br setting for a panel.
 // laowu (0) and lcd10 (6) use swap_br=1; hsd (1), boe (2), and hg4274 (5) use swap_br=0.
 func DefaultSwapBRForScreen(screen uint8) bool {
-	switch screen {
+	switch SanitizeScreenType(screen) {
 	case 0, 6:
 		return true
 	case 1, 2, 5:
@@ -81,9 +97,14 @@ func BuildRamFlashJob(epuBytes []byte, opts FlashOptions) []byte {
 	if bright < 1 || bright > 9 {
 		bright = 6
 	}
+	scr := SanitizeScreenType(opts.ScreenType)
 	var swap uint8
-	if opts.SwapBR {
+	if DefaultSwapBRForScreen(scr) {
 		swap = 1
+	}
+	uiTheme := opts.UITheme
+	if uiTheme > 5 {
+		uiTheme = 0xFF
 	}
 	binary.LittleEndian.PutUint32(buf[0:4], rfjMagic)
 	binary.LittleEndian.PutUint32(buf[4:8], rfjVersion)
@@ -92,10 +113,11 @@ func BuildRamFlashJob(epuBytes []byte, opts FlashOptions) []byte {
 	binary.LittleEndian.PutUint32(buf[16:20], uint32(len(epuBytes)))
 	binary.LittleEndian.PutUint32(buf[20:24], crc32.ChecksumIEEE(epuBytes))
 	buf[24] = opts.BoardRev
-	buf[25] = opts.ScreenType
+	buf[25] = scr
 	buf[26] = swap
 	buf[27] = opts.BootMode
 	buf[28] = bright
+	buf[29] = uiTheme
 	binary.LittleEndian.PutUint32(buf[60:64], crc32.ChecksumIEEE(buf[0:60]))
 	return buf
 }

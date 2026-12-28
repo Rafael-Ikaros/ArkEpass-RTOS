@@ -683,3 +683,49 @@ func TestDownloadAndroidAPKWithOptionsAndCacheSnapshot(t *testing.T) {
 		t.Fatalf("expected corrupted APK cache invalidated in Snapshot, got cached=%v size=%d", snapBad.AndroidCached, snapBad.AndroidCachedSize)
 	}
 }
+
+func TestUpdateSnapshotSameOrNewerLocalAndMobileFilter(t *testing.T) {
+	tmp := t.TempDir()
+	mgr := NewUpdateManager(filepath.Join(tmp, "cfg.json"), filepath.Join(tmp, "fw"), filepath.Join(tmp, "upd"))
+	mgr.mu.Lock()
+	mgr.manifest = &UpdateManifest{
+		Schema: 1,
+		Toolbox: ToolboxUpdateInfo{
+			Version: "v1.4.1",
+			Asset:   "ArkEPass-Flasher-v1.4.1.zip",
+		},
+		Android: AndroidUpdateInfo{
+			Version: "v1.4.1",
+			Asset:   "ArkEPass-Android-v1.4.1.apk",
+		},
+		Firmware: FirmwareUpdateInfo{
+			Version: "v1.4.1",
+			Variants: []FirmwareVariantManifest{
+				{ID: "standard", Label: "Standard", FWTag: "ArkEPass-RTOS-v1.4.1"},
+				{ID: "lite", Label: "Lite", FWTag: "ArkEPass-Lite-v1.4.1"},
+			},
+		},
+	}
+	mgr.mu.Unlock()
+
+	// Equal local version must never report update available
+	snapEq := mgr.Snapshot("v1.4.1", OTAStatusInfo{}, "")
+	if snapEq.ToolboxUpdateAvail || snapEq.AndroidUpdateAvail {
+		t.Fatalf("equal version must not report app update available: tb=%v and=%v", snapEq.ToolboxUpdateAvail, snapEq.AndroidUpdateAvail)
+	}
+	if len(snapEq.FirmwareVariants) != 2 {
+		t.Fatalf("desktop snapshot should retain both standard and lite variants, got %d", len(snapEq.FirmwareVariants))
+	}
+
+	// Higher local version must never report update available
+	snapHigher := mgr.Snapshot("v1.4.2", OTAStatusInfo{}, "")
+	if snapHigher.ToolboxUpdateAvail || snapHigher.AndroidUpdateAvail {
+		t.Fatalf("higher local version must not report app update available: tb=%v and=%v", snapHigher.ToolboxUpdateAvail, snapHigher.AndroidUpdateAvail)
+	}
+
+	// Mobile mode must filter out Lite variant and keep only Standard
+	snapMob := mgr.SnapshotWithOptions("v1.4.1", OTAStatusInfo{}, "", true)
+	if len(snapMob.FirmwareVariants) != 1 || snapMob.FirmwareVariants[0].ID != "standard" {
+		t.Fatalf("mobile snapshot must keep only standard variant, got %+v", snapMob.FirmwareVariants)
+	}
+}

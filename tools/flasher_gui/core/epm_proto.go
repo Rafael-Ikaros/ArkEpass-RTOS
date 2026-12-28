@@ -591,11 +591,15 @@ func (c *EPMClient) DevInfo() (*EPMDeviceInfo, error) {
 
 // EPMFileEntry represents one directory or file entry returned by the device over EPM.
 type EPMFileEntry struct {
-	Name      string `json:"name"`
-	Path      string `json:"path"`
-	IsDir     bool   `json:"is_dir"`
-	Size      uint64 `json:"size"`
-	Protected bool   `json:"protected"`
+	Name        string `json:"name"`
+	Path        string `json:"path"`
+	IsDir       bool   `json:"is_dir"`
+	Size        uint64 `json:"size"`
+	Protected   bool   `json:"protected"`
+	DisplayName string `json:"display_name,omitempty"`
+	Subtitle    string `json:"subtitle,omitempty"`
+	Kind        string `json:"kind,omitempty"`
+	ThumbURL    string `json:"thumb_url,omitempty"`
 }
 
 // NormalizeEPMFilePath normalizes a user/UI path into:

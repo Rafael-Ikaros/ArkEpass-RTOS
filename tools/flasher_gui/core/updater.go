@@ -1798,8 +1798,18 @@ func (m *UpdateManager) DownloadAndroidAPKWithOptionsAsync(force bool, onAPKRead
 
 // Snapshot builds the JSON-serializable state snapshot for the WebUI.
 func (m *UpdateManager) Snapshot(localAppVer string, ota OTAStatusInfo, activeFWTag string) UpdateSnapshot {
+	return m.SnapshotWithOptions(localAppVer, ota, activeFWTag, false)
+}
+
+// SnapshotWithOptions builds the state snapshot with optional mobile-mode filtering
+// (mobile mode retains only Standard firmware OTA variants and excludes Lite).
+func (m *UpdateManager) SnapshotWithOptions(localAppVer string, ota OTAStatusInfo, activeFWTag string, mobileMode bool) UpdateSnapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+
+	if strings.TrimSpace(localAppVer) == "" {
+		localAppVer = DisplayAppVersion()
+	}
 
 	snap := UpdateSnapshot{
 		AppVersion:      localAppVer,
@@ -1827,9 +1837,17 @@ func (m *UpdateManager) Snapshot(localAppVer string, ota OTAStatusInfo, activeFW
 		snap.PublishedAt = m.manifest.PublishedAt
 		snap.ReleaseURL = m.manifest.ReleaseURL
 		snap.ToolboxLatest = m.manifest.Toolbox
-		snap.ToolboxUpdateAvail = m.manifest.Toolbox.Version != "" && IsNewerVersion(localAppVer, m.manifest.Toolbox.Version)
+		if m.manifest.Toolbox.Version != "" && IsNewerVersion(localAppVer, m.manifest.Toolbox.Version) {
+			if lv := ParseSemVer(localAppVer); !lv.Valid || CompareSemVer(m.manifest.Toolbox.Version, localAppVer) > 0 {
+				snap.ToolboxUpdateAvail = true
+			}
+		}
 		snap.AndroidLatest = m.manifest.Android
-		snap.AndroidUpdateAvail = m.manifest.Android.Version != "" && IsNewerVersion(localAppVer, m.manifest.Android.Version)
+		if m.manifest.Android.Version != "" && IsNewerVersion(localAppVer, m.manifest.Android.Version) {
+			if lv := ParseSemVer(localAppVer); !lv.Valid || CompareSemVer(m.manifest.Android.Version, localAppVer) > 0 {
+				snap.AndroidUpdateAvail = true
+			}
+		}
 		if m.manifest.Android.URL != "" {
 			snap.AndroidCached, snap.AndroidCachedSize = m.checkAndroidAPKCacheLocked(m.manifest.Android)
 		}
@@ -1850,6 +1868,9 @@ func (m *UpdateManager) Snapshot(localAppVer string, ota OTAStatusInfo, activeFW
 			}
 		}
 		for _, v := range m.manifest.Firmware.Variants {
+			if mobileMode && strings.EqualFold(strings.TrimSpace(v.ID), "lite") {
+				continue
+			}
 			rv := RemoteVariantView{
 				ID:     v.ID,
 				Label:  v.Label,

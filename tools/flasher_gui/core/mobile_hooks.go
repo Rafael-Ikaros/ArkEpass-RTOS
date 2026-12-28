@@ -23,6 +23,7 @@ func SetBuildInfo(version, commit, buildDate string) {
 // (Android/iOS via gomobile). It returns the ready-to-load WebView URL, a channel closed when
 // shutdown finishes, and the live AppState handle.
 func StartMobileServer(ctx context.Context, opts AppStateOptions) (string, <-chan struct{}, *AppState, error) {
+	opts.MobileMode = true
 	app := newAppStateWithOptions(opts)
 	baseURL, srv, err := app.startHTTPServer()
 	if err != nil {

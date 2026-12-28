@@ -110,6 +110,7 @@ type AppCapabilities struct {
 // AppStateOptions configures platform-injected paths and callbacks (used by Android/gomobile host).
 type AppStateOptions struct {
 	DataDir    string
+	MobileMode bool
 	OpenURL    func(string)
 	InstallAPK func(string) error
 	OnQuit     func()
@@ -120,6 +121,7 @@ type AppState struct {
 
 	busy          bool
 	isAdmin       bool
+	mobileMode    bool
 	progressPct   int
 	progressStage string
 	dataDir       string
@@ -131,6 +133,7 @@ type AppState struct {
 	appStore   *AppStoreService
 	updater    *UpdateManager
 	cloudStore *CloudStoreManager
+	fileCache  *DeviceFileCache
 
 	// Device discovery & dynamic target IP (default 192.168.7.1 RNDIS, or wl0 LAN IP)
 	targetIP           string
@@ -184,6 +187,7 @@ type AppState struct {
 	singleScreen    uint8
 	singleSwapBR    bool
 	singleBootMode  uint8
+	singleUITheme   uint8
 
 	// SD image state
 	sdImg *SDImageInfo
@@ -227,6 +231,7 @@ func newAppStateWithOptions(opts AppStateOptions) *AppState {
 	upd := NewUpdateManager(cfgPath, fwCacheDir, updDir)
 	cStore := NewCloudStoreManager(upd.Config, appsCacheDir, opsCacheDir)
 	a := &AppState{
+		mobileMode:      opts.MobileMode,
 		dataDir:         dataDir,
 		openURLFn:       opts.OpenURL,
 		installAPKFn:    opts.InstallAPK,
@@ -235,6 +240,7 @@ func newAppStateWithOptions(opts AppStateOptions) *AppState {
 		appStore:        NewAppStoreService(),
 		updater:         upd,
 		cloudStore:      cStore,
+		fileCache:       NewDeviceFileCache(),
 		factoryClean:    true,
 		turboRAM:        true,
 		singlePreconfig: true,
@@ -242,6 +248,7 @@ func newAppStateWithOptions(opts AppStateOptions) *AppState {
 		singleScreen:    0, // laowu
 		singleSwapBR:    DefaultSwapBRForScreen(0),
 		singleBootMode:  rfjBootQuickStart,
+		singleUITheme:   0, // rhine
 		progressStage:   "就绪：等待开始操作",
 		bambuClient:     NewBambuCloudClient(),
 		bambuStatus:     "输入拓竹邮箱或手机号 → 发验证码 → 登录，自动拉取名下打印机并探测局域网 IP。",
@@ -2634,6 +2641,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 				"screen_type":   a.singleScreen,
 				"swap_br":       a.singleSwapBR,
 				"boot_mode":     a.singleBootMode,
+				"ui_theme":      a.singleUITheme,
 			},
 			"sd": map[string]any{
 				"has_img":  a.sdImg != nil,
@@ -2727,7 +2735,8 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			"total":   tTot,
 		}
 		if a.updater != nil {
-			resp["update"] = a.updater.Snapshot(DisplayAppVersion(), epmDev.OTAStatus, fwTag)
+			isMob := a.mobileMode || a.platformCapabilities().Mobile
+			resp["update"] = a.updater.SnapshotWithOptions(DisplayAppVersion(), epmDev.OTAStatus, fwTag, isMob)
 		}
 		writeJSON(w, resp)
 	})
@@ -2817,6 +2826,8 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 		}
 		if entries == nil {
 			entries = []EPMFileEntry{}
+		} else {
+			entries = EnrichFileEntries(a.fileCache, a.appStore, dispPath, entries)
 		}
 		writeJSON(w, map[string]any{
 			"ok":         true,
@@ -2826,6 +2837,9 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			"entries":    entries,
 		})
 	})
+
+	mux.HandleFunc("/api/files/thumb", a.handleFileThumb)
+	a.registerThemePackRoutes(mux)
 
 	mux.HandleFunc("/api/files/mkdir", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -2856,6 +2870,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			writeJSON(w, map[string]any{"error": err.Error()})
 			return
 		}
+		a.invalidateFileCaches()
 		a.appendLog("[设备文件] 新建文件夹: " + dispPath)
 		writeJSON(w, map[string]any{"ok": true, "path": dispPath, "message": "已创建文件夹: " + dispPath})
 	})
@@ -2870,6 +2885,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			writeJSON(w, map[string]any{"error": err.Error()})
 			return
 		}
+		a.invalidateFileCaches()
 		a.appendLog("[设备文件] 已删除: " + dispPath)
 		writeJSON(w, map[string]any{"ok": true, "path": dispPath, "message": "已删除: " + dispPath})
 	})
@@ -2914,6 +2930,7 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			writeJSON(w, map[string]any{"error": err.Error()})
 			return
 		}
+		a.invalidateFileCaches()
 		a.appendLog(fmt.Sprintf("[设备文件] 已上传: %s (%d B)", dispPath, len(data)))
 		writeJSON(w, map[string]any{
 			"ok":      true,

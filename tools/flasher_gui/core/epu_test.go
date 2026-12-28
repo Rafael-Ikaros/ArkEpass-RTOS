@@ -172,6 +172,7 @@ func TestBuildRamFlashJob(t *testing.T) {
 		SwapBR:       true,
 		BootMode:     rfjBootQuickStart,
 		Brightness:   6,
+		UITheme:      2, // endfield
 	})
 	if len(job) != 64 {
 		t.Fatalf("expected 64-byte RFJ1 job, got %d", len(job))
@@ -182,11 +183,32 @@ func TestBuildRamFlashJob(t *testing.T) {
 	if binary.LittleEndian.Uint32(job[8:12]) != (rfjFlagEraseAll | rfjFlagPreconfig | rfjFlagAutoReboot) {
 		t.Fatalf("bad flags: 0x%x", binary.LittleEndian.Uint32(job[8:12]))
 	}
-	if job[24] != 3 || job[25] != 0 || job[26] != 1 || job[27] != rfjBootQuickStart || job[28] != 6 {
-		t.Fatalf("bad preconfig fields: %v", job[24:29])
+	if job[24] != 3 || job[25] != 0 || job[26] != 1 || job[27] != rfjBootQuickStart || job[28] != 6 || job[29] != 2 {
+		t.Fatalf("bad preconfig fields: %v", job[24:30])
 	}
 	if crc32.ChecksumIEEE(job[0:60]) != binary.LittleEndian.Uint32(job[60:64]) {
 		t.Fatalf("RFJ1 CRC32 mismatch")
+	}
+
+	// Out-of-range UITheme (>5) must safely encode as 0xFF (keep default) with valid CRC32
+	jobDef := BuildRamFlashJob(epu, FlashOptions{
+		Preconfig:  true,
+		BoardRev:   3,
+		ScreenType: 5, // hg4274 -> auto swap_br=0
+		UITheme:    0xFF,
+	})
+	if jobDef[25] != 5 || jobDef[26] != 0 || jobDef[29] != 0xFF {
+		t.Fatalf("expected screen=5 swap=0 theme=0xFF, got %v", jobDef[25:30])
+	}
+	if crc32.ChecksumIEEE(jobDef[0:60]) != binary.LittleEndian.Uint32(jobDef[60:64]) {
+		t.Fatalf("RFJ1 default-theme CRC32 mismatch")
+	}
+	jobInvalidTheme := BuildRamFlashJob(epu, FlashOptions{ScreenType: 3, UITheme: 99})
+	if jobInvalidTheme[25] != 2 || jobInvalidTheme[26] != 0 || jobInvalidTheme[29] != 0xFF {
+		t.Fatalf("expected deprecated screen 3->2 (swap=0) and invalid theme 99->0xFF, got %v", jobInvalidTheme[25:30])
+	}
+	if crc32.ChecksumIEEE(jobInvalidTheme[0:60]) != binary.LittleEndian.Uint32(jobInvalidTheme[60:64]) {
+		t.Fatalf("RFJ1 invalid-theme CRC32 mismatch")
 	}
 }
 

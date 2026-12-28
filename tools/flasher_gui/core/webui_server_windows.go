@@ -162,6 +162,7 @@ type platformState struct {
 	preScreen    uint8
 	preSwapBR    bool
 	preBootMode  uint8
+	preUITheme   uint8
 	batchActive  bool
 	batchWaiting bool
 	batchOK      int
@@ -311,15 +312,17 @@ func (a *AppState) refreshDisksAsync(verbose bool) {
 func (a *AppState) currentBatchOpts() FlashOptions {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	scr := SanitizeScreenType(a.preScreen)
 	return FlashOptions{
 		TurboRAM:     true,
 		FactoryClean: true,
 		Preconfig:    true,
 		BoardRev:     a.preBoardRev,
-		ScreenType:   a.preScreen,
-		SwapBR:       a.preSwapBR,
+		ScreenType:   scr,
+		SwapBR:       DefaultSwapBRForScreen(scr),
 		BootMode:     a.preBootMode,
 		Brightness:   6,
+		UITheme:      a.preUITheme,
 	}
 }
 
@@ -607,6 +610,8 @@ func (a *AppState) fillPlatformStateLocked(resp map[string]any) {
 		"pre_screen":    a.preScreen,
 		"pre_swap_br":   a.preSwapBR,
 		"pre_boot_mode": a.preBootMode,
+		"pre_ui_theme":  a.preUITheme,
+		"ui_theme":      a.preUITheme,
 		"active":        a.batchActive,
 		"ok":            a.batchOK,
 		"fail":          a.batchFail,
@@ -777,6 +782,7 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 			ScreenType   *uint8 `json:"screen_type"`
 			SwapBR       *bool  `json:"swap_br"`
 			BootMode     *uint8 `json:"boot_mode"`
+			UITheme      *uint8 `json:"ui_theme"`
 		}
 		readJSON(r, &req)
 		a.mu.Lock()
@@ -789,37 +795,27 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 		if req.Preconfig != nil {
 			a.singlePreconfig = *req.Preconfig
 		}
-		screenChanged := false
 		if req.BoardRev != nil {
 			a.singleBoardRev = *req.BoardRev
 			if *req.BoardRev == 4 {
-				if a.singleScreen != 6 {
-					a.singleScreen = 6 // B0.1 auto-pairs with LCD10
-					screenChanged = true
-				}
+				a.singleScreen = 6 // B0.1 auto-pairs with LCD10
 			} else if a.singleScreen == 6 {
 				a.singleScreen = 0
-				screenChanged = true
 			}
 		}
 		if req.ScreenType != nil {
-			targetScr := *req.ScreenType
+			targetScr := SanitizeScreenType(*req.ScreenType)
 			if a.singleBoardRev == 4 {
 				targetScr = 6
 			}
-			if a.singleScreen != targetScr {
-				a.singleScreen = targetScr
-				screenChanged = true
-			}
+			a.singleScreen = targetScr
 		}
-		if screenChanged {
-			a.singleSwapBR = DefaultSwapBRForScreen(a.singleScreen)
-		}
-		if req.SwapBR != nil {
-			a.singleSwapBR = *req.SwapBR
-		}
+		a.singleSwapBR = DefaultSwapBRForScreen(a.singleScreen)
 		if req.BootMode != nil {
 			a.singleBootMode = *req.BootMode
+		}
+		if req.UITheme != nil && *req.UITheme <= 5 {
+			a.singleUITheme = *req.UITheme
 		}
 		a.mu.Unlock()
 		writeJSON(w, map[string]any{"ok": true})
@@ -832,15 +828,17 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 			return
 		}
 		pkg := a.fwPkg
+		scr := SanitizeScreenType(a.singleScreen)
 		opts := FlashOptions{
 			TurboRAM:     a.turboRAM,
 			FactoryClean: a.factoryClean,
 			Preconfig:    a.singlePreconfig,
 			BoardRev:     a.singleBoardRev,
-			ScreenType:   a.singleScreen,
-			SwapBR:       a.singleSwapBR,
+			ScreenType:   scr,
+			SwapBR:       DefaultSwapBRForScreen(scr),
 			BootMode:     a.singleBootMode,
 			Brightness:   6,
+			UITheme:      a.singleUITheme,
 		}
 		a.busy = true
 		a.progressPct = 1
@@ -869,10 +867,12 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 	// Batch preconfig (standard boards v0.2..v0.6 only; B0.1 excluded)
 	mux.HandleFunc("/api/batch/config", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Rev      *uint8 `json:"pre_board_rev"`
-			Screen   *uint8 `json:"pre_screen"`
-			SwapBR   *bool  `json:"pre_swap_br"`
-			BootMode *uint8 `json:"pre_boot_mode"`
+			Rev        *uint8 `json:"pre_board_rev"`
+			Screen     *uint8 `json:"pre_screen"`
+			SwapBR     *bool  `json:"pre_swap_br"`
+			BootMode   *uint8 `json:"pre_boot_mode"`
+			PreUITheme *uint8 `json:"pre_ui_theme"`
+			UITheme    *uint8 `json:"ui_theme"`
 		}
 		readJSON(r, &req)
 		a.mu.Lock()
@@ -880,16 +880,16 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 			a.preBoardRev = *req.Rev
 		}
 		if req.Screen != nil && *req.Screen <= 5 {
-			if a.preScreen != *req.Screen {
-				a.preScreen = *req.Screen
-				a.preSwapBR = DefaultSwapBRForScreen(a.preScreen)
-			}
+			a.preScreen = SanitizeScreenType(*req.Screen)
 		}
-		if req.SwapBR != nil {
-			a.preSwapBR = *req.SwapBR
-		}
+		a.preSwapBR = DefaultSwapBRForScreen(a.preScreen)
 		if req.BootMode != nil {
 			a.preBootMode = *req.BootMode
+		}
+		if req.PreUITheme != nil && *req.PreUITheme <= 5 {
+			a.preUITheme = *req.PreUITheme
+		} else if req.UITheme != nil && *req.UITheme <= 5 {
+			a.preUITheme = *req.UITheme
 		}
 		a.mu.Unlock()
 		writeJSON(w, map[string]any{"ok": true})

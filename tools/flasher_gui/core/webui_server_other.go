@@ -242,6 +242,7 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 			ScreenType   *uint8 `json:"screen_type"`
 			SwapBR       *bool  `json:"swap_br"`
 			BootMode     *uint8 `json:"boot_mode"`
+			UITheme      *uint8 `json:"ui_theme"`
 		}
 		readJSON(r, &req)
 		a.mu.Lock()
@@ -254,37 +255,27 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 		if req.Preconfig != nil {
 			a.singlePreconfig = *req.Preconfig
 		}
-		screenChanged := false
 		if req.BoardRev != nil {
 			a.singleBoardRev = *req.BoardRev
 			if *req.BoardRev == 4 {
-				if a.singleScreen != 6 {
-					a.singleScreen = 6
-					screenChanged = true
-				}
+				a.singleScreen = 6
 			} else if a.singleScreen == 6 {
 				a.singleScreen = 0
-				screenChanged = true
 			}
 		}
 		if req.ScreenType != nil {
-			targetScr := *req.ScreenType
+			targetScr := SanitizeScreenType(*req.ScreenType)
 			if a.singleBoardRev == 4 {
 				targetScr = 6
 			}
-			if a.singleScreen != targetScr {
-				a.singleScreen = targetScr
-				screenChanged = true
-			}
+			a.singleScreen = targetScr
 		}
-		if screenChanged {
-			a.singleSwapBR = DefaultSwapBRForScreen(a.singleScreen)
-		}
-		if req.SwapBR != nil {
-			a.singleSwapBR = *req.SwapBR
-		}
+		a.singleSwapBR = DefaultSwapBRForScreen(a.singleScreen)
 		if req.BootMode != nil {
 			a.singleBootMode = *req.BootMode
+		}
+		if req.UITheme != nil && *req.UITheme <= 5 {
+			a.singleUITheme = *req.UITheme
 		}
 		a.mu.Unlock()
 		writeJSON(w, map[string]any{"ok": true})
@@ -301,15 +292,17 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 			return
 		}
 		pkg := a.fwPkg
+		scr := SanitizeScreenType(a.singleScreen)
 		opts := FlashOptions{
 			TurboRAM:     true,
 			FactoryClean: a.factoryClean,
 			Preconfig:    a.singlePreconfig,
 			BoardRev:     a.singleBoardRev,
-			ScreenType:   a.singleScreen,
-			SwapBR:       a.singleSwapBR,
+			ScreenType:   scr,
+			SwapBR:       DefaultSwapBRForScreen(scr),
 			BootMode:     a.singleBootMode,
 			Brightness:   6,
+			UITheme:      a.singleUITheme,
 		}
 		a.busy = true
 		a.progressPct = 1

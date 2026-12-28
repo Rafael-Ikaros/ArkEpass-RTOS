@@ -180,11 +180,20 @@ func BoardRevName(rev uint8) string {
 }
 
 func ScreenName(scr uint8) string {
-	names := []string{"laowu", "hsd", "boe", "boe_035", "hsd_nv3052", "hg4274", "lcd10"}
-	if int(scr) < len(names) {
-		return names[scr]
+	switch SanitizeScreenType(scr) {
+	case 0:
+		return "laowu"
+	case 1:
+		return "hsd"
+	case 2:
+		return "boe"
+	case 5:
+		return "hg4274"
+	case 6:
+		return "lcd10"
+	default:
+		return "laowu"
 	}
-	return "laowu"
 }
 
 func BootModeName(m uint8) string {
