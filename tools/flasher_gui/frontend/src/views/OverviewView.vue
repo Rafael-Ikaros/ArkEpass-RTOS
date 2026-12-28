@@ -10,7 +10,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'toast', msg: string): void;
   (e: 'refresh'): void;
-  (e: 'navigate', tab: 'overview' | 'operators' | 'apps' | 'themes' | 'files' | 'flash' | 'tools' | 'update'): void;
+  (e: 'navigate', tab: 'overview' | 'assets' | 'operators' | 'apps' | 'themes' | 'files' | 'flash' | 'tools' | 'update'): void;
 }>();
 
 const snapUrl = ref('');
@@ -72,9 +72,9 @@ async function discoverLan() {
 </script>
 
 <template>
-  <div class="grid-overview">
-    <!-- Left: Live Screenshot -->
-    <div class="card card-accent">
+  <div class="grid-overview" :class="{ 'is-single': isMobile }">
+    <!-- Left: Live Screenshot (Desktop only; hidden in mobile App to save vertical space) -->
+    <div v-if="!isMobile" class="card card-accent">
       <div class="card-hdr">
         <div class="card-title">实机画面</div>
         <button type="button" class="sm primary" :disabled="!connected || snapBusy" @click="captureScreen">
@@ -87,12 +87,12 @@ async function discoverLan() {
       </div>
     </div>
 
-    <!-- Right: Metrics, Quick Theme & Remote -->
-    <div style="display:flex;flex-direction:column;gap:14px">
-      <div class="card">
+    <!-- Right / Mobile Full-Width: Metrics, Quick Theme & Remote -->
+    <div class="overview-stack">
+      <div class="card" :class="{ 'card-accent': isMobile }">
         <div class="card-hdr">
           <div class="card-title">
-            设备状态
+            {{ isMobile ? '当前设备状态' : '设备状态' }}
             <span class="badge" :class="connected ? 'ok' : ''">{{ connected ? '已连接' : '未连接' }}</span>
           </div>
           <div class="row">
@@ -162,6 +162,26 @@ async function discoverLan() {
 </template>
 
 <style scoped>
+.overview-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.grid-overview.is-single .overview-stack {
+  gap: 10px;
+}
+.grid-overview.is-single .card {
+  padding: 12px;
+  gap: 10px;
+}
+.grid-overview.is-single .kv-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.grid-overview.is-single .kv {
+  padding: 7px 9px;
+}
 .snap-box {
   width: 100%;
   aspect-ratio: 9 / 16;

@@ -376,6 +376,11 @@ code {
   align-items: start;
 }
 
+.grid-overview.is-single,
+.shell.is-mobile .grid-overview {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .kv-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
@@ -630,7 +635,7 @@ select:focus {
   background: var(--surface);
   border-top: 1px solid var(--border-strong);
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .mob-btn {

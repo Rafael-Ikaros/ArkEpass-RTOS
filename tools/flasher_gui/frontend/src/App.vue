@@ -3,19 +3,34 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { apiGet, apiPost, type AppStateResponse } from './api/client';
 import BootSplash from './components/BootSplash.vue';
 import OverviewView from './views/OverviewView.vue';
-import OperatorsView from './views/OperatorsView.vue';
-import AppsView from './views/AppsView.vue';
+import AssetsView, { type AssetsSubTab } from './views/AssetsView.vue';
 import ThemesView from './views/ThemesView.vue';
 import FilesView from './views/FilesView.vue';
 import FlashView from './views/FlashView.vue';
 import ToolsView from './views/ToolsView.vue';
 import UpdateView from './views/UpdateView.vue';
 
-type TabKey = 'overview' | 'operators' | 'apps' | 'themes' | 'files' | 'flash' | 'tools' | 'update';
+type TabKey = 'overview' | 'assets' | 'themes' | 'files' | 'flash' | 'tools' | 'update';
+type NavTarget = TabKey | 'operators' | 'apps';
 
-const urlMobile = new URLSearchParams(window.location.search).get('mobile') === '1';
+const urlParams = new URLSearchParams(window.location.search);
+const urlMobile = urlParams.get('mobile') === '1';
+
+function resolveInitialNav(raw: string | null): { tab: TabKey; subTab: AssetsSubTab } {
+  const key = (raw || '').trim().toLowerCase();
+  if (key === 'operators') return { tab: 'assets', subTab: 'operators' };
+  if (key === 'apps') return { tab: 'assets', subTab: 'apps' };
+  if (key === 'assets') return { tab: 'assets', subTab: 'operators' };
+  if (key === 'overview' || key === 'themes' || key === 'files' || key === 'flash' || key === 'tools' || key === 'update') {
+    return { tab: key, subTab: 'operators' };
+  }
+  return { tab: 'overview', subTab: 'operators' };
+}
+
+const initialNav = resolveInitialNav(urlParams.get('tab'));
 const state = ref<AppStateResponse | null>(null);
-const activeTab = ref<TabKey>('overview');
+const activeTab = ref<TabKey>(initialNav.tab);
+const assetsSubTab = ref<AssetsSubTab>(initialNav.subTab);
 const uiTheme = ref<'rhine' | 'prts'>(localStorage.getItem('arkepass_ui_theme') === 'prts' ? 'prts' : 'rhine');
 const splashVisible = ref(localStorage.getItem('arkepass_ui_skip_intro') !== '1');
 const toastMsg = ref('');
@@ -35,24 +50,35 @@ const updateInfo = computed(() => state.value?.update);
 
 const desktopNav: Array<{ id: TabKey; num: string; label: string; group: string }> = [
   { id: 'overview', num: '01', label: '设备概览', group: 'DEVICE // 设备' },
-  { id: 'operators', num: '02', label: '干员商店', group: 'DEVICE // 设备' },
-  { id: 'apps', num: '03', label: '应用商店', group: 'DEVICE // 设备' },
-  { id: 'themes', num: '04', label: '主题外观', group: 'DEVICE // 设备' },
-  { id: 'files', num: '05', label: '文件管理', group: 'SYSTEM // 系统' },
-  { id: 'flash', num: '06', label: '固件刷机', group: 'SYSTEM // 系统' },
-  { id: 'tools', num: '07', label: '桌面工具', group: 'SYSTEM // 系统' },
-  { id: 'update', num: '08', label: '更新与关于', group: 'SYSTEM // 系统' },
+  { id: 'assets', num: '02', label: '素材', group: 'DEVICE // 设备' },
+  { id: 'themes', num: '03', label: '主题外观', group: 'DEVICE // 设备' },
+  { id: 'files', num: '04', label: '文件管理', group: 'SYSTEM // 系统' },
+  { id: 'flash', num: '05', label: '固件刷机', group: 'SYSTEM // 系统' },
+  { id: 'tools', num: '06', label: '桌面工具', group: 'SYSTEM // 系统' },
+  { id: 'update', num: '07', label: '更新与关于', group: 'SYSTEM // 系统' },
 ];
 
 const mobileNav: Array<{ id: TabKey; num: string; label: string }> = [
   { id: 'overview', num: '01', label: '概览' },
-  { id: 'operators', num: '02', label: '干员' },
-  { id: 'apps', num: '03', label: '应用' },
-  { id: 'files', num: '05', label: '文件' },
-  { id: 'update', num: '08', label: '升级' },
+  { id: 'assets', num: '02', label: '素材' },
+  { id: 'files', num: '03', label: '文件' },
+  { id: 'update', num: '04', label: '升级' },
 ];
 
+function navigateTo(target: NavTarget) {
+  if (target === 'operators' || target === 'apps') {
+    assetsSubTab.value = target;
+    activeTab.value = 'assets';
+    return;
+  }
+  activeTab.value = target;
+}
+
 const currentTabMeta = computed(() => {
+  if (isMobile.value) {
+    const m = mobileNav.find((n) => n.id === activeTab.value);
+    if (m) return m;
+  }
   const found = desktopNav.find((n) => n.id === activeTab.value);
   return found || desktopNav[0];
 });
@@ -166,7 +192,7 @@ onBeforeUnmount(() => {
       <nav class="side-nav">
         <div class="nav-grp">DEVICE // 设备</div>
         <button
-          v-for="item in desktopNav.slice(0, 4)"
+          v-for="item in desktopNav.slice(0, 3)"
           :key="item.id"
           type="button"
           class="nav-item"
@@ -179,7 +205,7 @@ onBeforeUnmount(() => {
 
         <div class="nav-grp">SYSTEM // 系统</div>
         <button
-          v-for="item in desktopNav.slice(4)"
+          v-for="item in desktopNav.slice(3)"
           :key="item.id"
           type="button"
           class="nav-item"
@@ -253,17 +279,13 @@ onBeforeUnmount(() => {
           :is-mobile="isMobile"
           @toast="showToast"
           @refresh="pollState"
-          @navigate="(t) => (activeTab = t)"
+          @navigate="navigateTo"
         />
-        <OperatorsView
-          v-else-if="activeTab === 'operators'"
+        <AssetsView
+          v-else-if="activeTab === 'assets'"
           :state="state"
-          @toast="showToast"
-          @refresh="pollState"
-        />
-        <AppsView
-          v-else-if="activeTab === 'apps'"
-          :state="state"
+          :initial-sub-tab="assetsSubTab"
+          @update:sub-tab="(sub) => (assetsSubTab = sub)"
           @toast="showToast"
           @refresh="pollState"
         />
@@ -302,7 +324,7 @@ onBeforeUnmount(() => {
       </main>
     </div>
 
-    <!-- Mobile 5-Tab Bottom Navigation -->
+    <!-- Mobile 4-Tab Bottom Navigation -->
     <nav v-if="isMobile" class="mobile-nav">
       <button
         v-for="item in mobileNav"
