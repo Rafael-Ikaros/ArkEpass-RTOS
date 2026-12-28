@@ -3,7 +3,7 @@
  *
  * - Supports NFC Forum Type-2 NDEF cards (URI / UTF-8 Text / Wi-Fi WSC)
  * - Seamlessly falls back to an 880 B in-RAM Mock EEPROM when NT3H2111 (I2C 0x55) is absent
- * - Dynamically follows all 6 official UI theme palettes (ui_theme_current_preset())
+ * - Uses fixed PRTS dark tactical palette (independent of global ui_theme)
  * - Loads custom cards from 1:/nfc/cards.json when present, else 4 built-in preview cards
  */
 
@@ -93,7 +93,7 @@ static uint32_t mix_rgb(uint32_t a, uint32_t b, uint32_t pct_b)
 
 static void sync_theme_palette(nfc_pal_t *p)
 {
-    const ui_theme_preset_t *th = ui_theme_current_preset();
+    const ui_theme_preset_t *th = ui_theme_get_preset(1); /* Fixed PRTS dark tactical palette */
     uint32_t bg   = th->pal[UI_C_BG];
     uint32_t surf = th->pal[UI_C_SURFACE];
     uint32_t acc  = th->pal[UI_C_ACCENT];

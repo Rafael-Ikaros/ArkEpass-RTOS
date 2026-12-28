@@ -48,7 +48,7 @@
 
 extern bool hal_freertos_stop_requested(void);
 
-/* ---- Dynamic Theme-Linked Tactical Palette (follows active ui_theme) ---- */
+/* ---- Fixed PRTS Dark Tactical Palette (independent of global ui_theme) ---- */
 typedef struct {
     uint32_t bg_main;
     uint32_t bg_hdr;
@@ -87,7 +87,7 @@ static uint32_t fk_mix_rgb(uint32_t a, uint32_t b, uint32_t pct_b)
 
 static void fk_sync_theme_palette(void)
 {
-    const ui_theme_preset_t *th = ui_theme_current_preset();
+    const ui_theme_preset_t *th = ui_theme_get_preset(1); /* Fixed PRTS dark tactical palette */
     uint32_t bg   = th->pal[UI_C_BG];
     uint32_t surf = th->pal[UI_C_SURFACE];
     uint32_t acc  = th->pal[UI_C_ACCENT];
