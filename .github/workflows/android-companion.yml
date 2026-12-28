@@ -24,6 +24,11 @@ on:
         description: "Optional existing GitHub Release tag to attach APK to (e.g. v1.3.0)"
         required: false
         default: ""
+      allow_debug_signing:
+        description: "Allow ephemeral debug signing when release keystore secrets are missing (testing only; NEVER use for official releases)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -192,7 +197,16 @@ jobs:
             ./mobile
           ls -lh ../../android/app/libs/arkepass_mobile.aar
 
-      - name: Decode optional release keystore
+      # Formal releases require persistent signing via GitHub Actions Secrets so users can
+      # upgrade APKs in-place without uninstalling the previous version.
+      # Required repository secrets:
+      #   ANDROID_KEYSTORE_BASE64    - Base64-encoded persistent JKS/PKCS12 keystore
+      #   ANDROID_KEYSTORE_PASSWORD  - Keystore password
+      #   ANDROID_KEY_ALIAS          - Signing key alias inside the keystore
+      #   ANDROID_KEY_PASSWORD       - Signing key password
+      # Optional repository variable/secret:
+      #   ANDROID_KEYSTORE_SHA256    - Expected SHA-256 cert digest (hex, colons optional) to pin in CI
+      - name: Decode & validate release keystore
         id: signing
         shell: bash
         env:
@@ -200,17 +214,40 @@ jobs:
           KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          RELEASE_TAG: ${{ steps.ver.outputs.release_tag }}
+          ALLOW_DEBUG_SIGNING: ${{ inputs.allow_debug_signing }}
         run: |
-          if [[ -n "${KEYSTORE_B64}" && -n "${KEYSTORE_PASS}" && -n "${KEY_ALIAS}" && -n "${KEY_PASS}" ]]; then
+          MISSING=()
+          [[ -z "${KEYSTORE_B64}" ]] && MISSING+=("ANDROID_KEYSTORE_BASE64")
+          [[ -z "${KEYSTORE_PASS}" ]] && MISSING+=("ANDROID_KEYSTORE_PASSWORD")
+          [[ -z "${KEY_ALIAS}" ]] && MISSING+=("ANDROID_KEY_ALIAS")
+          [[ -z "${KEY_PASS}" ]] && MISSING+=("ANDROID_KEY_PASSWORD")
+
+          if [[ ${#MISSING[@]} -eq 0 ]]; then
             KEYSTORE_FILE="${RUNNER_TEMP}/arkepass-release.keystore"
-            printf '%s' "${KEYSTORE_B64}" | tr -d '\r\n' | base64 --decode > "${KEYSTORE_FILE}"
+            printf '%s' "${KEYSTORE_B64}" | tr -d ' \t\r\n' | base64 --decode > "${KEYSTORE_FILE}"
             chmod 600 "${KEYSTORE_FILE}"
+
+            # Fail fast before Gradle build if base64/password/alias is invalid.
+            if ! keytool -list -keystore "${KEYSTORE_FILE}" -storepass "${KEYSTORE_PASS}" -alias "${KEY_ALIAS}" >/dev/null 2>&1; then
+              rm -f "${KEYSTORE_FILE}"
+              echo "::error::Decoded ANDROID_KEYSTORE_BASE64 failed keytool validation (wrong base64, password, or alias '${KEY_ALIAS}')."
+              exit 1
+            fi
+
             echo "ANDROID_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+            echo "ANDROID_REQUIRE_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
             echo "mode=release-keystore" >> "$GITHUB_OUTPUT"
-            echo "Release keystore decoded; formal release signing enabled."
+            echo "Release keystore decoded and validated; formal persistent release signing enabled."
           else
+            MISSING_LIST="$(IFS=', '; echo "${MISSING[*]}")"
+            if [[ -n "${RELEASE_TAG}" && "${ALLOW_DEBUG_SIGNING}" != "true" ]]; then
+              echo "::error::Formal release build (${RELEASE_TAG}) aborted: missing Android release signing secret(s): ${MISSING_LIST}. Refusing to ship an ephemeral debug-signed APK that breaks in-place upgrades. Configure these 4 secrets in GitHub Repository Settings -> Secrets and variables -> Actions (see android/keystore.properties.example)."
+              exit 1
+            fi
+            echo "ANDROID_REQUIRE_RELEASE_SIGNING=false" >> "$GITHUB_ENV"
             echo "mode=debug-fallback" >> "$GITHUB_OUTPUT"
-            echo "Release keystore secrets not configured; falling back to debug signing."
+            echo "::warning::Release keystore secret(s) not configured (${MISSING_LIST}); using ephemeral debug signing for this non-release/test build."
           fi
 
       - name: Build Android Companion APKs (Debug + Release)
@@ -239,8 +276,73 @@ jobs:
             -PappVersionName="${{ steps.ver.outputs.version_name }}" \
             -PappVersionCode="${{ steps.ver.outputs.version_code }}" \
             -PappAbiFilters="${APP_ABI_FILTERS}" \
+            -PrequireReleaseSigning="${ANDROID_REQUIRE_RELEASE_SIGNING:-false}" \
             --stacktrace
           ls -lh app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk
+
+      - name: Verify release APK signature & fingerprint
+        shell: bash
+        env:
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          RELEASE_TAG: ${{ steps.ver.outputs.release_tag }}
+          VERSION_NAME: ${{ steps.ver.outputs.version_name }}
+          VERSION_CODE: ${{ steps.ver.outputs.version_code }}
+          EXPECTED_SHA256: ${{ vars.ANDROID_KEYSTORE_SHA256 || secrets.ANDROID_KEYSTORE_SHA256 }}
+        run: |
+          RELEASE_APK=""
+          if [[ -f "android/app/build/outputs/apk/release/app-release.apk" ]]; then
+            RELEASE_APK="android/app/build/outputs/apk/release/app-release.apk"
+          else
+            mapfile -t FOUND_APKS < <(find android/app/build/outputs/apk/release -maxdepth 2 -type f -name '*.apk' | sort)
+            if [[ ${#FOUND_APKS[@]} -gt 0 ]]; then
+              RELEASE_APK="${FOUND_APKS[0]}"
+            fi
+          fi
+          if [[ -z "${RELEASE_APK}" || ! -f "${RELEASE_APK}" ]]; then
+            echo "::error::Release APK not found under android/app/build/outputs/apk/release"
+            exit 1
+          fi
+
+          APKSIGNER="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
+          if [[ ! -x "${APKSIGNER}" ]]; then
+            APKSIGNER="$(command -v apksigner || true)"
+          fi
+          if [[ -z "${APKSIGNER}" ]]; then
+            echo "::error::apksigner not found in Android SDK build-tools"
+            exit 1
+          fi
+
+          VERIFY_OUT="$("${APKSIGNER}" verify --verbose --print-certs "${RELEASE_APK}")"
+          echo "${VERIFY_OUT}"
+
+          SIGNER_DN="$(printf '%s\n' "${VERIFY_OUT}" | grep -m1 'Signer #1 certificate DN:' | sed 's/^.*DN:[[:space:]]*//')"
+          SIGNER_SHA256="$(printf '%s\n' "${VERIFY_OUT}" | grep -m1 'Signer #1 certificate SHA-256 digest:' | awk '{print tolower($NF)}')"
+
+          {
+            echo "### Android Release APK Signature"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Signing Mode | \`${SIGNING_MODE}\` |"
+            echo "| Version | \`${VERSION_NAME}\` (versionCode \`${VERSION_CODE}\`) |"
+            echo "| Signer DN | \`${SIGNER_DN:-unknown}\` |"
+            echo "| SHA-256 Digest | \`${SIGNER_SHA256:-unknown}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ "${SIGNING_MODE}" == "release-keystore" ]]; then
+            if [[ "${SIGNER_DN}" == *"CN=Android Debug"* ]]; then
+              echo "::error::Release APK was unexpectedly signed with Android Debug certificate despite release-keystore mode!"
+              exit 1
+            fi
+            if [[ -n "${EXPECTED_SHA256}" ]]; then
+              NORM_EXPECTED="$(printf '%s' "${EXPECTED_SHA256}" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')"
+              if [[ "${SIGNER_SHA256}" != "${NORM_EXPECTED}" ]]; then
+                echo "::error::APK SHA-256 certificate fingerprint mismatch! expected=${NORM_EXPECTED}, actual=${SIGNER_SHA256}"
+                exit 1
+              fi
+              echo "APK SHA-256 certificate fingerprint matches pinned ANDROID_KEYSTORE_SHA256 (${SIGNER_SHA256})."
+            fi
+          fi
 
       - name: Clean up temporary release keystore
         if: always() && env.ANDROID_KEYSTORE_PATH != ''

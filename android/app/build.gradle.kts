@@ -1,19 +1,57 @@
+import java.io.File
+import java.util.Properties
+
 plugins {
     id("com.android.application")
 }
 
-val releaseKeystorePath = (project.findProperty("androidKeystorePath") as String?)
-    ?.takeIf { it.isNotBlank() }
-    ?: System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
-val releaseKeystorePassword = (project.findProperty("androidKeystorePassword") as String?)
-    ?.takeIf { it.isNotBlank() }
-    ?: System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
-val releaseKeyAlias = (project.findProperty("androidKeyAlias") as String?)
-    ?.takeIf { it.isNotBlank() }
-    ?: System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() }
-val releaseKeyPassword = (project.findProperty("androidKeyPassword") as String?)
-    ?.takeIf { it.isNotBlank() }
-    ?: System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+// Optional local signing properties file (gitignored: android/keystore.properties).
+// See android/keystore.properties.example for format and one-time keytool generation steps.
+val localKeystoreProps = Properties().apply {
+    val propsFile = rootProject.file("keystore.properties")
+    if (propsFile.isFile) {
+        propsFile.inputStream().use { load(it) }
+    }
+}
+
+fun resolveSigningValue(gradleProp: String, envVar: String, vararg localKeys: String): String? {
+    (project.findProperty(gradleProp) as String?)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    System.getenv(envVar)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    for (k in localKeys) {
+        localKeystoreProps.getProperty(k)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    }
+    return null
+}
+
+val releaseKeystorePath = resolveSigningValue(
+    "androidKeystorePath",
+    "ANDROID_KEYSTORE_PATH",
+    "storeFile",
+    "ANDROID_KEYSTORE_PATH"
+)
+val releaseKeystorePassword = resolveSigningValue(
+    "androidKeystorePassword",
+    "ANDROID_KEYSTORE_PASSWORD",
+    "storePassword",
+    "ANDROID_KEYSTORE_PASSWORD"
+)
+val releaseKeyAlias = resolveSigningValue(
+    "androidKeyAlias",
+    "ANDROID_KEY_ALIAS",
+    "keyAlias",
+    "ANDROID_KEY_ALIAS"
+)
+val releaseKeyPassword = resolveSigningValue(
+    "androidKeyPassword",
+    "ANDROID_KEY_PASSWORD",
+    "keyPassword",
+    "ANDROID_KEY_PASSWORD"
+)
+val requireReleaseSigning = (
+    (project.findProperty("requireReleaseSigning") as String?)?.trim()
+        ?: System.getenv("ANDROID_REQUIRE_RELEASE_SIGNING")?.trim()
+    ).equals("true", ignoreCase = true)
+
 val abiFilterList = (project.findProperty("appAbiFilters") as String?)
     ?.split(",")
     ?.map { it.trim() }
@@ -21,7 +59,14 @@ val abiFilterList = (project.findProperty("appAbiFilters") as String?)
     ?.takeIf { it.isNotEmpty() }
     ?: listOf("arm64-v8a")
 
-val releaseKeystoreFile = releaseKeystorePath?.let { file(it) }
+val releaseKeystoreFile = releaseKeystorePath?.let { rawPath ->
+    val direct = File(rawPath)
+    when {
+        direct.isAbsolute -> direct
+        rootProject.file(rawPath).isFile -> rootProject.file(rawPath)
+        else -> file(rawPath)
+    }
+}
 val hasReleaseSigning = releaseKeystoreFile != null &&
     releaseKeystoreFile.isFile &&
     releaseKeystorePassword != null &&
@@ -30,11 +75,27 @@ val hasReleaseSigning = releaseKeystoreFile != null &&
 
 if (hasReleaseSigning) {
     logger.lifecycle("ArkEPass Android release signing enabled (keystore: ${releaseKeystoreFile!!.name})")
-} else if (releaseKeystorePath != null) {
-    logger.warn(
-        "ArkEPass Android release signing config is incomplete or keystore file is missing " +
-            "($releaseKeystorePath); falling back to debug signing."
-    )
+} else {
+    val missingItems = buildList {
+        if (releaseKeystorePath == null) add("ANDROID_KEYSTORE_PATH / storeFile")
+        else if (releaseKeystoreFile?.isFile != true) add("keystore file not found at '$releaseKeystorePath'")
+        if (releaseKeystorePassword == null) add("ANDROID_KEYSTORE_PASSWORD / storePassword")
+        if (releaseKeyAlias == null) add("ANDROID_KEY_ALIAS / keyAlias")
+        if (releaseKeyPassword == null) add("ANDROID_KEY_PASSWORD / keyPassword")
+    }.joinToString(", ")
+
+    if (requireReleaseSigning) {
+        throw GradleException(
+            "ArkEPass Android release signing is required (requireReleaseSigning=true) but incomplete: $missingItems. " +
+                "Configure ANDROID_KEYSTORE_* environment variables or android/keystore.properties (see android/keystore.properties.example)."
+        )
+    }
+    if (releaseKeystorePath != null) {
+        logger.warn(
+            "ArkEPass Android release signing config is incomplete ($missingItems); " +
+                "falling back to ephemeral debug signing (NOT suitable for formal releases)."
+        )
+    }
 }
 
 android {
@@ -67,6 +128,7 @@ android {
                 keyPassword = releaseKeyPassword
                 enableV1Signing = true
                 enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }
