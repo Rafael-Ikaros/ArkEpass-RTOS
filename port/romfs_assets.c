@@ -19,6 +19,7 @@ DECL_BLOB(blob_fb_prts_epconfig)
 DECL_BLOB(blob_fb_prts_intro_jpg)
 DECL_BLOB(blob_fb_prts_glitch_jpg)
 DECL_BLOB(blob_fb_prts_intro_mp4)
+DECL_BLOB(blob_fb_prts_quick_intro_mp4)
 DECL_BLOB(blob_fb_prts_loop_mp4)
 DECL_BLOB(blob_font_bebas)
 #endif
@@ -65,11 +66,13 @@ static const romfs_desc_t s_descs[] = {
     { "/root/res/fallback_prts/intro.jpg",         blob_fb_prts_intro_jpg_start,    blob_fb_prts_intro_jpg_end },
     { "/root/res/fallback_prts/pr_glitch.jpg",     blob_fb_prts_glitch_jpg_start,   blob_fb_prts_glitch_jpg_end },
     { "/root/res/fallback_prts/intro.mp4",         blob_fb_prts_intro_mp4_start,    blob_fb_prts_intro_mp4_end },
+    { "/root/res/fallback_prts/quick_intro.mp4",   blob_fb_prts_quick_intro_mp4_start, blob_fb_prts_quick_intro_mp4_end },
     { "/root/res/fallback_prts/loop.mp4",          blob_fb_prts_loop_mp4_start,     blob_fb_prts_loop_mp4_end },
     { "/root/res/fallback/epconfig.json",          blob_fb_prts_epconfig_start,     blob_fb_prts_epconfig_end },
     { "/root/res/fallback/intro.jpg",              blob_fb_prts_intro_jpg_start,    blob_fb_prts_intro_jpg_end },
     { "/root/res/fallback/pr_glitch.jpg",          blob_fb_prts_glitch_jpg_start,   blob_fb_prts_glitch_jpg_end },
     { "/root/res/fallback/intro.mp4",              blob_fb_prts_intro_mp4_start,    blob_fb_prts_intro_mp4_end },
+    { "/root/res/fallback/quick_intro.mp4",        blob_fb_prts_quick_intro_mp4_start, blob_fb_prts_quick_intro_mp4_end },
     { "/root/res/fallback/loop.mp4",               blob_fb_prts_loop_mp4_start,     blob_fb_prts_loop_mp4_end },
     { "/usr/share/fonts/epass/BebasNeue.otf",                      blob_font_bebas_start, blob_font_bebas_end },
 #endif

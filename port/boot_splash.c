@@ -445,6 +445,48 @@ void boot_splash_draw_bios_chrome(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
     boot_splash_draw_text_centered(fb, fb_w, fb_h, bar_y + 20 * sc, theme_tag, col_dim);
 }
 
+void blit_rgba_alpha_blend_centered(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
+                                    const uint8_t *rgba, uint32_t img_w, uint32_t img_h,
+                                    uint16_t bg565)
+{
+    if (!fb || !rgba || fb_w == 0U || fb_h == 0U || img_w == 0U || img_h == 0U) {
+        return;
+    }
+    uint32_t off_x = (fb_w > img_w) ? ((fb_w - img_w) / 2U) : 0U;
+    uint32_t off_y = (fb_h > img_h) ? ((fb_h - img_h) / 2U) : 0U;
+    uint32_t sx = (img_w > fb_w) ? ((img_w - fb_w) / 2U) : 0U;
+    uint32_t sy = (img_h > fb_h) ? ((img_h - fb_h) / 2U) : 0U;
+    uint32_t cw = (img_w < fb_w) ? img_w : fb_w;
+    uint32_t ch = (img_h < fb_h) ? img_h : fb_h;
+
+    uint32_t br5 = (bg565 >> 11) & 0x1FU;
+    uint32_t bg6 = (bg565 >> 5) & 0x3FU;
+    uint32_t bb5 = bg565 & 0x1FU;
+    uint32_t bg_r = (br5 << 3) | (br5 >> 2);
+    uint32_t bg_g = (bg6 << 2) | (bg6 >> 4);
+    uint32_t bg_b = (bb5 << 3) | (bb5 >> 2);
+
+    for (uint32_t y = 0; y < ch; y++) {
+        uint16_t *dst = fb + (off_y + y) * fb_w + off_x;
+        const uint8_t *src = rgba + ((sy + y) * img_w + sx) * 4U;
+        for (uint32_t x = 0; x < cw; x++) {
+            uint32_t a = src[3];
+            if (a == 0U) {
+                dst[x] = bg565;
+            } else if (a == 255U) {
+                dst[x] = (uint16_t)(((src[0] >> 3) << 11) | ((src[1] >> 2) << 5) | (src[2] >> 3));
+            } else {
+                uint32_t inv = 255U - a;
+                uint32_t r = ((uint32_t)src[0] * a + bg_r * inv + 127U) / 255U;
+                uint32_t g = ((uint32_t)src[1] * a + bg_g * inv + 127U) / 255U;
+                uint32_t b = ((uint32_t)src[2] * a + bg_b * inv + 127U) / 255U;
+                dst[x] = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+            }
+            src += 4;
+        }
+    }
+}
+
 #ifndef EPASS_HOST_TEST
 
 static inline uint16_t rgba_to_rgb565(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
@@ -572,25 +614,45 @@ static void format_bios_hw_line(char *out, size_t sz)
              ni ? ni->name : "NAND", (unsigned long)up_ms);
 }
 
+static const char *splash_theme_id(uint8_t ui_theme)
+{
+    switch (ui_theme) {
+    case 0U: return "rhine";
+    case 1U: return "prts";
+    case 2U: return "endfield";
+    case 3U: return "starrail";
+    case 4U: return "zzz";
+    case 5U: return "genshin";
+    default: return "prts";
+    }
+}
+
+static bool try_load_png_logo(const char *logical_path, uint8_t **out_rgba,
+                              uint32_t *out_w, uint32_t *out_h)
+{
+    size_t png_len = 0;
+    uint8_t *png_buf = read_fatfs_file_alloc(logical_path, &png_len);
+    if (!png_buf || png_len == 0U) {
+        free(png_buf);
+        return false;
+    }
+    int lw = 0, lh = 0, comp = 0;
+    uint8_t *rgba = stbi_load_from_memory(png_buf, (int)png_len, &lw, &lh, &comp, 4);
+    free(png_buf);
+    if (!rgba || lw <= 0 || lh <= 0) {
+        if (rgba) stbi_image_free(rgba);
+        return false;
+    }
+    *out_rgba = rgba;
+    *out_w = (uint32_t)lw;
+    *out_h = (uint32_t)lh;
+    return true;
+}
+
 static bool show_logo_internal(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h,
                                uint8_t boot_style, uint32_t bios_stage, const char *status_text)
 {
     if (!rgb565_fb || fb_w == 0U || fb_h == 0U) {
-        return false;
-    }
-    size_t zlen = (size_t)(blob_boot_logo_zlib_end - blob_boot_logo_zlib_start);
-    int raw_len = 0;
-    char *raw = stbi_zlib_decode_malloc_guesssize(
-        (const char *)blob_boot_logo_zlib_start, (int)zlen,
-        (int)BOOT_LOGO_RAW_SIZE, &raw_len);
-    if (!raw || raw_len <= 0) {
-        free(raw);
-        return false;
-    }
-
-    boot_splash_header_t hdr;
-    if (!boot_splash_parse_header((const uint8_t *)raw, (size_t)raw_len, &hdr)) {
-        free(raw);
         return false;
     }
 
@@ -601,6 +663,46 @@ static bool show_logo_internal(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h
     uint16_t th_bg = 0x0000U, th_accent = 0x1E9FU, th_text = SPLASH_TEXT_COLOR_565;
     get_active_splash_palette(&th_bg, &th_accent, &th_text, NULL);
 
+    /* Priority:
+     * 1) User override (/mnt/epass-data/boot-animation/logo.png or /sd/boot-animation/logo.png)
+     * 2) Active theme official logo (/mnt/epass-data/themes/<tid>/boot_logo.png or /sd/themes/<tid>/boot_logo.png)
+     * 3) Built-in blob_boot_logo_zlib */
+    syscfg_data_t *cfg = vfs_get_syscfg();
+    const char *tid = splash_theme_id(cfg ? cfg->ui_theme : 1U);
+    char cand_paths[4][96];
+    snprintf(cand_paths[0], sizeof(cand_paths[0]), "/mnt/epass-data/boot-animation/logo.png");
+    snprintf(cand_paths[1], sizeof(cand_paths[1]), "/sd/boot-animation/logo.png");
+    snprintf(cand_paths[2], sizeof(cand_paths[2]), "/mnt/epass-data/themes/%s/boot_logo.png", tid);
+    snprintf(cand_paths[3], sizeof(cand_paths[3]), "/sd/themes/%s/boot_logo.png", tid);
+
+    uint8_t *png_rgba = NULL;
+    uint32_t logo_w = 0U, logo_h = 0U;
+    const char *logo_src = "builtin";
+    for (int i = 0; i < 4; i++) {
+        if (try_load_png_logo(cand_paths[i], &png_rgba, &logo_w, &logo_h)) {
+            logo_src = cand_paths[i];
+            break;
+        }
+    }
+
+    char *raw = NULL;
+    boot_splash_header_t hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    if (!png_rgba) {
+        size_t zlen = (size_t)(blob_boot_logo_zlib_end - blob_boot_logo_zlib_start);
+        int raw_len = 0;
+        raw = stbi_zlib_decode_malloc_guesssize(
+            (const char *)blob_boot_logo_zlib_start, (int)zlen,
+            (int)BOOT_LOGO_RAW_SIZE, &raw_len);
+        if (!raw || raw_len <= 0 ||
+            !boot_splash_parse_header((const uint8_t *)raw, (size_t)raw_len, &hdr)) {
+            free(raw);
+            return false;
+        }
+        logo_w = hdr.width;
+        logo_h = hdr.height;
+    }
+
     size_t fb_bytes = (size_t)fb_w * (size_t)fb_h * sizeof(uint16_t);
     uint16_t *stage_fb = (uint16_t *)malloc(fb_bytes);
     uint16_t *target = stage_fb ? stage_fb : rgb565_fb;
@@ -609,9 +711,14 @@ static bool show_logo_internal(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h
         target[i] = th_bg;
     }
 
-    boot_splash_blit_rgb565_centered(target, fb_w, fb_h,
-                                     (const uint16_t *)(raw + hdr.data_offset),
-                                     hdr.width, hdr.height);
+    if (png_rgba) {
+        blit_rgba_alpha_blend_centered(target, fb_w, fb_h, png_rgba, logo_w, logo_h, th_bg);
+        stbi_image_free(png_rgba);
+    } else {
+        boot_splash_blit_rgb565_centered(target, fb_w, fb_h,
+                                         (const uint16_t *)(raw + hdr.data_offset),
+                                         hdr.width, hdr.height);
+    }
     if (boot_style == 0U) {
         int sc = splash_scale(fb_w, fb_h);
         fill_rect_565(target, fb_w, fb_h, 0, 0, (int)fb_w, 3 * sc, th_accent);
@@ -634,12 +741,12 @@ static bool show_logo_internal(uint16_t *rgb565_fb, uint32_t fb_w, uint32_t fb_h
     free(raw);
 
     if (boot_style == 1U) {
-        printf("[splash] Boot logo displayed (%ux%u, style=1 BIOS stage=%lu '%s', text='%s' y=%d)\n",
-               hdr.width, hdr.height, (unsigned long)bios_stage,
+        printf("[splash] Boot logo displayed (%s, %ux%u, style=1 BIOS stage=%lu '%s', text='%s' y=%d)\n",
+               logo_src, (unsigned)logo_w, (unsigned)logo_h, (unsigned long)bios_stage,
                status_text ? status_text : "", overlay_text, text_y);
     } else {
-        printf("[splash] Boot logo displayed (%ux%u, text='%s' y=%d)\n",
-               hdr.width, hdr.height, overlay_text, text_y);
+        printf("[splash] Boot logo displayed (%s, %ux%u, text='%s' y=%d)\n",
+               logo_src, (unsigned)logo_w, (unsigned)logo_h, overlay_text, text_y);
     }
     return true;
 }

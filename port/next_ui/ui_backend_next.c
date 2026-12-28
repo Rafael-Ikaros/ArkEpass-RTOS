@@ -812,6 +812,7 @@ void epass_play_theme_launch_anim(uint8_t theme_id)
     bsp_disp_commit();
 
     if (prts) {
+        prts_skip_next_intro(prts);
         atomic_store(&prts->is_auto_switch_blocked, 0);
         if (prts->using_fallback) {
             prts_request_reload_assets(prts);

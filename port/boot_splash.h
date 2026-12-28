@@ -18,6 +18,9 @@ typedef struct {
 bool boot_splash_parse_header(const uint8_t *buf, size_t len, boot_splash_header_t *out);
 void boot_splash_blit_rgb565_centered(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
                                       const uint16_t *img, uint32_t img_w, uint32_t img_h);
+void blit_rgba_alpha_blend_centered(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
+                                    const uint8_t *rgba, uint32_t img_w, uint32_t img_h,
+                                    uint16_t bg565);
 void boot_splash_draw_text_centered(uint16_t *fb, uint32_t fb_w, uint32_t fb_h,
                                     int cy, const char *text, uint16_t color565);
 int  boot_splash_logo_text_y(uint32_t fb_w, uint32_t fb_h, uint8_t boot_style);

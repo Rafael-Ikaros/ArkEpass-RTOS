@@ -342,7 +342,8 @@ static bool switch_operator(prts_t* prts,int target_index){
     prts_operator_entry_t* target_operator = prts->operators[target_index];
     int current_index = prts->operator_index;
     prts_operator_entry_t* curr_operator = current_index >= 0 ? prts->operators[current_index] : NULL;
-    bool use_intro = target_operator->intro_video.enabled && !g_settings.ctrl_word.no_intro_block;
+    bool skip_once = atomic_exchange(&prts->skip_next_intro, false);
+    bool use_intro = target_operator->intro_video.enabled && !g_settings.ctrl_word.no_intro_block && !skip_once;
     prts_state_t idle = PRTS_STATE_IDLE;
     if(!atomic_compare_exchange_strong(&prts->state, &idle,
             use_intro ? PRTS_STATE_TRANSITION_IN : PRTS_STATE_TRANSITION_LOOP)){
@@ -1069,6 +1070,13 @@ void prts_request_reload_assets(prts_t* prts){
     }
 }
 
+void prts_skip_next_intro(prts_t* prts)
+{
+    if (prts) {
+        atomic_store(&prts->skip_next_intro, true);
+    }
+}
+
 void prts_hold_playback(prts_t* prts)
 {
     if (!prts) return;
@@ -1115,6 +1123,7 @@ void prts_init(prts_t* prts, overlay_t* overlay){
 
     atomic_store(&prts->requested_index, -1);
     atomic_store(&prts->reload_requested, false);
+    atomic_store(&prts->skip_next_intro, false);
     prts->tick_stopping = false;
     prts->tick_started = false;
 

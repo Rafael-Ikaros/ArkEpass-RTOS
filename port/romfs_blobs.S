@@ -23,6 +23,7 @@
     ROMFS_BLOB blob_fb_prts_intro_jpg,    "assets/fallback/prts/intro.jpg"
     ROMFS_BLOB blob_fb_prts_glitch_jpg,   "assets/fallback/prts/pr_glitch.jpg"
     ROMFS_BLOB blob_fb_prts_intro_mp4,    "assets/fallback/prts/intro.mp4"
+    ROMFS_BLOB blob_fb_prts_quick_intro_mp4, "assets/fallback/prts/quick_intro.mp4"
     ROMFS_BLOB blob_fb_prts_loop_mp4,     "assets/fallback/prts/loop.mp4"
 
     ROMFS_BLOB blob_font_bebas,      "assets/fonts/BebasNeue.otf"

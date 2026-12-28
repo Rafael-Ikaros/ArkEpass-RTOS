@@ -86,6 +86,7 @@ typedef struct {
     char playing_path[sizeof(((prts_video_t *)0)->path)];
 #endif
     atomic_bool startup_no_assets_warning_pending;
+    atomic_bool skip_next_intro;
     bool using_fallback;
 
     // 上次发生干员切换的时机
@@ -114,6 +115,7 @@ void prts_destroy(prts_t* prts);
 
 bool prts_request_set_operator(prts_t* prts,int operator_index);
 void prts_request_reload_assets(prts_t* prts);
+void prts_skip_next_intro(prts_t* prts);
 /* 停掉当前解码并挂起切换。卸盘前调用，避免再打开数据盘上的片。
  * 期间到来的 prts_request_reload_assets 会被丢掉（分区重扫的 hotplug）。
  * prts_resume_playback 之后的那次才会解开挂起并开播。 */

@@ -5,7 +5,9 @@
     "description": "莱茵生命主题高清待机空素材",
     "screen": "360x640",
     "intro": {
-        "enabled": false
+        "enabled": true,
+        "file": "quick_intro.mp4",
+        "duration": 1200000
     },
     "loop": {
         "file": "loop.mp4"
@@ -17,5 +19,8 @@
             "background_color": "#000000",
             "image": "easter_egg.jpg"
         }
+    },
+    "transition_loop": {
+        "type": "none"
     }
 }

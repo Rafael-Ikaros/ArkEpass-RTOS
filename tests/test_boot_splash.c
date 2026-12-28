@@ -118,11 +118,36 @@ static void test_logo_text_y_and_bios_non_overlap(void)
     assert(lit_after == lit_before);
 }
 
+static void test_rgba_alpha_blend_light_bg(void)
+{
+    /* Warm ivory light background (#F3EDE2 -> RGB565 0xF77C) */
+    const uint16_t light_bg = (uint16_t)(((0xF3U >> 3) << 11) | ((0xEDU >> 2) << 5) | (0xE2U >> 3));
+    uint16_t fb[16 * 16];
+    for (int i = 0; i < 16 * 16; i++) {
+        fb[i] = light_bg;
+    }
+    /* 4x1 RGBA strip: alpha=0 (transparent), alpha=255 (pure red), alpha=128 (mid blend), alpha=255 (Rhine orange) */
+    const uint8_t rgba[4 * 4] = {
+        0x00, 0x00, 0x00, 0x00, /* transparent -> must keep light_bg without black box */
+        0xFF, 0x00, 0x00, 0xFF, /* opaque red -> 0xF800 */
+        0x00, 0x00, 0x00, 0x80, /* 50% black over light_bg -> medium grey, strictly darker than light_bg and brighter than black */
+        0xE8, 0x72, 0x2A, 0xFF, /* opaque Rhine orange */
+    };
+    blit_rgba_alpha_blend_centered(fb, 16, 16, rgba, 4, 1, light_bg);
+    /* Centered at x=(16-4)/2=6, y=(16-1)/2=7 */
+    assert(fb[7 * 16 + 6] == light_bg);
+    assert(fb[7 * 16 + 7] == 0xF800U);
+    assert(fb[7 * 16 + 8] != 0x0000U && fb[7 * 16 + 8] != light_bg);
+    const uint16_t orange565 = (uint16_t)(((0xE8U >> 3) << 11) | ((0x72U >> 2) << 5) | (0x2AU >> 3));
+    assert(fb[7 * 16 + 9] == orange565);
+}
+
 int main(void)
 {
     test_parse_espl_and_static();
     test_blit_and_text_render();
     test_logo_text_y_and_bios_non_overlap();
+    test_rgba_alpha_blend_light_bg();
     printf("test_boot_splash: ALL PASSED\n");
     return 0;
 }
