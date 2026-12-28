@@ -5,6 +5,7 @@
 
 #include <ctype.h>
 #include <malloc.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -656,6 +657,29 @@ void ui_backend_no_overlay_set(bool v)
 }
 static bool s_pending_theme_launch_anim = false;
 static uint8_t s_pending_theme_launch_id = 0U;
+#ifndef EPASS_BIGSCREEN_LITE
+static atomic_bool s_theme_launch_anim_active = false;
+#endif
+
+bool epass_theme_launch_anim_is_active(void)
+{
+#ifdef EPASS_BIGSCREEN_LITE
+    return false;
+#else
+    return atomic_load(&s_theme_launch_anim_active);
+#endif
+}
+
+void ui_backend_schedule_theme_launch_anim(uint8_t theme_id)
+{
+    s_pending_theme_launch_id = theme_id;
+    s_pending_theme_launch_anim = true;
+}
+
+bool ui_backend_has_pending_theme_launch_anim(void)
+{
+    return s_pending_theme_launch_anim;
+}
 
 static bool theme_pack_file_exists(const char *fatfs_path)
 {
@@ -779,15 +803,20 @@ void epass_play_theme_launch_anim(uint8_t theme_id)
         }
     }
 
-    /* Acquire overlay ownership & hide LVGL/overlay planes so hardware video plays edge-to-edge */
+    /* Acquire overlay ownership & hide LVGL/overlay planes; keep video disabled until
+     * mediaplayer_play_video() stops any previous loop.mp4 and parks a black frame. */
     (void)overlay_ui_acquire(&g_overlay);
     bsp_disp_layer_enable(1, false);
     bsp_disp_layer_enable(2, false);
-    mediaplayer_set_background_covered(&g_mediaplayer, false);
-    bsp_disp_video_enable(true);
+    bsp_disp_video_enable(false);
     bsp_disp_commit();
 
+    atomic_store(&s_theme_launch_anim_active, true);
     if (mediaplayer_play_video(&g_mediaplayer, path, false) == 0) {
+        mediaplayer_set_background_covered(&g_mediaplayer, false);
+        bsp_disp_video_enable(true);
+        bsp_disp_commit();
+
         uint32_t rev = cfg_ptr()->board_rev;
         uint64_t start_us = bsp_timer_get_us64();
         uint64_t end_us = start_us + (uint64_t)dur_ms * 1000ULL;
@@ -806,7 +835,9 @@ void epass_play_theme_launch_anim(uint8_t theme_id)
         }
         mediaplayer_stop(&g_mediaplayer);
     }
+    atomic_store(&s_theme_launch_anim_active, false);
 
+    mediaplayer_set_background_covered(&g_mediaplayer, false);
     (void)overlay_ui_release(&g_overlay);
     bsp_disp_video_enable(true);
     bsp_disp_commit();

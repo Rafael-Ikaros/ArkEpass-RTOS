@@ -235,6 +235,25 @@ static void *mp_decode_thread(void *param)
             }
 
             if (sample_idx >= p->demux.samples_count) {
+                if (!mp->prts_owned) {
+                    /* One-shot playback (e.g. theme launch ceremony): flush remaining DPB
+                     * frames, then hold on the final frame until caller requests stop. */
+                    int fslot;
+                    while ((fslot = h264_dpb_next_output(&p->dpb, true)) >= 0) {
+                        mp_emit_frame(mp, fslot, &pacer, &last_present_us);
+                        mp_reclaim_free_items(mp);
+                    }
+                    for (;;) {
+                        pthread_rwlock_rdlock(&mp->thread.rwlock);
+                        stop = mp->thread.requested_stop;
+                        pthread_rwlock_unlock(&mp->thread.rwlock);
+                        if (stop) {
+                            goto exit_thread;
+                        }
+                        mp_reclaim_free_items(mp);
+                        usleep(20000);
+                    }
+                }
                 sample_idx = 0;
                 pending_flush = true;
                 out = h264_dpb_next_output(&p->dpb, true);

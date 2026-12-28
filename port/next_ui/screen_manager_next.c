@@ -553,6 +553,13 @@ void screens_restore_after_app(screen_id_t target)
     if (target == SCREEN_SPINNER) {
         target = SCREEN_MAINMENU;
     }
+#else
+    {
+        extern bool ui_backend_has_pending_theme_launch_anim(void);
+        if (ui_backend_has_pending_theme_launch_anim()) {
+            target = SCREEN_SPINNER;
+        }
+    }
 #endif
     if (target == SCREEN_SPINNER || (unsigned)target >= SCREEN_COUNT || !pages[target].create) {
         current = SCREEN_SPINNER;
@@ -564,6 +571,14 @@ void screens_restore_after_app(screen_id_t target)
         load(SCREEN_SPINNER);
         ui_plane_release();
 #ifndef EPASS_BIGSCREEN_LITE
+        {
+            extern bool ui_backend_consume_theme_launch_anim(uint8_t *out_theme_id);
+            extern void epass_play_theme_launch_anim(uint8_t theme_id);
+            uint8_t anim_th = 0U;
+            if (ui_backend_consume_theme_launch_anim(&anim_th)) {
+                epass_play_theme_launch_anim(anim_th);
+            }
+        }
         lock_st.holding = false;
         lock_st.interrupted = false;
         lock_st.autolock_notice = false;

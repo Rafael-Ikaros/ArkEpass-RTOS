@@ -16,6 +16,10 @@ extern bool epass_apps_is_running(void);
 
 static inline bool video_layer_suppressed(void)
 {
+    extern bool epass_theme_launch_anim_is_active(void);
+    if (epass_theme_launch_anim_is_active()) {
+        return false;
+    }
     if (epass_apps_is_running()) {
         return true;
     }

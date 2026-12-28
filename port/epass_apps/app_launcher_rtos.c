@@ -556,7 +556,12 @@ bool epass_apps_poll_and_run_pending(void)
     if (app_scr) lv_obj_delete(app_scr);
 
     bool chain_next = (s_pending_id != EPASS_APP_NONE);
+    bool pending_ceremony = false;
 #ifndef EPASS_BIGSCREEN_LITE
+    {
+        extern bool ui_backend_has_pending_theme_launch_anim(void);
+        pending_ceremony = ui_backend_has_pending_theme_launch_anim();
+    }
     if (stopped_bg_mp) {
         ui_host_restore_bg_dma();
         if (g_prts.overlay) {
@@ -569,14 +574,18 @@ bool epass_apps_poll_and_run_pending(void)
         atomic_store(&g_prts.suspended, 0);
         atomic_store(&g_prts.reload_suppressed, 0);
         mediaplayer_release(&g_mediaplayer);
-        if (!chain_next) {
+        if (!chain_next && !pending_ceremony) {
             prts_request_set_operator(&g_prts, g_prts.operator_index);
         }
     }
     if (!chain_next) {
-        mediaplayer_set_background_covered(&g_mediaplayer, return_scr == SCREEN_DISPLAYIMG);
-        if (return_scr != SCREEN_DISPLAYIMG) {
-            bsp_disp_video_enable(true);
+        if (pending_ceremony) {
+            bsp_disp_video_enable(false);
+        } else {
+            mediaplayer_set_background_covered(&g_mediaplayer, return_scr == SCREEN_DISPLAYIMG);
+            if (return_scr != SCREEN_DISPLAYIMG) {
+                bsp_disp_video_enable(true);
+            }
         }
     }
 #else
@@ -584,13 +593,18 @@ bool epass_apps_poll_and_run_pending(void)
     bsp_disp_video_release_scratch();
 #endif
     bsp_disp_commit();
+    s_running = false;
     if (!chain_next) {
-        ui_status_bar_next_set_visible(true);
+        if (!pending_ceremony) {
+            ui_status_bar_next_set_visible(true);
+        }
         screens_restore_after_app(return_scr);
+        if (pending_ceremony) {
+            ui_status_bar_next_set_visible(true);
+        }
         key_rtos_mute(false);
     }
 
-    s_running = false;
     power_gov_notify_event();
     return true;
 }

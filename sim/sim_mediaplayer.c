@@ -153,9 +153,13 @@ static void *sim_decode_thread(void *arg)
                 avcodec_send_packet(dec, NULL);
                 while (avcodec_receive_frame(dec, frame) == 0) {
                     if (sws && rgba) {
+                        extern bool epass_apps_is_running(void);
+                        extern bool epass_theme_launch_anim_is_active(void);
                         sws_scale(sws, (const uint8_t *const *)frame->data, frame->linesize,
                                   0, dec->height, dst_data, dst_linesize);
-                        sim_disp_present_video_rgba(rgba, 360U, 640U);
+                        if (!epass_apps_is_running() || epass_theme_launch_anim_is_active()) {
+                            sim_disp_present_video_rgba(rgba, 360U, 640U);
+                        }
                         atomic_fetch_add(&mp->presented_frames, 1U);
                     }
                     av_frame_unref(frame);
@@ -177,9 +181,13 @@ static void *sim_decode_thread(void *arg)
                     break;
                 }
                 if (sws && rgba) {
+                    extern bool epass_apps_is_running(void);
+                    extern bool epass_theme_launch_anim_is_active(void);
                     sws_scale(sws, (const uint8_t *const *)frame->data, frame->linesize,
                               0, dec->height, dst_data, dst_linesize);
-                    sim_disp_present_video_rgba(rgba, 360U, 640U);
+                    if (!epass_apps_is_running() || epass_theme_launch_anim_is_active()) {
+                        sim_disp_present_video_rgba(rgba, 360U, 640U);
+                    }
                     uint32_t n = atomic_fetch_add(&mp->presented_frames, 1U) + 1U;
                     if (n == 1U && mp->drm_warpper) {
                         atomic_store(&mp->drm_warpper->startup_fallback_first_frame_visible, 1);

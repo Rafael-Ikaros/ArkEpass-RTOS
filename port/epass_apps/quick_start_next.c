@@ -712,8 +712,8 @@ static void finish_onboarding(qs_ctx_t *ctx)
         (void)vfs_save_syscfg();
     }
     if (should_play_ceremony) {
-        extern void epass_play_theme_launch_anim(uint8_t theme_id);
-        epass_play_theme_launch_anim(th);
+        extern void ui_backend_schedule_theme_launch_anim(uint8_t theme_id);
+        ui_backend_schedule_theme_launch_anim(th);
     }
     ctx->running = false;
 }
