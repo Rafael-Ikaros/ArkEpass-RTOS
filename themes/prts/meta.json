@@ -1,0 +1,17 @@
+{
+  "id": "prts",
+  "name": "明日方舟 · PRTS",
+  "author": "ArkEPass Official",
+  "version": "1.5.0",
+  "description": "明日方舟 PRTS 深色罗德岛终端风格官方主题包（与固件内置默认资源同款，含透明开机图标、9.6s 启动仪式、待机循环与普瑞赛斯彩蛋）。",
+  "is_dark": true,
+  "accent": "#23ADE5",
+  "easter_egg_name": "普瑞赛斯",
+  "launch_duration_ms": 9600,
+  "tags": [
+    "official",
+    "dark",
+    "arknights",
+    "prts"
+  ]
+}

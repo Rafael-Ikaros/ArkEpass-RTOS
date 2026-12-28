@@ -1,0 +1,17 @@
+{
+  "id": "endfield",
+  "name": "终末地 · Endfield",
+  "author": "ArkEPass Official",
+  "version": "1.5.0",
+  "description": "明日方舟：终末地浅色 3A 工程蓝图风官方主题包（含透明开机图标、9.6s 启动仪式、待机循环与佩丽卡彩蛋）。",
+  "is_dark": false,
+  "accent": "#E0B800",
+  "easter_egg_name": "佩丽卡",
+  "launch_duration_ms": 9600,
+  "tags": [
+    "official",
+    "light",
+    "arknights",
+    "endfield"
+  ]
+}

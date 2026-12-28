@@ -1,0 +1,17 @@
+{
+  "id": "rhine",
+  "name": "莱茵生命 · Rhine Lab",
+  "author": "ArkEPass Official",
+  "version": "1.5.0",
+  "description": "明日方舟 莱茵生命浅色实验工业风官方主题包（含透明开机图标、9.6s 启动仪式、待机循环与克丽斯腾彩蛋）。",
+  "is_dark": false,
+  "accent": "#E8722A",
+  "easter_egg_name": "克丽斯腾",
+  "launch_duration_ms": 9600,
+  "tags": [
+    "official",
+    "light",
+    "arknights",
+    "rhine-lab"
+  ]
+}

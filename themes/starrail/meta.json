@@ -1,0 +1,17 @@
+{
+  "id": "starrail",
+  "name": "崩坏·星穹铁道 · Star Rail",
+  "author": "ArkEPass Official",
+  "version": "1.5.0",
+  "description": "崩坏：星穹铁道深色星海列车风官方主题包（含透明开机图标、9.6s 启动仪式、待机循环与开拓星神彩蛋）。",
+  "is_dark": true,
+  "accent": "#E6C775",
+  "easter_egg_name": "开拓星神",
+  "launch_duration_ms": 9600,
+  "tags": [
+    "official",
+    "dark",
+    "honkai",
+    "star-rail"
+  ]
+}
