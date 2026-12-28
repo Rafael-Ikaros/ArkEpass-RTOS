@@ -100,7 +100,10 @@ static drm_warpper_queue_item_t *mp_make_frame_item(mediaplayer_t *mp, int slot)
     uint32_t stride = use_sd ? p->sd_stride    : p->cedrus.cap_stride;
 
     /* Lazily detect baked-in right-side black bar on first bright frame + spot-check 3 more */
-    if (p->active_w == 0U || (p->crop_checks < 4U && (p->decoded_frames % 15U) == 0U)) {
+    if ((uint64_t)buf_w * 16ULL <= (uint64_t)buf_h * 9ULL) {
+        p->active_w = buf_w;
+        p->crop_checks = 4U;
+    } else if (p->active_w == 0U || (p->crop_checks < 4U && (p->decoded_frames % 15U) == 0U)) {
         uint32_t det = bsp_disp_detect_st12_right_bar(y, buf_w, buf_h, stride);
         if (det > 0U) {
             p->crop_checks++;

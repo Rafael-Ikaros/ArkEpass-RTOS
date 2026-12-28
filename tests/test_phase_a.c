@@ -227,6 +227,17 @@ static void test_st12_right_bar_and_cover_crop(void)
     assert(bsp_disp_detect_st12_right_bar(y416, 400U, 640U, stride416) == 376U);
     free(y416);
 
+    /* 3b. Regression: native 9:16 360x640 (stride=384) dark intro with centered bright emblem
+     * must NEVER be cropped to 300px */
+    uint32_t stride360 = 384U;
+    size_t sz360 = (size_t)stride360 * 640U;
+    uint8_t *y360 = (uint8_t *)malloc(sz360);
+    assert(y360 != NULL);
+    memset(y360, 0x10, sz360);
+    st12_fill_rect(y360, stride360, 120U, 200U, 120U, 240U, 220U);
+    assert(bsp_disp_detect_st12_right_bar(y360, 360U, 640U, stride360) == 360U);
+    free(y360);
+
     /* 4. Cover crop aspect calculations */
     uint32_t cx = 99U, cy = 99U, cw = 0U, ch = 0U;
     bsp_disp_calc_cover_crop(360U, 640U, 360U, 640U, &cx, &cy, &cw, &ch);

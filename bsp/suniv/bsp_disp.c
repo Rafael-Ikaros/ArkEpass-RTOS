@@ -179,6 +179,12 @@ uint32_t bsp_disp_detect_st12_right_bar(const uint8_t *y_plane,
         return src_w;
     }
 
+    /* Only scan for right-side alignment black bars when source is strictly wider than 9:16
+     * (e.g. legacy 384x640, 768x1280, 400x640); never crop native 9:16 (360x640 / 720x1280). */
+    if ((uint64_t)src_w * 16ULL <= (uint64_t)src_h * 9ULL) {
+        return src_w;
+    }
+
     uint32_t tiles_x = tiled_stride >> 5;
 
     /* 1. Verify frame is bright enough (avoid misclassifying black fade-in frames). */
@@ -235,6 +241,10 @@ uint32_t bsp_disp_detect_st12_right_bar(const uint8_t *y_plane,
     }
     if (bar_w >= 16U) {
         uint32_t active = (src_w - bar_w + 1U) & ~1U;
+        uint32_t target_9_16 = (uint32_t)(((uint64_t)src_h * 9ULL) / 16ULL) & ~1U;
+        if (active < target_9_16) {
+            active = target_9_16;
+        }
         if (active >= 32U && active < src_w) {
             return active;
         }

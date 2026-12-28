@@ -9,7 +9,7 @@ option(EPASS_BUILD_SIMULATOR "Build native PC simulator (SDL2 + FFmpeg + real Ar
 option(EPASS_EMBED_CJK_FONTS "Embed CJK OTF fonts inside firmware romfs" ON)
 option(EPASS_ENABLE_MICROPYTHON "Build embedded MicroPython runtime and host" ON)
 option(EPASS_BIGSCREEN_LITE "Build stripped big-screen firmware (Bambu Panel + USB Cast built-in, no PRTS/MPy/dynamic .epapp)" OFF)
-set(EPASS_VERSION_STR "1.4.1" CACHE STRING "ArkEPass RTOS firmware version string")
+set(EPASS_VERSION_STR "1.5.0" CACHE STRING "ArkEPass RTOS firmware version string")
 set(EPASS_FW_TAG "" CACHE STRING "Optional firmware build tag override embedded in EPFW/EPU (empty = auto from variant & EPASS_VERSION_STR)")
 
 if(EPASS_FW_TAG STREQUAL "" OR EPASS_FW_TAG STREQUAL "ArkEPass-RTOS-AB")

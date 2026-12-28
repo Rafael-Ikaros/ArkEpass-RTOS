@@ -37,7 +37,7 @@ extern bool hal_freertos_stop_requested(void);
 #define QS_WEBUSB_URL   "https:" "//" "rafael-ikaros." "github.io/" "ArkEpass-RTOS/"
 
 #ifndef EPASS_VERSION_STR
-#define EPASS_VERSION_STR "1.4.1"
+#define EPASS_VERSION_STR "1.5.0"
 #endif
 
 typedef struct {
@@ -321,7 +321,7 @@ static lv_obj_t *make_panel(const qs_theme_spec_t *th, lv_obj_t *parent, int w, 
         lv_obj_t *bar = lv_obj_create(p);
         lv_obj_remove_style_all(bar);
         lv_obj_set_ignore_layout(bar, true);
-        lv_obj_set_pos(bar, -px * sc, -py * sc);
+        lv_obj_set_pos(bar, -px * sc, 0);
         lv_obj_set_size(bar, th->bar_w * sc, LV_PCT(100));
         lv_obj_set_style_bg_color(bar, lv_color_hex(left_accent), 0);
         lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
