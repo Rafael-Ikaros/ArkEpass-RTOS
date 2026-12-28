@@ -409,6 +409,7 @@ int mediaplayer_start(mediaplayer_t *mp)
 
 void mediaplayer_start_startup_cma_quiet(mediaplayer_t *mp, const char *reason) { (void)mp; (void)reason; }
 void mediaplayer_end_startup_cma_quiet(mediaplayer_t *mp, const char *reason) { (void)mp; (void)reason; }
+void mediaplayer_preserve_next_stop_frame(mediaplayer_t *mp) { (void)mp; }
 
 mp_status_t mediaplayer_get_status(mediaplayer_t *mp)
 {

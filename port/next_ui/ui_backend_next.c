@@ -811,6 +811,8 @@ void epass_play_theme_launch_anim(uint8_t theme_id)
     bsp_disp_video_enable(false);
     bsp_disp_commit();
 
+    bool handoff_to_prts = (prts != NULL && (prts->using_fallback || prts->operator_count > 0));
+
     atomic_store(&s_theme_launch_anim_active, true);
     if (mediaplayer_play_video(&g_mediaplayer, path, false) == 0) {
         mediaplayer_set_background_covered(&g_mediaplayer, false);
@@ -833,7 +835,9 @@ void epass_play_theme_launch_anim(uint8_t theme_id)
             }
             vTaskDelay(pdMS_TO_TICKS(20));
         }
-        mediaplayer_stop(&g_mediaplayer);
+        if (!handoff_to_prts) {
+            mediaplayer_stop(&g_mediaplayer);
+        }
     }
     atomic_store(&s_theme_launch_anim_active, false);
 
@@ -845,6 +849,10 @@ void epass_play_theme_launch_anim(uint8_t theme_id)
     if (prts) {
         prts_skip_next_intro(prts);
         atomic_store(&prts->is_auto_switch_blocked, 0);
+        if (handoff_to_prts) {
+            extern void mediaplayer_preserve_next_stop_frame(mediaplayer_t *mp);
+            mediaplayer_preserve_next_stop_frame(&g_mediaplayer);
+        }
         if (prts->using_fallback) {
             prts_request_reload_assets(prts);
         } else if (prts->operator_count > 0) {

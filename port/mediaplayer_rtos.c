@@ -39,6 +39,14 @@ typedef struct {
     uint32_t             active_w;
     uint32_t             crop_checks;
     uint32_t             decoded_frames;
+    /* Last emitted frame metadata for seamless handoff (e.g. one-shot ceremony -> loop.mp4) */
+    atomic_bool          preserve_next_stop_frame;
+    int                  last_emitted_slot;
+    bool                 last_use_sd;
+    uint32_t             last_w;
+    uint32_t             last_h;
+    uint32_t             last_stride;
+    uint32_t             last_uv_off;
 } mp_rtos_priv_t;
 
 static void mp_free_sd_bufs(mp_rtos_priv_t *p)
@@ -130,6 +138,12 @@ static drm_warpper_queue_item_t *mp_make_frame_item(mediaplayer_t *mp, int slot)
 
     h264_dpb_set_on_screen(&p->dpb, slot, true);
     h264_dpb_mark_displayed(&p->dpb, slot);
+    p->last_emitted_slot = slot;
+    p->last_use_sd       = use_sd;
+    p->last_w            = buf_w;
+    p->last_h            = buf_h;
+    p->last_stride       = stride;
+    p->last_uv_off       = uv_off;
     mp->items_in_flight++;
     return item;
 }
@@ -491,6 +505,7 @@ static int mp_open_and_spawn_locked(mediaplayer_t *mp)
     p->active_w = 0U;
     p->crop_checks = 0U;
     p->decoded_frames = 0U;
+    p->last_emitted_slot = -1;
     int max_fnum = sps ? (1 << (sps->log2_max_frame_num_minus4 + 4)) : 16;
     h264_dpb_init(&p->dpb, p->cap_count, max_ref, max_fnum, reorder);
 
@@ -515,12 +530,14 @@ static int mp_open_and_spawn_locked(mediaplayer_t *mp)
     return 0;
 }
 
-static int mp_stop_locked(mediaplayer_t *mp)
+static int mp_stop_locked(mediaplayer_t *mp, bool keep_last_frame)
 {
     mp_rtos_priv_t *p = (mp_rtos_priv_t *)mp->priv;
     if (!mp->session_open && !mp->decode_thread_started) {
         return 0;
     }
+
+    bool preserve = keep_last_frame || atomic_exchange(&p->preserve_next_stop_frame, false);
 
     pthread_rwlock_wrlock(&mp->thread.rwlock);
     mp->thread.requested_stop = 1;
@@ -533,8 +550,37 @@ static int mp_stop_locked(mediaplayer_t *mp)
 
     drm_warpper_close_layer_fb_gate(mp->drm_warpper, DRM_WARPPER_LAYER_VIDEO);
     if (g_video_buf.vaddr != NULL) {
-        drm_warpper_park_video_buffer(mp->drm_warpper, &g_video_buf);
+        bool parked_last = false;
+        if (preserve && p->last_emitted_slot >= 0 &&
+            p->last_emitted_slot < p->cap_count &&
+            p->last_emitted_slot < (int)BSP_CEDRUS_MAX_CAP_BUFS) {
+            const void *src_y = p->last_use_sd
+                ? p->sd_bufs[p->last_emitted_slot]
+                : p->cedrus.cap_bufs[p->last_emitted_slot];
+            uint32_t aw = (p->last_w + 31U) & ~31U;
+            uint32_t ah = (p->last_h + 31U) & ~31U;
+            size_t copy_sz = ((size_t)aw * (size_t)ah * 3U) / 2U;
+            if (src_y != NULL &&
+                p->last_w > 0U && p->last_h > 0U &&
+                p->last_w <= g_video_buf.width && p->last_h <= g_video_buf.height &&
+                p->last_stride == aw && p->last_uv_off == aw * ah &&
+                copy_sz > 0U && copy_sz <= g_video_buf.size) {
+                memcpy(g_video_buf.vaddr, src_y, copy_sz);
+                buffer_object_t snap = g_video_buf;
+                snap.width  = p->last_w;
+                snap.height = p->last_h;
+                drm_warpper_park_video_buffer(mp->drm_warpper, &snap);
+                parked_last = true;
+            }
+        }
+        if (!parked_last) {
+            uint32_t aw = (g_video_buf.width + 31U) & ~31U;
+            uint32_t ah = (g_video_buf.height + 31U) & ~31U;
+            bsp_disp_fill_tiled_nv12_black(g_video_buf.vaddr, aw, aw * ah, g_video_buf.size);
+            drm_warpper_park_video_buffer(mp->drm_warpper, &g_video_buf);
+        }
     }
+    p->last_emitted_slot = -1;
     p->video_plane_parked = true;
     mp_reclaim_free_items(mp);
 
@@ -555,6 +601,8 @@ int mediaplayer_init(mediaplayer_t *mp, drm_warpper_t *drm_warpper)
     mp->drm_warpper = drm_warpper;
     mp->priv = calloc(1, sizeof(mp_rtos_priv_t));
     if (!mp->priv) return -1;
+    atomic_store(&((mp_rtos_priv_t *)mp->priv)->preserve_next_stop_frame, false);
+    ((mp_rtos_priv_t *)mp->priv)->last_emitted_slot = -1;
     pthread_mutex_init(&mp->state_mutex, NULL);
     pthread_rwlock_init(&mp->thread.rwlock, NULL);
     mp->session_gen = 1;
@@ -594,7 +642,7 @@ int mediaplayer_start(mediaplayer_t *mp)
     if (!mp || !mp->input_path[0]) return -1;
     if (atomic_load(&mp->held)) return MP_PLAY_BUSY;
     pthread_mutex_lock(&mp->state_mutex);
-    mp_stop_locked(mp);
+    mp_stop_locked(mp, false);
     mediaplayer_clear_error(mp);
     int rc = mp_open_and_spawn_locked(mp);
     pthread_mutex_unlock(&mp->state_mutex);
@@ -606,7 +654,11 @@ int mediaplayer_play_video(mediaplayer_t *mp, const char *file, bool prts_owned)
     if (!mp || !file) return MP_PLAY_ERROR;
     if (atomic_load(&mp->held)) return MP_PLAY_BUSY;
     pthread_mutex_lock(&mp->state_mutex);
-    mp_stop_locked(mp);
+    bool keep_last = (mp->session_open && !mp->prts_owned);
+    mp_stop_locked(mp, keep_last);
+    if (mp->priv) {
+        ((mp_rtos_priv_t *)mp->priv)->last_emitted_slot = -1;
+    }
     mediaplayer_clear_error(mp);
     mp->prts_owned = prts_owned;
     snprintf(mp->input_path, sizeof(mp->input_path), "%s", file);
@@ -621,11 +673,18 @@ int mediaplayer_switch_video(mediaplayer_t *mp, const char *file)
     return mediaplayer_play_video(mp, file, true);
 }
 
+void mediaplayer_preserve_next_stop_frame(mediaplayer_t *mp)
+{
+    if (mp && mp->priv) {
+        atomic_store(&((mp_rtos_priv_t *)mp->priv)->preserve_next_stop_frame, true);
+    }
+}
+
 int mediaplayer_stop(mediaplayer_t *mp)
 {
     if (!mp) return 0;
     pthread_mutex_lock(&mp->state_mutex);
-    int rc = mp_stop_locked(mp);
+    int rc = mp_stop_locked(mp, false);
     pthread_mutex_unlock(&mp->state_mutex);
     return rc;
 }
@@ -634,8 +693,11 @@ void mediaplayer_release_dma(mediaplayer_t *mp)
 {
     if (!mp) return;
     pthread_mutex_lock(&mp->state_mutex);
-    mp_stop_locked(mp);
     mp_rtos_priv_t *p = (mp_rtos_priv_t *)mp->priv;
+    if (p) {
+        atomic_store(&p->preserve_next_stop_frame, false);
+    }
+    mp_stop_locked(mp, false);
     if (p) {
         mp_free_sd_bufs(p);
         if (p->cedrus.active) {
