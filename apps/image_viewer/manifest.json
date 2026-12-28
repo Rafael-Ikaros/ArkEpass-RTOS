@@ -2,7 +2,7 @@
   "slug": "image_viewer",
   "name": "图片查看器",
   "desc": "支持 JPG/PNG/BMP/GIF，同目录四键翻页查看",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "entry": "app_image_viewer_main",
   "needs_file": true,
   "needs_dma": false,
