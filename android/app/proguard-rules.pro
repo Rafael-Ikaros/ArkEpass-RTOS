@@ -29,3 +29,6 @@
 -keepattributes Signature,InnerClasses,EnclosingMethod,Exceptions,SourceFile,LineNumberTable
 -dontwarn go.**
 -dontwarn com.arkepass.arkepassmobile.**
+
+# Kotlin coroutines optional reflection internals under R8 full mode
+-dontwarn kotlinx.coroutines.**

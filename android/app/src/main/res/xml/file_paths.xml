@@ -3,4 +3,7 @@
     <files-path
         name="arkepass_updates"
         path="arkepass_data/updates/" />
+    <cache-path
+        name="arkepass_downloads"
+        path="downloads/" />
 </paths>

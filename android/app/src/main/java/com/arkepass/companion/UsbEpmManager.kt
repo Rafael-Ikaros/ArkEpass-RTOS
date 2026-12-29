@@ -37,6 +37,7 @@ class UsbEpmManager(
         private const val EP_IN_ADDR = 0x81
         private const val MAX_BULK_CHUNK = 16384
         private const val ACTION_USB_PERMISSION = "com.arkepass.companion.USB_PERMISSION"
+        private const val PERMISSION_REQUEST_COOLDOWN_MS = 15_000L
     }
 
     private val usbManager: UsbManager =
@@ -56,6 +57,9 @@ class UsbEpmManager(
     private var permissionRequestedForDeviceId: Int = -1
 
     @Volatile
+    private var permissionRequestedAtMs: Long = 0L
+
+    @Volatile
     private var receiverRegistered: Boolean = false
 
     private val usbReceiver = object : BroadcastReceiver() {
@@ -66,6 +70,7 @@ class UsbEpmManager(
                     val device = extractUsbDevice(intent)
                     val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
                     permissionRequestedForDeviceId = -1
+                    permissionRequestedAtMs = 0L
                     Log.i(TAG, "USB permission result: granted=$granted device=${device?.deviceName}")
                     if (granted && device != null && isArkEPassDevice(device)) {
                         val target = resolveTargetDevice()
@@ -93,6 +98,10 @@ class UsbEpmManager(
                     val device = extractUsbDevice(intent)
                     if (device != null && isArkEPassDevice(device)) {
                         Log.i(TAG, "ArkEPass USB detached: ${device.deviceName}")
+                        if (permissionRequestedForDeviceId == device.deviceId) {
+                            permissionRequestedForDeviceId = -1
+                            permissionRequestedAtMs = 0L
+                        }
                         val wasActive = synchronized(ioLock) { activeDevice?.deviceId == device.deviceId }
                         if (wasActive) {
                             close()
@@ -144,8 +153,17 @@ class UsbEpmManager(
     }
 
     fun scanAndConnect(requestPermissionIfNeeded: Boolean) {
-        val dev = findConnectedArkEPassDevice() ?: return
+        val dev = findConnectedArkEPassDevice() ?: run {
+            // No ArkEPass device attached: clear any stale pending permission state.
+            permissionRequestedForDeviceId = -1
+            permissionRequestedAtMs = 0L
+            return
+        }
         if (usbManager.hasPermission(dev)) {
+            if (permissionRequestedForDeviceId == dev.deviceId) {
+                permissionRequestedForDeviceId = -1
+                permissionRequestedAtMs = 0L
+            }
             if (openDevice(dev)) {
                 onStateChanged()
             }
@@ -154,8 +172,22 @@ class UsbEpmManager(
         }
     }
 
+    /**
+     * Explicit user-triggered retry (e.g. tapping "探测设备" / "重新连接") that resets
+     * any cooldown from a previously dismissed USB permission dialog.
+     */
+    fun retryPermissionAndConnect() {
+        permissionRequestedForDeviceId = -1
+        permissionRequestedAtMs = 0L
+        scanAndConnect(requestPermissionIfNeeded = true)
+    }
+
     private fun attachOrRequestPermission(device: UsbDevice) {
         if (usbManager.hasPermission(device)) {
+            if (permissionRequestedForDeviceId == device.deviceId) {
+                permissionRequestedForDeviceId = -1
+                permissionRequestedAtMs = 0L
+            }
             openDevice(device)
             onStateChanged()
         } else {
@@ -164,10 +196,14 @@ class UsbEpmManager(
     }
 
     private fun requestPermission(device: UsbDevice) {
-        if (permissionRequestedForDeviceId == device.deviceId) {
+        val now = System.currentTimeMillis()
+        if (permissionRequestedForDeviceId == device.deviceId &&
+            (now - permissionRequestedAtMs) < PERMISSION_REQUEST_COOLDOWN_MS
+        ) {
             return
         }
         permissionRequestedForDeviceId = device.deviceId
+        permissionRequestedAtMs = now
         val intent = Intent(ACTION_USB_PERMISSION).apply {
             setPackage(context.packageName)
         }
@@ -304,6 +340,10 @@ class UsbEpmManager(
         claimedInterface = eps.intf
         epOut = eps.outEp
         epIn = eps.inEp
+        if (permissionRequestedForDeviceId == device.deviceId) {
+            permissionRequestedForDeviceId = -1
+            permissionRequestedAtMs = 0L
+        }
         Log.i(
             TAG,
             "Opened ArkEPass EPM interface #${eps.intf.id} (OUT=0x${eps.outEp.address.toString(16)}, IN=0x${eps.inEp.address.toString(16)})"
