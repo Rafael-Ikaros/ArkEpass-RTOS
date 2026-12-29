@@ -1,5 +1,5 @@
 import { EPMWebUSBClient, normalizeEpmPath, isProtectedEpmPath } from './epm-webusb.js';
-import { FELWebUSBClient, parseEPU, defaultSwapBRForScreen } from './fel-webusb.js';
+import { FELWebUSBClient, parseEPU, defaultSwapBRForScreen, buildThemePackTPK1, isValidThemeID } from './fel-webusb.js';
 
 const REPO = 'Rafael-Ikaros/ArkEpass-RTOS';
 const RAW_BASE = `https://raw.githubusercontent.com/${REPO}`;
@@ -62,6 +62,8 @@ const state = {
   devInfo: null,
   felInfo: null,
   felUITheme: 1,
+  felThemeId: 'prts',
+  felCustomThemes: new Map(), // id -> { id, name, accent, sub, files: Array<{name, bytes}> }
   deviceTheme: -1,
   deviceThemeId: '',
   themesCatalog: [],
@@ -1450,27 +1452,180 @@ function playBootIntro(force = false) {
   splashTimer = setTimeout(() => dismissBootIntro(), 2050);
 }
 
+function getFelThemeChoices() {
+  const catalog = getMergedThemesCatalog();
+  const list = [];
+  const seen = new Set();
+  for (const t of catalog) {
+    seen.add(t.id);
+    list.push({
+      id: t.id,
+      index: t.index,
+      name: t.name,
+      accent: t.accent || '#23ADE5',
+      sub: t.id === 'prts'
+        ? '内置默认 · 免上传'
+        : t.isOfficial
+          ? `${t.index} · 外置包 · 刷机时自动下载`
+          : `社区主题 · 刷机时自动下载`,
+      isOfficial: t.isOfficial,
+      isStore: t.isStore,
+      isCustom: false,
+      meta: t,
+    });
+  }
+  for (const ct of state.felCustomThemes.values()) {
+    if (seen.has(ct.id)) continue;
+    list.push({
+      id: ct.id,
+      index: -1,
+      name: ct.name || ct.id,
+      accent: ct.accent || '#23ADE5',
+      sub: `自定义 .zip · 已就绪 (${ct.files.length} 文件)`,
+      isOfficial: false,
+      isStore: false,
+      isCustom: true,
+      meta: ct,
+    });
+  }
+  return list;
+}
+
 function renderFelThemePicker() {
   const grid = $('fel-theme-grid');
   if (!grid) return;
+  const choices = getFelThemeChoices();
+  if (!choices.some((c) => c.id === state.felThemeId)) {
+    state.felThemeId = 'prts';
+    state.felUITheme = 1;
+  }
   grid.innerHTML = '';
-  for (const t of OFFICIAL_THEMES) {
+  for (const t of choices) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `fel-theme-opt${state.felUITheme === t.index ? ' active' : ''}`;
+    btn.className = `fel-theme-opt${state.felThemeId === t.id ? ' active' : ''}`;
     btn.innerHTML = `
       <span class="fel-theme-dot" style="background:${t.accent}"></span>
       <div>
         <div class="fel-theme-name">${escapeHtml(t.name)}</div>
-        <div class="fel-theme-sub">${t.index} · ${escapeHtml(t.sub)}</div>
+        <div class="fel-theme-sub">${escapeHtml(t.sub)}</div>
       </div>
     `;
     btn.addEventListener('click', () => {
-      state.felUITheme = t.index;
+      state.felThemeId = t.id;
+      state.felUITheme = t.index >= 0 ? t.index : 0xff;
       renderFelThemePicker();
     });
     grid.appendChild(btn);
   }
+}
+
+async function stageCustomThemeZipForFel(file) {
+  if (!file) return;
+  try {
+    const ab = await file.arrayBuffer();
+    const files = await unpackThemeZipBuffer(ab);
+    const tjEntry = files.find((f) => f.name === 'theme.json');
+    let rawId = '';
+    let displayName = '';
+    let accent = '#23ADE5';
+    if (tjEntry) {
+      let doc;
+      try {
+        doc = JSON.parse(new TextDecoder().decode(tjEntry.bytes));
+      } catch {
+        throw new Error('theme.json 不是合法 JSON');
+      }
+      if (doc && typeof doc.id === 'string') rawId = doc.id;
+      if (doc && typeof doc.name === 'string') displayName = doc.name;
+      if (doc && typeof doc.accent === 'string' && doc.accent.trim()) accent = doc.accent.trim();
+    }
+    if (!rawId) {
+      rawId = file.name.replace(/\.zip$/i, '');
+    }
+    const themeId = rawId
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9_-]+/g, '_')
+      .replace(/^[_-]+|[_-]+$/g, '')
+      .slice(0, 23);
+    if (!isValidThemeID(themeId)) {
+      throw new Error(`无法解析合法主题 ID（需 1..23 位 [a-z0-9_-]）: ${rawId}`);
+    }
+    // Validate TPK1 packability immediately
+    buildThemePackTPK1(themeId, files);
+    state.felCustomThemes.set(themeId, {
+      id: themeId,
+      name: displayName || themeId,
+      accent,
+      files,
+    });
+    state.felThemeId = themeId;
+    state.felUITheme = 0xff;
+    renderFelThemePicker();
+    toast(`已暂存自定义 FEL 主题：${displayName || themeId} (${themeId})，开始线刷时将一并写入`);
+  } catch (err) {
+    toast(`导入自定义 FEL 主题失败: ${err.message}`);
+  }
+}
+
+async function prepareFelThemePack(themeId, onLog) {
+  const tid = String(themeId || 'prts').toLowerCase().trim();
+  if (!tid || tid === 'prts') {
+    return null;
+  }
+  const custom = state.felCustomThemes.get(tid);
+  if (custom && Array.isArray(custom.files) && custom.files.length > 0) {
+    const tpk = buildThemePackTPK1(tid, custom.files);
+    if (onLog) onLog(`[主题包] 已封装自定义主题 TPK1: ${tid} (${custom.files.length} 文件, ${Math.ceil(tpk.length / 1024)} KiB)`);
+    return tpk;
+  }
+
+  if (!state.themesStoreLoaded) {
+    await loadCloudThemes(false).catch(() => {});
+  }
+  const catalog = getMergedThemesCatalog();
+  const item = catalog.find((t) => t.id === tid);
+  if (!item) {
+    throw new Error(`未找到主题 "${tid}"（请确认云端主题库已同步或重新导入自定义 .zip）`);
+  }
+
+  let files = null;
+  let storeErr = null;
+  if (item.isStore || item.pack_path || item.download_url) {
+    try {
+      if (onLog) onLog(`[主题包] 正在从 store-themes 拉取 ${item.name} (${tid}/pack.zip)…`);
+      const zipBytes = await fetchBranchAssetWithMirrors('store-themes', item.pack_path || `themes/${tid}/pack.zip`, item.download_url || '');
+      if (item.pack_sha256) {
+        const gotSha = await sha256Hex(zipBytes);
+        if (gotSha && gotSha.toLowerCase() !== String(item.pack_sha256).toLowerCase()) {
+          throw new Error(`SHA-256 校验失败: got ${gotSha.slice(0, 12)}, want ${item.pack_sha256.slice(0, 12)}`);
+        }
+      }
+      files = await unpackThemeZipBuffer(zipBytes.buffer.slice(zipBytes.byteOffset, zipBytes.byteOffset + zipBytes.byteLength));
+    } catch (err) {
+      storeErr = err;
+      if (!item.isOfficial) {
+        throw new Error(`拉取云端主题 ${tid} 失败: ${err.message}`);
+      }
+    }
+  }
+
+  if (!files) {
+    if (!item.isOfficial) {
+      throw new Error(`无法获取主题包 ${tid}${storeErr ? `: ${storeErr.message}` : ''}`);
+    }
+    if (onLog) onLog(`[主题包] store-themes 不可用，回退至 main 分支拉取官方主题 ${tid}…`);
+    files = [];
+    for (const fname of THEME_PACK_FILES) {
+      const bytes = await fetchRepoAssetWithMirrors(`assets/theme_packs/${tid}/${fname}`);
+      files.push({ name: fname, bytes });
+    }
+  }
+
+  const tpk = buildThemePackTPK1(tid, files);
+  if (onLog) onLog(`[主题包] 已封装 TPK1 主题包 ${tid} (${files.length} 文件, ${Math.ceil(tpk.length / 1024)} KiB)，将随 FEL 写入 1:/themes/${tid}/`);
+  return tpk;
 }
 
 function getMergedThemesCatalog() {
@@ -1553,11 +1708,13 @@ async function loadCloudThemes(showToast = false) {
     state.themesStoreLoaded = true;
     if (sBadge) sBadge.textContent = `store-themes (${state.themesCatalog.length} 套云端主题)`;
     renderThemesTab();
+    renderFelThemePicker();
     if (showToast) toast(`云端主题库已同步（共 ${state.themesCatalog.length} 套主题）`);
   } catch (err) {
     state.themesStoreLoaded = false;
     if (sBadge) sBadge.textContent = '内置官方 6 套（云端回退）';
     renderThemesTab();
+    renderFelThemePicker();
     if (showToast) toast(`拉取 store-themes/index.json 失败，已回退官方列表: ${err.message}`);
   }
 }
@@ -2298,7 +2455,9 @@ async function runFelFlashFlow() {
   const factoryClean = $('fel-erase-all').checked;
   const preconfig = $('fel-preconfig').checked;
   const screenType = Number($('fel-screen-type').value || 0);
-  const themeMeta = OFFICIAL_THEMES.find((t) => t.index === state.felUITheme);
+  const selectedThemeId = String(state.felThemeId || 'prts').toLowerCase().trim() || 'prts';
+  const themeChoice = getFelThemeChoices().find((t) => t.id === selectedThemeId);
+  const themeLabel = themeChoice ? `${themeChoice.name} (${selectedThemeId})` : selectedThemeId;
   const opts = {
     factoryClean,
     preconfig,
@@ -2307,32 +2466,40 @@ async function runFelFlashFlow() {
     swapBR: defaultSwapBRForScreen(screenType),
     bootMode: Number($('fel-boot-mode').value || 1),
     brightness: Number($('fel-brightness').value || 6),
-    uiTheme: state.felUITheme,
+    uiTheme: themeChoice && themeChoice.index >= 0 ? themeChoice.index : 0xff,
+    themeId: selectedThemeId,
+    themePack: null,
   };
   if (
     !confirm(
-      `确定启动 WebUSB FEL 8 秒极速线刷吗？\n\n固件：${state.loadedFw.pkg.releaseTag}\n整片擦除：${factoryClean ? '是（清空板载数据）' : '否（保留数据升级）'}\n硬件与主题预配置：${preconfig ? `启用（预置主题：${themeMeta ? themeMeta.name : state.felUITheme}）` : '关闭'}`
+      `确定启动 WebUSB FEL 8 秒极速线刷吗？\n\n固件：${state.loadedFw.pkg.releaseTag}\n整片擦除：${factoryClean ? '是（清空板载数据）' : '否（保留数据升级）'}\n硬件与主题预配置：${preconfig ? `启用（预置主题：${themeLabel}）` : `关闭${selectedThemeId !== 'prts' ? `（仍写入外置主题：${themeLabel}）` : ''}`}`
     )
   ) {
     return;
   }
 
   const logEl = $('fel-log');
-  logEl.textContent = `[WebUSB FEL] 开始 8 秒极速线刷 ${state.loadedFw.pkg.releaseTag}…`;
+  const appendFelLog = (line) => {
+    if (!line) return;
+    logEl.textContent += `\n${line}`;
+    logEl.scrollTop = logEl.scrollHeight;
+  };
+  logEl.textContent = `[WebUSB FEL] 开始 8 秒极速线刷 ${state.loadedFw.pkg.releaseTag}（主题=${selectedThemeId}）…`;
   $('btn-fel-flash').disabled = true;
   try {
+    if (selectedThemeId !== 'prts') {
+      setProgress('fel', true, 2, `正在准备外置主题包 ${selectedThemeId} (TPK1)…`);
+      opts.themePack = await prepareFelThemePack(selectedThemeId, appendFelLog);
+    }
     await felClient.flashSpinand(state.loadedFw.bytes, opts, (pct, stage, line) => {
       setProgress('fel', true, pct, stage);
-      if (line) {
-        logEl.textContent += `\n${line}`;
-        logEl.scrollTop = logEl.scrollHeight;
-      }
+      appendFelLog(line);
     });
     state.felInfo = null;
     updateFelUI();
     toast('WebUSB FEL 8 秒线刷完成！设备正在重启');
   } catch (err) {
-    logEl.textContent += `\n[WebUSB FEL 失败] ${err.message}`;
+    appendFelLog(`[WebUSB FEL 失败] ${err.message}`);
     setProgress('fel', false);
     toast(`FEL 线刷失败: ${err.message}`);
     updateFelUI();
@@ -2505,7 +2672,10 @@ function init() {
     if (target === 'themes' && client.connected) queryDeviceTheme();
     if (target === 'wifi' && client.connected) refreshWifiAndBambuStatus();
     if (target === 'files' && client.connected) loadFileManagerDir(state.fmPath);
-    if (target === 'flash' && $('ota-cloud-box') && $('ota-cloud-box').textContent.includes('点击')) loadCloudLatestRelease();
+    if (target === 'flash') {
+      if (!state.themesStoreLoaded) loadCloudThemes(false);
+      if ($('ota-cloud-box') && $('ota-cloud-box').textContent.includes('点击')) loadCloudLatestRelease();
+    }
   };
 
   document.querySelectorAll('.tab-btn').forEach((btn) => {
@@ -2942,6 +3112,14 @@ function init() {
     }
   });
   $('btn-fel-flash').addEventListener('click', () => runFelFlashFlow());
+  if ($('btn-fel-import-theme') && $('fel-theme-zip-input')) {
+    $('btn-fel-import-theme').addEventListener('click', () => $('fel-theme-zip-input').click());
+    $('fel-theme-zip-input').addEventListener('change', (e) => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (f) stageCustomThemeZipForFel(f);
+    });
+  }
 
   $('fel-preconfig').addEventListener('change', (e) => {
     $('fel-preconfig-fields').style.opacity = e.target.checked ? '1' : '0.45';

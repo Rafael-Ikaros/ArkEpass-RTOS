@@ -41,11 +41,20 @@ export const SOC_D1S = 0x00185901;
 export const RFJ_MAGIC = 0x314a4652; // "RFJ1"
 export const RFJ_VERSION = 1;
 export const RFJ_EPU_ADDR = 0x80008000;
+export const RFJ_THEME_ADDR = 0x80700000;
+export const RFJ_THEME_MAX_SIZE = 7 * 1024 * 1024;
 export const RFJ_JOB_ADDR = 0x80f00000;
 export const RFJ_BL_LOAD_ADDR = 0x81008000;
 export const RFJ_FLAG_ERASE_ALL = 1 << 0;
 export const RFJ_FLAG_PRECONFIG = 1 << 1;
 export const RFJ_FLAG_AUTO_REBOOT = 1 << 2;
+
+// Flat External Theme Pack Container ("TPK1") matching include/epass_fw_header.h
+export const TPK_MAGIC = 0x314b5054; // "TPK1" LE
+export const TPK_VERSION = 1;
+export const TPK_HEADER_SIZE = 48;
+export const TPK_ENTRY_SIZE = 56;
+export const TPK_MAX_FILES = 32;
 
 // Repo-compiled F1C100s/F1C200s DDR1 init stub (from tools/flasher_gui/core/fel_ddr_f1c_bin.go)
 // Linked at suniv SRAM 0x00002000; writes magic 0x31524444 ("DDR1") and MiB (32/64) to 0x00002F00.
@@ -175,11 +184,110 @@ export const felF1CDDRStubBin = new Uint8Array([
 ]);
 
 const textDecoder = new TextDecoder();
+const textEncoder = new TextEncoder();
+
+const OFFICIAL_THEME_INDEX_BY_ID = {
+  rhine: 0,
+  prts: 1,
+  endfield: 2,
+  starrail: 3,
+  zzz: 4,
+  genshin: 5,
+};
 
 function readCString(bytes) {
   let end = bytes.indexOf(0);
   if (end < 0) end = bytes.length;
   return textDecoder.decode(bytes.subarray(0, end)).trim();
+}
+
+export function isValidThemeID(id) {
+  return typeof id === 'string' && /^[a-z0-9_-]{1,23}$/.test(id);
+}
+
+export function isSafeThemeFilename(name) {
+  if (typeof name !== 'string' || name.length < 1) return false;
+  if (name === '.' || name === '..' || name.includes('..')) return false;
+  const encoded = textEncoder.encode(name);
+  if (encoded.length < 1 || encoded.length > 39) return false;
+  for (let i = 0; i < encoded.length; i++) {
+    const c = encoded[i];
+    if (c < 0x20 || c === 0x7f || c === 0x2f || c === 0x5c || c === 0x3a) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function buildThemePackTPK1(themeId, filesInput) {
+  if (!isValidThemeID(themeId)) {
+    throw new Error(`无效的主题 ID "${themeId}"（仅允许 1..23 位小写字母、数字、下划线或连字符）`);
+  }
+  const fileMap = new Map();
+  if (filesInput instanceof Map) {
+    for (const [k, v] of filesInput.entries()) {
+      fileMap.set(k, v instanceof Uint8Array ? v : new Uint8Array(v));
+    }
+  } else if (Array.isArray(filesInput)) {
+    for (const entry of filesInput) {
+      if (!entry || typeof entry.name !== 'string') continue;
+      fileMap.set(entry.name, entry.bytes instanceof Uint8Array ? entry.bytes : new Uint8Array(entry.bytes));
+    }
+  } else if (filesInput && typeof filesInput === 'object') {
+    for (const [k, v] of Object.entries(filesInput)) {
+      fileMap.set(k, v instanceof Uint8Array ? v : new Uint8Array(v));
+    }
+  }
+
+  if (fileMap.size < 1 || fileMap.size > TPK_MAX_FILES) {
+    throw new Error(`主题包文件数量无效: ${fileMap.size}（允许 1..${TPK_MAX_FILES} 个文件）`);
+  }
+
+  const names = [];
+  for (const name of fileMap.keys()) {
+    if (!isSafeThemeFilename(name)) {
+      throw new Error(`主题包包含非法文件名: "${name}"`);
+    }
+    names.push(name);
+  }
+  // Standard ASCII/UTF-8 code-point sort matching Go sort.Strings
+  names.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+  const dataRegionStart = TPK_HEADER_SIZE + names.length * TPK_ENTRY_SIZE;
+  let totalSize = dataRegionStart;
+  for (const name of names) {
+    totalSize += fileMap.get(name).length;
+    if (totalSize > RFJ_THEME_MAX_SIZE) {
+      throw new Error(`主题包体积超出 7 MiB 限制（当前 > ${(totalSize / (1024 * 1024)).toFixed(2)} MiB）`);
+    }
+  }
+
+  const buf = new Uint8Array(totalSize);
+  const view = new DataView(buf.buffer);
+  let curOff = dataRegionStart;
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    const data = fileMap.get(name);
+    buf.set(data, curOff);
+
+    const eOff = TPK_HEADER_SIZE + i * TPK_ENTRY_SIZE;
+    buf.set(textEncoder.encode(name), eOff);
+    view.setUint32(eOff + 40, curOff >>> 0, true);
+    view.setUint32(eOff + 44, data.length >>> 0, true);
+    view.setUint32(eOff + 48, crc32(data) >>> 0, true);
+    view.setUint32(eOff + 52, 0, true);
+    curOff += data.length;
+  }
+
+  const payloadCRC = crc32(buf.subarray(dataRegionStart, totalSize)) >>> 0;
+  view.setUint32(0, TPK_MAGIC >>> 0, true);
+  view.setUint32(4, TPK_VERSION >>> 0, true);
+  buf.set(textEncoder.encode(themeId), 8);
+  view.setUint32(32, names.length >>> 0, true);
+  view.setUint32(36, totalSize >>> 0, true);
+  view.setUint32(40, payloadCRC, true);
+  view.setUint32(44, crc32(buf.subarray(0, 44)) >>> 0, true);
+  return buf;
 }
 
 export function sanitizeScreenType(screen) {
@@ -211,12 +319,25 @@ export function buildRamFlashJob(epuBytes, opts = {}) {
   const swap = defaultSwapBRForScreen(scr) ? 1 : 0;
 
   let uiTheme = 0xff;
-  if (opts.uiTheme !== undefined && opts.uiTheme !== null) {
+  if (typeof opts.themeId === 'string' && opts.themeId.trim() !== '') {
+    const tid = opts.themeId.trim().toLowerCase();
+    if (tid === 'prts') {
+      uiTheme = 1;
+    } else if (Object.prototype.hasOwnProperty.call(OFFICIAL_THEME_INDEX_BY_ID, tid)) {
+      uiTheme = OFFICIAL_THEME_INDEX_BY_ID[tid];
+    } else {
+      uiTheme = 0xff;
+    }
+  } else if (opts.uiTheme !== undefined && opts.uiTheme !== null) {
     const t = Number(opts.uiTheme);
     if (Number.isInteger(t) && t >= 0 && t <= 5) {
       uiTheme = t;
     }
   }
+
+  const tpk = opts.themePack
+    ? (opts.themePack instanceof Uint8Array ? opts.themePack : new Uint8Array(opts.themePack))
+    : null;
 
   view.setUint32(0, RFJ_MAGIC, true);
   view.setUint32(4, RFJ_VERSION, true);
@@ -230,6 +351,13 @@ export function buildRamFlashJob(epuBytes, opts = {}) {
   buf[27] = Number(opts.bootMode ?? 1) & 0xff;
   buf[28] = bright & 0xff;
   buf[29] = uiTheme & 0xff;
+  buf[30] = 0;
+  buf[31] = 0;
+  if (tpk && tpk.length > 0 && tpk.length <= RFJ_THEME_MAX_SIZE) {
+    view.setUint32(32, RFJ_THEME_ADDR >>> 0, true);
+    view.setUint32(36, tpk.length >>> 0, true);
+    view.setUint32(40, crc32(tpk) >>> 0, true);
+  }
   view.setUint32(60, crc32(buf.subarray(0, 60)) >>> 0, true);
   return buf;
 }
@@ -669,15 +797,32 @@ export class FELWebUSBClient {
     const dramMiB = await this.initF1CDDR();
     report(18, `DDR1 就绪 (${dramMiB} MiB)`, `[WebUSB FEL] 板载 DDR1 初始化成功: ${dramMiB} MiB (0x80000000)`);
 
+    const themePack = opts.themePack
+      ? (opts.themePack instanceof Uint8Array ? opts.themePack : new Uint8Array(opts.themePack))
+      : null;
+    if (themePack && themePack.length > RFJ_THEME_MAX_SIZE) {
+      throw new Error(`外置主题包体积超出 7 MiB 限制 (${themePack.length} B)`);
+    }
+
     const totalMB = (pkg.raw.length / (1024 * 1024)).toFixed(2);
     report(20, `正在高速上传固件包至 DRAM (${totalMB} MB)…`, `[WebUSB FEL] 上传 .epu (${totalMB} MB) -> 0x80008000…`);
     await this.download(RFJ_EPU_ADDR, pkg.raw, (done, total) => {
-      const pct = 20 + Math.round((done / total) * 26);
+      const pct = 20 + Math.round((done / total) * (themePack && themePack.length > 0 ? 20 : 26));
       report(pct, `上传固件至 DRAM… ${(done / (1024 * 1024)).toFixed(2)} / ${totalMB} MB`);
     });
 
-    const rfjBytes = buildRamFlashJob(pkg.raw, opts);
-    report(48, '正在写入 RFJ1 烧录任务配置 (0x80F00000)…', `[WebUSB FEL] 写入 64B RFJ1 (整片擦除=${Boolean(opts.factoryClean)}, 预配置=${Boolean(opts.preconfig)})…`);
+    if (themePack && themePack.length > 0) {
+      const tid = (opts.themeId && String(opts.themeId).trim()) || 'custom';
+      const kb = Math.ceil(themePack.length / 1024);
+      report(41, `正在上传外置主题包 ${tid} (${kb} KiB) -> 0x80700000…`, `[WebUSB FEL] 上传外置主题包 TPK1: ${tid} (${kb} KiB) -> 0x80700000…`);
+      await this.download(RFJ_THEME_ADDR, themePack, (done, total) => {
+        const pct = 41 + Math.round((done / total) * 6);
+        report(pct, `上传外置主题包 ${tid}… ${Math.ceil(done / 1024)} / ${kb} KiB`);
+      });
+    }
+
+    const rfjBytes = buildRamFlashJob(pkg.raw, { ...opts, themePack });
+    report(48, '正在写入 RFJ1 烧录任务配置 (0x80F00000)…', `[WebUSB FEL] 写入 64B RFJ1 (整片擦除=${Boolean(opts.factoryClean)}, 预配置=${Boolean(opts.preconfig)}, 外置主题=${Boolean(themePack && themePack.length > 0)})…`);
     await this.download(RFJ_JOB_ADDR, rfjBytes);
 
     const blRaw = bl.subarray(EPFW_HEADER_SIZE);
@@ -688,7 +833,7 @@ export class FELWebUSBClient {
     await this.run(RFJ_BL_LOAD_ADDR, false);
     await this.disconnect();
 
-    const waitSecs = (opts.factoryClean ? 8 : 6) + (opts.preconfig ? 1 : 0);
+    const waitSecs = (opts.factoryClean ? 8 : 6) + (opts.preconfig ? 1 : 0) + (themePack && themePack.length > 0 ? 1 : 0);
     for (let s = 1; s <= waitSecs; s++) {
       await sleep(1000);
       const pct = 60 + Math.round((s / waitSecs) * 38);

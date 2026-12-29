@@ -549,7 +549,13 @@
                   </div>
 
                   <div class="field">
-                    <label>预置开机主题（写入 RFJ1 协议）</label>
+                    <div class="row spread" style="margin-bottom:4px">
+                      <label style="margin:0">预置开机主题（内置默认 PRTS；选非 PRTS 或自定义主题时随 8 秒 FEL 一并写入 1:/themes/&lt;id&gt;/）</label>
+                      <div class="row">
+                        <button type="button" class="sm" id="btn-fel-import-theme">导入自定义主题 (.zip)</button>
+                        <input type="file" id="fel-theme-zip-input" accept=".zip" style="display:none">
+                      </div>
+                    </div>
                     <div class="fel-theme-grid" id="fel-theme-grid"></div>
                   </div>
                 </div>

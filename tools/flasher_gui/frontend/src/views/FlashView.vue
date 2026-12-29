@@ -74,6 +74,16 @@ async function loadThemePacks() {
   try {
     const res = await apiGet<ThemeListResponse>('/api/themes/list');
     themePacks.value = res.themes || [];
+    if (!res.store_loaded) {
+      try {
+        const refreshed = await apiPost<{ themes?: ThemePackStatus[] }>('/api/themes/refresh', {});
+        if (Array.isArray(refreshed.themes)) {
+          themePacks.value = refreshed.themes;
+        }
+      } catch {
+        // non-fatal offline fallback
+      }
+    }
   } catch {
     // non-fatal
   }
@@ -124,7 +134,7 @@ async function selectVariant(id: string) {
 async function downloadStandardOnline() {
   try {
     await apiPost('/api/update/check');
-    const res = await apiPost<{ message?: string }>('/api/update/download-fw', { variant: 'standard', kind: 'epu' });
+    const res = await apiPost<{ message?: string }>('/api/update/download-fw', { variant: 'standard', part: 'epu' });
     emit('toast', res.message || '开始在线拉取最新标准版固件…');
     emit('refresh');
   } catch (err) {

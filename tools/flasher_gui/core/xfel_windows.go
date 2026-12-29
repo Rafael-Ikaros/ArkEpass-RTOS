@@ -242,15 +242,15 @@ func FlashSpinandOpts(pkg *FirmwarePackage, opts FlashOptions, cb ProgressFn) er
 
 	// === PATH A: RAM-Assisted 10x High-Speed Flash (xfel ddr + write + exec Bootloader) ===
 	canTurbo := opts.TurboRAM && pkg.IsEPU && len(bl) > epfwHeaderSize && st.ChipID == 0x00166300
-	if opts.Preconfig && !canTurbo {
-		return errors.New("批量预配置烧录需要完整的 .epu 通用包（内置中文 Bootloader）并启用极速 RAM 引擎")
+	if (opts.Preconfig || len(opts.ThemePack) > 0) && !canTurbo {
+		return errors.New("预配置或外置主题包烧录需要完整的 .epu 通用包（内置中文 Bootloader）并启用极速 RAM 引擎")
 	}
 
 	if canTurbo {
 		report(12, "正在初始化板载 DDR1 内存 (xfel ddr)...", "启用极速 RAM 辅助引擎：通过 USB 高速直传至内存，由板端 50 MHz SPI0 刷写并校验！")
 		if _, derr := runXfelHiddenTimeout(st.XfelPath, 10*time.Second, "ddr"); derr != nil {
-			if opts.Preconfig {
-				return fmt.Errorf("初始化 DDR 失败，无法执行预配置烧录: %w", derr)
+			if opts.Preconfig || len(opts.ThemePack) > 0 {
+				return fmt.Errorf("初始化 DDR 失败，无法执行预配置或写入外置主题包: %w", derr)
 			}
 			report(14, "DDR 初始化失败，自动切换为兼容慢速模式...", fmt.Sprintf("xfel ddr 失败 (%v)，回退至经典 FEL 慢速写入模式...", derr))
 			canTurbo = false
