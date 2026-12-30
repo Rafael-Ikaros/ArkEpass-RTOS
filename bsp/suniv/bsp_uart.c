@@ -2,6 +2,7 @@
 #include "FreeRTOS.h"
 #include "semphr.h"
 #include "task.h"
+#include "arm926_mem.h"
 #include "bsp_ccu.h"
 #include "bsp_intc.h"
 #include "bsp_uart.h"
@@ -26,6 +27,7 @@
 #define UART0_LCR           (SUNIV_UART0_BASE + 0x0C)
 #define UART0_MCR           (SUNIV_UART0_BASE + 0x10)
 #define UART0_LSR           (SUNIV_UART0_BASE + 0x14)
+#define UART0_MSR           (SUNIV_UART0_BASE + 0x18)
 #define UART0_USR           (SUNIV_UART0_BASE + 0x7C)
 
 #define UART_LSR_DR         BIT(0)
@@ -92,7 +94,19 @@ static void uart0_isr(uint32_t irq, void *arg)
 
     iir = REG32(UART0_IIR) & 0x0FU;
     if ((iir & 0x01U) == 0U) {
-        while (REG32(UART0_LSR) & UART_LSR_DR) {
+        if (iir == 0x06U) {
+            /* Receiver Line Status (Overrun/Parity/Framing/Break): read LSR to clear */
+            (void)REG32(UART0_LSR);
+        } else if (iir == 0x07U) {
+            /* Busy Detect: read USR to clear */
+            (void)REG32(UART0_USR);
+        } else if (iir == 0x00U) {
+            /* Modem Status: read MSR to clear */
+            (void)REG32(UART0_MSR);
+        }
+
+        uint32_t drained = 0U;
+        while ((REG32(UART0_LSR) & UART_LSR_DR) && drained < 64U) {
             char ch = (char)(REG32(UART0_RBR) & 0xFFU);
             uint32_t next = (s_rx_head + 1U) % RX_RING_SIZE;
             if (next != s_rx_tail) {
@@ -102,10 +116,11 @@ static void uart0_isr(uint32_t irq, void *arg)
             if (s_rx_sem != NULL) {
                 xSemaphoreGiveFromISR(s_rx_sem, &woken);
             }
+            drained++;
         }
-        /* Clear busy-detect / line-status if triggered */
-        if (iir == 0x07U) {
-            (void)REG32(UART0_USR);
+        /* Ensure Character Timeout (0x0C) / RX Data (0x04) is cleared even if LSR_DR raced */
+        if (drained == 0U && (iir == 0x04U || iir == 0x0CU)) {
+            (void)REG32(UART0_RBR);
         }
     }
     portYIELD_FROM_ISR(woken);
@@ -254,6 +269,17 @@ static size_t fault_append_hex32(char *dst, size_t cap, size_t pos, uint32_t v)
     return pos;
 }
 
+static bool fault_ptr_in_dram(uintptr_t addr, size_t len)
+{
+    uintptr_t dram_mib = (g_arm926_dram_mib >= 32U && g_arm926_dram_mib <= 128U)
+                             ? (uintptr_t)g_arm926_dram_mib : 64U;
+    uintptr_t base = 0x80000000UL;
+    uintptr_t end  = base + (dram_mib << 20);
+    return (addr >= base && addr <= end && (end - addr) >= len);
+}
+
+static volatile uint32_t s_fault_reentered = 0U;
+
 /* Zero-Newlib, zero-heap ARM926 exception dump (called from ABT/UND/FIQ stack with IRQs off).
  * regs[0..18] layout from start.S fault_common:
  *   [0]=exc_lr [1]=spsr [2]=dfsr [3]=far [4]=task_sp [5]=task_lr [6..18]=r0..r12 */
@@ -262,45 +288,42 @@ void bsp_fault_dump_c(uint32_t type, const uint32_t *regs)
     static const char *const names[] = { "UNK", "UND", "PABT", "DABT", "RESV", "FIQ" };
     const char *name = (type < 6U) ? names[type] : "UNK";
 
-    bsp_wdt_disable();
+    /* Guard against recursive fault inside fault dump (keep WDT armed for immediate reset) */
+    if (s_fault_reentered != 0U) {
+        bsp_uart0_puts("\n*** DOUBLE FAULT -> REBOOT ***\n");
+        bsp_wdt_reboot_now();
+    }
+    s_fault_reentered = 1U;
 
-    uint32_t lr      = regs ? regs[0] : 0U;
-    uint32_t spsr    = regs ? regs[1] : 0U;
-    uint32_t dfsr    = regs ? regs[2] : 0U;
-    uint32_t far     = regs ? regs[3] : 0U;
-    uint32_t task_sp = regs ? regs[4] : 0U;
-    uint32_t task_lr = regs ? regs[5] : 0U;
+    bool regs_ok = (regs != NULL) &&
+                   (((uintptr_t)regs & 3U) == 0U) &&
+                   fault_ptr_in_dram((uintptr_t)regs, 19U * sizeof(uint32_t));
+
+    uint32_t lr      = regs_ok ? regs[0] : 0U;
+    uint32_t spsr    = regs_ok ? regs[1] : 0U;
+    uint32_t dfsr    = regs_ok ? regs[2] : 0U;
+    uint32_t far     = regs_ok ? regs[3] : 0U;
+    uint32_t task_sp = regs_ok ? regs[4] : 0U;
+    uint32_t task_lr = regs_ok ? regs[5] : 0U;
     uint32_t pc_est  = (type == 3U) ? (lr - 8U) :
                        ((type == 1U || type == 2U || type == 5U) ? (lr - 4U) : lr);
 
-    const char *tname = "?";
-    if (xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED) {
-        TaskHandle_t cur = xTaskGetCurrentTaskHandle();
-        if (cur != NULL) {
-            const char *n = pcTaskGetName(cur);
-            if (n != NULL && n[0] != '\0') {
-                tname = n;
-            }
-        }
-    }
-
+    /* Step 1: Dump core exception registers FIRST (before touching FreeRTOS TCB or disabling WDT) */
     char line[160];
     size_t p = 0U;
     p = fault_append_str(line, sizeof(line), p, "\n*** ARM926 EXCEPTION [");
     p = fault_append_str(line, sizeof(line), p, name);
-    p = fault_append_str(line, sizeof(line), p, "] task=");
-    p = fault_append_str(line, sizeof(line), p, tname);
-    p = fault_append_str(line, sizeof(line), p, " pc=0x");
+    p = fault_append_str(line, sizeof(line), p, "] pc=0x");
     p = fault_append_hex32(line, sizeof(line), p, pc_est);
     p = fault_append_str(line, sizeof(line), p, " lr=0x");
     p = fault_append_hex32(line, sizeof(line), p, lr);
+    p = fault_append_str(line, sizeof(line), p, " spsr=0x");
+    p = fault_append_hex32(line, sizeof(line), p, spsr);
     p = fault_append_str(line, sizeof(line), p, " ***\n");
     bsp_uart0_puts(line);
 
     p = 0U;
-    p = fault_append_str(line, sizeof(line), p, "  spsr=0x");
-    p = fault_append_hex32(line, sizeof(line), p, spsr);
-    p = fault_append_str(line, sizeof(line), p, " dfsr=0x");
+    p = fault_append_str(line, sizeof(line), p, "  dfsr=0x");
     p = fault_append_hex32(line, sizeof(line), p, dfsr);
     p = fault_append_str(line, sizeof(line), p, " far=0x");
     p = fault_append_hex32(line, sizeof(line), p, far);
@@ -311,7 +334,7 @@ void bsp_fault_dump_c(uint32_t type, const uint32_t *regs)
     p = fault_append_str(line, sizeof(line), p, "\n");
     bsp_uart0_puts(line);
 
-    if (regs) {
+    if (regs_ok) {
         static const char *const rnames[13] = {
             "r0=", " r1=", " r2=", " r3=",
             "r4=", " r5=", " r6=", " r7=",
@@ -330,13 +353,44 @@ void bsp_fault_dump_c(uint32_t type, const uint32_t *regs)
             bsp_uart0_puts(line);
         }
     }
-    bsp_uart0_puts("(press 'r' on UART0 to reboot)\n");
+
+    /* Step 2: Validate pxCurrentTCB pointer is in DRAM before reading task name */
+    char safe_tname[20];
+    safe_tname[0] = '?';
+    safe_tname[1] = '\0';
+    if (xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED) {
+        TaskHandle_t cur = xTaskGetCurrentTaskHandle();
+        uintptr_t tcb_addr = (uintptr_t)cur;
+        if (cur != NULL && ((tcb_addr & 3U) == 0U) && fault_ptr_in_dram(tcb_addr, 64U)) {
+            const char *n = pcTaskGetName(cur);
+            uintptr_t n_addr = (uintptr_t)n;
+            if (n != NULL && fault_ptr_in_dram(n_addr, 16U)) {
+                size_t k = 0U;
+                while (k < 16U && n[k] >= 0x20 && n[k] <= 0x7E) {
+                    safe_tname[k] = n[k];
+                    k++;
+                }
+                if (k > 0U) {
+                    safe_tname[k] = '\0';
+                }
+            }
+        }
+    }
+
+    p = 0U;
+    p = fault_append_str(line, sizeof(line), p, "  task=");
+    p = fault_append_str(line, sizeof(line), p, safe_tname);
+    p = fault_append_str(line, sizeof(line), p, "\n(press 'r' on UART0 to reboot)\n");
+    bsp_uart0_puts(line);
+
+    /* Step 3: Only disable WDT AFTER all UART diagnostics are safely emitted */
+    bsp_wdt_disable();
 
     char summary[96];
     p = 0U;
     p = fault_append_str(summary, sizeof(summary), p, name);
     p = fault_append_str(summary, sizeof(summary), p, " ");
-    p = fault_append_str(summary, sizeof(summary), p, tname);
+    p = fault_append_str(summary, sizeof(summary), p, safe_tname);
     p = fault_append_str(summary, sizeof(summary), p, " PC=");
     p = fault_append_hex32(summary, sizeof(summary), p, pc_est);
     p = fault_append_str(summary, sizeof(summary), p, " FAR=");

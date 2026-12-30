@@ -64,6 +64,8 @@ static uint64_t  s_ui_started_us = 0ULL;
 
 static TaskHandle_t s_ui_task = NULL;
 static volatile bool s_running = false;
+static volatile uint32_t s_ui_heartbeat = 0U;
+static volatile uint32_t s_lv_heartbeat = 0U;
 static uint32_t *s_ui_scanout_fb = NULL;  /* Non-cacheable DMA pool (ARGB8888) */
 static uint8_t  *s_draw_buf_1 = NULL;     /* Cacheable DDR1 draw buffer 1 */
 static uint8_t  *s_draw_buf_2 = NULL;     /* Cacheable DDR1 draw buffer 2 */
@@ -423,6 +425,7 @@ void ui_host_restore_bg_dma(void)
 
 static uint32_t lv_tick_cb(void)
 {
+    s_lv_heartbeat++;
     return (uint32_t)(bsp_timer_get_us64() / 1000ULL);
 }
 
@@ -827,6 +830,7 @@ static void ui_task_entry(void *arg)
 
     TickType_t last_tick = xTaskGetTickCount();
     while (s_running) {
+        s_ui_heartbeat++;
         if (epass_apps_poll_and_run_pending()) {
             /* If Stage-1 hardware wizard just completed without needing reboot,
              * seamlessly launch boot_app or Stage-2 onboarding tutorial next. */
@@ -959,6 +963,44 @@ int ui_host_start(void)
 bool ui_host_is_running(void)
 {
     return s_running;
+}
+
+uint32_t ui_host_get_heartbeat(void)
+{
+    return s_ui_heartbeat;
+}
+
+uint32_t ui_host_get_lv_heartbeat(void)
+{
+    return s_lv_heartbeat;
+}
+
+uint32_t ui_host_get_video_frames(void)
+{
+#ifdef EPASS_BIGSCREEN_LITE
+    return 0U;
+#else
+    return mediaplayer_get_presented_frames(&g_mediaplayer);
+#endif
+}
+
+int ui_host_get_video_status(void)
+{
+#ifdef EPASS_BIGSCREEN_LITE
+    return 0;
+#else
+    return (int)mediaplayer_get_status(&g_mediaplayer);
+#endif
+}
+
+uint32_t ui_host_get_current_screen(void)
+{
+    return (uint32_t)screens_current();
+}
+
+bool ui_host_is_app_running(void)
+{
+    return epass_apps_is_running();
 }
 
 void ui_host_poll_ota_trial_confirm(void)

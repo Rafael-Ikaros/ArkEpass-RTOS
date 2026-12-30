@@ -511,22 +511,33 @@ void fbdraw_alpha_opacity_rect(fbdraw_fb_t* src_fb, fbdraw_fb_t* dst_fb, fbdraw_
 }
 
 void fbdraw_barcode_rot90(fbdraw_fb_t* fb, fbdraw_rect_t* rect, const char* str, const lv_font_t* font){
+    if(!fb || !fb->vaddr || !rect || !str || !font) return;
+    if(rect->w <= 0 || rect->h <= 0) return;
 
     int buf_w = rect->h;
     int buf_h = rect->w;
 
-    uint32_t* buf = malloc(buf_w * buf_h * sizeof(uint32_t));
-    for(int i = 0;i < buf_w * buf_h;i++){
-        buf[i] = 0xFFFFFFFF;
-    }
+    uint32_t* buf = malloc((size_t)buf_w * (size_t)buf_h * sizeof(uint32_t));
+    if(!buf) return;
 
-    int font_height = lv_font_get_line_height(font);
+    int font_height = (int)lv_font_get_line_height(font);
     int barcode_height = buf_h - font_height - S(3);
 
-    if(barcode_height<0) return;
+    if(font_height <= 0 || barcode_height < 0){
+        free(buf);
+        return;
+    }
+
+    for(int i = 0; i < buf_w * buf_h; i++){
+        buf[i] = 0xFFFFFFFFu;
+    }
 
     int barcode_length = code128_estimate_len(str);
-    char *barcode_data = (char *) malloc(barcode_length);
+    char *barcode_data = (char *)malloc(barcode_length > 0 ? (size_t)barcode_length : 1u);
+    if(!barcode_data){
+        free(buf);
+        return;
+    }
 
     barcode_length = code128_encode_gs1(str, barcode_data, barcode_length);
 
@@ -536,43 +547,91 @@ void fbdraw_barcode_rot90(fbdraw_fb_t* fb, fbdraw_rect_t* rect, const char* str,
     for (int i = 0; i < barcode_length; i++) {
         int bar_index = i - first_bar_index;
         if(bar_index < 0) continue;
-        if(bar_index > (buf_w / 2)) break;
+        if(bar_index * 2 + 1 >= buf_w) break;
         if (barcode_data[i]){
             if (!first_bar_occured){
                 first_bar_index = i;
                 first_bar_occured = 1;
             }
-            for(int y = 0;y < barcode_height;y++){
-                buf[y * buf_w + bar_index*2] = 0xFF000000;
-                buf[y * buf_w + bar_index*2+1] = 0xFF000000;
+            for(int y = 0; y < barcode_height; y++){
+                buf[(size_t)y * (size_t)buf_w + (size_t)(bar_index * 2)] = 0xFF000000u;
+                buf[(size_t)y * (size_t)buf_w + (size_t)(bar_index * 2 + 1)] = 0xFF000000u;
             }
         }
     }
 
-    fbdraw_fb_t fbdst;
-    fbdst.vaddr = buf;
-    fbdst.width = buf_w;
-    fbdst.height = buf_h;
-    fbdst.fmt = FBDRAW_FMT_ARGB8888; // 临时缓冲恒 8888,只在最终落盘分派
-
-    fbdraw_rect_t dst_rect;
-    dst_rect.x = 0;
-    dst_rect.y = barcode_height+S(3);
-    dst_rect.w = buf_w;
-    dst_rect.h = font_height;
-
-    fbdraw_text(&fbdst, &dst_rect, str, font, 0xFF000000, 0, 0);
-
+    /* 1. 铺满整个 rect 的纯白底色，并将左侧条形码 [rect->x .. rect->x + barcode_height)
+     *    保持底端贴齐 rect->y + rect->h 写入目标帧缓冲。 */
+    int text_x0 = rect->x + barcode_height + S(3);
     for(int y = rect->y; y < rect->y + rect->h; y++){
+        if(y < 0 || y >= fb->height) continue;
+        int local_x = (rect->h - 1) - (y - rect->y);
         for(int x = rect->x; x < rect->x + rect->w; x++){
-            // Rotate the barcode and text buffer -90 degrees (ccw) and blit it into destination framebuffer at rect
-            // The buffer buf is [rect->w x rect->h], but is to be output -90deg rotated into fb->vaddr
-            // (x', y') in destination corresponds to (rect->h - 1 - y, x) in the buf
-            int local_x = (rect->h - 1) - (y - rect->y);
-            int local_y = x - rect->x;
-            if (local_x >= 0 && local_x < buf_w && local_y >= 0 && local_y < buf_h) {
-                uint32_t pixel = buf[local_y * buf_w + local_x];
-                fbdraw_write_px(fb, x, y, pixel);
+            if(x < 0 || x >= fb->width) continue;
+            uint32_t pixel = 0xFFFFFFFFu;
+            if(x < rect->x + barcode_height){
+                int local_y = x - rect->x;
+                if(local_x >= 0 && local_x < buf_w && local_y >= 0 && local_y < barcode_height){
+                    pixel = buf[(size_t)local_y * (size_t)buf_w + (size_t)local_x];
+                }
+            }
+            fbdraw_write_px(fb, x, y, pixel);
+        }
+    }
+
+    /* 2. 复用临时缓冲前 buf_w * font_height 区域，水平渲染编号文字并测出实际墨迹宽度 used_w，
+     *    再按顺时针 +90° (CW) 且底端对齐写入右侧文字区域 [text_x0 .. rect->x + rect->w)：
+     *    - 阅读方向从上往下，末字符贴齐条形码底端 rect->y + rect->h；
+     *    - 字头朝右贴近彩虹条、字底朝左贴近条形码（与 fbdraw_text_rot90 方向完全一致）。 */
+    for(int i = 0; i < buf_w * font_height; i++){
+        buf[i] = 0xFFFFFFFFu;
+    }
+
+    fbdraw_fb_t text_fb;
+    text_fb.vaddr = buf;
+    text_fb.width = buf_w;
+    text_fb.height = font_height;
+    text_fb.fmt = FBDRAW_FMT_ARGB8888; /* 临时缓冲恒 8888，只在最终落盘分派 */
+
+    fbdraw_rect_t text_rect;
+    text_rect.x = 0;
+    text_rect.y = 0;
+    text_rect.w = buf_w;
+    text_rect.h = font_height;
+
+    fbdraw_text(&text_fb, &text_rect, str, font, 0xFF000000u, 0, 0);
+    /* 轻量 faux bold：向 x + S(1) 偏移再叠画一次，使旋转后的竖排小号编号笔画扎实饱满 */
+    if(buf_w > S(1)){
+        fbdraw_rect_t bold_rect = { S(1), 0, buf_w - S(1), font_height };
+        fbdraw_text(&text_fb, &bold_rect, str, font, 0xFF000000u, 0, 0);
+    }
+
+    int max_ink_x = -1;
+    for(int ty = 0; ty < font_height; ty++){
+        const uint32_t *row = buf + (size_t)ty * (size_t)buf_w;
+        for(int tx = buf_w - 1; tx > max_ink_x; tx--){
+            if(row[tx] != 0xFFFFFFFFu){
+                max_ink_x = tx;
+                break;
+            }
+        }
+    }
+
+    int used_w = (max_ink_x >= 0) ? (max_ink_x + 1) : 0;
+    if(used_w > 0){
+        int text_y0 = rect->y + (rect->h > used_w ? rect->h - used_w : 0);
+        for(int y = text_y0; y < rect->y + rect->h; y++){
+            if(y < 0 || y >= fb->height) continue;
+            int local_x = y - text_y0;
+            if(local_x < 0 || local_x >= buf_w) continue;
+            for(int x = text_x0; x < rect->x + rect->w; x++){
+                if(x < 0 || x >= fb->width) continue;
+                int local_y = (font_height - 1) - (x - text_x0);
+                if(local_y < 0 || local_y >= font_height) continue;
+                uint32_t pixel = buf[(size_t)local_y * (size_t)buf_w + (size_t)local_x];
+                if(pixel != 0xFFFFFFFFu){
+                    fbdraw_write_px(fb, x, y, pixel);
+                }
             }
         }
     }

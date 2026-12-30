@@ -1,8 +1,8 @@
 /*
  * Standalone Allwinner F1C100s / F1C200s (suniv) FEL DDR1 Init Stub
  *
- * Compiled directly from this repository's verified `spl/spl_dram.c` (derived
- * from U-Boot arch/arm/mach-sunxi/dram_suniv.c, 204 MHz with 156 MHz fallback)
+ * Compiled directly from this repository's verified `spl/spl_dram.c` (official
+ * Allwinner suniv SiP DDR1 spec, 156 MHz with 144 MHz fallback)
  * for execution via Allwinner BROM FEL_RUN at SRAM 0x00002000.
  *
  * BROM invokes FEL_RUN targets via standard ARM EABI call and resumes the USB

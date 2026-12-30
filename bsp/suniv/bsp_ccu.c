@@ -2,6 +2,7 @@
 #include "suniv_regs.h"
 
 #define CCU_PLL_CPU_CTRL    (SUNIV_CCU_BASE + 0x000)
+#define CCU_PLL_DDR_CTRL    (SUNIV_CCU_BASE + 0x020)
 #define CCU_PLL_PERIPH_CTRL (SUNIV_CCU_BASE + 0x028)
 #define CCU_CPU_CLK_SRC     (SUNIV_CCU_BASE + 0x050)
 #define CCU_AHB_APB_CFG     (SUNIV_CCU_BASE + 0x054)
@@ -91,7 +92,7 @@ void bsp_ccu_init(void)
         }
     }
 
-    /* Set CPU to 600 MHz (matches original Buildroot CONFIG_SYS_CLK_FREQ=604M -> 24*25=600 MHz) */
+    /* Set CPU to 600 MHz (24*25=600 MHz); paired with 156 MHz SiP DDR1 for zero bit-flip stability */
     bsp_ccu_set_cpu_mhz(600);
 
     /* Set AHB = PLL_PERIPH / 3 = 200 MHz, APB = AHB / 2 = 100 MHz */
@@ -116,6 +117,19 @@ uint32_t bsp_ccu_get_cpu_hz(void)
     uint32_t m = (reg & 0x3U) + 1U;
     uint32_t p = 1U << ((reg >> 16) & 0x3U);
     return (SUNIV_OSC24M_HZ * n * k) / (m * p);
+}
+
+uint32_t bsp_ccu_get_dram_hz(void)
+{
+    uint32_t reg = REG32(CCU_PLL_DDR_CTRL);
+    if (!(reg & BIT(31))) {
+        return 0U;
+    }
+    uint32_t n = ((reg >> 8) & 0x1FU) + 1U;
+    uint32_t k = ((reg >> 4) & 0x3U) + 1U;
+    uint32_t m = (reg & 0x3U) + 1U;
+    /* PLL_DDR runs at 2x DDR1 bus clock */
+    return ((SUNIV_OSC24M_HZ * n * k) / m) / 2U;
 }
 
 uint32_t bsp_ccu_get_periph_hz(void)

@@ -28,7 +28,9 @@ SECTIONS
 
     .rodata : ALIGN(8)
     {
+        __rodata_start__ = .;
         *(.rodata .rodata.* .gnu.linkonce.r.*)
+        __rodata_end__ = .;
     } > RAM
 
     .ARM.extab :

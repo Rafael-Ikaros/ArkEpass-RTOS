@@ -1,6 +1,7 @@
 /*
  * Allwinner F1C100s / F1C200s (suniv) DDR1 initialization for eGON.BT0 SPL
- * Derived directly from verified U-Boot arch/arm/mach-sunxi/dram_suniv.c (204 MHz).
+ * Configured at Allwinner official 156 MHz SiP DDR1 spec with relaxed timings,
+ * high-temperature refresh margin, and eye-centered readpipe selection.
  */
 #include <stdint.h>
 #include "bsp_timer.h"
@@ -26,21 +27,26 @@
 #define DRAM_DRPTR3             (SUNIV_DRAMC_BASE + 0x3CUL)
 
 #define SDRAM_BASE              0x80000000UL
-#define DRAM_CLK_MHZ            204U
+#define DRAM_CLK_MHZ            156U
 
+/* Conservative DDR1 timings at 156 MHz (6.41 ns/cycle) with wide thermal margin:
+ *  tRAS = 9 cycles (57.7 ns >= 45 ns), tRCD = 3 (19.2 ns >= 18 ns),
+ *  tRP  = 3 (19.2 ns >= 18 ns), tRFC = 14 (89.7 ns >= 75 ns), tRC = 12 (76.9 ns >= 65 ns). */
 #define SDR_T_CAS               0x2U
-#define SDR_T_RAS               0x8U
+#define SDR_T_RAS               0x9U
 #define SDR_T_RCD               0x3U
 #define SDR_T_RP                0x3U
 #define SDR_T_WR                0x3U
-#define SDR_T_RFC               0xDU
+#define SDR_T_RFC               0xEU
 #define SDR_T_XSR               0xF9U
-#define SDR_T_RC                0xBU
+#define SDR_T_RC                0xCU
 #define SDR_T_INIT              0x8U
 #define SDR_T_INIT_REF          0x7U
 #define SDR_T_WTR               0x2U
 #define SDR_T_RRD               0x2U
 #define SDR_T_XP                0x0U
+
+static uint32_t s_dram_actual_clk_mhz = 0U;
 
 typedef struct {
     uint32_t size;
@@ -80,10 +86,12 @@ static void dram_set_autofresh_cycle(uint32_t clk)
 {
     uint32_t val = 0;
     uint32_t row = (REG32(DRAM_SCONR) & 0x1E0UL) >> 5;
+    /* Tighten auto-refresh from 7.8 us (499/64) to 6.0 us (384/64) for enclosed
+     * warm-die SiP DDR1 retention margin (<0.4% extra bus overhead at 156 MHz). */
     if (row == 0xCU) {
-        val = (clk * 499U) >> 6;
+        val = (clk * 384U) >> 6;
     } else if (row == 0xBU) {
-        val = (clk * 499U) >> 5;
+        val = (clk * 384U) >> 5;
     }
     REG32(DRAM_SREFR) = val;
 }
@@ -146,20 +154,44 @@ static uint32_t dram_check_type(spl_dram_para_t *p)
 
 static void dram_scan_readpipe(const spl_dram_para_t *p)
 {
-    uint32_t rp_best = 0, rp_val = 0;
     if (p->sdr_ddr == 1U) {
+        uint32_t scores[8];
+        uint32_t max_val = 0U;
         for (uint32_t i = 0; i < 8U; i++) {
             uint32_t v = REG32(DRAM_SCTLR);
             REG32(DRAM_SCTLR) = (v & ~(0x7UL << 6)) | (i << 6);
             dram_delay_scan();
-            uint32_t cur = 0;
+            uint32_t cur = 0U;
             if (((REG32(DRAM_DDLYR) >> 4) & 0x3UL) == 0U) {
                 cur = dram_check_delay(p->bwidth);
             }
-            if (rp_val < cur) {
-                rp_val = cur;
-                rp_best = i;
+            scores[i] = cur;
+            if (cur > max_val) {
+                max_val = cur;
             }
+        }
+        /* Pick the center of the widest contiguous passing plateau instead of
+         * the left edge, maximizing setup/hold margin across temperature drift. */
+        uint32_t rp_best = 0U;
+        if (max_val > 0U) {
+            uint32_t best_len = 0U;
+            uint32_t best_mid = 0U;
+            uint32_t i = 0U;
+            while (i < 8U) {
+                if (scores[i] == max_val) {
+                    uint32_t lo = i;
+                    while (i + 1U < 8U && scores[i + 1U] == max_val) {
+                        i++;
+                    }
+                    uint32_t len = i - lo + 1U;
+                    if (len > best_len) {
+                        best_len = len;
+                        best_mid = (lo + i) / 2U;
+                    }
+                }
+                i++;
+            }
+            rp_best = best_mid;
         }
         uint32_t v = REG32(DRAM_SCTLR);
         REG32(DRAM_SCTLR) = (v & ~(0x7UL << 6)) | (rp_best << 6);
@@ -285,29 +317,36 @@ static uint32_t dram_init_at_clk(uint32_t clk_mhz)
     }
 
     /* Multi-region DRAM stability test across the detected physical span */
-    static const uint32_t offs[3] = { 0x00000000UL, 0x00800000UL, 0x01800000UL };
-    for (uint32_t r = 0; r < 3U; r++) {
+    static const uint32_t offs[4] = { 0x00000000UL, 0x00800000UL, 0x01800000UL, 0x01F00000UL };
+    for (uint32_t r = 0; r < 4U; r++) {
         volatile uint32_t *dram = (volatile uint32_t *)(SDRAM_BASE + offs[r]);
-        uint32_t seed = 0xA55A0000UL ^ (r << 12);
-        for (uint32_t i = 0; i < 64U; i++) {
-            dram[i] = seed | i;
+        uint32_t seed = 0xA55A5AA5UL ^ (r << 12);
+        for (uint32_t i = 0; i < 128U; i++) {
+            dram[i] = (i & 1U) ? ~(seed ^ (i * 0x01010101UL)) : (seed ^ (i * 0x01010101UL));
         }
-        for (uint32_t i = 0; i < 64U; i++) {
-            if (dram[i] != (seed | i)) {
+        for (uint32_t i = 0; i < 128U; i++) {
+            uint32_t exp = (i & 1U) ? ~(seed ^ (i * 0x01010101UL)) : (seed ^ (i * 0x01010101UL));
+            if (dram[i] != exp) {
                 return 0U;
             }
         }
     }
+    s_dram_actual_clk_mhz = clk_mhz;
     return para.size;
+}
+
+uint32_t spl_dram_get_clk_mhz(void)
+{
+    return s_dram_actual_clk_mhz;
 }
 
 uint32_t spl_dram_init(void)
 {
-    /* Try 204 MHz first (F1C200s & fast F1C100s); fall back to conservative 156 MHz
-     * (standard Allwinner F1C100s SIP spec) if a 32 MiB die fails stability check. */
+    /* Run at official Allwinner F1C100s/F1C200s SiP DDR1 spec (156 MHz) for
+     * zero bit-flip long-run thermal stability; fall back to 144 MHz if needed. */
     uint32_t sz = dram_init_at_clk(DRAM_CLK_MHZ);
     if (sz >= 32U) {
         return sz;
     }
-    return dram_init_at_clk(156U);
+    return dram_init_at_clk(144U);
 }

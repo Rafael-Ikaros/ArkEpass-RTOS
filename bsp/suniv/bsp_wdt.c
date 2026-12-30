@@ -35,6 +35,7 @@ void bsp_wdt_enable(uint32_t timeout_sec)
         uint32_t sel = wdt_sec_to_sel(s_wdt_timeout_sec);
         REG32(WDT_CFG_REG) = WDT_CFG_SYS_RESET;
         REG32(WDT_MODE_REG) = (sel << 4) | WDT_MODE_EN;
+        (void)REG32(WDT_MODE_REG); /* Sync APB write before reload */
         REG32(WDT_CTRL_REG) = WDT_CTRL_RELOAD;
     }
     suniv_irq_restore(cpsr);
@@ -71,9 +72,21 @@ void bsp_wdt_resume(void)
         uint32_t sel = wdt_sec_to_sel(s_wdt_timeout_sec);
         REG32(WDT_CFG_REG) = WDT_CFG_SYS_RESET;
         REG32(WDT_MODE_REG) = (sel << 4) | WDT_MODE_EN;
+        (void)REG32(WDT_MODE_REG);
         REG32(WDT_CTRL_REG) = WDT_CTRL_RELOAD;
     }
     suniv_irq_restore(cpsr);
+}
+
+bool bsp_wdt_is_suspended(void)
+{
+    return s_wdt_suspend_depth > 0U;
+}
+
+void bsp_wdt_get_regs(uint32_t *cfg_out, uint32_t *mode_out)
+{
+    if (cfg_out)  *cfg_out  = REG32(WDT_CFG_REG);
+    if (mode_out) *mode_out = REG32(WDT_MODE_REG);
 }
 
 void bsp_wdt_reboot_now(void)
@@ -98,8 +111,16 @@ void bsp_wdt_reboot_now(void)
     v |= (0x1UL << 8); /* PE2 = Output */
     REG32(pe_cfg0) = v;
 
+    /* Mask all IRQ/FIQ so SysTick/FreeRTOS tasks cannot wake CPU or kick WDT */
+    (void)suniv_irq_save();
+
+    /* Reset WDT cleanly to 0.5s shortest interval and reload counter immediately */
+    REG32(WDT_MODE_REG) = 0U;
+    (void)REG32(WDT_MODE_REG);
     REG32(WDT_CFG_REG) = WDT_CFG_SYS_RESET;
     REG32(WDT_MODE_REG) = (0x0UL << 4) | WDT_MODE_EN; /* 0.5s shortest interval */
+    (void)REG32(WDT_MODE_REG);
+    REG32(WDT_CTRL_REG) = WDT_CTRL_RELOAD;
     for (;;) {
         suniv_wfi();
     }

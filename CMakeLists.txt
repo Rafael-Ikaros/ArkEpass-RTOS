@@ -276,6 +276,34 @@ if(EPASS_BUILD_HOST_TESTS)
     )
     target_compile_options(test_nt3h_ndef PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
     add_test(NAME test_nt3h_ndef COMMAND test_nt3h_ndef)
+
+    add_executable(test_fbdraw_barcode
+        tests/test_fbdraw_barcode.c
+        ${NEXT_UI_HOST_SRC}/render/fbdraw.c
+        ${NEXT_UI_HOST_SRC}/utils/code128.c
+    )
+    target_compile_definitions(test_fbdraw_barcode PRIVATE
+        EPASS_HOST_TEST
+        LV_CONF_INCLUDE_SIMPLE=1
+        USE_360_640_SCREEN=1
+        EPASS_PLATFORM_F1C=1
+        PATH_MAX=256
+    )
+    target_include_directories(test_fbdraw_barcode PRIVATE
+        sim/inc
+        port
+        port/next_ui/compat
+        ${NEXT_UI_HOST_SRC}
+        ${EPASS_ARCH_SRC}
+        third_party
+        third_party/lvgl
+    )
+    target_compile_options(test_fbdraw_barcode PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
+    set_source_files_properties(
+        ${NEXT_UI_HOST_SRC}/utils/code128.c
+        PROPERTIES COMPILE_OPTIONS "-Wno-implicit-fallthrough"
+    )
+    add_test(NAME test_fbdraw_barcode COMMAND test_fbdraw_barcode)
     return()
 endif()
 

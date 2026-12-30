@@ -1345,7 +1345,7 @@ static void ark_prepare(pass_scan_t *a){
     if(p->barcode_text[0]){
         fbdraw_fb_t fb = ark_surface(a->barcode, ARK_BAR_W, ARK_BAR_H);
         fbdraw_rect_t r = {0, 0, ARK_BAR_W, ARK_BAR_H};
-        fbdraw_barcode_rot90(&fb, &r, p->barcode_text, font_get(FONT_BODY, 14));
+        fbdraw_barcode_rot90(&fb, &r, p->barcode_text, font_get(FONT_BODY, 11));
     }
     ark_prepare_name(a, p->operator_name);
     if(p->staff_text[0]) a->staff_w = ark_text_width(p->staff_text, font_get(FONT_BODY, 14));

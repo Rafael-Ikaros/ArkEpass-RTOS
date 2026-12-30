@@ -4,9 +4,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
-int    ui_host_start(void);
-bool   ui_host_is_running(void);
-void   ui_host_poll_ota_trial_confirm(void);
+int      ui_host_start(void);
+bool     ui_host_is_running(void);
+uint32_t ui_host_get_heartbeat(void);
+uint32_t ui_host_get_lv_heartbeat(void);
+uint32_t ui_host_get_video_frames(void);
+int      ui_host_get_video_status(void);
+uint32_t ui_host_get_current_screen(void);
+bool     ui_host_is_app_running(void);
+void     ui_host_poll_ota_trial_confirm(void);
 void   ui_host_show_screen(const char *name);
 void   ui_host_inject_key(const char *key_name);
 void   ui_host_print_status(void);

@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <reent.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -17,6 +18,8 @@ extern uint8_t __dma_pool_start__[];
 extern uint8_t __dma_pool_end__[];
 
 static uint8_t *s_heap_brk = NULL;
+static volatile size_t s_heap_min_free = 0U;
+static volatile bool   s_heap_min_inited = false;
 
 static inline uint8_t *runtime_heap_end(void)
 {
@@ -38,6 +41,11 @@ void *_sbrk(ptrdiff_t incr)
     }
     prev = s_heap_brk;
     s_heap_brk += incr;
+    size_t rem = (hend > s_heap_brk) ? (size_t)(hend - s_heap_brk) : 0U;
+    if (!s_heap_min_inited || rem < s_heap_min_free) {
+        s_heap_min_free = rem;
+        s_heap_min_inited = true;
+    }
     return prev;
 }
 
@@ -53,6 +61,21 @@ size_t bsp_heap_used_bytes(void)
         return 0;
     }
     return (size_t)(s_heap_brk - __heap_start__);
+}
+
+size_t bsp_heap_free_bytes(void)
+{
+    size_t total = bsp_heap_total_bytes();
+    size_t used  = bsp_heap_used_bytes();
+    return (total > used) ? (total - used) : 0U;
+}
+
+size_t bsp_heap_min_free_bytes(void)
+{
+    if (!s_heap_min_inited) {
+        return bsp_heap_free_bytes();
+    }
+    return s_heap_min_free;
 }
 
 void __malloc_lock(struct _reent *r)

@@ -38,19 +38,19 @@ inline static bool should_switch_by_interval(prts_t* prts){
     }
     switch(g_settings.switch_interval){
         case sw_interval_t_SW_INTERVAL_1MIN:
-            interval_us = 1 * 60 * 1000 * 1000;
+            interval_us = 1ULL * 60ULL * 1000000ULL;
             break;
         case sw_interval_t_SW_INTERVAL_3MIN:
-            interval_us = 3 * 60 * 1000 * 1000;
+            interval_us = 3ULL * 60ULL * 1000000ULL;
             break;
         case sw_interval_t_SW_INTERVAL_5MIN:
-            interval_us = 5 * 60 * 1000 * 1000;
+            interval_us = 5ULL * 60ULL * 1000000ULL;
             break;
         case sw_interval_t_SW_INTERVAL_10MIN:
-            interval_us = 10 * 60 * 1000 * 1000;
+            interval_us = 10ULL * 60ULL * 1000000ULL;
             break;
         case sw_interval_t_SW_INTERVAL_30MIN:
-            interval_us = 30 * 60 * 1000 * 1000;
+            interval_us = 30ULL * 60ULL * 1000000ULL;
             break;
         default:
             log_error("invalid switch interval: %d", g_settings.switch_interval);

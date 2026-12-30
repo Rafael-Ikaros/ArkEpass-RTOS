@@ -13,6 +13,7 @@
 #include "suniv_regs.h"
 
 extern uint32_t spl_dram_init(void);
+extern uint32_t spl_dram_get_clk_mhz(void);
 extern void spl_jump_to(uint32_t addr);
 
 /* ---------- Lightweight polling UART0 (PE0=RX, PE1=TX, mux 5) ---------- */
@@ -649,7 +650,9 @@ void spl_main(void)
     spl_puts(dram_mb >= 64U ? "F1C200s" : "F1C100s");
     spl_puts(" DRAM: ");
     spl_putdec(dram_mb);
-    spl_puts(" MiB @ 204 MHz OK\n");
+    spl_puts(" MiB @ ");
+    spl_putdec(spl_dram_get_clk_mhz());
+    spl_puts(" MHz OK\n");
 
     bool key_held = spl_bootloader_trigger_held();
     bool want_bl = key_held;

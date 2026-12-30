@@ -20,6 +20,7 @@ __attribute__((weak)) bool fido_security_lock_is_active(void)
 #else
 #include "FreeRTOS.h"
 #include "task.h"
+#include "arm926_mem.h"
 #include "bsp_ccu.h"
 #include "bsp_timer.h"
 #include "bsp_uart.h"
@@ -72,6 +73,9 @@ extern mediaplayer_t g_mediaplayer;
 
 extern size_t bsp_heap_total_bytes(void);
 extern size_t bsp_heap_used_bytes(void);
+extern size_t bsp_heap_free_bytes(void);
+extern uint32_t bsp_rodata_calc_crc32(size_t *out_len);
+extern uint32_t bsp_rodata_boot_crc32(void);
 extern uint8_t __dma_pool_start__[];
 extern uint8_t __dma_pool_end__[];
 #endif
@@ -173,6 +177,217 @@ static void cmd_cache_bench(cli_write_fn_t out, void *ctx)
                (unsigned long long)(t3 - t2), (unsigned long)sum2);
 }
 
+static uint32_t memtest_xorshift32(uint32_t x)
+{
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    return x;
+}
+
+static uint32_t memtest_verify_buf(volatile uint32_t *buf, size_t words,
+                                   uint32_t mode, uint32_t seed,
+                                   bool flush_cache,
+                                   uintptr_t *first_addr, uint32_t *first_exp, uint32_t *first_got)
+{
+    if (mode == 0U) {
+        /* PRBS32 full-bit toggle */
+        uint32_t s = seed ? seed : 0x13579BDFUL;
+        for (size_t i = 0U; i < words; i++) {
+            s = memtest_xorshift32(s);
+            buf[i] = s;
+        }
+        if (flush_cache) arm926_dcache_clean_invalidate_all();
+        uint32_t errs = 0U;
+        s = seed ? seed : 0x13579BDFUL;
+        for (size_t i = 0U; i < words; i++) {
+            s = memtest_xorshift32(s);
+            uint32_t got = buf[i];
+            if (got != s) {
+                if (errs == 0U && first_addr && *first_addr == 0U) {
+                    *first_addr = (uintptr_t)&buf[i];
+                    *first_exp  = s;
+                    *first_got  = got;
+                }
+                errs++;
+            }
+        }
+        return errs;
+    }
+
+    if (mode == 1U) {
+        /* Inverted address pattern */
+        for (size_t i = 0U; i < words; i++) {
+            uint32_t a = (uint32_t)(uintptr_t)&buf[i];
+            buf[i] = ~(a ^ seed);
+        }
+        if (flush_cache) arm926_dcache_clean_invalidate_all();
+        uint32_t errs = 0U;
+        for (size_t i = 0U; i < words; i++) {
+            uint32_t a = (uint32_t)(uintptr_t)&buf[i];
+            uint32_t exp = ~(a ^ seed);
+            uint32_t got = buf[i];
+            if (got != exp) {
+                if (errs == 0U && first_addr && *first_addr == 0U) {
+                    *first_addr = (uintptr_t)&buf[i];
+                    *first_exp  = exp;
+                    *first_got  = got;
+                }
+                errs++;
+            }
+        }
+        return errs;
+    }
+
+    if (mode == 2U) {
+        /* Checkerboard 0x55AA55AA / 0xAA55AA55 for DQ SSN stress */
+        for (size_t i = 0U; i < words; i++) {
+            buf[i] = (i & 1U) ? 0xAA55AA55UL : 0x55AA55AAUL;
+        }
+        if (flush_cache) arm926_dcache_clean_invalidate_all();
+        uint32_t errs = 0U;
+        for (size_t i = 0U; i < words; i++) {
+            uint32_t exp = (i & 1U) ? 0xAA55AA55UL : 0x55AA55AAUL;
+            uint32_t got = buf[i];
+            if (got != exp) {
+                if (errs == 0U && first_addr && *first_addr == 0U) {
+                    *first_addr = (uintptr_t)&buf[i];
+                    *first_exp  = exp;
+                    *first_got  = got;
+                }
+                errs++;
+            }
+        }
+        return errs;
+    }
+
+    /* Mode 3: Row-hammer / bank-stride stress (alternating 4 KiB rows) */
+    const size_t stride = 1024U; /* 4 KiB = 1024 uint32_t words */
+    for (size_t i = 0U; i < words; i++) {
+        buf[i] = ((i / stride) & 1U) ? 0xFFFFFFFFUL : 0x00000000UL;
+    }
+    if (flush_cache) arm926_dcache_clean_invalidate_all();
+    /* Hammer odd rows 16x across adjacent even victim rows */
+    for (int h = 0; h < 16; h++) {
+        uint32_t pat = (h & 1) ? 0xFFFFFFFFUL : 0x5A5AA5A5UL;
+        for (size_t row = stride; row < words; row += stride * 2U) {
+            buf[row] = pat;
+            if (row + 16U < words) buf[row + 16U] = ~pat;
+        }
+        if (flush_cache) arm926_dcache_clean_invalidate_all();
+    }
+    /* Verify even victim rows remained undisturbed */
+    uint32_t errs = 0U;
+    for (size_t row = 0U; row < words; row += stride * 2U) {
+        size_t end = (row + stride < words) ? (row + stride) : words;
+        for (size_t i = row; i < end; i++) {
+            uint32_t got = buf[i];
+            if (got != 0x00000000UL) {
+                if (errs == 0U && first_addr && *first_addr == 0U) {
+                    *first_addr = (uintptr_t)&buf[i];
+                    *first_exp  = 0x00000000UL;
+                    *first_got  = got;
+                }
+                errs++;
+            }
+        }
+    }
+    return errs;
+}
+
+static void cmd_memtest(int argc, char **argv, cli_write_fn_t out, void *ctx)
+{
+    uint32_t req_mb = (argc >= 2) ? (uint32_t)strtoul(argv[1], NULL, 10) : 4U;
+    uint32_t loops  = (argc >= 3) ? (uint32_t)strtoul(argv[2], NULL, 10) : 3U;
+    if (req_mb < 1U)  req_mb = 1U;
+    if (req_mb > 16U) req_mb = 16U;
+    if (loops < 1U)   loops = 1U;
+    if (loops > 50U)  loops = 50U;
+
+    size_t avail_mb = bsp_heap_free_bytes() / (1024U * 1024U);
+    if (avail_mb > 2U && req_mb > avail_mb - 2U) {
+        req_mb = (uint32_t)(avail_mb - 2U);
+    }
+    if (req_mb < 1U) req_mb = 1U;
+
+    size_t bytes = (size_t)req_mb * 1024U * 1024U;
+    volatile uint32_t *buf = (volatile uint32_t *)malloc(bytes);
+    while (!buf && req_mb > 1U) {
+        req_mb--;
+        bytes = (size_t)req_mb * 1024U * 1024U;
+        buf = (volatile uint32_t *)malloc(bytes);
+    }
+    if (!buf) {
+        cli_printf(out, ctx, "memtest: malloc(%u MiB) failed (free=%u KiB)\n",
+                   (unsigned)req_mb, (unsigned)(bsp_heap_free_bytes() / 1024U));
+        return;
+    }
+
+    size_t dma_bytes = 256U * 1024U;
+    volatile uint32_t *dma_buf = (volatile uint32_t *)bsp_dma_pool_alloc(dma_bytes, 4096U);
+
+    uint32_t dram_mhz = bsp_ccu_get_dram_hz() / 1000000UL;
+    uint32_t cpu_mhz  = bsp_ccu_get_cpu_hz() / 1000000UL;
+    uint32_t boot_crc = bsp_rodata_boot_crc32();
+    cli_printf(out, ctx,
+               "[memtest] start: %u MiB heap @ 0x%08lx%s, loops=%u, CPU=%lu MHz, DRAM=%lu MHz, boot .rodata=0x%08lx\n",
+               (unsigned)req_mb, (unsigned long)(uintptr_t)buf,
+               dma_buf ? " + 256 KiB uncached DMA" : "",
+               (unsigned)loops, (unsigned long)cpu_mhz, (unsigned long)dram_mhz,
+               (unsigned long)boot_crc);
+
+    uint64_t t0 = bsp_timer_get_us64();
+    uint32_t total_errs = 0U;
+    uint32_t rodata_errs = 0U;
+    uintptr_t first_addr = 0U;
+    uint32_t first_exp = 0U, first_got = 0U;
+    size_t words = bytes / sizeof(uint32_t);
+    size_t dma_words = dma_bytes / sizeof(uint32_t);
+
+    for (uint32_t lp = 0U; lp < loops; lp++) {
+        uint32_t lp_errs = 0U;
+        for (uint32_t mode = 0U; mode < 4U; mode++) {
+            uint32_t seed = 0xA55A1234UL ^ (lp * 0x9E3779B9UL) ^ (mode * 0x10203040UL);
+            lp_errs += memtest_verify_buf(buf, words, mode, seed, true,
+                                          &first_addr, &first_exp, &first_got);
+            if (dma_buf) {
+                lp_errs += memtest_verify_buf(dma_buf, dma_words, mode, seed ^ 0x5555AAAAUL, false,
+                                              &first_addr, &first_exp, &first_got);
+            }
+            bsp_wdt_kick();
+            vTaskDelay(1);
+        }
+
+        arm926_dcache_clean_invalidate_all();
+        size_t rlen = 0U;
+        uint32_t cur_crc = bsp_rodata_calc_crc32(&rlen);
+        bool crc_ok = (cur_crc == boot_crc);
+        if (!crc_ok) rodata_errs++;
+        total_errs += lp_errs;
+
+        cli_printf(out, ctx, "  loop %u/%u: dram_errs=%lu  .rodata=0x%08lx (%s)\n",
+                   (unsigned)(lp + 1U), (unsigned)loops,
+                   (unsigned long)lp_errs, (unsigned long)cur_crc,
+                   crc_ok ? "OK" : "CORRUPT!");
+    }
+
+    uint64_t dt_ms = (bsp_timer_get_us64() - t0) / 1000ULL;
+    free((void *)buf);
+    if (dma_buf) bsp_dma_pool_free((void *)dma_buf);
+
+    if (total_errs > 0U || rodata_errs > 0U) {
+        cli_printf(out, ctx,
+                   "[memtest] FAIL in %llu ms: dram_errs=%lu rodata_mismatches=%lu first=0x%08lx exp=0x%08lx got=0x%08lx xor=0x%08lx\n",
+                   (unsigned long long)dt_ms, (unsigned long)total_errs, (unsigned long)rodata_errs,
+                   (unsigned long)first_addr, (unsigned long)first_exp,
+                   (unsigned long)first_got, (unsigned long)(first_exp ^ first_got));
+    } else {
+        cli_printf(out, ctx,
+                   "[memtest] PASS in %llu ms (0 errors across %u MiB x %u loops x 4 patterns + .rodata CRC32 verified)\n",
+                   (unsigned long long)dt_ms, (unsigned)req_mb, (unsigned)loops);
+    }
+}
+
 static bool spinand_is_zero_oob_fake_bad(const spinand_info_t *ni, uint32_t blk)
 {
     uint8_t oob0[64];
@@ -244,6 +459,7 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             "  oc <mhz>      - Lock CPU PLL frequency (48..600 MHz, disables governor)\n"
             "  power [status|auto|eco|video_eco <on|off>|lock <mhz>] - Dynamic CPU governor & WFI stats\n"
             "  bench         - Compare Cacheable DDR1 vs Non-Cacheable DMA pool speed\n"
+            "  memtest [mb] [loops] - Stress-test DDR1 (PRBS/inv-addr/checker/row-hammer) & .rodata CRC32\n"
             "  dbg           - Dump Timer0/INTC/CPSR diagnostic registers\n"
             "  sd [test]     - Probe/mount TF card and run non-destructive R/W test\n"
             "  nand [read p|oob p|scan [s [e]]|scrub_fake_bb [YES]|speed mhz|stats reset|format YES] - SPI-NAND diag & maintenance\n"
@@ -284,7 +500,7 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
         power_gov_get_status(&pgs);
         cli_printf(out, ctx,
                    "ArkEPass RTOS (%s %u MiB / ARM926EJ-S)\n"
-                   "  CPU=%lu MHz (gov=%s idle=%lu%%)  PLL_PERIPH=%lu MHz  AHB=%lu MHz  APB=%lu MHz\n"
+                   "  CPU=%lu MHz (gov=%s idle=%lu%%)  DRAM=%lu MHz  PLL_PERIPH=%lu MHz  AHB=%lu MHz  APB=%lu MHz\n"
                    "  Uptime=%llu ms  Tick=%lu Hz (%lu ticks)\n"
                    "  Heap=%u / %u KiB used   DMA Pool=%u MiB @ 0x%08lx\n",
                    soc ? soc->soc_name : "F1C",
@@ -292,6 +508,7 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
                    (unsigned long)(bsp_ccu_get_cpu_hz() / 1000000UL),
                    power_gov_mode_name(pgs.mode),
                    (unsigned long)pgs.idle_pct,
+                   (unsigned long)(bsp_ccu_get_dram_hz() / 1000000UL),
                    (unsigned long)(bsp_ccu_get_periph_hz() / 1000000UL),
                    (unsigned long)(bsp_ccu_get_ahb_hz() / 1000000UL),
                    (unsigned long)(bsp_ccu_get_apb_hz() / 1000000UL),
@@ -386,6 +603,8 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
         }
     } else if (strcmp(argv[0], "bench") == 0) {
         cmd_cache_bench(out, ctx);
+    } else if (strcmp(argv[0], "memtest") == 0) {
+        cmd_memtest(argc, argv, out, ctx);
     } else if (strcmp(argv[0], "dbg") == 0) {
         extern volatile uint32_t ulCriticalNesting;
         uint32_t cpsr;
