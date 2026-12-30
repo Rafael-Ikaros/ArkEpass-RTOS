@@ -23,6 +23,7 @@ export const EPM_MSG = Object.freeze({
   COMMAND_EXEC: 20,
   COMMAND_RES: 21,
   DEV_INFO: 30,
+  SCREEN_FRAME: 31,
 });
 
 const textEncoder = new TextEncoder();
@@ -160,6 +161,34 @@ export function parseCommandResult(body) {
   return { exitCode, timedOut, durationMs, stdout, stderr };
 }
 
+export function parseScreenFrame(body) {
+  const HDR_LEN = 12;
+  if (!body || body.length < HDR_LEN) {
+    throw new Error('实时画面帧头过短');
+  }
+  const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
+  const width = view.getUint16(0, true);
+  const height = view.getUint16(2, true);
+  const fmt = view.getUint16(4, true);
+  const flags = view.getUint16(6, true);
+  const seq = view.getUint32(8, true);
+  if (fmt !== 1) {
+    throw new Error(`不支持的画面像素格式: ${fmt}`);
+  }
+  const need = width * height * 2;
+  if (width <= 0 || height <= 0 || body.length < HDR_LEN + need) {
+    throw new Error(`实时画面帧长度无效: ${width}x${height} (${body.length} B)`);
+  }
+  return {
+    width,
+    height,
+    fmt,
+    flags,
+    seq,
+    pixels: body.subarray(HDR_LEN, HDR_LEN + need),
+  };
+}
+
 export function normalizeEpmPath(raw) {
   let s = String(raw || '').trim();
   if (s.includes('\0')) throw new Error('路径包含非法空字节');
@@ -244,6 +273,7 @@ export class EPMWebUSBClient {
     this.reqSeq = 1;
     this._rxBuf = new Uint8Array(0);
     this._queue = Promise.resolve();
+    this._nonFrameOps = 0;
     this.onDisconnect = null;
   }
 
@@ -255,8 +285,22 @@ export class EPMWebUSBClient {
     return Boolean(this.device && this.device.opened);
   }
 
-  _enqueue(fn) {
-    const next = this._queue.then(fn, fn);
+  get hasPendingOps() {
+    return this._nonFrameOps > 0;
+  }
+
+  _enqueue(fn, { isLiveFrame = false } = {}) {
+    if (!isLiveFrame) this._nonFrameOps++;
+    const run = async () => {
+      try {
+        return await fn();
+      } finally {
+        if (!isLiveFrame) {
+          this._nonFrameOps = Math.max(0, this._nonFrameOps - 1);
+        }
+      }
+    };
+    const next = this._queue.then(run, run);
     this._queue = next.catch(() => {});
     return next;
   }
@@ -353,6 +397,7 @@ export class EPMWebUSBClient {
     const dev = this.device;
     this.device = null;
     this._rxBuf = new Uint8Array(0);
+    this._nonFrameOps = 0;
     if (dev) {
       try {
         if (dev.opened) {
@@ -440,30 +485,41 @@ export class EPMWebUSBClient {
     const frame = encodeFrame(msgType, reqID, payload);
     try {
       await this._writeAll(frame, tmo);
-      const hdrRaw = await this._readExact(EPM_HEADER_SIZE, tmo);
-      const hdr = parseHeader(hdrRaw);
-      if (hdr.reqID !== reqID) {
-        throw new Error(`EPM reqID 不匹配: got ${hdr.reqID}, want ${reqID}`);
-      }
-      let body = new Uint8Array(0);
-      if (hdr.payloadLen > 0) {
-        body = await this._readExact(hdr.payloadLen, tmo);
-        const gotCrc = crc32(body);
-        if (gotCrc !== hdr.payloadCRC) {
-          throw new Error(`EPM 响应 CRC32 校验失败 (got 0x${gotCrc.toString(16)}, want 0x${hdr.payloadCRC.toString(16)})`);
+      const maxStaleSkips = 8;
+      for (let skipped = 0; skipped <= maxStaleSkips; skipped++) {
+        const hdrRaw = await this._readExact(EPM_HEADER_SIZE, tmo);
+        const hdr = parseHeader(hdrRaw);
+        let body = new Uint8Array(0);
+        if (hdr.payloadLen > 0) {
+          body = await this._readExact(hdr.payloadLen, tmo);
+          const gotCrc = crc32(body);
+          if (gotCrc !== hdr.payloadCRC) {
+            throw new Error(`EPM 响应 CRC32 校验失败 (got 0x${gotCrc.toString(16)}, want 0x${hdr.payloadCRC.toString(16)})`);
+          }
         }
-      }
-      if (hdr.msgType === EPM_MSG.ERROR) {
-        let msg = 'device error';
-        try {
-          const kv = decodeKV(body);
-          if (kv.message) msg = kv.message;
-        } catch {
-          // fallback generic
+        // Drain late stale frames from an earlier timed-out request to keep Bulk IN aligned.
+        if (hdr.reqID < reqID) {
+          continue;
         }
-        throw new Error(`设备返回错误: ${msg}`);
+        if (hdr.reqID !== reqID) {
+          throw new Error(`EPM reqID 不匹配: got ${hdr.reqID}, want ${reqID}`);
+        }
+        if (hdr.msgType === EPM_MSG.ERROR) {
+          let msg = 'device error';
+          try {
+            const kv = decodeKV(body);
+            if (kv.message) msg = kv.message;
+          } catch {
+            // fallback generic
+          }
+          const err = new Error(`设备返回错误: ${msg}`);
+          err.epmError = true;
+          err.epmMessage = msg;
+          throw err;
+        }
+        return { msgType: hdr.msgType, reqID, body };
       }
-      return { msgType: hdr.msgType, reqID, body };
+      throw new Error(`EPM 连续丢弃过多过期响应帧 (want reqID=${reqID})`);
     } catch (err) {
       this._rxBuf = new Uint8Array(0);
       throw err;
@@ -572,9 +628,9 @@ export class EPMWebUSBClient {
     );
   }
 
-  fileDelete(relPath) {
+  fileDelete(relPath, timeoutMs = 60000) {
     return this._enqueue(() =>
-      this._roundtripRaw(EPM_MSG.FILE_DELETE, encodeKV([['path', relPath]]))
+      this._roundtripRaw(EPM_MSG.FILE_DELETE, encodeKV([['path', relPath]]), timeoutMs)
     );
   }
 
@@ -635,5 +691,30 @@ export class EPMWebUSBClient {
       );
       return parseCommandResult(body);
     });
+  }
+
+  captureLiveFrame(maxW = 180, maxH = 320, timeoutMs = 6000) {
+    const w = Math.max(16, Math.min(240, Math.round(Number(maxW) || 180)));
+    const h = Math.max(16, Math.min(360, Math.round(Number(maxH) || 320)));
+    const payload = encodeKV([
+      ['max_w', String(w)],
+      ['max_h', String(h)],
+    ]);
+    return this._enqueue(async () => {
+      try {
+        const { msgType, body } = await this._roundtripRaw(EPM_MSG.SCREEN_FRAME, payload, timeoutMs);
+        if (msgType !== EPM_MSG.SCREEN_FRAME) {
+          const err = new Error(`设备返回非预期帧类型: ${msgType}`);
+          err.unsupported = true;
+          throw err;
+        }
+        return parseScreenFrame(body);
+      } catch (err) {
+        if (err && err.epmError) {
+          err.unsupported = true;
+        }
+        throw err;
+      }
+    }, { isLiveFrame: true });
   }
 }

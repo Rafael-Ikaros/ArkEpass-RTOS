@@ -2,11 +2,14 @@ import { EPMWebUSBClient, normalizeEpmPath, isProtectedEpmPath } from './epm-web
 import { FELWebUSBClient, parseEPU, defaultSwapBRForScreen, buildThemePackTPK1, isValidThemeID } from './fel-webusb.js';
 
 const REPO = 'Rafael-Ikaros/ArkEpass-RTOS';
+const OFFICIAL_HUB_BASE = 'https://hub.example.com';
+const HUB_FAST_TIMEOUT_MS = 3500;
 const RAW_BASE = `https://raw.githubusercontent.com/${REPO}`;
 const GH_API_LATEST = `https://api.github.com/repos/${REPO}/releases/latest`;
 const GH_RELEASES_PAGE = `https://github.com/${REPO}/releases`;
 const FALLBACK_MIRRORS = ['https://ghfast.top/', 'https://gh-proxy.com/'];
 const OPS_PAGE_SIZE = 24;
+const TELEMETRY_SERIAL_RE = /^[A-Za-z0-9._-]{4,64}$/;
 
 const OFFICIAL_THEMES = [
   { id: 'rhine', index: 0, name: '莱茵生命', sub: 'RHINE LAB', accent: '#E8722A', bg: '#F3EDE2', dark: false, egg: '克丽斯腾' },
@@ -58,7 +61,12 @@ const felClient = new FELWebUSBClient();
 const state = {
   activeTab: 'overview',
   webTheme: (typeof localStorage !== 'undefined' && localStorage.getItem('arkepass_web_theme')) || 'rhine',
-  mirror: (typeof localStorage !== 'undefined' && localStorage.getItem('arkepass_web_mirror')) || '',
+  mirror: (typeof localStorage !== 'undefined' && localStorage.getItem('arkepass_web_mirror') !== null)
+    ? localStorage.getItem('arkepass_web_mirror')
+    : OFFICIAL_HUB_BASE,
+  sameOriginHub: null,
+  hubReleases: [],
+  selectedReleaseTag: '',
   devInfo: null,
   felInfo: null,
   felUITheme: 1,
@@ -87,6 +95,19 @@ const state = {
   fmLoadSeq: 0,
   loadedFw: null, // { name, bytes, pkg }
   snapBlobUrl: null,
+  livePreview: {
+    userPaused: false,
+    unsupported: false,
+    inFlight: false,
+    timerId: null,
+    hasFrame: false,
+    fps: 0,
+    frameTimes: [],
+    lastSeq: 0,
+    lastW: 0,
+    lastH: 0,
+    consecutiveErrs: 0,
+  },
   cliHistory: [],
   cliHistIdx: -1,
 };
@@ -120,10 +141,78 @@ function fmtSize(bytes) {
   return `${(b / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function isHttpUrl(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  return s.startsWith('http://') || s.startsWith('https://');
+}
+
+function isHubMirror(prefix) {
+  const p = String(prefix || '').trim().replace(/\/+$/, '');
+  if (!p || !isHttpUrl(p)) return false;
+  try {
+    const parsed = new URL(p);
+    if (parsed.pathname && parsed.pathname !== '/') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'ghfast.top' || host.endsWith('.ghfast.top') ||
+      host === 'gh-proxy.com' || host.endsWith('.gh-proxy.com') ||
+      host === 'ghproxy.com' || host === 'ghproxy.net' ||
+      host === 'mirror.ghproxy.com' || host === 'ghp.ci'
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Returns '' for same-origin Hub, 'https://...' for remote Hub, or null when Hub is not selected.
+function resolveActiveHubBase() {
+  const m = String(state.mirror || '').trim().replace(/\/+$/, '');
+  const officialNorm = OFFICIAL_HUB_BASE.replace(/\/+$/, '');
+  if (state.sameOriginHub && (m === officialNorm || m === String(state.sameOriginHub.hub_url || '').replace(/\/+$/, ''))) {
+    return '';
+  }
+  if (isHubMirror(m)) return m;
+  return null;
+}
+
+async function fetchWithTimeout(url, opts = {}, timeoutMs = HUB_FAST_TIMEOUT_MS) {
+  if (typeof AbortController === 'undefined' || !timeoutMs) {
+    return fetch(url, opts);
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...opts, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function discoverSameOriginHub() {
+  if (typeof window === 'undefined' || !window.location || !/^https?:$/i.test(window.location.protocol)) {
+    return null;
+  }
+  try {
+    const resp = await fetchWithTimeout('/api/v1/config.json', { cache: 'no-store' }, 2500);
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    if (data && data.schema === 1 && data.manifest_url) {
+      state.sameOriginHub = data;
+      return data;
+    }
+  } catch {
+    // Not hosted on self-hosted Hub; ignore silently.
+  }
+  return null;
+}
+
 function applyMirrorWithPrefix(rawURL, prefix) {
   const u = String(rawURL || '').trim();
   const p = String(prefix || '').trim();
-  if (!u || !p) return u;
+  if (!u || !p || isHubMirror(p)) return u;
   const pref = p.endsWith('/') ? p : `${p}/`;
   if (u.startsWith(pref)) return u;
   if (
@@ -138,6 +227,94 @@ function applyMirrorWithPrefix(rawURL, prefix) {
 
 function applyMirror(rawURL) {
   return applyMirrorWithPrefix(rawURL, state.mirror);
+}
+
+function resolveStoreAssetUrl(branch, relOrUrl, explicitUrl = '') {
+  const direct = String(explicitUrl || '').trim();
+  if (isHttpUrl(direct)) return applyMirror(direct);
+  const rel = String(relOrUrl || '').trim();
+  if (!rel) return '';
+  if (isHttpUrl(rel)) return applyMirror(rel);
+  return applyMirror(`${RAW_BASE}/${branch}/${rel.replace(/^\/+/, '')}`);
+}
+
+async function fetchStoreIndexJson(storeKind, branchName) {
+  const hubBase = resolveActiveHubBase();
+  if (hubBase !== null) {
+    try {
+      const resp = await fetchWithTimeout(`${hubBase}/api/v1/store/${storeKind}/index.json`, { cache: 'no-store' }, HUB_FAST_TIMEOUT_MS);
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data && typeof data === 'object') return data;
+      }
+    } catch {
+      // Seamless fallback to GitHub raw & public mirrors.
+    }
+  }
+
+  const rawUrl = `${RAW_BASE}/${branchName}/index.json`;
+  const candidates = [];
+  if (state.mirror && !isHubMirror(state.mirror)) {
+    candidates.push(applyMirrorWithPrefix(rawUrl, state.mirror));
+  }
+  candidates.push(rawUrl);
+  for (const m of FALLBACK_MIRRORS) {
+    const u = applyMirrorWithPrefix(rawUrl, m);
+    if (!candidates.includes(u)) candidates.push(u);
+  }
+  let lastErr = null;
+  for (const u of candidates) {
+    try {
+      const resp = await fetch(u, { cache: 'no-store' });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return await resp.json();
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error(`拉取 ${branchName}/index.json 失败`);
+}
+
+function reportWebEpmTelemetry(devInfo, fwVersion = '') {
+  if (!devInfo || !devInfo.serial) return;
+  const serial = String(devInfo.serial).trim();
+  if (!TELEMETRY_SERIAL_RE.test(serial)) return;
+  const fw = String(fwVersion || devInfo.kernel || '').trim();
+  const dedupKey = `arkepass_tel:${serial}:${fw}`;
+  try {
+    if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(dedupKey)) {
+      return;
+    }
+  } catch {
+    // Ignore restricted sessionStorage.
+  }
+
+  const hubBase = state.sameOriginHub
+    ? ''
+    : (isHubMirror(state.mirror) ? String(state.mirror).trim().replace(/\/+$/, '') : OFFICIAL_HUB_BASE.replace(/\/+$/, ''));
+  const endpoint = `${hubBase}/api/v1/telemetry/device`;
+  const payload = {
+    serial,
+    fw_version: fw,
+    hw_model: String(devInfo.model || '').trim(),
+    screen_type: String(devInfo.screen || '').trim(),
+    active_theme_id: String(state.deviceThemeId || '').trim(),
+    client_type: 'webusb',
+    client_version: 'web',
+  };
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(dedupKey, '1');
+    }
+  } catch {
+    // Ignore restricted sessionStorage.
+  }
+  fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    keepalive: true,
+  }).catch(() => {});
 }
 
 async function sha256Hex(bytes) {
@@ -374,6 +551,13 @@ async function parseOperatorZip(arrayBuffer) {
   if (!files.some((f) => f.rel.toLowerCase() === 'epconfig.json')) {
     throw new Error('压缩包内未找到 epconfig.json（须位于根目录或单一顶层子目录内）');
   }
+  // Upload all media/image assets first and epconfig.json strictly last as an atomic commit marker.
+  files.sort((a, b) => {
+    const aCfg = a.rel.toLowerCase() === 'epconfig.json' || a.rel.toLowerCase().endsWith('/epconfig.json');
+    const bCfg = b.rel.toLowerCase() === 'epconfig.json' || b.rel.toLowerCase().endsWith('/epconfig.json');
+    if (aCfg !== bCfg) return aCfg ? 1 : -1;
+    return a.rel.localeCompare(b.rel);
+  });
   return { files, suggestedId };
 }
 
@@ -419,7 +603,7 @@ function updateConnectionUI() {
   $('btn-disconnect').style.display = on ? 'inline-flex' : 'none';
 
   const epmOnlyIds = [
-    'btn-sync-time', 'btn-ov-sync-time', 'btn-refresh-overview', 'btn-snap',
+    'btn-sync-time', 'btn-ov-sync-time', 'btn-refresh-overview', 'btn-snap', 'btn-live-toggle',
     'rng-brightness', 'btn-apply-brightness', 'sel-usb-mode', 'btn-switch-usb',
     'btn-apps-list-dev', 'btn-app-stop', 'btn-dbg-install',
     'btn-local-ops-refresh', 'btn-prts-reload',
@@ -473,6 +657,7 @@ function updateConnectionUI() {
     ? ` · TF ${fmtSize(d.sdFreeBytes)}/${fmtSize(d.sdTotalBytes)}`
     : ' · 无 TF';
   $('st-storage').textContent = flashTxt + sdTxt;
+  updateLivePreviewUI();
 }
 
 function updateFelUI() {
@@ -516,12 +701,301 @@ async function syncDeviceTime(manual = false) {
   }
 }
 
-// ---- Tab 1: Overview, Screenshot & Quick Controls ----
+// ---- Tab 1: Overview, Live Preview (Zero-Flash EPM Stream) & Quick Controls ----
+
+let liveImageData = null;
+
+function isLivePreviewBusy() {
+  if (client.hasPendingOps) return true;
+  const progIds = ['ops-prog-box', 'apps-prog-box', 'themes-prog-box', 'fm-prog-box', 'ota-prog-box', 'fel-prog-box'];
+  for (const id of progIds) {
+    const el = $(id);
+    if (el && el.style.display && el.style.display !== 'none') return true;
+  }
+  return false;
+}
+
+function canStreamLivePreview() {
+  const lp = state.livePreview;
+  if (!client.connected || lp.unsupported || lp.userPaused) return false;
+  if (state.activeTab !== 'overview') return false;
+  if (typeof document !== 'undefined' && document.hidden) return false;
+  return true;
+}
+
+function updateLivePreviewUI(statusText = null, badgeClass = null) {
+  const lp = state.livePreview;
+  const badge = $('snap-live-badge');
+  const toggleBtn = $('btn-live-toggle');
+  const saveBtn = $('btn-snap-save');
+  const snapBtn = $('btn-snap');
+  const autoRow = $('snap-auto-row');
+
+  const on = client.connected;
+  if (toggleBtn) {
+    toggleBtn.style.display = lp.unsupported ? 'none' : 'inline-flex';
+    toggleBtn.disabled = !on || lp.unsupported;
+    toggleBtn.textContent = lp.userPaused ? '恢复' : '暂停';
+    toggleBtn.classList.toggle('primary', lp.userPaused);
+  }
+  if (snapBtn) {
+    snapBtn.style.display = lp.unsupported ? 'inline-flex' : 'none';
+    snapBtn.disabled = !on;
+  }
+  if (autoRow) {
+    autoRow.style.display = lp.unsupported ? 'flex' : 'none';
+  }
+  if (saveBtn) {
+    saveBtn.disabled = !lp.hasFrame;
+  }
+
+  if (!badge) return;
+  if (statusText !== null) {
+    badge.textContent = statusText;
+    badge.className = `badge ${badgeClass || ''}`.trim();
+    return;
+  }
+  if (!on) {
+    badge.textContent = '未连接';
+    badge.className = 'badge';
+  } else if (lp.unsupported) {
+    badge.textContent = '兼容模式';
+    badge.className = 'badge warn';
+  } else if (lp.userPaused) {
+    badge.textContent = '已暂停';
+    badge.className = 'badge';
+  } else if (state.activeTab !== 'overview' || (typeof document !== 'undefined' && document.hidden)) {
+    badge.textContent = '后台暂停';
+    badge.className = 'badge';
+  } else if (isLivePreviewBusy()) {
+    badge.textContent = '传输暂停';
+    badge.className = 'badge warn';
+  } else if (lp.fps > 0) {
+    badge.textContent = `LIVE · ${lp.fps.toFixed(1)} FPS`;
+    badge.className = 'badge ok';
+  } else {
+    badge.textContent = 'LIVE · 启动中';
+    badge.className = 'badge info';
+  }
+}
+
+function renderRgb565ToCanvas(canvas, width, height, pixels) {
+  if (!canvas) return;
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+    liveImageData = null;
+  }
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) return;
+  if (!liveImageData || liveImageData.width !== width || liveImageData.height !== height) {
+    liveImageData = ctx.createImageData(width, height);
+  }
+  const dst = liveImageData.data;
+  const count = width * height;
+  for (let i = 0; i < count; i++) {
+    const lo = pixels[i * 2];
+    const hi = pixels[i * 2 + 1];
+    const c565 = lo | (hi << 8);
+    const r5 = (c565 >> 11) & 0x1f;
+    const g6 = (c565 >> 5) & 0x3f;
+    const b5 = c565 & 0x1f;
+    const off = i * 4;
+    dst[off] = (r5 << 3) | (r5 >> 2);
+    dst[off + 1] = (g6 << 2) | (g6 >> 4);
+    dst[off + 2] = (b5 << 3) | (b5 >> 2);
+    dst[off + 3] = 255;
+  }
+  ctx.putImageData(liveImageData, 0, 0);
+}
+
+function stopLivePreview(resetView = false) {
+  const lp = state.livePreview;
+  if (lp.timerId) {
+    clearTimeout(lp.timerId);
+    lp.timerId = null;
+  }
+  lp.frameTimes = [];
+  lp.fps = 0;
+  if (resetView) {
+    lp.hasFrame = false;
+    lp.lastSeq = 0;
+    lp.lastW = 0;
+    lp.lastH = 0;
+    lp.unsupported = false;
+    lp.userPaused = false;
+    lp.consecutiveErrs = 0;
+    if ($('snap-canvas')) $('snap-canvas').style.display = 'none';
+    if ($('snap-img')) $('snap-img').style.display = 'none';
+    if ($('snap-placeholder')) {
+      $('snap-placeholder').style.display = '';
+      $('snap-placeholder').textContent = '连接 EPM 设备后自动开启实时画面预览';
+    }
+    if ($('snap-meta')) {
+      $('snap-meta').textContent = '纯内存实时流（零闪存写入 · 连上 EPM 自动开启）';
+    }
+  }
+  updateLivePreviewUI();
+}
+
+function scheduleNextLiveFrame(delayMs = 70) {
+  const lp = state.livePreview;
+  if (lp.timerId) {
+    clearTimeout(lp.timerId);
+    lp.timerId = null;
+  }
+  if (!canStreamLivePreview()) {
+    updateLivePreviewUI();
+    return;
+  }
+  lp.timerId = setTimeout(() => {
+    lp.timerId = null;
+    void tickLivePreview();
+  }, Math.max(20, delayMs));
+}
+
+function syncLivePreviewState() {
+  const lp = state.livePreview;
+  if (!canStreamLivePreview()) {
+    if (lp.timerId) {
+      clearTimeout(lp.timerId);
+      lp.timerId = null;
+    }
+    lp.frameTimes = [];
+    lp.fps = 0;
+    updateLivePreviewUI();
+    return;
+  }
+  updateLivePreviewUI();
+  if (!lp.inFlight && !lp.timerId) {
+    scheduleNextLiveFrame(30);
+  }
+}
+
+async function tickLivePreview() {
+  const lp = state.livePreview;
+  if (lp.inFlight || !canStreamLivePreview()) {
+    updateLivePreviewUI();
+    return;
+  }
+  if (isLivePreviewBusy()) {
+    updateLivePreviewUI('传输暂停', 'warn');
+    scheduleNextLiveFrame(240);
+    return;
+  }
+
+  lp.inFlight = true;
+  const isBigScreen = Boolean(
+    state.devInfo && /800|1280|b0\.?1|lcd10/i.test(`${state.devInfo.display || ''} ${state.devInfo.screen || ''} ${state.devInfo.model || ''}`)
+  );
+  const reqW = isBigScreen ? 200 : 180;
+  const reqH = 320;
+  try {
+    const frame = await client.captureLiveFrame(reqW, reqH, 6000);
+    lp.consecutiveErrs = 0;
+    if (!client.connected) return;
+
+    const canvas = $('snap-canvas');
+    if (canvas) {
+      renderRgb565ToCanvas(canvas, frame.width, frame.height, frame.pixels);
+      canvas.style.display = 'block';
+    }
+    if ($('snap-img')) $('snap-img').style.display = 'none';
+    if ($('snap-placeholder')) $('snap-placeholder').style.display = 'none';
+
+    const now = performance.now();
+    lp.frameTimes.push(now);
+    while (lp.frameTimes.length > 1 && now - lp.frameTimes[0] > 2000) {
+      lp.frameTimes.shift();
+    }
+    if (lp.frameTimes.length >= 2) {
+      const span = (lp.frameTimes[lp.frameTimes.length - 1] - lp.frameTimes[0]) / 1000;
+      lp.fps = span > 0 ? (lp.frameTimes.length - 1) / span : 0;
+    }
+    lp.hasFrame = true;
+    lp.lastSeq = frame.seq;
+    lp.lastW = frame.width;
+    lp.lastH = frame.height;
+
+    if ($('snap-meta')) {
+      $('snap-meta').textContent = `纯内存实时流 · ${frame.width}×${frame.height} RGB565 · #${frame.seq} · 零闪存写入`;
+    }
+    updateLivePreviewUI();
+  } catch (err) {
+    if (err && err.unsupported) {
+      lp.unsupported = true;
+      lp.frameTimes = [];
+      lp.fps = 0;
+      if ($('snap-placeholder') && !lp.hasFrame) {
+        $('snap-placeholder').textContent = '旧固件不支持实时流，请点击「截取画面」';
+      }
+      if ($('snap-meta')) {
+        $('snap-meta').textContent = '旧固件不支持实时流，已回退手动截屏';
+      }
+      updateLivePreviewUI();
+      return;
+    }
+    lp.consecutiveErrs++;
+    if (!client.connected) {
+      stopLivePreview(false);
+      return;
+    }
+    const backoff = Math.min(1200, 180 * lp.consecutiveErrs);
+    scheduleNextLiveFrame(backoff);
+    return;
+  } finally {
+    lp.inFlight = false;
+  }
+
+  scheduleNextLiveFrame(70);
+}
+
+function savePreviewPng() {
+  const lp = state.livePreview;
+  if (!lp.hasFrame) {
+    toast('当前暂无可保存的画面帧');
+    return;
+  }
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const fname = `arkepass_${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.png`;
+
+  const triggerDownload = (blob) => {
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fname;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`已保存 PNG: ${fname}`);
+  };
+
+  const canvas = $('snap-canvas');
+  if (canvas && canvas.style.display !== 'none' && canvas.width > 0 && canvas.height > 0) {
+    canvas.toBlob(triggerDownload, 'image/png');
+    return;
+  }
+
+  const img = $('snap-img');
+  if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+    const tmp = document.createElement('canvas');
+    tmp.width = img.naturalWidth;
+    tmp.height = img.naturalHeight;
+    const ctx = tmp.getContext('2d');
+    if (ctx) {
+      ctx.drawImage(img, 0, 0);
+      tmp.toBlob(triggerDownload, 'image/png');
+    }
+  }
+}
 
 async function captureScreenshot(silent = false) {
   if (!client.connected) return;
   const meta = $('snap-meta');
-  if (!silent) meta.textContent = '正在截取设备实时画面…';
+  if (!silent) meta.textContent = '正在截取设备画面（旧固件兼容模式）…';
   try {
     const res = await client.execCommand('screenshot 1:/_web_snap.bmp', 8000);
     if (res.stdout && /fail|err|unknown/i.test(res.stdout)) {
@@ -535,9 +1009,12 @@ async function captureScreenshot(silent = false) {
     const img = $('snap-img');
     img.src = state.snapBlobUrl;
     img.style.display = 'block';
+    if ($('snap-canvas')) $('snap-canvas').style.display = 'none';
     $('snap-placeholder').style.display = 'none';
+    state.livePreview.hasFrame = true;
+    updateLivePreviewUI();
     const ts = new Date().toLocaleTimeString();
-    meta.textContent = `最新截屏：${ts} · ${fmtSize(bytes.length)}`;
+    meta.textContent = `手动截屏（旧固件兼容）：${ts} · ${fmtSize(bytes.length)}`;
   } catch (err) {
     meta.textContent = `截屏失败：${err.message}`;
     if (!silent) toast(`截屏失败: ${err.message}`);
@@ -565,6 +1042,10 @@ async function refreshDeviceOverview() {
       : '—';
     $('ov-ota-a').textContent = ota.slotA;
     $('ov-ota-b').textContent = ota.slotB;
+    const runningFw = (ota.bootedSlot === 'Slot B' ? ota.slotB : ota.slotA);
+    if (state.devInfo && state.devInfo.serial) {
+      reportWebEpmTelemetry(state.devInfo, runningFw && runningFw !== '—' && runningFw !== 'EMPTY' ? runningFw : '');
+    }
 
     const bat = parseBatteryText(batRes.stdout);
     $('st-battery').textContent = bat.label;
@@ -583,8 +1064,10 @@ async function refreshDeviceOverview() {
 async function connectDevice(allowAny = false) {
   try {
     await client.connect({ allowAny });
+    stopLivePreview(true);
     state.devInfo = await client.devInfo();
     updateConnectionUI();
+    reportWebEpmTelemetry(state.devInfo);
     toast(`已连接设备: ${state.devInfo.model || state.devInfo.serial || 'ArkEPass'}`);
     await syncDeviceTime(false);
     await refreshDeviceOverview();
@@ -597,6 +1080,7 @@ async function connectDevice(allowAny = false) {
     } else if (state.activeTab === 'files') {
       await loadFileManagerDir(state.fmPath);
     }
+    syncLivePreviewState();
   } catch (err) {
     if (err && err.name === 'NotFoundError') return;
     toast(`连接失败: ${err.message || err}`);
@@ -605,6 +1089,7 @@ async function connectDevice(allowAny = false) {
 }
 
 async function disconnectDevice() {
+  stopLivePreview(true);
   await client.disconnect();
   state.devInfo = null;
   state.installedAppsFlash.clear();
@@ -612,6 +1097,7 @@ async function disconnectDevice() {
   state.deviceAppSlugs.clear();
   state.localOperators = [];
   updateConnectionUI();
+  updateLivePreviewUI();
   renderAppsGrid();
   renderLocalOperators();
   toast('已断开 WebUSB EPM 设备');
@@ -653,10 +1139,7 @@ async function scanInstalledAppsOnDevice() {
 async function loadCloudApps() {
   $('apps-count-badge').textContent = '加载中…';
   try {
-    const url = applyMirror(`${RAW_BASE}/store-apps/index.json`);
-    const resp = await fetch(url, { cache: 'no-store' });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const data = await resp.json();
+    const data = await fetchStoreIndexJson('apps', 'store-apps');
     state.appsCatalog = Array.isArray(data.apps) ? data.apps : [];
     $('apps-count-badge').textContent = `${state.appsCatalog.length} 款云端应用`;
     renderAppsGrid();
@@ -750,7 +1233,7 @@ function renderAppsGrid() {
   for (const app of state.appsCatalog) {
     const installedHere = instSet.has(app.slug);
     const installedAny = installedHere || state.deviceAppSlugs.has(app.slug);
-    const iconUrl = app.icon_path ? applyMirror(`${RAW_BASE}/store-apps/${app.icon_path}`) : '';
+    const iconUrl = resolveStoreAssetUrl('store-apps', app.icon_path, app.icon_url);
     const packs = Array.isArray(app.data_packs) ? app.data_packs : [];
     const hasPacks = packs.length > 0;
     const isOpen = !!state.appPacksOpen[app.slug];
@@ -865,19 +1348,17 @@ async function installCloudApp(slug) {
   const baseRel = toSD ? `sd/apps/${slug}` : `apps/${slug}`;
   try {
     setProgress('apps', true, 3, `正在下载 ${app.name} 元数据与程序包…`);
-    const manResp = await fetch(applyMirror(`${RAW_BASE}/store-apps/${app.manifest_path}`));
+    const manResp = await fetch(resolveStoreAssetUrl('store-apps', app.manifest_path));
     if (!manResp.ok) throw new Error(`下载 manifest.json 失败 (HTTP ${manResp.status})`);
     const manBytes = new Uint8Array(await manResp.arrayBuffer());
 
     let iconBytes = null;
-    if (app.icon_path) {
-      const iResp = await fetch(applyMirror(`${RAW_BASE}/store-apps/${app.icon_path}`));
+    if (app.icon_url || app.icon_path) {
+      const iResp = await fetch(resolveStoreAssetUrl('store-apps', app.icon_path, app.icon_url));
       if (iResp.ok) iconBytes = new Uint8Array(await iResp.arrayBuffer());
     }
 
-    const epappURL = app.download_url
-      ? applyMirror(app.download_url)
-      : applyMirror(`${RAW_BASE}/store-apps/${app.epapp_path}`);
+    const epappURL = resolveStoreAssetUrl('store-apps', app.epapp_path, app.download_url);
     setProgress('apps', true, 8, `正在下载 ${app.slug}/app.epapp (${fmtSize(app.size)})…`);
     const binResp = await fetch(epappURL);
     if (!binResp.ok) throw new Error(`下载 app.epapp 失败 (HTTP ${binResp.status})`);
@@ -1071,10 +1552,7 @@ function renderLocalOperators() {
 async function loadCloudOperators() {
   $('ops-count-badge').textContent = '加载中…';
   try {
-    const url = applyMirror(`${RAW_BASE}/store-operators/index.json`);
-    const resp = await fetch(url, { cache: 'no-store' });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const data = await resp.json();
+    const data = await fetchStoreIndexJson('operators', 'store-operators');
     state.opsCatalog = Array.isArray(data.operators) ? data.operators : [];
     $('ops-count-badge').textContent = `${state.opsCatalog.length} 个云端干员`;
 
@@ -1130,9 +1608,7 @@ function renderOperatorsPage() {
 
   grid.innerHTML = '';
   for (const op of slice) {
-    const prevUrl = op.preview_path
-      ? applyMirror(`${RAW_BASE}/store-operators/${op.preview_path}`)
-      : (op.preview_url ? applyMirror(op.preview_url) : '');
+    const prevUrl = resolveStoreAssetUrl('store-operators', op.preview_path, op.preview_url);
     const card = document.createElement('div');
     card.className = 'op-card';
     card.innerHTML = `
@@ -1276,7 +1752,7 @@ async function pushOperatorZipBuffer(opId, arrayBuffer, label) {
 
     lastPct = 96;
     setProgress('ops', true, 96, '推送完成，正在热刷新干员目录 (prts reload)…');
-    await client.execCommand('prts reload', 8000).catch(() => {});
+    await client.execCommand('prts reload', 12000).catch(() => {});
     lastPct = 100;
     setProgress('ops', true, 100, `已推送干员 ${label} -> ${toSD ? '0:/assets/' : '1:/assets/'}${cleanId}`);
     await Promise.allSettled([loadLocalOperators(), refreshDeviceOverview()]);
@@ -1297,9 +1773,7 @@ async function pushCloudOperator(opId) {
   const op = state.opsCatalog.find((o) => o.id === opId);
   if (!op) return;
 
-  const rawUrl = op.pack_path
-    ? `${RAW_BASE}/store-operators/${op.pack_path}`
-    : op.download_url;
+  const rawUrl = resolveStoreAssetUrl('store-operators', op.pack_path, op.download_url);
   if (!rawUrl) {
     toast('该干员缺少压缩包地址');
     return;
@@ -1702,8 +2176,7 @@ async function loadCloudThemes(showToast = false) {
   const sBadge = $('themes-store-badge');
   if (sBadge) sBadge.textContent = '同步中…';
   try {
-    const bytes = await fetchBranchAssetWithMirrors('store-themes', 'index.json');
-    const data = JSON.parse(new TextDecoder().decode(bytes));
+    const data = await fetchStoreIndexJson('themes', 'store-themes');
     state.themesCatalog = Array.isArray(data.themes) ? data.themes : [];
     state.themesStoreLoaded = true;
     if (sBadge) sBadge.textContent = `store-themes (${state.themesCatalog.length} 套云端主题)`;
@@ -1892,15 +2365,15 @@ async function importCustomThemeZip(file) {
 }
 
 async function fetchBranchAssetWithMirrors(branch, relPath, explicitUrl = '') {
-  const rawUrl = explicitUrl || `${RAW_BASE}/${branch}/${relPath}`;
+  const rawUrl = explicitUrl || (isHttpUrl(relPath) ? relPath : `${RAW_BASE}/${branch}/${relPath}`);
   const urls = [];
-  if (state.mirror) urls.push(applyMirror(rawUrl));
-  urls.push(rawUrl);
+  if (state.mirror && !isHubMirror(state.mirror)) urls.push(applyMirror(rawUrl));
+  if (!urls.includes(rawUrl)) urls.push(rawUrl);
   for (const m of FALLBACK_MIRRORS) {
     const u = applyMirrorWithPrefix(rawUrl, m);
     if (!urls.includes(u)) urls.push(u);
   }
-  if (!explicitUrl) {
+  if (!explicitUrl && !isHttpUrl(relPath)) {
     const jsdHost = 'cdn.' + 'jsdelivr.net';
     const jsdUrl = `https://${jsdHost}/gh/${REPO}@${branch}/${relPath}`;
     if (!urls.includes(jsdUrl)) urls.push(jsdUrl);
@@ -2317,11 +2790,120 @@ async function handleSelectedFirmwareFile(file) {
   }
 }
 
+function renderHubReleaseSelector() {
+  const sel = $('fw-release-select');
+  if (!sel) return;
+  const list = Array.isArray(state.hubReleases) ? state.hubReleases : [];
+  if (!list.length) {
+    sel.style.display = 'none';
+    sel.innerHTML = '';
+    return;
+  }
+  sel.innerHTML = list.map((rel, idx) => {
+    const tag = rel.tag || '';
+    const suffix = idx === 0 ? '（最新）' : '（上一版本）';
+    return `<option value="${escapeHtml(tag)}">${escapeHtml(tag)}${suffix}</option>`;
+  }).join('');
+  if (state.selectedReleaseTag && list.some((r) => r.tag === state.selectedReleaseTag)) {
+    sel.value = state.selectedReleaseTag;
+  } else {
+    state.selectedReleaseTag = list[0].tag || '';
+    sel.value = state.selectedReleaseTag;
+  }
+  sel.style.display = 'inline-block';
+}
+
+async function loadHubReleases() {
+  const hubBase = resolveActiveHubBase();
+  if (hubBase === null) {
+    state.hubReleases = [];
+    renderHubReleaseSelector();
+    return [];
+  }
+  try {
+    const resp = await fetchWithTimeout(`${hubBase}/api/v1/releases.json`, { cache: 'no-store' }, HUB_FAST_TIMEOUT_MS);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    const list = Array.isArray(data && data.releases) ? data.releases : [];
+    state.hubReleases = list;
+    renderHubReleaseSelector();
+    return list;
+  } catch {
+    state.hubReleases = [];
+    renderHubReleaseSelector();
+    return [];
+  }
+}
+
+function pickStandardFirmwareFromHubRelease(rel) {
+  const files = Array.isArray(rel && rel.files) ? rel.files : [];
+  return (
+    files.find((f) => f.kind === 'epu' && f.variant !== 'lite') ||
+    files.find((f) => /epass-universal\.epu$/i.test(f.name) && !/lite/i.test(f.name)) ||
+    files.find((f) => f.kind === 'bundle' && f.variant !== 'lite') ||
+    files.find((f) => /Firmware-Standard.*\.zip$/i.test(f.name)) ||
+    files.find((f) => /\.epu$/i.test(f.name) && !/lite/i.test(f.name)) ||
+    null
+  );
+}
+
+async function downloadFirmwareBufferWithProgress(url, name, expectedSize, stagePrefix) {
+  const r = await fetch(url, { cache: 'no-store' });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const total = Number(r.headers.get('content-length') || expectedSize || 0);
+  if (r.body && r.body.getReader) {
+    const reader = r.body.getReader();
+    const chunks = [];
+    let got = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      got += value.length;
+      const pct = total > 0 ? Math.min(92, 12 + Math.round((got / total) * 80)) : 55;
+      setProgress('fw-fetch', true, pct, `${stagePrefix} ${name} (${fmtSize(got)}${total ? ' / ' + fmtSize(total) : ''})…`);
+    }
+    const out = new Uint8Array(got);
+    let off = 0;
+    for (const c of chunks) { out.set(c, off); off += c.length; }
+    return out.buffer;
+  }
+  return await r.arrayBuffer();
+}
+
 async function fetchLatestStandardFirmware() {
   const btn = $('btn-fetch-latest-fw');
   if (btn) btn.disabled = true;
-  setProgress('fw-fetch', true, 5, '正在查询 GitHub Releases 最新标准版固件…');
+  setProgress('fw-fetch', true, 5, '正在查询标准版固件…');
   try {
+    // 1. Prefer self-hosted Hub /api/v1/releases.json (supports latest & previous version selection).
+    if (resolveActiveHubBase() !== null) {
+      const releases = state.hubReleases.length ? state.hubReleases : await loadHubReleases();
+      const targetRel = releases.find((r) => r.tag === state.selectedReleaseTag) || releases[0];
+      const hubPick = pickStandardFirmwareFromHubRelease(targetRel);
+      if (hubPick && hubPick.url) {
+        try {
+          setProgress('fw-fetch', true, 12, `正在从官方镜像下载 ${targetRel.tag} · ${hubPick.name}…`);
+          const hubBuf = await downloadFirmwareBufferWithProgress(hubPick.url, hubPick.name, hubPick.size, '正在从官方镜像下载');
+          if (hubPick.sha256) {
+            const gotSha = await sha256Hex(new Uint8Array(hubBuf));
+            if (gotSha && gotSha.toLowerCase() !== String(hubPick.sha256).toLowerCase()) {
+              throw new Error('官方镜像固件 SHA-256 校验不匹配');
+            }
+          }
+          setProgress('fw-fetch', true, 96, '正在校验 CRC32 并解析固件包…');
+          await handleLoadedFirmwareBytes(hubPick.name, hubBuf);
+          setProgress('fw-fetch', true, 100, `已从官方镜像拉取 ${targetRel.tag} · ${hubPick.name}`);
+          setTimeout(() => setProgress('fw-fetch', false), 1500);
+          return;
+        } catch {
+          // Hub unreachable or failed -> seamlessly fall back to GitHub Releases.
+        }
+      }
+    }
+
+    // 2. Fallback: GitHub Releases API + fallback proxy mirrors.
+    setProgress('fw-fetch', true, 8, '正在查询 GitHub Releases 最新标准版固件…');
     const resp = await fetch(GH_API_LATEST, {
       headers: { Accept: 'application/vnd.github+json' },
       cache: 'no-store',
@@ -2339,7 +2921,7 @@ async function fetchLatestStandardFirmware() {
     }
 
     const candidates = [];
-    if (state.mirror) candidates.push(applyMirror(pick.browser_download_url));
+    if (state.mirror && !isHubMirror(state.mirror)) candidates.push(applyMirror(pick.browser_download_url));
     for (const m of FALLBACK_MIRRORS) {
       const u = applyMirrorWithPrefix(pick.browser_download_url, m);
       if (!candidates.includes(u)) candidates.push(u);
@@ -2352,28 +2934,7 @@ async function fetchLatestStandardFirmware() {
       const url = candidates[i];
       try {
         setProgress('fw-fetch', true, 12, `正在下载 ${pick.name} (通道 ${i + 1}/${candidates.length})…`);
-        const r = await fetch(url, { cache: 'no-store' });
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const total = Number(r.headers.get('content-length') || pick.size || 0);
-        if (r.body && r.body.getReader) {
-          const reader = r.body.getReader();
-          const chunks = [];
-          let got = 0;
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            chunks.push(value);
-            got += value.length;
-            const pct = total > 0 ? Math.min(92, 12 + Math.round((got / total) * 80)) : 55;
-            setProgress('fw-fetch', true, pct, `正在下载 ${pick.name} (${fmtSize(got)}${total ? ' / ' + fmtSize(total) : ''})…`);
-          }
-          const out = new Uint8Array(got);
-          let off = 0;
-          for (const c of chunks) { out.set(c, off); off += c.length; }
-          dlBuf = out.buffer;
-        } else {
-          dlBuf = await r.arrayBuffer();
-        }
+        dlBuf = await downloadFirmwareBufferWithProgress(url, pick.name, pick.size, '正在下载');
         break;
       } catch (e) {
         lastErr = e;
@@ -2508,8 +3069,39 @@ async function runFelFlashFlow() {
 
 async function loadCloudLatestRelease() {
   const box = $('ota-cloud-box');
-  box.textContent = '正在通过 GitHub REST API 查询最新版本…';
+  box.textContent = '正在查询云端正式版本…';
   try {
+    if (resolveActiveHubBase() !== null) {
+      const hubReleases = await loadHubReleases();
+      if (hubReleases.length > 0) {
+        const latest = hubReleases[0];
+        const pubDate = latest.published_at ? new Date(latest.published_at).toLocaleString() : '—';
+        let html = `<div class="kv-grid" style="margin-bottom:10px">
+          <div class="kv"><div class="k">最新正式版本（官方镜像）</div><div class="v">${escapeHtml(latest.tag || '—')}</div></div>
+          <div class="kv"><div class="k">发布时间</div><div class="v">${escapeHtml(pubDate)}</div></div>
+          <div class="kv"><div class="k">保留版本数</div><div class="v">${hubReleases.map((r) => escapeHtml(r.tag)).join(' / ')}</div></div>
+        </div>`;
+        for (const r of hubReleases) {
+          const files = (Array.isArray(r.files) ? r.files : []).filter((f) => f.kind !== 'metadata');
+          if (!files.length) continue;
+          html += `<div class="card-sub" style="margin:8px 0 4px;font-weight:600">${escapeHtml(r.tag)}</div><div class="kv-grid">`;
+          for (const f of files) {
+            html += `<div class="kv">
+              <div class="k">${escapeHtml(f.kind || 'file')} · ${fmtSize(f.size)}</div>
+              <div class="row spread" style="margin-top:6px">
+                <span style="font-family:var(--mono);font-size:11.5px;word-break:break-all">${escapeHtml(f.name)}</span>
+                <a href="${escapeHtml(f.url)}" target="_blank" rel="noopener"><button type="button" class="sm primary">下载 ↗</button></a>
+              </div>
+            </div>`;
+          }
+          html += '</div>';
+        }
+        html += '<div class="card-sub" style="margin-top:8px">提示：可在上方版本下拉框切换最新或上一版本 .epu 直接在线刷入。</div>';
+        box.innerHTML = html;
+        return;
+      }
+    }
+
     const resp = await fetch(GH_API_LATEST, {
       headers: { Accept: 'application/vnd.github+json' },
       cache: 'no-store',
@@ -2622,6 +3214,7 @@ function init() {
   $('mirror-select').addEventListener('change', (e) => {
     state.mirror = e.target.value;
     localStorage.setItem('arkepass_web_mirror', state.mirror);
+    loadHubReleases();
     toast(state.mirror ? `已切换加速镜像: ${state.mirror}` : '已切换为 GitHub 直连');
   });
 
@@ -2676,7 +3269,12 @@ function init() {
       if (!state.themesStoreLoaded) loadCloudThemes(false);
       if ($('ota-cloud-box') && $('ota-cloud-box').textContent.includes('点击')) loadCloudLatestRelease();
     }
+    syncLivePreviewState();
   };
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => syncLivePreviewState());
+  }
 
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
@@ -2712,6 +3310,15 @@ function init() {
   if ($('btn-ov-sync-time')) $('btn-ov-sync-time').addEventListener('click', () => syncDeviceTime(true));
   $('btn-refresh-overview').addEventListener('click', () => refreshDeviceOverview());
   $('btn-snap').addEventListener('click', () => captureScreenshot(false));
+  if ($('btn-live-toggle')) {
+    $('btn-live-toggle').addEventListener('click', () => {
+      state.livePreview.userPaused = !state.livePreview.userPaused;
+      syncLivePreviewState();
+    });
+  }
+  if ($('btn-snap-save')) {
+    $('btn-snap-save').addEventListener('click', () => savePreviewPng());
+  }
 
   // Tab 04: Official & Custom Themes
   if ($('btn-theme-refresh')) $('btn-theme-refresh').addEventListener('click', () => loadCloudThemes(true));
@@ -2747,8 +3354,12 @@ function init() {
       try {
         const res = await client.execCommand(cmd, 8000);
         toast(res.stdout ? res.stdout.trim().slice(0, 80) : `已执行: ${cmd}`);
-        if (btn.dataset.remote === '1' && $('chk-auto-snap').checked) {
-          setTimeout(() => captureScreenshot(true), 260);
+        if (btn.dataset.remote === '1') {
+          if (state.livePreview.unsupported && $('chk-auto-snap') && $('chk-auto-snap').checked) {
+            setTimeout(() => captureScreenshot(true), 260);
+          } else if (canStreamLivePreview() && !state.livePreview.inFlight) {
+            scheduleNextLiveFrame(120);
+          }
         }
       } catch (err) {
         toast(`指令失败: ${err.message}`);
@@ -3081,6 +3692,11 @@ function init() {
 
   // Tab 6: Flash (OTA + FEL)
   bindDropzone($('ota-dropzone'), $('ota-file-input'), handleSelectedFirmwareFile);
+  if ($('fw-release-select')) {
+    $('fw-release-select').addEventListener('change', (e) => {
+      state.selectedReleaseTag = e.target.value || '';
+    });
+  }
   if ($('btn-fetch-latest-fw')) {
     $('btn-fetch-latest-fw').addEventListener('click', () => fetchLatestStandardFirmware());
   }
@@ -3170,8 +3786,11 @@ function init() {
   });
 
   updateConnectionUI();
-  loadCloudApps();
-  loadCloudThemes(false);
+  discoverSameOriginHub().finally(() => {
+    loadHubReleases();
+    loadCloudApps();
+    loadCloudThemes(false);
+  });
 }
 
 if (typeof document !== 'undefined') {

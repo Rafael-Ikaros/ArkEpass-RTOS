@@ -100,6 +100,7 @@
         <label class="field" style="gap:4px">
           <span style="font-family:var(--mono);font-size:10px;color:var(--dim)">GITHUB MIRROR</span>
           <select id="mirror-select" title="加速拉取云端商店与固件">
+            <option value="https://hub.example.com">官方国内镜像（推荐）</option>
             <option value="">直连 GitHub</option>
             <option value="https://ghfast.top/">ghfast.top 加速</option>
             <option value="https://gh-proxy.com/">gh-proxy.com 加速</option>
@@ -153,18 +154,26 @@
           <div class="grid-overview">
             <div class="card card-accent">
               <div class="card-hdr">
-                <div class="card-title">实机画面预览</div>
-                <button type="button" class="sm primary" id="btn-snap" disabled>截取画面</button>
+                <div class="card-title">
+                  <span>实机画面预览</span>
+                  <span class="badge" id="snap-live-badge">未连接</span>
+                </div>
+                <div class="row">
+                  <button type="button" class="sm primary" id="btn-live-toggle" disabled>暂停</button>
+                  <button type="button" class="sm" id="btn-snap-save" disabled>保存 PNG</button>
+                  <button type="button" class="sm primary" id="btn-snap" disabled style="display:none">截取画面</button>
+                </div>
               </div>
               <div class="snap-frame" id="snap-frame">
-                <span class="card-sub" id="snap-placeholder" style="padding:12px;text-align:center">连接 EPM 设备后点击「截取画面」</span>
+                <span class="card-sub snap-placeholder" id="snap-placeholder">连接 EPM 设备后自动开启实时画面预览</span>
+                <canvas id="snap-canvas" style="display:none"></canvas>
                 <img id="snap-img" alt="设备实时画面" style="display:none">
               </div>
-              <label class="row" style="font-size:12px;color:var(--muted);cursor:pointer">
+              <label class="row" id="snap-auto-row" style="display:none;font-size:12px;color:var(--muted);cursor:pointer">
                 <input type="checkbox" id="chk-auto-snap">
                 <span>遥控按键后自动刷新画面</span>
               </label>
-              <div class="card-sub" id="snap-meta">screenshot 1:/_web_snap.bmp（阅后自动清理）</div>
+              <div class="card-sub" id="snap-meta">纯内存实时流（零闪存写入 · 连上 EPM 自动开启）</div>
             </div>
 
             <div style="display:flex;flex-direction:column;gap:14px">
@@ -449,6 +458,7 @@
                 <span class="badge" id="fw-loaded-badge">未加载固件</span>
               </div>
               <div class="row">
+                <select id="fw-release-select" title="选择固件版本（最近 2 个正式版）" style="display:none;max-width:210px"></select>
                 <button type="button" class="primary" id="btn-fetch-latest-fw">一键在线拉取最新标准版固件</button>
               </div>
             </div>
