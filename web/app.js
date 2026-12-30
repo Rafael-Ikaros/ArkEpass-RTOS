@@ -7,7 +7,7 @@ const HUB_FAST_TIMEOUT_MS = 3500;
 const RAW_BASE = `https://raw.githubusercontent.com/${REPO}`;
 const GH_API_LATEST = `https://api.github.com/repos/${REPO}/releases/latest`;
 const GH_RELEASES_PAGE = `https://github.com/${REPO}/releases`;
-const FALLBACK_MIRRORS = ['https://ghfast.top/', 'https://gh-proxy.com/'];
+const FALLBACK_MIRRORS = ['https://gh-proxy.com/'];
 const OPS_PAGE_SIZE = 24;
 const TELEMETRY_SERIAL_RE = /^[A-Za-z0-9._-]{4,64}$/;
 
@@ -61,9 +61,7 @@ const felClient = new FELWebUSBClient();
 const state = {
   activeTab: 'overview',
   webTheme: (typeof localStorage !== 'undefined' && localStorage.getItem('arkepass_web_theme')) || 'prts',
-  mirror: (typeof localStorage !== 'undefined' && localStorage.getItem('arkepass_web_mirror') !== null)
-    ? localStorage.getItem('arkepass_web_mirror')
-    : OFFICIAL_HUB_BASE,
+  mirror: OFFICIAL_HUB_BASE,
   sameOriginHub: null,
   hubReleases: [],
   selectedReleaseTag: '',
@@ -155,10 +153,9 @@ function isHubMirror(prefix) {
     if (parsed.pathname && parsed.pathname !== '/') return false;
     const host = parsed.hostname.toLowerCase();
     if (
-      host === 'ghfast.top' || host.endsWith('.ghfast.top') ||
       host === 'gh-proxy.com' || host.endsWith('.gh-proxy.com') ||
-      host === 'ghproxy.com' || host === 'ghproxy.net' ||
-      host === 'mirror.ghproxy.com' || host === 'ghp.ci'
+      host === 'ghproxy.com' || host.endsWith('.ghproxy.com') ||
+      host === 'ghproxy.net' || host === 'mirror.ghproxy.com' || host === 'ghp.ci'
     ) {
       return false;
     }
@@ -168,15 +165,12 @@ function isHubMirror(prefix) {
   }
 }
 
-// Returns '' for same-origin Hub, 'https://...' for remote Hub, or null when Hub is not selected.
+// Returns '' for same-origin Hub, or OFFICIAL_HUB_BASE for remote official Hub.
 function resolveActiveHubBase() {
-  const m = String(state.mirror || '').trim().replace(/\/+$/, '');
-  const officialNorm = OFFICIAL_HUB_BASE.replace(/\/+$/, '');
-  if (state.sameOriginHub && (m === officialNorm || m === String(state.sameOriginHub.hub_url || '').replace(/\/+$/, ''))) {
+  if (state.sameOriginHub) {
     return '';
   }
-  if (isHubMirror(m)) return m;
-  return null;
+  return OFFICIAL_HUB_BASE.replace(/\/+$/, '');
 }
 
 async function fetchWithTimeout(url, opts = {}, timeoutMs = HUB_FAST_TIMEOUT_MS) {
@@ -255,14 +249,11 @@ async function fetchStoreIndexJson(storeKind, branchName) {
 
   const rawUrl = `${RAW_BASE}/${branchName}/index.json`;
   const candidates = [];
-  if (state.mirror && !isHubMirror(state.mirror)) {
-    candidates.push(applyMirrorWithPrefix(rawUrl, state.mirror));
-  }
-  candidates.push(rawUrl);
   for (const m of FALLBACK_MIRRORS) {
     const u = applyMirrorWithPrefix(rawUrl, m);
     if (!candidates.includes(u)) candidates.push(u);
   }
+  if (!candidates.includes(rawUrl)) candidates.push(rawUrl);
   let lastErr = null;
   for (const u of candidates) {
     try {
@@ -1534,19 +1525,28 @@ function renderOperatorsPage() {
 }
 
 async function fetchWithMirrorFallback(rawUrl, onTry = null) {
-  const prefixes = [];
-  if (state.mirror) prefixes.push(state.mirror);
-  else prefixes.push('');
-  for (const fb of FALLBACK_MIRRORS) {
-    if (!prefixes.includes(fb)) prefixes.push(fb);
+  const u = String(rawUrl || '').trim();
+  const isGitHubUrl =
+    u.startsWith('https://github.com/') ||
+    u.startsWith('https://raw.githubusercontent.com/') ||
+    u.startsWith('https://objects.githubusercontent.com/');
+
+  const attempts = [];
+  if (isGitHubUrl) {
+    for (const fb of FALLBACK_MIRRORS) {
+      const proxied = applyMirrorWithPrefix(u, fb);
+      if (proxied !== u) attempts.push({ url: proxied, label: fb });
+    }
+    attempts.push({ url: u, label: '直连 GitHub' });
+  } else {
+    attempts.push({ url: u, label: '官方镜像' });
   }
 
   let lastErr = null;
-  for (const pref of prefixes) {
-    const targetUrl = applyMirrorWithPrefix(rawUrl, pref);
-    if (onTry) onTry(pref || '直连');
+  for (const item of attempts) {
+    if (onTry) onTry(item.label);
     try {
-      const resp = await fetch(targetUrl);
+      const resp = await fetch(item.url);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       return await resp.arrayBuffer();
     } catch (err) {
@@ -2630,12 +2630,11 @@ async function importCustomThemeZip(file) {
 async function fetchBranchAssetWithMirrors(branch, relPath, explicitUrl = '') {
   const rawUrl = explicitUrl || (isHttpUrl(relPath) ? relPath : `${RAW_BASE}/${branch}/${relPath}`);
   const urls = [];
-  if (state.mirror && !isHubMirror(state.mirror)) urls.push(applyMirror(rawUrl));
-  if (!urls.includes(rawUrl)) urls.push(rawUrl);
   for (const m of FALLBACK_MIRRORS) {
     const u = applyMirrorWithPrefix(rawUrl, m);
     if (!urls.includes(u)) urls.push(u);
   }
+  if (!urls.includes(rawUrl)) urls.push(rawUrl);
   if (!explicitUrl && !isHttpUrl(relPath)) {
     const jsdHost = 'cdn.' + 'jsdelivr.net';
     const jsdUrl = `https://${jsdHost}/gh/${REPO}@${branch}/${relPath}`;
@@ -3504,14 +3503,6 @@ function init() {
       }
     });
   }
-
-  $('mirror-select').value = state.mirror;
-  $('mirror-select').addEventListener('change', (e) => {
-    state.mirror = e.target.value;
-    localStorage.setItem('arkepass_web_mirror', state.mirror);
-    loadHubReleases();
-    toast(state.mirror ? `已切换加速镜像: ${state.mirror}` : '已切换为 GitHub 直连');
-  });
 
   applyWebTheme(state.webTheme);
   renderThemesTab();

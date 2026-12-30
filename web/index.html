@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ArkEPass RTOS · WebUSB 控制台</title>
+  <link rel="icon" type="image/x-icon" href="./favicon.ico">
+  <link rel="icon" type="image/png" href="./assets/logo.png">
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
@@ -54,7 +56,7 @@
     <!-- Left Fixed Narrow Sidebar (PC >= 900px) -->
     <aside class="sidebar">
       <div class="side-brand">
-        <div class="brand-mark">EP</div>
+        <img class="brand-logo" src="./assets/logo.png" alt="ArkEPass Logo" width="38" height="38">
         <div>
           <div class="side-brand-title">ArkEPass</div>
           <div class="side-brand-sub">RTOS // WEBUSB</div>
@@ -97,15 +99,6 @@
       </nav>
 
       <div class="side-footer">
-        <label class="field" style="gap:4px">
-          <span style="font-family:var(--mono);font-size:10px;color:var(--dim)">GITHUB MIRROR</span>
-          <select id="mirror-select" title="加速拉取云端商店与固件">
-            <option value="https://ep.ikarosr.top">官方国内镜像（推荐）</option>
-            <option value="">直连 GitHub</option>
-            <option value="https://ghfast.top/">ghfast.top 加速</option>
-            <option value="https://gh-proxy.com/">gh-proxy.com 加速</option>
-          </select>
-        </label>
         <button type="button" class="sm" id="btn-open-about">关于 / 交流群</button>
         <a href="https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases" target="_blank" rel="noopener">桌面 / Android 客户端 ↗</a>
       </div>
@@ -694,7 +687,10 @@
       </div>
       <div class="modal-body about-grid">
         <div class="about-info">
-          <div class="about-name">ArkEPass RTOS · WebUSB 控制台</div>
+          <div class="about-brand-row">
+            <img class="about-logo" src="./assets/logo.png" alt="ArkEPass" width="44" height="44">
+            <div class="about-name">ArkEPass RTOS · WebUSB 控制台</div>
+          </div>
           <div class="card-sub">轻量级单设备免安装 WebUSB 控制台，支持设备遥测、按需单次截屏、干员/应用/主题推送、文件管理、单设备 A/B OTA 与 8 秒 FEL 线刷。</div>
           <div class="kv-grid">
             <div class="kv"><div class="k">VERSION</div><div class="v">v1.5.0</div></div>
