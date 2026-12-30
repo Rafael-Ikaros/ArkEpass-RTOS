@@ -1,0 +1,22 @@
+{
+  "author": "Xiphias",
+  "code_name": "ARKNIGHT - R001",
+  "desc": "ARKNIGHT - R001",
+  "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/operator-packs-community/c445c5a9-0316-4cc5-8df9-a7b83a38a4ba.zip",
+  "faction": "明日方舟",
+  "file_count": 6,
+  "id": "c445c5a9-0316-4cc5-8df9-a7b83a38a4ba",
+  "name": "阿米娅喵斯快跑联动",
+  "preview_file": "preview.png",
+  "resolution": "360x640",
+  "sha256": "ee517ee62e4575d35ed12492dadca4b8e778154b249b2975d26e2c7bfbf3227f",
+  "size": 1087782,
+  "tags": [
+    "360x640",
+    "60fps",
+    "喵斯联动",
+    "术师"
+  ],
+  "uncompressed_size": 1094480,
+  "version": "1.0.0"
+}
