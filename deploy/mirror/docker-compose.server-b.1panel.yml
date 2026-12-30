@@ -1,0 +1,24 @@
+services:
+  arkepass-asset-node:
+    build:
+      context: .
+      dockerfile: Dockerfile.asset
+    container_name: arkepass-asset-node
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      ASSET_LISTEN_ADDR: ":8081"
+      DATA_DIR: "/data"
+    volumes:
+      - asset_data:/data
+    ports:
+      - "127.0.0.1:${ASSET_LOCAL_PORT:-18081}:8081"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  asset_data:

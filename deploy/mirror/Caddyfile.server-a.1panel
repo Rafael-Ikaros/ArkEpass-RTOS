@@ -1,0 +1,27 @@
+{
+	auto_https off
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
+:80 {
+	encode zstd gzip
+
+	@backend path /api/* /files/* /admin /admin/* /healthz
+	handle @backend {
+		reverse_proxy arkepass-hub:8080
+	}
+
+	# Host ArkEPass WebUSB static site from repository web/ directory
+	handle {
+		root * /srv/web
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+}

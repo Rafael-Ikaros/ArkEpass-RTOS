@@ -67,6 +67,37 @@ curl -fsS https://hub.example.com/api/v1/config.json
 
 ---
 
+## 在已有 1Panel 的服务器上部署（零端口冲突）
+
+若服务器已安装 1Panel 且内置 OpenResty 已占用 `80` / `443` 端口，请使用专用 `*.1panel.yml` 编排文件，仅监听宿主机回环 `127.0.0.1`，由 1Panel 统一负责反代与 SSL 证书签发：
+
+### Server A（Hub + WebUSB 静态站 + 售后后台）
+
+1. 在 `deploy/mirror/` 下准备好 `.env` 后，启动零端口冲突编排（默认监听 `127.0.0.1:18080`，可通过 `HUB_LOCAL_PORT` 自定义）：
+
+```bash
+docker compose -f docker-compose.server-a.1panel.yml up -d --build
+curl -fsS http://127.0.0.1:18080/healthz
+curl -fsS http://127.0.0.1:18080/api/v1/config.json
+```
+
+2. 进入 **1Panel 面板 → 网站 → 创建网站 → 反向代理**：
+   - **主域名**：填写你的 Hub 正式域名（例如 `ep.example.com`）；
+   - **代理地址**：填写 `http://127.0.0.1:18080`；
+   - **HTTPS**：进入该网站设置 → 开启 **HTTPS**，申请或绑定对应域名的 SSL 证书并开启强制 HTTPS。
+   - 内置 `Caddyfile.server-a.1panel` 已启用 `auto_https off` 与 `trusted_proxies static private_ranges`，会完整透传 1Panel OpenResty 传入的 `X-Forwarded-Proto: https` 与 `X-Forwarded-For`，确保 `/admin` 登录下发的 `Secure` Cookie 与设备 `last_ip` 均正常生效。
+
+### Server B（大文件增量与自动转码节点，可选）
+
+若 B 机同样运行 1Panel，可使用 `docker-compose.server-b.1panel.yml` 仅监听 `127.0.0.1:18081`（可通过 `ASSET_LOCAL_PORT` 自定义），并在 1Panel 中创建反向代理指向 `http://127.0.0.1:18081` 并开启 HTTPS：
+
+```bash
+docker compose -f docker-compose.server-b.1panel.yml up -d --build
+curl -fsS http://127.0.0.1:18081/healthz
+```
+
+---
+
 ## GitHub Secrets 配置（用于 Webhook 秒级刷新）
 
 在 GitHub 仓库 `Settings -> Secrets and variables -> Actions` 中配置以下 Secrets（供 Phase 2 工作流调用）：
