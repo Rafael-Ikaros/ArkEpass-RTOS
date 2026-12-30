@@ -30,6 +30,7 @@ type mockEPMDevice struct {
 	dirs        map[string][]string
 	putPath     string
 	putBuf      bytes.Buffer
+	putOrder    []string
 	commands    []string
 	cmdHandlers map[string]string
 	closed      bool
@@ -208,6 +209,7 @@ func (m *mockEPMDevice) handleFrame(msgType uint16, payload []byte) (uint16, []b
 	case epmMsgFilePutEnd:
 		cp := append([]byte(nil), m.putBuf.Bytes()...)
 		m.files[m.putPath] = cp
+		m.putOrder = append(m.putOrder, m.putPath)
 		return epmMsgStatus, nil
 	case epmMsgCommandExec:
 		if len(payload) < 16 {
@@ -307,7 +309,9 @@ func TestEPMTransportRoundtripPutFileAndTimeout(t *testing.T) {
 	if !strings.Contains(out, "PASS") {
 		t.Fatalf("unexpected command output: %q", out)
 	}
-	if len(dev.timeouts) != 2 || dev.timeouts[0] != 95000 || dev.timeouts[1] != epmDefaultTimeoutMs {
+	if len(dev.timeouts) != 4 ||
+		dev.timeouts[0] != 30000 || dev.timeouts[1] != epmDefaultTimeoutMs ||
+		dev.timeouts[2] != 95000 || dev.timeouts[3] != epmDefaultTimeoutMs {
 		t.Fatalf("unexpected timeout sequence: %v", dev.timeouts)
 	}
 }
@@ -1011,5 +1015,119 @@ func TestExclusiveWinUSBHandleSingleOpenAcrossAllOperations(t *testing.T) {
 	}
 	if gotOpens != 1 {
 		t.Fatalf("expected exactly 1 WinUSB handle open across entire workflow, got %d", gotOpens)
+	}
+}
+
+type staleFrameTrackingTransport struct {
+	*mockEPMDevice
+	staleFrames [][]byte
+	timeouts    []uint32
+}
+
+func (s *staleFrameTrackingTransport) SetReadTimeout(timeoutMs uint32) error {
+	s.timeouts = append(s.timeouts, timeoutMs)
+	return s.mockEPMDevice.SetReadTimeout(timeoutMs)
+}
+
+func (s *staleFrameTrackingTransport) Write(p []byte) (int, error) {
+	if len(s.staleFrames) > 0 {
+		// Prepend stale late responses from an earlier timed-out request before real reply.
+		s.mockEPMDevice.mu.Lock()
+		for _, sf := range s.staleFrames {
+			s.mockEPMDevice.txBuf.Write(sf)
+		}
+		s.staleFrames = nil
+		s.mockEPMDevice.mu.Unlock()
+	}
+	return s.mockEPMDevice.Write(p)
+}
+
+func TestEPMDeleteTimeoutAndStaleResponseResync(t *testing.T) {
+	dev := newMockEPMDevice()
+	dev.files["assets/op1/loop.mp4"] = []byte("video")
+	dev.files["assets/op2/loop.mp4"] = []byte("video2")
+	tr := &staleFrameTrackingTransport{mockEPMDevice: dev}
+	cli := NewEPMClient(tr)
+
+	// 1. DeletePath must extend read timeout to epmDeleteTimeoutMs (60s) and restore 20s afterward.
+	if err := cli.DeletePath("assets/op1/loop.mp4"); err != nil {
+		t.Fatalf("DeletePath failed: %v", err)
+	}
+	if len(tr.timeouts) < 2 || tr.timeouts[0] != epmDeleteTimeoutMs || tr.timeouts[len(tr.timeouts)-1] != epmDefaultTimeoutMs {
+		t.Fatalf("expected DeletePath timeout sequence [%d, ..., %d], got %v",
+			epmDeleteTimeoutMs, epmDefaultTimeoutMs, tr.timeouts)
+	}
+
+	// 2. Simulate 2 late stale frames (reqID < current reqSeq) lingering in Bulk IN before ListDir reply.
+	stale1 := epmEncodeFrame(epmMsgStatus, 0, epmEncodeKV([]epmKV{{Key: "status", Val: "ok"}}))
+	stale2 := epmEncodeFrame(epmMsgError, cli.reqSeq-1, epmEncodeKV([]epmKV{{Key: "message", Val: "late stale"}}))
+	tr.staleFrames = [][]byte{stale1, stale2}
+
+	dirs, err := cli.ListDirs("assets")
+	if err != nil {
+		t.Fatalf("ListDirs failed after stale frames: %v", err)
+	}
+	if len(dirs) == 0 {
+		t.Fatalf("expected non-empty dirs after draining stale frames, got %v", dirs)
+	}
+}
+
+func TestInstallOperatorZipUploadsEPConfigLastAndReloads(t *testing.T) {
+	dev := newMockEPMDevice()
+	dev.cmdHandlers["prts reload"] = "PRTS reload rc=0 ops=2\n"
+	SetEPMTransportOpener(func() (EPMTransport, error) {
+		return dev, nil
+	})
+	defer SetEPMTransportOpener(nil)
+
+	zipPath := filepath.Join(t.TempDir(), "lappland_alter.zip")
+	zipData := makeZipBytes(t, map[string][]byte{
+		"epconfig.json": []byte(`{"version":3,"uuid":"11111111-2222-4333-8444-555555555555","name":"Lappland","loop":{"file":"loop.mp4"}}`),
+		"icon.png":      []byte("PNG_ICON"),
+		"intro.mp4":     []byte("INTRO_VIDEO_DATA"),
+		"logo.png":      []byte("LOGO_PNG"),
+		"loop.mp4":      []byte("LOOP_VIDEO_DATA"),
+	})
+	if err := os.WriteFile(zipPath, zipData, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewAppStoreService()
+	doneCh := make(chan error, 1)
+	if err := svc.InstallOperatorZip("lappland_alter", "荒芜拉普兰德", zipPath, false, nil, func(err error) {
+		doneCh <- err
+	}); err != nil {
+		t.Fatalf("InstallOperatorZip failed to start: %v", err)
+	}
+	select {
+	case err := <-doneCh:
+		if err != nil {
+			t.Fatalf("InstallOperatorZip returned error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("InstallOperatorZip timed out")
+	}
+
+	dev.mu.Lock()
+	order := append([]string(nil), dev.putOrder...)
+	cmds := append([]string(nil), dev.commands...)
+	dev.mu.Unlock()
+
+	if len(order) != 5 {
+		t.Fatalf("expected 5 uploaded files, got %d: %v", len(order), order)
+	}
+	last := order[len(order)-1]
+	if last != "assets/lappland_alter/epconfig.json" {
+		t.Fatalf("expected epconfig.json to be strictly the LAST uploaded file, got upload order: %v", order)
+	}
+	foundReload := false
+	for _, cmd := range cmds {
+		if cmd == "prts reload" {
+			foundReload = true
+			break
+		}
+	}
+	if !foundReload {
+		t.Fatalf("expected prts reload command after operator upload, got commands: %v", cmds)
 	}
 }

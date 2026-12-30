@@ -60,10 +60,12 @@ func TestResolveStoreAssetURLWithMirror(t *testing.T) {
 func TestInspectAndExtractOperatorPackZip(t *testing.T) {
 	tmp := t.TempDir()
 
-	// 1. Single top-level folder should be stripped cleanly
+	// 1. Single top-level folder should be stripped cleanly and epconfig.json must be strictly LAST
 	z1 := filepath.Join(tmp, "wrapped.zip")
 	data1 := makeZipBytes(t, map[string][]byte{
 		"lappland/epconfig.json": []byte(`{"uuid":"lappland","name":"Lappland"}`),
+		"lappland/icon.png":      []byte("PNG"),
+		"lappland/intro.mp4":     []byte("INTRO_MP4"),
 		"lappland/loop.mp4":      []byte("FAKE_MP4_DATA"),
 		"__MACOSX/._loop.mp4":    []byte("noise"),
 	})
@@ -74,11 +76,12 @@ func TestInspectAndExtractOperatorPackZip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExtractOperatorPackFiles(wrapped) failed: %v", err)
 	}
-	if len(entries) != 2 {
-		t.Fatalf("expected 2 entries, got %d", len(entries))
+	if len(entries) != 4 {
+		t.Fatalf("expected 4 entries, got %d", len(entries))
 	}
-	if entries[0].RelPath != "epconfig.json" || entries[1].RelPath != "loop.mp4" {
-		t.Fatalf("unexpected stripped paths: %q, %q", entries[0].RelPath, entries[1].RelPath)
+	if entries[0].RelPath != "icon.png" || entries[1].RelPath != "intro.mp4" || entries[2].RelPath != "loop.mp4" || entries[3].RelPath != "epconfig.json" {
+		t.Fatalf("expected media first and epconfig.json strictly last, got: %q, %q, %q, %q",
+			entries[0].RelPath, entries[1].RelPath, entries[2].RelPath, entries[3].RelPath)
 	}
 
 	// 2. Reject missing epconfig.json
@@ -607,5 +610,92 @@ func TestOperatorPreviewConcurrencyLimitAndCache(t *testing.T) {
 	wg.Wait()
 	if gotHits := atomic.LoadInt32(&hits); gotHits != 19 {
 		t.Fatalf("expected exactly 1 upstream fetch for 8 concurrent single-flight requests, got total hits=%d", gotHits)
+	}
+}
+
+func TestCloudStoreHubPriorityAndFallback(t *testing.T) {
+	var hubAppHits, hubOpHits, ghAppHits, ghOpHits atomic.Int32
+
+	hubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/store/apps/index.json":
+			hubAppHits.Add(1)
+			_ = json.NewEncoder(w).Encode(CloudAppIndex{
+				Schema: 1,
+				Apps: []CloudAppItem{
+					{
+						Slug:        "hub_app",
+						Name:        "Hub App",
+						DownloadURL: "https://assets.example.com/files/apps/apps/hub_app/hub_app.epapp",
+					},
+				},
+			})
+		case "/api/v1/store/operators/index.json":
+			hubOpHits.Add(1)
+			_ = json.NewEncoder(w).Encode(CloudOperatorIndex{
+				Schema: 1,
+				Operators: []CloudOperatorItem{
+					{
+						ID:          "hub_amiya",
+						Name:        "Hub Amiya",
+						DownloadURL: "https://assets.example.com/files/operators/packs/amiya.zip",
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer hubSrv.Close()
+
+	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/Owner/Repo/store-apps/index.json":
+			ghAppHits.Add(1)
+			_ = json.NewEncoder(w).Encode(CloudAppIndex{
+				Schema: 1,
+				Apps:   []CloudAppItem{{Slug: "gh_app", Name: "GH App"}},
+			})
+		case "/Owner/Repo/store-operators/index.json":
+			ghOpHits.Add(1)
+			_ = json.NewEncoder(w).Encode(CloudOperatorIndex{
+				Schema:    1,
+				Operators: []CloudOperatorItem{{ID: "gh_op", Name: "GH Op"}},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ghSrv.Close()
+
+	// 1. Hub reachable -> both apps and operators served from Hub without hitting GitHub.
+	cfgHub := UpdaterConfig{Repo: "Owner/Repo", MirrorPrefix: hubSrv.URL}
+	appIdx, ok, err := FetchCloudAppIndex(hubSrv.Client(), cfgHub, ghSrv.URL)
+	if err != nil || !ok || len(appIdx.Apps) != 1 || appIdx.Apps[0].Slug != "hub_app" {
+		t.Fatalf("FetchCloudAppIndex(hub) unexpected: ok=%v err=%v idx=%+v", ok, err, appIdx)
+	}
+	opIdx, ok, err := FetchCloudOperatorIndex(hubSrv.Client(), cfgHub, ghSrv.URL)
+	if err != nil || !ok || len(opIdx.Operators) != 1 || opIdx.Operators[0].ID != "hub_amiya" {
+		t.Fatalf("FetchCloudOperatorIndex(hub) unexpected: ok=%v err=%v idx=%+v", ok, err, opIdx)
+	}
+	if hubAppHits.Load() != 1 || hubOpHits.Load() != 1 || ghAppHits.Load() != 0 || ghOpHits.Load() != 0 {
+		t.Fatalf("unexpected hit counts: hubApp=%d hubOp=%d ghApp=%d ghOp=%d",
+			hubAppHits.Load(), hubOpHits.Load(), ghAppHits.Load(), ghOpHits.Load())
+	}
+
+	// 2. Hub returns 502 -> seamlessly falls back to GitHub raw.
+	deadHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "bad gateway", http.StatusBadGateway)
+	}))
+	defer deadHub.Close()
+
+	cfgFB := UpdaterConfig{Repo: "Owner/Repo", MirrorPrefix: deadHub.URL}
+	appFB, ok, err := FetchCloudAppIndex(ghSrv.Client(), cfgFB, ghSrv.URL)
+	if err != nil || !ok || len(appFB.Apps) != 1 || appFB.Apps[0].Slug != "gh_app" {
+		t.Fatalf("FetchCloudAppIndex fallback failed: ok=%v err=%v idx=%+v", ok, err, appFB)
+	}
+	opFB, ok, err := FetchCloudOperatorIndex(ghSrv.Client(), cfgFB, ghSrv.URL)
+	if err != nil || !ok || len(opFB.Operators) != 1 || opFB.Operators[0].ID != "gh_op" {
+		t.Fatalf("FetchCloudOperatorIndex fallback failed: ok=%v err=%v idx=%+v", ok, err, opFB)
 	}
 }

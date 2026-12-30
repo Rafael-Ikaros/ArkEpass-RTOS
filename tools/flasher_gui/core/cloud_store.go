@@ -59,6 +59,7 @@ type CloudAppItem struct {
 	ManifestPath   string             `json:"manifest_path,omitempty"`
 	ManifestSHA256 string             `json:"manifest_sha256,omitempty"`
 	IconPath       string             `json:"icon_path,omitempty"`
+	IconURL        string             `json:"icon_url,omitempty"`
 	IconSHA256     string             `json:"icon_sha256,omitempty"`
 	EpappPath      string             `json:"epapp_path,omitempty"`
 	DownloadURL    string             `json:"download_url,omitempty"`
@@ -222,10 +223,15 @@ func BuildRawGitHubURL(repo, branch, relPath, overrideRawBase string) string {
 func ResolveStoreAssetURL(repo, branch, relPath, downloadURL, mirrorPrefix, overrideRawBase string) string {
 	u := strings.TrimSpace(downloadURL)
 	if u == "" {
-		if strings.TrimSpace(relPath) == "" {
+		rp := strings.TrimSpace(relPath)
+		if rp == "" {
 			return ""
 		}
-		u = BuildRawGitHubURL(repo, branch, relPath, overrideRawBase)
+		if strings.HasPrefix(rp, "http://") || strings.HasPrefix(rp, "https://") {
+			u = rp
+		} else {
+			u = BuildRawGitHubURL(repo, branch, rp, overrideRawBase)
+		}
 	}
 	return ApplyMirrorURL(u, mirrorPrefix)
 }
@@ -236,6 +242,26 @@ func FetchCloudAppIndex(client *http.Client, cfg UpdaterConfig, overrideRawBase 
 	cfg = cfg.normalized()
 	if client == nil {
 		client = updateHTTPClient(25 * time.Second)
+	}
+	if hubBase := HubBaseURL(cfg.MirrorPrefix); hubBase != "" {
+		if !(strings.EqualFold(hubBase, DefaultOfficialHubURL) && overrideRawBase != "") {
+			hubURL := hubBase + "/api/v1/store/apps/index.json"
+			if body, status, herr := httpGetBytes(hubHTTPClient(client, hubFastTimeout), hubURL, 4*1024*1024); herr == nil && status == http.StatusOK {
+				var idx CloudAppIndex
+				if json.Unmarshal(body, &idx) == nil && idx.Schema > 0 {
+					if idx.Total == 0 && len(idx.Apps) > 0 {
+						idx.Total = len(idx.Apps)
+					}
+					if idx.Branch == "" {
+						idx.Branch = cfg.AppsBranch
+					}
+					if idx.Repo == "" {
+						idx.Repo = cfg.Repo
+					}
+					return &idx, true, nil
+				}
+			}
+		}
 	}
 	url := ResolveStoreAssetURL(cfg.Repo, cfg.AppsBranch, "index.json", "", cfg.MirrorPrefix, overrideRawBase)
 	body, status, err := httpGetBytes(client, url, 4*1024*1024)
@@ -273,6 +299,26 @@ func FetchCloudOperatorIndex(client *http.Client, cfg UpdaterConfig, overrideRaw
 	cfg = cfg.normalized()
 	if client == nil {
 		client = updateHTTPClient(25 * time.Second)
+	}
+	if hubBase := HubBaseURL(cfg.MirrorPrefix); hubBase != "" {
+		if !(strings.EqualFold(hubBase, DefaultOfficialHubURL) && overrideRawBase != "") {
+			hubURL := hubBase + "/api/v1/store/operators/index.json"
+			if body, status, herr := httpGetBytes(hubHTTPClient(client, hubFastTimeout), hubURL, 8*1024*1024); herr == nil && status == http.StatusOK {
+				var idx CloudOperatorIndex
+				if json.Unmarshal(body, &idx) == nil && idx.Schema > 0 {
+					if idx.Total == 0 && len(idx.Operators) > 0 {
+						idx.Total = len(idx.Operators)
+					}
+					if idx.Branch == "" {
+						idx.Branch = cfg.OperatorsBranch
+					}
+					if idx.Repo == "" {
+						idx.Repo = cfg.Repo
+					}
+					return &idx, true, nil
+				}
+			}
+		}
 	}
 	url := ResolveStoreAssetURL(cfg.Repo, cfg.OperatorsBranch, "index.json", "", cfg.MirrorPrefix, overrideRawBase)
 	body, status, err := httpGetBytes(client, url, 8*1024*1024)
@@ -408,7 +454,23 @@ func InspectOperatorPackZip(zipPath string) (*OperatorPackInspection, error) {
 	return ins, nil
 }
 
-// ExtractOperatorPackFiles extracts all validated files from pack.zip in deterministic order.
+// sortOperatorPackEntries orders extracted pack files deterministically while guaranteeing
+// epconfig.json is ALWAYS placed strictly last so it acts as an atomic commit marker on device.
+func sortOperatorPackEntries(entries []OperatorPackEntry) {
+	isEPConfig := func(rel string) bool {
+		return strings.EqualFold(rel, "epconfig.json") || strings.EqualFold(path.Base(rel), "epconfig.json")
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		ci, cj := isEPConfig(entries[i].RelPath), isEPConfig(entries[j].RelPath)
+		if ci != cj {
+			return !ci
+		}
+		return entries[i].RelPath < entries[j].RelPath
+	})
+}
+
+// ExtractOperatorPackFiles extracts all validated files from pack.zip in deterministic order
+// with epconfig.json strictly last.
 func ExtractOperatorPackFiles(zipPath string) ([]OperatorPackEntry, error) {
 	ins, err := InspectOperatorPackZip(zipPath)
 	if err != nil {
@@ -449,9 +511,7 @@ func ExtractOperatorPackFiles(zipPath string) ([]OperatorPackEntry, error) {
 		}
 		out = append(out, OperatorPackEntry{RelPath: eff, Data: data})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		return out[i].RelPath < out[j].RelPath
-	})
+	sortOperatorPackEntries(out)
 	return out, nil
 }
 
@@ -535,7 +595,7 @@ func DownloadCloudAppToCache(
 	}
 
 	// Fetch optional icon.png
-	iconURL := ResolveStoreAssetURL(cfg.Repo, cfg.AppsBranch, item.IconPath, "", cfg.MirrorPrefix, overrideRawBase)
+	iconURL := ResolveStoreAssetURL(cfg.Repo, cfg.AppsBranch, item.IconPath, item.IconURL, cfg.MirrorPrefix, overrideRawBase)
 	if iconURL != "" {
 		iconDst := filepath.Join(dstDir, "icon.png")
 		_, _, _ = DownloadFileVerified(client, iconURL, iconDst, item.IconSHA256, 0, nil)
@@ -1313,7 +1373,7 @@ func (m *CloudStoreManager) GetOrFetchAppIcon(slug string) ([]byte, error) {
 	m.mu.Lock()
 	rawBase := m.overrideRawBase
 	m.mu.Unlock()
-	u := ResolveStoreAssetURL(cfg.Repo, cfg.AppsBranch, item.IconPath, "", cfg.MirrorPrefix, rawBase)
+	u := ResolveStoreAssetURL(cfg.Repo, cfg.AppsBranch, item.IconPath, item.IconURL, cfg.MirrorPrefix, rawBase)
 	if u == "" {
 		return nil, os.ErrNotExist
 	}

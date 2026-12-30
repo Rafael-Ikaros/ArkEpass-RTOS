@@ -1,0 +1,14 @@
+{$ASSET_DOMAIN:assets.example.com} {
+	encode zstd gzip
+
+	reverse_proxy arkepass-asset-node:8081 {
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Real-IP {remote_host}
+		flush_interval -1
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+	}
+}

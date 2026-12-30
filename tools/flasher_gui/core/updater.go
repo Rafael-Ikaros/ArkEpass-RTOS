@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -20,9 +21,11 @@ import (
 
 const (
 	UpdateManifestSchema   = 1
+	DefaultOfficialHubURL  = "https://hub.example.com"
 	DefaultAppsBranch      = "store-apps"
 	DefaultOperatorsBranch = "store-operators"
 	DefaultThemesBranch    = "store-themes"
+	hubFastTimeout         = 4 * time.Second
 )
 
 // BuiltinMirrorPreset describes a selectable GitHub download accelerator preset.
@@ -35,6 +38,7 @@ type BuiltinMirrorPreset struct {
 // BuiltinMirrorPresets returns recommended mirror options for users.
 func BuiltinMirrorPresets() []BuiltinMirrorPreset {
 	return []BuiltinMirrorPreset{
+		{ID: "official_hub", Label: "官方国内镜像（推荐）", Prefix: DefaultOfficialHubURL},
 		{ID: "direct", Label: "直连 GitHub", Prefix: ""},
 		{ID: "ghfast", Label: "ghfast.top 加速", Prefix: "https://ghfast.top/"},
 		{ID: "ghproxy", Label: "gh-proxy.com 加速", Prefix: "https://gh-proxy.com/"},
@@ -55,11 +59,57 @@ type UpdaterConfig struct {
 func DefaultUpdaterConfig() UpdaterConfig {
 	return UpdaterConfig{
 		Repo:            DefaultGitHubRepo,
+		MirrorPrefix:    DefaultOfficialHubURL,
 		AppsBranch:      DefaultAppsBranch,
 		OperatorsBranch: DefaultOperatorsBranch,
 		ThemesBranch:    DefaultThemesBranch,
 		AutoCheck:       true,
 	}
+}
+
+// IsHubMirror reports whether mirrorPrefix points to a self-hosted ArkEPass Hub
+// (serving /api/v1/...) rather than a GitHub URL prefix proxy (e.g. ghfast.top / gh-proxy.com).
+func IsHubMirror(mirrorPrefix string) bool {
+	return HubBaseURL(mirrorPrefix) != ""
+}
+
+// HubBaseURL returns the normalized Hub origin (without trailing slash) if mirrorPrefix
+// is a Hub mirror, or empty string for direct GitHub / prefix-concatenation proxies.
+func HubBaseURL(mirrorPrefix string) string {
+	p := strings.TrimRight(strings.TrimSpace(mirrorPrefix), "/")
+	if p == "" {
+		return ""
+	}
+	u, err := url.Parse(p)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return ""
+	}
+	if u.Path != "" && u.Path != "/" {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	switch host {
+	case "ghfast.top", "gh-proxy.com", "ghproxy.com", "ghproxy.net", "mirror.ghproxy.com", "ghp.ci":
+		return ""
+	}
+	if strings.HasSuffix(host, ".ghfast.top") || strings.HasSuffix(host, ".gh-proxy.com") {
+		return ""
+	}
+	return p
+}
+
+func hubHTTPClient(base *http.Client, timeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		timeout = hubFastTimeout
+	}
+	if base == nil {
+		return updateHTTPClient(timeout)
+	}
+	cp := *base
+	if cp.Timeout <= 0 || cp.Timeout > timeout {
+		cp.Timeout = timeout
+	}
+	return &cp
 }
 
 func (c UpdaterConfig) normalized() UpdaterConfig {
@@ -69,8 +119,12 @@ func (c UpdaterConfig) normalized() UpdaterConfig {
 		out.Repo = DefaultGitHubRepo
 	}
 	out.MirrorPrefix = strings.TrimSpace(out.MirrorPrefix)
-	if out.MirrorPrefix != "" && !strings.HasSuffix(out.MirrorPrefix, "/") {
-		out.MirrorPrefix += "/"
+	if out.MirrorPrefix != "" {
+		if IsHubMirror(out.MirrorPrefix) {
+			out.MirrorPrefix = strings.TrimRight(out.MirrorPrefix, "/")
+		} else if !strings.HasSuffix(out.MirrorPrefix, "/") {
+			out.MirrorPrefix += "/"
+		}
 	}
 	out.CustomManifest = strings.TrimSpace(out.CustomManifest)
 	out.AppsBranch = strings.Trim(strings.TrimSpace(out.AppsBranch), "/")
@@ -229,11 +283,12 @@ func updateHTTPClient(timeout time.Duration) *http.Client {
 	}
 }
 
-// ApplyMirrorURL rewrites GitHub download URLs using an optional mirror prefix.
+// ApplyMirrorURL rewrites GitHub download URLs using an optional prefix-proxy mirror.
+// Hub mirrors and non-GitHub URLs (such as Server B direct HTTPS links) pass through untouched.
 func ApplyMirrorURL(rawURL, mirrorPrefix string) string {
 	u := strings.TrimSpace(rawURL)
 	p := strings.TrimSpace(mirrorPrefix)
-	if u == "" || p == "" {
+	if u == "" || p == "" || IsHubMirror(p) {
 		return u
 	}
 	if !strings.HasSuffix(p, "/") {
@@ -478,6 +533,19 @@ func FetchUpdateManifest(client *http.Client, cfg UpdaterConfig, overrideGitHubB
 		}
 		m.Source = "custom_manifest"
 		return m, nil
+	}
+
+	// 1.5. Self-hosted Hub mirror (fast timeout, seamless fallback to GitHub on error).
+	if hubBase := HubBaseURL(cfg.MirrorPrefix); hubBase != "" {
+		if !(strings.EqualFold(hubBase, DefaultOfficialHubURL) && (overrideGitHubBase != "" || overrideAPIBase != "")) {
+			hubURL := hubBase + "/api/v1/update-manifest.json"
+			if body, status, herr := httpGetBytes(hubHTTPClient(client, hubFastTimeout), hubURL, 2*1024*1024); herr == nil && status == http.StatusOK {
+				if m, perr := parseUpdateManifestBytes(body, cfg.Repo); perr == nil {
+					m.Source = "manifest"
+					return m, nil
+				}
+			}
+		}
 	}
 
 	// 2. Primary: latest release's update-manifest.json (supports mirror prefix directly & avoids API rate limits)

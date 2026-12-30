@@ -1,0 +1,25 @@
+# syntax=docker/dockerfile:1.7
+
+FROM golang:1.24-alpine AS builder
+WORKDIR /src
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY cmd/ ./cmd/
+COPY internal/ ./internal/
+
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/arkepass-asset-node ./cmd/arkepass-asset-node
+
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates tzdata && \
+    addgroup -S arkepass && adduser -S -G arkepass arkepass && \
+    mkdir -p /data && chown -R arkepass:arkepass /data
+
+COPY --from=builder /out/arkepass-asset-node /usr/local/bin/arkepass-asset-node
+
+USER arkepass
+WORKDIR /data
+EXPOSE 8081
+
+ENTRYPOINT ["/usr/local/bin/arkepass-asset-node"]

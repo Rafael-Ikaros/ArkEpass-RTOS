@@ -1,0 +1,104 @@
+# ArkEPass RTOS 自建双机镜像与 EPM 售后登记后台
+
+本目录 (`deploy/mirror/`) 提供独立 Go Module 与容器编排，用于搭建 ArkEPass RTOS 双机分发镜像与 EPM 设备售后登记后台：
+
+- **Server A (`arkepass-hub`)**：轻量核心枢纽
+  - 同步最新 **2 个正式固件版本**（可由 `FW_RETAIN_VERSIONS` 配置），本地从合集 `.zip` 解压缺失的 `.epu` / `.img.zip` 单文件并计算 `SHA-256`，自动裁剪旧版本。
+  - 暴露 100% 兼容桌面工具箱（`schema=1`）的 `GET /api/v1/update-manifest.json`、`GET /api/v1/releases.json` 与 `/files/firmware/<tag>/<file>`。
+  - 同步三商店（`store-operators` / `store-apps` / `store-themes`）轻索引与预览缩略图，将大文件下载 URL 统一重写指向 **Server B**。
+  - 接收带 HMAC-SHA256 签名和 ±300s 防重放校验的 `POST /api/v1/webhook/github`，5 秒防抖刷新 A 机并异步通知 B 机。
+  - 内置零 CGO SQLite WAL（`/data/devices.db`），提供公开的 `POST /api/v1/telemetry/device`（带 IP 限流）与受 `ADMIN_TOKEN` 保护的 `/admin` 售后管理后台。
+  - 由 Caddy 自动签发 HTTPS 证书并同时托管仓库 `web/` 静态 WebUSB 站。
+- **Server B (`arkepass-asset-node`)**：大文件增量存储与分发节点
+  - 接收 A 机 `POST /internal/sync` 通知 + 启动对账 + 定时兜底（默认 `6h`）。
+  - 按大小与 `SHA-256` 并发增量拉取三商店大文件（`.tmp` → 校验 → 原子重命名），自动清理索引已下架的孤儿文件。
+  - 分发 `/files/{operators,apps,themes}/...`（支持 `Range` 断点续传与不可变强缓存），**对尚未落盘的合法索引文件自动返回 `302 Found` 兜底重定向至上游源，确保零 404**。
+
+---
+
+## 前置要求
+
+1. **域名解析**：
+   - A 记录 `hub.example.com` → Server A 公网 IP
+   - A 记录 `assets.example.com` → Server B 公网 IP
+2. **防火墙放行**：
+   - Server A 与 Server B 均放行入站 `TCP 80`、`TCP 443`、`UDP 443`（用于 Caddy ACME 自动 HTTPS 与 HTTP/3）。
+   - 容器内部端口 `8080` / `8081` 仅在 Docker 内网暴露，无需对外开放。
+3. **软件环境**：两台服务器均安装 Docker Engine + Docker Compose v2。
+
+---
+
+## 快速部署步骤
+
+### 1. 准备环境变量
+
+在两台服务器上克隆本仓库并进入 `deploy/mirror/`：
+
+```bash
+cd deploy/mirror
+cp .env.example .env
+```
+
+使用强随机值生成三组独立密钥并填入 `.env`：
+
+```bash
+openssl rand -hex 32  # WEBHOOK_SECRET
+openssl rand -hex 32  # INTERNAL_SYNC_TOKEN（A/B 两机须保持一致）
+openssl rand -hex 32  # ADMIN_TOKEN（仅 A 机需要）
+```
+
+同时修改 `HUB_DOMAIN`、`ASSET_DOMAIN`、`HUB_PUBLIC_URL`、`ASSET_NODE_PUBLIC_URL`、`ASSET_NODE_INTERNAL_URL`。国内服务器如访问 GitHub 较慢，可填写 `UPSTREAM_MIRROR_PREFIX=https://ghfast.top/` 及可选的 `GITHUB_TOKEN`。
+
+### 2. 启动 Server B（大文件节点）
+
+```bash
+docker compose -f docker-compose.server-b.yml up -d --build
+curl -fsS https://assets.example.com/healthz
+```
+
+### 3. 启动 Server A（Hub + WebUSB 静态站 + 售后后台）
+
+```bash
+docker compose -f docker-compose.server-a.yml up -d --build
+curl -fsS https://hub.example.com/healthz
+curl -fsS https://hub.example.com/api/v1/config.json
+```
+
+---
+
+## GitHub Secrets 配置（用于 Webhook 秒级刷新）
+
+在 GitHub 仓库 `Settings -> Secrets and variables -> Actions` 中配置以下 Secrets（供 Phase 2 工作流调用）：
+
+| Secret 名称 | 说明 |
+|---|---|
+| `MIRROR_WEBHOOK_URL` | `https://hub.example.com/api/v1/webhook/github` |
+| `MIRROR_WEBHOOK_SECRET` | 与 Server A `.env` 中 `WEBHOOK_SECRET` 完全一致 |
+
+Webhook 请求签名算法：
+
+```text
+X-ArkEPass-Timestamp: <unix_seconds>
+X-ArkEPass-Signature-256: sha256=<hex(HMAC-SHA256(WEBHOOK_SECRET, "<timestamp>.<raw_body>"))>
+```
+
+---
+
+## `/admin` 售后后台使用说明
+
+1. 浏览器访问 `https://hub.example.com/admin`。
+2. 输入 `.env` 中配置的 `ADMIN_TOKEN` 登录（服务端校验后下发 `HttpOnly; SameSite=Strict` 会话 Cookie；API 客户端也可直接使用 `Authorization: Bearer <ADMIN_TOKEN>`）。
+3. 支持功能：
+   - **A / B 同步监控与手动刷新**：查看保留的固件版本、三商店同步状态、B 机落盘文件数/体积，并可一键触发双机异步刷新。
+   - **EPM 设备查询与售后备注**：按原始序列号、硬件型号、固件版本或备注搜索；点击任意设备行查看首次/最近连接时间、升级轨迹，并编辑保存售后备注。
+
+---
+
+## 本地开发与测试
+
+```bash
+cd deploy/mirror
+go test -v ./...
+CGO_ENABLED=0 go build ./cmd/arkepass-hub
+CGO_ENABLED=0 go build ./cmd/arkepass-asset-node
+```

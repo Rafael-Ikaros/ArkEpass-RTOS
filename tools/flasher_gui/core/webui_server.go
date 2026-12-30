@@ -737,6 +737,7 @@ func (a *AppState) SelectEPMDevice(targetID string) (activeID string, dev *EPMDe
 	if dev != nil && dev.Connected {
 		a.appendLog(fmt.Sprintf("[EPM] 已切换至目标设备: %s (%s)", activeID, dev.Model))
 		a.maybeAutoSyncDeviceTime(epmTimeSyncKey(dev, activeID))
+		a.reportEPMTelemetryAsync(dev)
 	} else if probeErr != nil {
 		a.appendLog(fmt.Sprintf("[EPM] 切换目标设备 (%s) 探测失败: %v", id, probeErr))
 	}
@@ -789,9 +790,67 @@ func (a *AppState) probeEpmAsync(verbose bool) {
 			}
 			a.refreshDeviceMetaAsync()
 			a.maybeAutoSyncDeviceTime(epmTimeSyncKey(dev, ""))
+			a.reportEPMTelemetryAsync(dev)
 		}
 		a.refreshEPMDevices()
 	}()
+}
+
+func (a *AppState) reportEPMTelemetryAsync(dev *EPMDeviceInfo) {
+	if dev == nil || !dev.Connected {
+		return
+	}
+	serial := strings.TrimSpace(dev.Serial)
+	if serial == "" {
+		return
+	}
+	a.mu.Lock()
+	mobile := a.mobileMode
+	themeID := a.singleThemeID
+	httpOTA := a.httpOTA
+	updater := a.updater
+	a.mu.Unlock()
+
+	hubBase := DefaultOfficialHubURL
+	if updater != nil {
+		if hb := HubBaseURL(updater.Config().MirrorPrefix); hb != "" {
+			hubBase = hb
+		}
+	}
+	fwVer := activeOTATag(dev.OTAStatus)
+	if fwVer == "" {
+		fwVer = activeOTATag(httpOTA)
+	}
+	if fwVer == "" {
+		fwVer = strings.TrimSpace(dev.Kernel)
+	}
+	clientType := "toolbox"
+	if mobile {
+		clientType = "android"
+	}
+	ReportDeviceTelemetryAsync(
+		hubBase,
+		serial,
+		fwVer,
+		dev.Model,
+		dev.Screen,
+		themeID,
+		clientType,
+		DisplayAppVersion(),
+	)
+}
+
+func activeOTATag(st OTAStatusInfo) string {
+	if !st.Available {
+		return ""
+	}
+	if strings.EqualFold(st.BootedSlot, "B") && strings.TrimSpace(st.SlotBTag) != "" {
+		return strings.TrimSpace(st.SlotBTag)
+	}
+	if strings.TrimSpace(st.SlotATag) != "" {
+		return strings.TrimSpace(st.SlotATag)
+	}
+	return strings.TrimSpace(st.SlotBTag)
 }
 
 func (a *AppState) syncBambuFromDevice(verbose bool) (ParsedBambuConfig, error) {
@@ -1631,6 +1690,12 @@ func (a *AppState) refreshDeviceMetaAsync() {
 					a.httpOTA = st
 				}
 				a.mu.Unlock()
+				if a.appStore != nil {
+					_, curDev, _, _, _ := a.appStore.Snapshot()
+					if curDev.Connected && curDev.Serial != "" {
+						a.reportEPMTelemetryAsync(&curDev)
+					}
+				}
 			}
 		}
 		if out, _, err := a.execRemoteCommandTimeout("app list", 3*time.Second); err == nil {

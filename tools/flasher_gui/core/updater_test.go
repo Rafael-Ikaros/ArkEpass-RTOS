@@ -729,3 +729,86 @@ func TestUpdateSnapshotSameOrNewerLocalAndMobileFilter(t *testing.T) {
 		t.Fatalf("mobile snapshot must keep only standard variant, got %+v", snapMob.FirmwareVariants)
 	}
 }
+
+func TestOfficialHubPresetPriorityAndGitHubFallback(t *testing.T) {
+	// 1. Builtin presets must put official_hub first and DefaultUpdaterConfig must default to it.
+	presets := BuiltinMirrorPresets()
+	if len(presets) < 4 || presets[0].ID != "official_hub" || presets[0].Prefix != DefaultOfficialHubURL {
+		t.Fatalf("expected official_hub first in BuiltinMirrorPresets, got %+v", presets)
+	}
+	defCfg := DefaultUpdaterConfig()
+	if defCfg.MirrorPrefix != DefaultOfficialHubURL {
+		t.Fatalf("expected DefaultUpdaterConfig().MirrorPrefix=%q, got %q", DefaultOfficialHubURL, defCfg.MirrorPrefix)
+	}
+	if !IsHubMirror(DefaultOfficialHubURL) || IsHubMirror("https://ghfast.top/") || IsHubMirror("https://gh-proxy.com/") {
+		t.Fatalf("IsHubMirror classification mismatch")
+	}
+	// ApplyMirrorURL must not prepend Hub URL or rewrite non-GitHub Server B direct URLs.
+	ghURL := "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/v1.5.0/a.epu"
+	if got := ApplyMirrorURL(ghURL, DefaultOfficialHubURL); got != ghURL {
+		t.Fatalf("ApplyMirrorURL should not prefix hub URL: got %q", got)
+	}
+	assetURL := "https://assets.example.com/files/operators/packs/amiya.zip"
+	if got := ApplyMirrorURL(assetURL, "https://ghfast.top/"); got != assetURL {
+		t.Fatalf("ApplyMirrorURL must leave Server B URL untouched: got %q", got)
+	}
+
+	// 2. Hub reachable: FetchUpdateManifest prefers Hub /api/v1/update-manifest.json over GitHub.
+	var hubHits, ghHits atomic.Int32
+	hubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/update-manifest.json" {
+			hubHits.Add(1)
+			_ = json.NewEncoder(w).Encode(UpdateManifest{
+				Schema: 1,
+				Toolbox: ToolboxUpdateInfo{
+					Version: "v1.5.9-hub",
+					Asset:   "ArkEPass-Desktop-Win64-v1.5.9.zip",
+					URL:     "https://hub.example.com/files/firmware/v1.5.9/ArkEPass-Desktop-Win64-v1.5.9.zip",
+				},
+				Firmware: FirmwareUpdateInfo{Version: "v1.5.9-hub"},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer hubSrv.Close()
+
+	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/releases/latest/download/update-manifest.json") {
+			ghHits.Add(1)
+			_ = json.NewEncoder(w).Encode(UpdateManifest{
+				Schema:   1,
+				Toolbox:  ToolboxUpdateInfo{Version: "v1.5.8-gh"},
+				Firmware: FirmwareUpdateInfo{Version: "v1.5.8-gh"},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer ghSrv.Close()
+
+	cfg := UpdaterConfig{Repo: "Owner/Repo", MirrorPrefix: hubSrv.URL}
+	m, err := FetchUpdateManifest(hubSrv.Client(), cfg, ghSrv.URL, ghSrv.URL)
+	if err != nil {
+		t.Fatalf("FetchUpdateManifest(hub) failed: %v", err)
+	}
+	if m.Firmware.Version != "v1.5.9-hub" || hubHits.Load() != 1 || ghHits.Load() != 0 {
+		t.Fatalf("expected Hub manifest without GitHub call, got ver=%q hubHits=%d ghHits=%d",
+			m.Firmware.Version, hubHits.Load(), ghHits.Load())
+	}
+
+	// 3. Hub unreachable (HTTP 503): seamlessly falls back to GitHub with zero error.
+	deadHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer deadHub.Close()
+
+	cfgFallback := UpdaterConfig{Repo: "Owner/Repo", MirrorPrefix: deadHub.URL}
+	m2, err := FetchUpdateManifest(ghSrv.Client(), cfgFallback, ghSrv.URL, ghSrv.URL)
+	if err != nil {
+		t.Fatalf("FetchUpdateManifest fallback failed: %v", err)
+	}
+	if m2.Firmware.Version != "v1.5.8-gh" || ghHits.Load() != 1 {
+		t.Fatalf("expected fallback to GitHub manifest, got ver=%q ghHits=%d", m2.Firmware.Version, ghHits.Load())
+	}
+}

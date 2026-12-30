@@ -1,0 +1,384 @@
+package storesync
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/storeutil"
+)
+
+const (
+	indexFetchTimeout   = 30 * time.Second
+	previewFetchTimeout = 30 * time.Second
+	previewWorkerCount  = 8
+)
+
+// Options configures Server A's lightweight store index & preview sync.
+type Options struct {
+	DataDir              string
+	GitHubRepo           string
+	GitHubToken          string
+	GitHubRawBase        string
+	UpstreamMirrorPrefix string
+	HubPublicURL         string
+	AssetNodePublicURL   string
+	OperatorsBranch      string
+	AppsBranch           string
+	ThemesBranch         string
+	HTTPClient           *http.Client
+}
+
+// StoreStat summarizes one store's sync status.
+type StoreStat struct {
+	Assets   int    `json:"assets"`
+	Previews int    `json:"previews"`
+	Error    string `json:"error,omitempty"`
+}
+
+// Status summarizes overall store index sync state.
+type Status struct {
+	LastSyncAt string               `json:"last_sync_at"`
+	LastError  string               `json:"last_error,omitempty"`
+	Stores     map[string]StoreStat `json:"stores"`
+}
+
+// Syncer fetches the 3 store indexes, rewrites large-file URLs to Server B, and caches thumbnails on Server A.
+type Syncer struct {
+	opts   Options
+	client *http.Client
+
+	mu         sync.RWMutex
+	lastSyncAt time.Time
+	lastError  string
+	stats      map[string]StoreStat
+}
+
+func New(opts Options) *Syncer {
+	if opts.GitHubRawBase == "" {
+		opts.GitHubRawBase = "https://raw.githubusercontent.com"
+	}
+	if opts.OperatorsBranch == "" {
+		opts.OperatorsBranch = "store-operators"
+	}
+	if opts.AppsBranch == "" {
+		opts.AppsBranch = "store-apps"
+	}
+	if opts.ThemesBranch == "" {
+		opts.ThemesBranch = "store-themes"
+	}
+	opts.GitHubRawBase = strings.TrimRight(opts.GitHubRawBase, "/")
+	opts.HubPublicURL = strings.TrimRight(opts.HubPublicURL, "/")
+	opts.AssetNodePublicURL = strings.TrimRight(opts.AssetNodePublicURL, "/")
+	c := opts.HTTPClient
+	if c == nil {
+		c = &http.Client{Timeout: 60 * time.Second}
+	}
+	return &Syncer{
+		opts:   opts,
+		client: c,
+		stats:  make(map[string]StoreStat),
+	}
+}
+
+func (s *Syncer) storesRoot() string {
+	return filepath.Join(s.opts.DataDir, "stores")
+}
+
+func (s *Syncer) previewsRoot() string {
+	return filepath.Join(s.storesRoot(), "previews")
+}
+
+func (s *Syncer) Status() Status {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	copied := make(map[string]StoreStat, len(s.stats))
+	for k, v := range s.stats {
+		copied[k] = v
+	}
+	st := Status{
+		LastError: s.lastError,
+		Stores:    copied,
+	}
+	if !s.lastSyncAt.IsZero() {
+		st.LastSyncAt = s.lastSyncAt.UTC().Format(time.RFC3339)
+	}
+	return st
+}
+
+type storeIndexSyncResult struct {
+	kind     string
+	assets   []storeutil.StoreAsset
+	previews []storeutil.PreviewAsset
+	errMsg   string
+}
+
+func (s *Syncer) fetchIndexWithTimeout(ctx context.Context, indexURL string) ([]byte, int, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, indexFetchTimeout)
+	defer cancel()
+	return storeutil.FetchBytes(reqCtx, s.client, indexURL, 16*1024*1024, s.opts.GitHubToken)
+}
+
+func (s *Syncer) downloadPreviewWithTimeout(ctx context.Context, dlURL, dst, expectedSHA256 string) error {
+	reqCtx, cancel := context.WithTimeout(ctx, previewFetchTimeout)
+	defer cancel()
+	_, _, err := storeutil.DownloadFileVerified(reqCtx, s.client, dlURL, dst, expectedSHA256, s.opts.GitHubToken)
+	return err
+}
+
+func (s *Syncer) setStoreStat(kind string, stat StoreStat) {
+	s.mu.Lock()
+	s.stats[kind] = stat
+	s.mu.Unlock()
+}
+
+// Sync runs a two-phase sync:
+// Phase 1 fetches, rewrites, and atomically writes all 3 store index.json files concurrently with a 30s timeout each
+// so /api/v1/store/{operators,apps,themes}/index.json become 200 OK within seconds of cold start.
+// Phase 2 caches missing/changed previews concurrently using a bounded worker pool with per-file 30s timeouts.
+func (s *Syncer) Sync(ctx context.Context) error {
+	branches := map[string]string{
+		storeutil.StoreOperators: s.opts.OperatorsBranch,
+		storeutil.StoreApps:      s.opts.AppsBranch,
+		storeutil.StoreThemes:    s.opts.ThemesBranch,
+	}
+	kinds := []string{storeutil.StoreOperators, storeutil.StoreApps, storeutil.StoreThemes}
+
+	// Phase 1: Fetch, rewrite, and atomically publish all 3 index.json files concurrently.
+	results := make([]storeIndexSyncResult, len(kinds))
+	var indexWG sync.WaitGroup
+	for idx, kind := range kinds {
+		indexWG.Add(1)
+		go func(i int, k string) {
+			defer indexWG.Done()
+			branch := branches[k]
+			rawBranchBase := fmt.Sprintf("%s/%s/%s", s.opts.GitHubRawBase, s.opts.GitHubRepo, branch)
+			indexURL := storeutil.ApplyMirrorURL(rawBranchBase+"/index.json", s.opts.UpstreamMirrorPrefix)
+
+			raw, code, err := s.fetchIndexWithTimeout(ctx, indexURL)
+			if err != nil {
+				msg := fmt.Sprintf("%s index fetch: %v", k, err)
+				results[i] = storeIndexSyncResult{kind: k, errMsg: msg}
+				s.setStoreStat(k, StoreStat{Error: msg})
+				return
+			}
+			if code != http.StatusOK {
+				msg := fmt.Sprintf("%s index HTTP %d", k, code)
+				results[i] = storeIndexSyncResult{kind: k, errMsg: msg}
+				s.setStoreStat(k, StoreStat{Error: msg})
+				return
+			}
+
+			rewritten, assets, previews, err := storeutil.RewriteIndexAndExtract(
+				k, raw, rawBranchBase, s.opts.AssetNodePublicURL, s.opts.HubPublicURL,
+			)
+			if err != nil {
+				msg := fmt.Sprintf("%s rewrite: %v", k, err)
+				results[i] = storeIndexSyncResult{kind: k, errMsg: msg}
+				s.setStoreStat(k, StoreStat{Error: msg})
+				return
+			}
+
+			indexDst := filepath.Join(s.storesRoot(), k, "index.json")
+			if err := storeutil.AtomicWriteFile(indexDst, rewritten, 0o644); err != nil {
+				msg := fmt.Sprintf("%s write index: %v", k, err)
+				results[i] = storeIndexSyncResult{kind: k, errMsg: msg}
+				s.setStoreStat(k, StoreStat{Error: msg})
+				return
+			}
+
+			// Publish initial store stat immediately so /api/admin/sync/status reflects all 3 stores right away.
+			s.mu.Lock()
+			prevPreviews := s.stats[k].Previews
+			s.stats[k] = StoreStat{
+				Assets:   len(assets),
+				Previews: prevPreviews,
+			}
+			s.mu.Unlock()
+
+			results[i] = storeIndexSyncResult{
+				kind:     k,
+				assets:   assets,
+				previews: previews,
+			}
+		}(idx, kind)
+	}
+	indexWG.Wait()
+
+	// Phase 2: Concurrently cache previews per store with a bounded 8-worker pool and 30s per-file timeout.
+	var errs []string
+	for _, res := range results {
+		if res.errMsg != "" {
+			errs = append(errs, res.errMsg)
+			continue
+		}
+		cachedPreviews := s.syncStorePreviews(ctx, res.kind, res.previews)
+		s.setStoreStat(res.kind, StoreStat{
+			Assets:   len(res.assets),
+			Previews: cachedPreviews,
+		})
+	}
+
+	var combinedErr error
+	if len(errs) > 0 {
+		combinedErr = fmt.Errorf("%s", strings.Join(errs, "; "))
+	}
+
+	s.mu.Lock()
+	s.lastSyncAt = time.Now().UTC()
+	if combinedErr != nil {
+		s.lastError = combinedErr.Error()
+	} else {
+		s.lastError = ""
+	}
+	s.mu.Unlock()
+	return combinedErr
+}
+
+func (s *Syncer) syncStorePreviews(ctx context.Context, kind string, previews []storeutil.PreviewAsset) int {
+	keepPreviews := make(map[string]bool, len(previews))
+	jobs := make(chan storeutil.PreviewAsset, len(previews))
+	for _, pv := range previews {
+		dst := filepath.Join(s.previewsRoot(), kind, filepath.FromSlash(pv.RelPath))
+		keepPreviews[filepath.Clean(dst)] = true
+		jobs <- pv
+	}
+	close(jobs)
+
+	var cached atomic.Int64
+	workers := previewWorkerCount
+	if workers > len(previews) {
+		workers = len(previews)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for pv := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				dst := filepath.Join(s.previewsRoot(), kind, filepath.FromSlash(pv.RelPath))
+				if existingSize, existingHash, serr := storeutil.SHA256File(dst); serr == nil && existingSize > 0 {
+					if pv.SHA256 == "" || strings.EqualFold(existingHash, pv.SHA256) {
+						cached.Add(1)
+						continue
+					}
+				}
+				dlURL := storeutil.ApplyMirrorURL(pv.UpstreamURL, s.opts.UpstreamMirrorPrefix)
+				if derr := s.downloadPreviewWithTimeout(ctx, dlURL, dst, pv.SHA256); derr == nil {
+					cached.Add(1)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	pruneOrphanFiles(filepath.Join(s.previewsRoot(), kind), keepPreviews)
+	return int(cached.Load())
+}
+
+// HandleIndex serves GET /api/v1/store/{operators,apps,themes}/index.json.
+func (s *Syncer) HandleIndex(w http.ResponseWriter, r *http.Request) {
+	setCORS(w)
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	trimmed := strings.TrimPrefix(r.URL.Path, "/api/v1/store/")
+	parts := strings.Split(trimmed, "/")
+	if len(parts) != 2 || parts[1] != "index.json" {
+		http.NotFound(w, r)
+		return
+	}
+	kind := parts[0]
+	if kind != storeutil.StoreOperators && kind != storeutil.StoreApps && kind != storeutil.StoreThemes {
+		http.NotFound(w, r)
+		return
+	}
+
+	data, err := os.ReadFile(filepath.Join(s.storesRoot(), kind, "index.json"))
+	if err != nil {
+		http.Error(w, "store index not synced yet", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=60")
+	w.Header().Set("ETag", `"`+storeutil.SHA256Bytes(data)+`"`)
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(data)
+	}
+}
+
+// HandlePreview serves GET /files/store-previews/{operators,apps,themes}/<relpath>.
+func (s *Syncer) HandlePreview(w http.ResponseWriter, r *http.Request) {
+	setCORS(w)
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	trimmed := strings.TrimPrefix(r.URL.Path, "/files/store-previews/")
+	slash := strings.IndexByte(trimmed, '/')
+	if slash <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	kind := trimmed[:slash]
+	if kind != storeutil.StoreOperators && kind != storeutil.StoreApps && kind != storeutil.StoreThemes {
+		http.NotFound(w, r)
+		return
+	}
+	rel, err := storeutil.CleanRelPath(trimmed[slash+1:])
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	fullPath := filepath.Join(s.previewsRoot(), kind, filepath.FromSlash(rel))
+	f, err := os.Open(fullPath)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	stat, err := f.Stat()
+	if err != nil || stat.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	http.ServeContent(w, r, filepath.Base(rel), stat.ModTime(), f)
+}
+
+func pruneOrphanFiles(root string, keep map[string]bool) {
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if !keep[filepath.Clean(p)] {
+			_ = os.Remove(p)
+		}
+		return nil
+	})
+}
+
+func setCORS(w http.ResponseWriter) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+}

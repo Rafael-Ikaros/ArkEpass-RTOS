@@ -435,3 +435,27 @@ jobs:
             fi
           done
           echo "Android release asset cleanup complete (removed ${REMOVED} stale asset(s) from ${RELEASE_TAG})."
+
+      - name: Notify self-hosted mirror hub (HMAC-SHA256 webhook)
+        if: steps.ver.outputs.release_tag != ''
+        continue-on-error: true
+        shell: bash
+        env:
+          MIRROR_WEBHOOK_URL: ${{ secrets.MIRROR_WEBHOOK_URL }}
+          MIRROR_WEBHOOK_SECRET: ${{ secrets.MIRROR_WEBHOOK_SECRET }}
+          WEBHOOK_EVENT: firmware
+          REL_TAG: ${{ steps.ver.outputs.release_tag }}
+        run: |
+          if [[ -z "${MIRROR_WEBHOOK_URL}" || -z "${MIRROR_WEBHOOK_SECRET}" ]]; then
+            echo "Mirror webhook secrets not configured; skipping notification."
+            exit 0
+          fi
+          TS="$(date -u +%s)"
+          BODY="$(python3 -c 'import json, os; print(json.dumps({"event": os.environ["WEBHOOK_EVENT"], "tag": os.environ.get("REL_TAG", ""), "source": "android-companion", "repo": os.environ.get("GITHUB_REPOSITORY", ""), "sha": os.environ.get("GITHUB_SHA", "")}, separators=(",", ":")))')"
+          SIG="$(python3 -c 'import hashlib, hmac, os, sys; msg = (sys.argv[1] + "." + sys.argv[2]).encode("utf-8"); print(hmac.new(os.environ["MIRROR_WEBHOOK_SECRET"].encode("utf-8"), msg, hashlib.sha256).hexdigest())' "${TS}" "${BODY}")"
+          curl -fsS --max-time 15 -X POST "${MIRROR_WEBHOOK_URL}" \
+            -H "Content-Type: application/json" \
+            -H "X-ArkEPass-Timestamp: ${TS}" \
+            -H "X-ArkEPass-Signature-256: sha256=${SIG}" \
+            -d "${BODY}"
+          echo "Mirror hub webhook notified (event=${WEBHOOK_EVENT}, tag=${REL_TAG}, ts=${TS})."

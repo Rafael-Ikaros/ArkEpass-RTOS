@@ -44,6 +44,7 @@ type CloudThemeItem struct {
 	LaunchDurationMS int      `json:"launch_duration_ms,omitempty"`
 	Tags             []string `json:"tags,omitempty"`
 	PreviewPath      string   `json:"preview_path,omitempty"`
+	PreviewURL       string   `json:"preview_url,omitempty"`
 	PackPath         string   `json:"pack_path,omitempty"`
 	PackSize         int64    `json:"pack_size,omitempty"`
 	PackSHA256       string   `json:"pack_sha256,omitempty"`
@@ -385,10 +386,10 @@ func sanitizeThemeID(raw string) string {
 }
 
 func resolveCloudThemePreviewURL(item CloudThemeItem, repo, branch, mirrorPrefix, overrideRawBase string) string {
-	if strings.TrimSpace(item.PreviewPath) == "" {
+	if strings.TrimSpace(item.PreviewURL) == "" && strings.TrimSpace(item.PreviewPath) == "" {
 		return ""
 	}
-	return ResolveStoreAssetURL(repo, branch, item.PreviewPath, "", mirrorPrefix, overrideRawBase)
+	return ResolveStoreAssetURL(repo, branch, item.PreviewPath, item.PreviewURL, mirrorPrefix, overrideRawBase)
 }
 
 func cachedCloudThemeSnapshot() (*CloudThemeIndex, string, string, string) {
@@ -637,17 +638,21 @@ func themeStoreDownloadCandidates(repo, branch, relPath, downloadURL, mirrorPref
 		urls = append(urls, u)
 	}
 
-	if dl := strings.TrimSpace(downloadURL); dl != "" {
+	dl := strings.TrimSpace(downloadURL)
+	if dl == "" && (strings.HasPrefix(relPath, "http://") || strings.HasPrefix(relPath, "https://")) {
+		dl = relPath
+	}
+	if dl != "" {
 		if overrideRawBase != "" {
 			add(dl)
 			return urls
 		}
-		if strings.TrimSpace(mirrorPrefix) != "" {
+		if strings.TrimSpace(mirrorPrefix) != "" && !IsHubMirror(mirrorPrefix) {
 			add(ApplyMirrorURL(dl, mirrorPrefix))
 		}
 		add(dl)
 		for _, preset := range BuiltinMirrorPresets() {
-			if preset.Prefix != "" {
+			if preset.Prefix != "" && !IsHubMirror(preset.Prefix) {
 				add(ApplyMirrorURL(dl, preset.Prefix))
 			}
 		}
@@ -658,13 +663,13 @@ func themeStoreDownloadCandidates(repo, branch, relPath, downloadURL, mirrorPref
 		add(ResolveStoreAssetURL(repo, branch, relPath, "", "", overrideRawBase))
 		return urls
 	}
-	if strings.TrimSpace(mirrorPrefix) != "" {
+	if strings.TrimSpace(mirrorPrefix) != "" && !IsHubMirror(mirrorPrefix) {
 		add(ResolveStoreAssetURL(repo, branch, relPath, "", mirrorPrefix, ""))
 	}
 	rawURL := BuildRawGitHubURL(repo, branch, relPath, "")
 	add(rawURL)
 	for _, preset := range BuiltinMirrorPresets() {
-		if preset.Prefix != "" {
+		if preset.Prefix != "" && !IsHubMirror(preset.Prefix) {
 			add(ApplyMirrorURL(rawURL, preset.Prefix))
 		}
 	}
@@ -746,10 +751,22 @@ func FetchCloudThemeIndex(repo, branch, mirrorPrefix string, force bool) (*Cloud
 	rawBaseOv := themeDownloadRawBaseHook
 	themePacksRootMu.RUnlock()
 
-	urls := themeStoreDownloadCandidates(repo, branch, "index.json", "", mirrorPrefix, rawBaseOv)
-	body, err := fetchURLWithFallback(client, urls, 4*1024*1024, true)
-	if err != nil {
-		return nil, fmt.Errorf("拉取 %s/index.json 失败: %w", branch, err)
+	var body []byte
+	var err error
+	if hubBase := HubBaseURL(mirrorPrefix); hubBase != "" {
+		if !(strings.EqualFold(hubBase, DefaultOfficialHubURL) && rawBaseOv != "") {
+			hubURL := hubBase + "/api/v1/store/themes/index.json"
+			if b, status, herr := httpGetBytes(hubHTTPClient(client, hubFastTimeout), hubURL, 4*1024*1024); herr == nil && status == http.StatusOK && json.Valid(b) {
+				body = b
+			}
+		}
+	}
+	if len(body) == 0 {
+		urls := themeStoreDownloadCandidates(repo, branch, "index.json", "", mirrorPrefix, rawBaseOv)
+		body, err = fetchURLWithFallback(client, urls, 4*1024*1024, true)
+		if err != nil {
+			return nil, fmt.Errorf("拉取 %s/index.json 失败: %w", branch, err)
+		}
 	}
 
 	var idx CloudThemeIndex

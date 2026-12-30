@@ -27,6 +27,8 @@ const (
 	epmVersion          = 1
 	epmHeaderSize       = 24
 	epmDefaultTimeoutMs = 20000
+	epmDeleteTimeoutMs  = 60000
+	epmMaxStaleFrames   = 8
 
 	epmMsgHello        = 1
 	epmMsgStatus       = 2
@@ -493,38 +495,52 @@ func (c *EPMClient) roundtrip(msgType uint16, payload []byte) (uint16, []byte, e
 	c.reqSeq++
 	pkt := epmEncodeFrame(msgType, reqID, payload)
 	if err := c.writeAll(pkt); err != nil {
+		c.rxBuf = nil
 		return 0, nil, err
 	}
-	hdr, err := c.readExact(epmHeaderSize)
-	if err != nil {
-		return 0, nil, err
-	}
-	rt, rid, plen, pcrc, err := epmParseHeader(hdr)
-	if err != nil {
-		return 0, nil, err
-	}
-	if rid != reqID {
-		return 0, nil, fmt.Errorf("reqID 不匹配: got %d want %d", rid, reqID)
-	}
-	var body []byte
-	if plen > 0 {
-		body, err = c.readExact(int(plen))
+	for skipped := 0; skipped <= epmMaxStaleFrames; skipped++ {
+		hdr, err := c.readExact(epmHeaderSize)
 		if err != nil {
+			c.rxBuf = nil
 			return 0, nil, err
 		}
-		if crc32.ChecksumIEEE(body) != pcrc {
-			return 0, nil, fmt.Errorf("EPM 响应 CRC32 校验失败")
+		rt, rid, plen, pcrc, err := epmParseHeader(hdr)
+		if err != nil {
+			c.rxBuf = nil
+			return 0, nil, err
 		}
-	}
-	if rt == epmMsgError {
-		kv, _ := epmDecodeKV(body)
-		msg := kv["message"]
-		if msg == "" {
-			msg = "device error"
+		var body []byte
+		if plen > 0 {
+			body, err = c.readExact(int(plen))
+			if err != nil {
+				c.rxBuf = nil
+				return 0, nil, err
+			}
+			if crc32.ChecksumIEEE(body) != pcrc {
+				c.rxBuf = nil
+				return 0, nil, fmt.Errorf("EPM 响应 CRC32 校验失败")
+			}
 		}
-		return rt, body, &epmDeviceError{msg: msg}
+		// Drain late stale responses from an earlier timed-out request to keep USB Bulk IN aligned.
+		if rid < reqID {
+			continue
+		}
+		if rid != reqID {
+			c.rxBuf = nil
+			return 0, nil, fmt.Errorf("reqID 不匹配: got %d want %d", rid, reqID)
+		}
+		if rt == epmMsgError {
+			kv, _ := epmDecodeKV(body)
+			msg := kv["message"]
+			if msg == "" {
+				msg = "device error"
+			}
+			return rt, body, &epmDeviceError{msg: msg}
+		}
+		return rt, body, nil
 	}
-	return rt, body, nil
+	c.rxBuf = nil
+	return 0, nil, fmt.Errorf("EPM 连续丢弃过多过期响应帧 (want reqID=%d)", reqID)
 }
 
 type EPMDeviceInfo struct {
@@ -837,6 +853,14 @@ func (c *EPMClient) Mkdir(path string) error {
 }
 
 func (c *EPMClient) DeletePath(path string) error {
+	if c.tr != nil {
+		_ = c.tr.SetReadTimeout(epmDeleteTimeoutMs)
+		defer func() {
+			if c.tr != nil {
+				_ = c.tr.SetReadTimeout(epmDefaultTimeoutMs)
+			}
+		}()
+	}
 	_, _, err := c.roundtrip(epmMsgFileDelete, epmEncodeKV([]epmKV{
 		{Key: "path", Val: path},
 	}))
@@ -899,6 +923,14 @@ func (c *EPMClient) PutFileProgress(relPath string, data []byte, onChunk func(do
 
 	var endBuf [4]byte
 	binary.LittleEndian.PutUint32(endBuf[0:4], tid)
+	if c.tr != nil {
+		_ = c.tr.SetReadTimeout(30000)
+		defer func() {
+			if c.tr != nil {
+				_ = c.tr.SetReadTimeout(epmDefaultTimeoutMs)
+			}
+		}()
+	}
 	_, _, err = c.roundtrip(epmMsgFilePutEnd, endBuf[:])
 	return err
 }
@@ -2323,6 +2355,7 @@ func (s *AppStoreService) InstallOperatorZip(opID, opName, zipPath string, toSD 
 	if err != nil {
 		return err
 	}
+	sortOperatorPackEntries(entries)
 
 	s.mu.Lock()
 	if s.busy {
@@ -2423,7 +2456,7 @@ func (s *AppStoreService) InstallOperatorZip(opID, opName, zipPath string, toSD 
 		}
 
 		report(95, "正在热刷新板端干员目录 (prts reload)...", "[干员推送] 文件传输完成，执行 prts reload...")
-		out, rerr := c.ExecCommandTimeout("prts reload", 8000)
+		out, rerr := c.ExecCommandTimeout("prts reload", 12000)
 		if rerr != nil {
 			s.handleClientErrLocked(rerr)
 			report(99, fmt.Sprintf("已推送「%s」（刷新提示: %v）", opName, rerr),
