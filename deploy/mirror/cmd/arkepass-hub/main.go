@@ -15,6 +15,7 @@ import (
 	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/config"
 	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/fwsync"
 	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/storesync"
+	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/submissions"
 	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/telemetry"
 	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/webhook"
 	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/websync"
@@ -34,6 +35,11 @@ func main() {
 		log.Fatalf("open telemetry db: %v", err)
 	}
 	defer devStore.Close()
+
+	subStore, err := submissions.NewStoreWithDB(devStore.DB())
+	if err != nil {
+		log.Fatalf("init submissions schema: %v", err)
+	}
 
 	fw := fwsync.New(fwsync.Options{
 		DataDir:              cfg.DataDir,
@@ -59,6 +65,30 @@ func main() {
 		AppsBranch:           cfg.AppsBranch,
 		ThemesBranch:         cfg.ThemesBranch,
 	})
+
+	subSvc := submissions.NewService(subStore, submissions.Options{
+		DataDir:                  cfg.DataDir,
+		HubPublicURL:             cfg.HubPublicURL,
+		AssetNodePublicURL:       cfg.AssetNodePublicURL,
+		AssetNodeInternalURL:     cfg.AssetNodeInternalURL,
+		InternalSyncToken:        cfg.InternalSyncToken,
+		Enabled:                  cfg.SubmissionsEnabled,
+		Passcode:                 cfg.SubmissionPasscode,
+		TurnstileSiteKey:         cfg.TurnstileSiteKey,
+		TurnstileSecretKey:       cfg.TurnstileSecretKey,
+		MaxOperatorMB:            cfg.SubmissionMaxOperatorMB,
+		MaxThemeMB:               cfg.SubmissionMaxThemeMB,
+		RatePerHour:              cfg.SubmissionRatePerHour,
+		RateBurst:                cfg.SubmissionRateBurst,
+		GitHubRepo:               cfg.GitHubRepo,
+		GitHubArchiveToken:       cfg.GitHubArchiveToken,
+		GitHubAPIBase:            cfg.GitHubAPIBase,
+		OperatorsBranch:          cfg.OperatorsBranch,
+		ThemesBranch:             cfg.ThemesBranch,
+		GitHubOperatorArchiveTag: cfg.GitHubOperatorArchiveTag,
+		OnStoreChanged:           stores.RebuildWithCommunity,
+	})
+	stores.SetCommunityProvider(subSvc.CommunityEntriesForStore)
 
 	webSync := websync.New(websync.Options{
 		DataDir:              cfg.DataDir,
@@ -141,6 +171,15 @@ func main() {
 				"apps":      cfg.HubPublicURL + "/api/v1/store/apps/index.json",
 				"themes":    cfg.HubPublicURL + "/api/v1/store/themes/index.json",
 			},
+			"submissions": map[string]any{
+				"enabled":            cfg.SubmissionsEnabled,
+				"endpoint":           cfg.HubPublicURL + "/api/v1/submissions",
+				"kinds":              []string{"operators", "themes"},
+				"max_operator_mb":    cfg.SubmissionMaxOperatorMB,
+				"max_theme_mb":       cfg.SubmissionMaxThemeMB,
+				"require_passcode":   cfg.SubmissionPasscode != "",
+				"turnstile_site_key": cfg.TurnstileSiteKey,
+			},
 		})
 	})
 
@@ -152,6 +191,10 @@ func main() {
 	// Store index & preview routes
 	mux.HandleFunc("/api/v1/store/", stores.HandleIndex)
 	mux.HandleFunc("/files/store-previews/", stores.HandlePreview)
+
+	// Community public submission routes
+	mux.HandleFunc("/api/v1/submissions", subSvc.HandleSubmissions)
+	mux.HandleFunc("/api/v1/submissions/", subSvc.HandleSubmissionByID)
 
 	// Webhook & telemetry
 	mux.HandleFunc("/api/v1/webhook/github", coord.HandleWebhook)
@@ -166,6 +209,7 @@ func main() {
 		FWSync:               fw,
 		StoreSync:            stores,
 		WebSync:              webSync,
+		Submissions:          subSvc,
 		Coordinator:          coord,
 	})
 	adminSrv.Register(mux)

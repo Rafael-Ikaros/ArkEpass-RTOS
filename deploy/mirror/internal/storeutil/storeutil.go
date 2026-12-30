@@ -512,6 +512,54 @@ func extractOperatorRelFromItem(item map[string]any) string {
 	return resolveAssetRelPath(asString(item["pack_path"]), asString(item["download_url"]), "packs", id+".zip")
 }
 
+// MergeCommunityEntries merges approved community store items into an already-rewritten
+// operators or themes index.json, deduplicating by item "id" (upstream entries take precedence
+// and inherit Server B transcode overrides). It also updates root["total"].
+func MergeCommunityEntries(indexJSON []byte, kind string, communityItems []map[string]any) ([]byte, int, error) {
+	if kind != StoreOperators && kind != StoreThemes {
+		return indexJSON, 0, nil
+	}
+	var root map[string]any
+	if err := json.Unmarshal(indexJSON, &root); err != nil {
+		return nil, 0, fmt.Errorf("parse %s index.json for community merge: %w", kind, err)
+	}
+	if root == nil {
+		root = make(map[string]any)
+	}
+	existing, _ := root[kind].([]any)
+	seen := make(map[string]bool, len(existing))
+	for _, raw := range existing {
+		if m, ok := raw.(map[string]any); ok {
+			if id := strings.TrimSpace(asString(m["id"])); id != "" {
+				seen[strings.ToLower(id)] = true
+			}
+		}
+	}
+	added := 0
+	for _, item := range communityItems {
+		if item == nil {
+			continue
+		}
+		id := strings.TrimSpace(asString(item["id"]))
+		if id == "" || seen[strings.ToLower(id)] {
+			continue
+		}
+		seen[strings.ToLower(id)] = true
+		existing = append(existing, item)
+		added++
+	}
+	if existing == nil {
+		existing = []any{}
+	}
+	root[kind] = existing
+	root["total"] = len(existing)
+	out, err := json.MarshalIndent(root, "", "  ")
+	if err != nil {
+		return nil, 0, err
+	}
+	return append(out, '\n'), added, nil
+}
+
 func resolveAssetRelPath(relCandidate, urlCandidate, fallbackDir, fallbackName string) string {
 	if relCandidate != "" && !isHTTPURL(relCandidate) {
 		if cleaned, err := CleanRelPath(relCandidate); err == nil {

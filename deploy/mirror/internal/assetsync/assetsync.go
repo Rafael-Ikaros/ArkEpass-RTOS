@@ -3,8 +3,11 @@ package assetsync
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,7 +19,21 @@ import (
 	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/storeutil"
 )
 
-const indexFetchTimeout = 30 * time.Second
+const (
+	indexFetchTimeout       = 30 * time.Second
+	maxCommunityUploadBytes = 64 * 1024 * 1024
+)
+
+// CommunityAssetRecord tracks a Server A reviewed community asset published to Server B.
+type CommunityAssetRecord struct {
+	Store        string   `json:"store"`
+	RelPath      string   `json:"rel_path"`
+	ServedSize   int64    `json:"served_size"`
+	ServedSHA256 string   `json:"served_sha256"`
+	Transcoded   bool     `json:"transcoded"`
+	Codecs       []string `json:"codecs,omitempty"`
+	PublishedAt  string   `json:"published_at"`
+}
 
 // TranscodeZipFunc inspects and optionally transcodes an operator .zip in place.
 type TranscodeZipFunc func(ctx context.Context, zipPath string) (transcoded bool, servedSize int64, servedSHA256 string, codecs []string, err error)
@@ -82,6 +99,8 @@ type Node struct {
 	catalog map[string]string
 	// manifest maps "<store>/<relpath>" -> persisted transcode/served metadata.
 	manifest map[string]storeutil.AssetOverride
+	// community maps "<store>/<relpath>" -> persisted community-published asset records protected from orphan pruning.
+	community map[string]CommunityAssetRecord
 }
 
 func New(baseCtx context.Context, opts Options) *Node {
@@ -125,8 +144,10 @@ func New(baseCtx context.Context, opts Options) *Node {
 		transcodeSem: make(chan struct{}, opts.TranscodeConcurrency),
 		catalog:      make(map[string]string),
 		manifest:     make(map[string]storeutil.AssetOverride),
+		community:    make(map[string]CommunityAssetRecord),
 	}
 	n.loadManifest()
+	n.loadCommunityManifest()
 	return n
 }
 
@@ -136,6 +157,10 @@ func (n *Node) filesRoot() string {
 
 func (n *Node) manifestPath() string {
 	return filepath.Join(n.opts.DataDir, "transcode_manifest.json")
+}
+
+func (n *Node) communityManifestPath() string {
+	return filepath.Join(n.opts.DataDir, "community_manifest.json")
 }
 
 func (n *Node) loadManifest() {
@@ -149,6 +174,17 @@ func (n *Node) loadManifest() {
 	}
 }
 
+func (n *Node) loadCommunityManifest() {
+	raw, err := os.ReadFile(n.communityManifestPath())
+	if err != nil {
+		return
+	}
+	var m map[string]CommunityAssetRecord
+	if err := json.Unmarshal(raw, &m); err == nil && m != nil {
+		n.community = m
+	}
+}
+
 func (n *Node) saveManifestLocked() error {
 	if n.opts.DataDir == "" {
 		return nil
@@ -158,6 +194,17 @@ func (n *Node) saveManifestLocked() error {
 		return err
 	}
 	return storeutil.AtomicWriteFile(n.manifestPath(), append(data, '\n'), 0o644)
+}
+
+func (n *Node) saveCommunityManifestLocked() error {
+	if n.opts.DataDir == "" {
+		return nil
+	}
+	data, err := json.MarshalIndent(n.community, "", "  ")
+	if err != nil {
+		return err
+	}
+	return storeutil.AtomicWriteFile(n.communityManifestPath(), append(data, '\n'), 0o644)
 }
 
 func (n *Node) getManifestEntry(key string) (storeutil.AssetOverride, bool) {
@@ -198,10 +245,23 @@ func (n *Node) pruneManifestOrphans(succeededStores map[string]bool, keepKeys ma
 
 func (n *Node) activeOverridesSnapshot() map[string]storeutil.AssetOverride {
 	n.mu.RLock()
-	copied := make(map[string]storeutil.AssetOverride, len(n.manifest))
+	copied := make(map[string]storeutil.AssetOverride, len(n.manifest)+len(n.community))
 	for k, v := range n.manifest {
 		if v.Transcoded {
 			copied[k] = v
+		}
+	}
+	for k, rec := range n.community {
+		if rec.Transcoded {
+			if _, exists := copied[k]; !exists {
+				copied[k] = storeutil.AssetOverride{
+					ServedSHA256: rec.ServedSHA256,
+					ServedSize:   rec.ServedSize,
+					Transcoded:   true,
+					Codecs:       rec.Codecs,
+					UpdatedAt:    rec.PublishedAt,
+				}
+			}
 		}
 	}
 	n.mu.RUnlock()
@@ -263,6 +323,8 @@ func (n *Node) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/internal/sync", n.HandleInternalSync)
 	mux.HandleFunc("/internal/status", n.HandleInternalStatus)
 	mux.HandleFunc("/internal/asset-overrides.json", n.HandleInternalOverrides)
+	mux.HandleFunc("/internal/community/publish", n.HandleInternalCommunityPublish)
+	mux.HandleFunc("/internal/community/asset", n.HandleInternalCommunityAsset)
 	mux.HandleFunc("/files/", n.HandleFiles)
 }
 
@@ -517,6 +579,7 @@ func (n *Node) Sync(ctx context.Context) (SyncReport, error) {
 	wg.Wait()
 
 	// Prune orphan files and stale manifest entries only for stores whose index was successfully fetched.
+	// Always protect all community-published assets recorded in community_manifest.json.
 	keepFiles := make(map[string]bool, len(allAssets))
 	keepKeys := make(map[string]bool, len(allAssets))
 	for _, a := range allAssets {
@@ -524,6 +587,25 @@ func (n *Node) Sync(ctx context.Context) (SyncReport, error) {
 		keepFiles[p] = true
 		keepKeys[a.Store+"/"+a.RelPath] = true
 	}
+	n.mu.RLock()
+	for k, rec := range n.community {
+		storeKind := rec.Store
+		relPath := rec.RelPath
+		if storeKind == "" || relPath == "" {
+			if slash := strings.IndexByte(k, '/'); slash > 0 {
+				storeKind = k[:slash]
+				relPath = k[slash+1:]
+			}
+		}
+		if storeKind == "" || relPath == "" {
+			continue
+		}
+		p := filepath.Clean(filepath.Join(n.filesRoot(), storeKind, filepath.FromSlash(relPath)))
+		keepFiles[p] = true
+		keepKeys[storeKind+"/"+relPath] = true
+		keepKeys[k] = true
+	}
+	n.mu.RUnlock()
 	pruned := 0
 	for kind := range succeededStores {
 		pruned += pruneStoreOrphans(filepath.Join(n.filesRoot(), kind), keepFiles)
@@ -689,6 +771,225 @@ func (n *Node) HandleInternalOverrides(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func validateCommunityParams(r *http.Request, requireZip bool) (string, string, error) {
+	storeKind := strings.TrimSpace(r.URL.Query().Get("store"))
+	if storeKind != storeutil.StoreOperators && storeKind != storeutil.StoreThemes {
+		return "", "", fmt.Errorf("invalid store %q: only operators or themes allowed", storeKind)
+	}
+	rel, err := storeutil.CleanRelPath(r.URL.Query().Get("rel_path"))
+	if err != nil {
+		return "", "", fmt.Errorf("invalid rel_path: %w", err)
+	}
+	if !strings.HasPrefix(rel, "community/") {
+		return "", "", fmt.Errorf("rel_path must start with community/: %q", rel)
+	}
+	if requireZip && !strings.HasSuffix(strings.ToLower(rel), ".zip") {
+		return "", "", fmt.Errorf("rel_path must end with .zip: %q", rel)
+	}
+	return storeKind, rel, nil
+}
+
+// HandleInternalCommunityPublish serves POST /internal/community/publish protected by INTERNAL_SYNC_TOKEN.
+// It streams a raw binary community .zip (up to 64 MiB) atomically into <DataDir>/files/<store>/<rel_path>,
+// automatically transcodes HEVC/incompatible MP4s for operators when enabled, persists community_manifest.json,
+// and updates disk usage counters.
+func (n *Node) HandleInternalCommunityPublish(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !n.isInternalAuthorized(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	storeKind, rel, err := validateCommunityParams(r, true)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	dst := filepath.Join(n.filesRoot(), storeKind, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		http.Error(w, fmt.Sprintf("prepare dir: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	tmpF, err := os.CreateTemp(filepath.Dir(dst), ".community-*.tmp")
+	if err != nil {
+		http.Error(w, fmt.Sprintf("create temp file: %v", err), http.StatusInternalServerError)
+		return
+	}
+	tmpPath := tmpF.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	h := sha256.New()
+	written, copyErr := io.Copy(io.MultiWriter(tmpF, h), io.LimitReader(r.Body, maxCommunityUploadBytes+1))
+	closeErr := tmpF.Close()
+	if copyErr != nil {
+		http.Error(w, fmt.Sprintf("read body: %v", copyErr), http.StatusBadRequest)
+		return
+	}
+	if closeErr != nil {
+		http.Error(w, fmt.Sprintf("close temp file: %v", closeErr), http.StatusInternalServerError)
+		return
+	}
+	if written == 0 {
+		http.Error(w, "empty request body", http.StatusBadRequest)
+		return
+	}
+	if written > maxCommunityUploadBytes {
+		http.Error(w, "payload exceeds 64 MiB limit", http.StatusRequestEntityTooLarge)
+		return
+	}
+
+	if err := os.Rename(tmpPath, dst); err != nil {
+		http.Error(w, fmt.Sprintf("publish file: %v", err), http.StatusInternalServerError)
+		return
+	}
+	cleanupTmp = false
+
+	origSHA := strings.ToLower(hex.EncodeToString(h.Sum(nil)))
+	servedSize := written
+	servedSHA := origSHA
+	var didTranscode bool
+	var codecs []string
+	var transcodeErr string
+
+	if storeKind == storeutil.StoreOperators && (n.opts.AutoTranscodeHEVC || n.opts.TranscodeZipFn != nil) {
+		tr, trSize, trSHA, trCodecs, terr := n.runTranscodeZip(r.Context(), dst)
+		codecs = trCodecs
+		if terr != nil {
+			// Keep the uploaded original package on disk; report non-fatal transcode_error to caller.
+			transcodeErr = terr.Error()
+		} else {
+			didTranscode = tr
+			if trSize > 0 && trSHA != "" {
+				servedSize = trSize
+				servedSHA = strings.ToLower(strings.TrimSpace(trSHA))
+			} else if sz, sha, serr := storeutil.SHA256File(dst); serr == nil {
+				servedSize = sz
+				servedSHA = strings.ToLower(sha)
+			}
+		}
+	}
+
+	if codecs == nil {
+		codecs = []string{}
+	}
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	key := storeKind + "/" + rel
+	fileCount, totalBytes := scanDiskUsage(n.filesRoot())
+
+	n.mu.Lock()
+	n.community[key] = CommunityAssetRecord{
+		Store:        storeKind,
+		RelPath:      rel,
+		ServedSize:   servedSize,
+		ServedSHA256: servedSHA,
+		Transcoded:   didTranscode,
+		Codecs:       codecs,
+		PublishedAt:  nowStr,
+	}
+	_ = n.saveCommunityManifestLocked()
+
+	if didTranscode {
+		n.manifest[key] = storeutil.AssetOverride{
+			UpstreamSHA256: origSHA,
+			ServedSHA256:   servedSHA,
+			ServedSize:     servedSize,
+			Transcoded:     true,
+			Codecs:         codecs,
+			UpdatedAt:      nowStr,
+		}
+		_ = n.saveManifestLocked()
+	} else if _, existed := n.manifest[key]; existed {
+		delete(n.manifest, key)
+		_ = n.saveManifestLocked()
+	}
+
+	n.fileCount = fileCount
+	n.totalBytes = totalBytes
+	n.mu.Unlock()
+
+	resp := map[string]any{
+		"ok":            true,
+		"store":         storeKind,
+		"rel_path":      rel,
+		"served_size":   servedSize,
+		"served_sha256": servedSHA,
+		"transcoded":    didTranscode,
+		"codecs":        codecs,
+	}
+	if transcodeErr != "" {
+		resp["transcode_error"] = transcodeErr
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// HandleInternalCommunityAsset serves DELETE /internal/community/asset protected by INTERNAL_SYNC_TOKEN.
+// It removes the community asset from disk (idempotent if already absent), deletes its entries from
+// community_manifest.json and transcode_manifest.json, and refreshes disk usage counters.
+func (n *Node) HandleInternalCommunityAsset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !n.isInternalAuthorized(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	storeKind, rel, err := validateCommunityParams(r, false)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	dst := filepath.Join(n.filesRoot(), storeKind, filepath.FromSlash(rel))
+	if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
+		http.Error(w, fmt.Sprintf("delete file: %v", err), http.StatusInternalServerError)
+		return
+	}
+	// Best-effort cleanup of empty nested subdirectories strictly inside files/<store>/community/.
+	communityBase := filepath.Clean(filepath.Join(n.filesRoot(), storeKind, "community"))
+	for dir := filepath.Dir(dst); dir != communityBase && strings.HasPrefix(dir, communityBase+string(filepath.Separator)); dir = filepath.Dir(dir) {
+		if os.Remove(dir) != nil {
+			break
+		}
+	}
+
+	key := storeKind + "/" + rel
+	fileCount, totalBytes := scanDiskUsage(n.filesRoot())
+
+	n.mu.Lock()
+	if _, ok := n.community[key]; ok {
+		delete(n.community, key)
+		_ = n.saveCommunityManifestLocked()
+	}
+	if _, ok := n.manifest[key]; ok {
+		delete(n.manifest, key)
+		_ = n.saveManifestLocked()
+	}
+	n.fileCount = fileCount
+	n.totalBytes = totalBytes
+	n.mu.Unlock()
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":      true,
+		"deleted": true,
+	})
+}
+
 // Status returns the current asset node metrics.
 func (n *Node) Status() Status {
 	activeTranscoded := len(n.activeOverridesSnapshot())
@@ -751,6 +1052,12 @@ func (n *Node) HandleFiles(w http.ResponseWriter, r *http.Request) {
 			http.ServeContent(w, r, filepath.Base(rel), stat.ModTime(), f)
 			return
 		}
+	}
+
+	// Community assets exist exclusively on Server B; never 302-redirect missing community paths to GitHub.
+	if strings.HasPrefix(rel, "community/") {
+		http.NotFound(w, r)
+		return
 	}
 
 	// File not yet on disk: check if it is a valid indexed asset and redirect 302 to upstream.

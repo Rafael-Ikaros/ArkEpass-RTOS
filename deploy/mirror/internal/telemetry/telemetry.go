@@ -112,6 +112,13 @@ CREATE INDEX IF NOT EXISTS idx_device_history_serial ON device_history(serial, i
 	return err
 }
 
+func (s *Store) DB() *sql.DB {
+	if s == nil {
+		return nil
+	}
+	return s.db
+}
+
 func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil

@@ -25,6 +25,10 @@ const (
 	defaultOverrideRefreshTTL  = 60 * time.Second
 )
 
+// CommunityProvider returns approved community items formatted as store index entries
+// for the given store kind ("operators" or "themes").
+type CommunityProvider func(kind string) ([]map[string]any, error)
+
 // Options configures Server A's lightweight store index & preview sync.
 type Options struct {
 	DataDir              string
@@ -40,6 +44,7 @@ type Options struct {
 	OperatorsBranch      string
 	AppsBranch           string
 	ThemesBranch         string
+	CommunityProvider    CommunityProvider
 	HTTPClient           *http.Client
 }
 
@@ -151,8 +156,115 @@ func (s *Syncer) downloadPreviewWithTimeout(ctx context.Context, dlURL, dst, exp
 	return err
 }
 
-func (s *Syncer) operatorsRawBranchBase() string {
-	return fmt.Sprintf("%s/%s/%s", s.opts.GitHubRawBase, s.opts.GitHubRepo, s.opts.OperatorsBranch)
+func (s *Syncer) rawBranchBase(kind string) string {
+	var branch string
+	switch kind {
+	case storeutil.StoreOperators:
+		branch = s.opts.OperatorsBranch
+	case storeutil.StoreApps:
+		branch = s.opts.AppsBranch
+	case storeutil.StoreThemes:
+		branch = s.opts.ThemesBranch
+	default:
+		return ""
+	}
+	return fmt.Sprintf("%s/%s/%s", s.opts.GitHubRawBase, s.opts.GitHubRepo, branch)
+}
+
+// SetCommunityProvider wires or updates the community item provider after Syncer construction.
+func (s *Syncer) SetCommunityProvider(provider CommunityProvider) {
+	s.mu.Lock()
+	s.opts.CommunityProvider = provider
+	s.mu.Unlock()
+}
+
+func (s *Syncer) getCommunityItems(kind string) []map[string]any {
+	s.mu.RLock()
+	provider := s.opts.CommunityProvider
+	s.mu.RUnlock()
+	if provider == nil || (kind != storeutil.StoreOperators && kind != storeutil.StoreThemes) {
+		return nil
+	}
+	items, err := provider(kind)
+	if err != nil {
+		return nil
+	}
+	return items
+}
+
+func (s *Syncer) mergeCommunity(kind string, indexJSON []byte) ([]byte, error) {
+	if kind != storeutil.StoreOperators && kind != storeutil.StoreThemes {
+		return indexJSON, nil
+	}
+	items := s.getCommunityItems(kind)
+	if len(items) == 0 {
+		return indexJSON, nil
+	}
+	merged, _, err := storeutil.MergeCommunityEntries(indexJSON, kind, items)
+	if err != nil {
+		return nil, err
+	}
+	return merged, nil
+}
+
+// RebuildWithCommunity immediately regenerates /api/v1/store/{operators,themes}/index.json
+// by combining the cached upstream raw index (or an empty skeleton before first upstream sync)
+// with cached Server B transcode overrides and all currently approved community items.
+func (s *Syncer) RebuildWithCommunity(kind string) error {
+	if kind != storeutil.StoreOperators && kind != storeutil.StoreThemes {
+		return fmt.Errorf("unsupported community store kind: %q", kind)
+	}
+	storeDir := filepath.Join(s.storesRoot(), kind)
+	indexDst := filepath.Join(storeDir, "index.json")
+	rawBasePath := filepath.Join(storeDir, "index.raw.json")
+
+	var rawBase []byte
+	if raw, err := os.ReadFile(rawBasePath); err == nil && len(raw) > 0 {
+		rawBase = raw
+	} else {
+		branch := s.opts.OperatorsBranch
+		if kind == storeutil.StoreThemes {
+			branch = s.opts.ThemesBranch
+		}
+		skeleton := map[string]any{
+			"schema":       1,
+			"kind":         kind,
+			"branch":       branch,
+			"repo":         s.opts.GitHubRepo,
+			"generated_at": time.Now().UTC().Format(time.RFC3339),
+			"total":        0,
+			kind:           []any{},
+		}
+		b, err := json.Marshal(skeleton)
+		if err != nil {
+			return err
+		}
+		rawBase = b
+	}
+
+	var overrides map[string]storeutil.AssetOverride
+	if kind == storeutil.StoreOperators {
+		s.overrideMu.Lock()
+		overrides = s.lastOverrides
+		s.overrideMu.Unlock()
+	}
+
+	rewritten, _, _, err := storeutil.RewriteIndexAndExtractWithOverrides(
+		kind,
+		rawBase,
+		s.rawBranchBase(kind),
+		s.opts.AssetNodePublicURL,
+		s.opts.HubPublicURL,
+		overrides,
+	)
+	if err != nil {
+		return err
+	}
+	merged, err := s.mergeCommunity(kind, rewritten)
+	if err != nil {
+		return err
+	}
+	return storeutil.AtomicWriteFile(indexDst, merged, 0o644)
 }
 
 func (s *Syncer) fetchAssetOverrides(ctx context.Context, timeout time.Duration) (map[string]storeutil.AssetOverride, string, error) {
@@ -235,7 +347,7 @@ func (s *Syncer) maybeRefreshOperatorOverrides(ctx context.Context) {
 		rewritten, _, _, werr := storeutil.RewriteIndexAndExtractWithOverrides(
 			storeutil.StoreOperators,
 			rawBase,
-			s.operatorsRawBranchBase(),
+			s.rawBranchBase(storeutil.StoreOperators),
 			s.opts.AssetNodePublicURL,
 			s.opts.HubPublicURL,
 			overrides,
@@ -243,13 +355,21 @@ func (s *Syncer) maybeRefreshOperatorOverrides(ctx context.Context) {
 		if werr != nil {
 			return
 		}
-		updated = rewritten
+		if merged, merr := s.mergeCommunity(storeutil.StoreOperators, rewritten); merr == nil {
+			updated = merged
+		} else {
+			updated = rewritten
+		}
 	} else if curIdx, rerr := os.ReadFile(indexDst); rerr == nil && len(curIdx) > 0 {
 		rewritten, _, werr := storeutil.ApplyOperatorOverrides(curIdx, overrides)
 		if werr != nil {
 			return
 		}
-		updated = rewritten
+		if merged, merr := s.mergeCommunity(storeutil.StoreOperators, rewritten); merr == nil {
+			updated = merged
+		} else {
+			updated = rewritten
+		}
 	} else {
 		return
 	}
@@ -307,9 +427,11 @@ func (s *Syncer) Sync(ctx context.Context) error {
 			}
 
 			var overrides map[string]storeutil.AssetOverride
-			if k == storeutil.StoreOperators {
+			if k == storeutil.StoreOperators || k == storeutil.StoreThemes {
 				rawDst := filepath.Join(s.storesRoot(), k, "index.raw.json")
 				_ = storeutil.AtomicWriteFile(rawDst, raw, 0o644)
+			}
+			if k == storeutil.StoreOperators {
 				if s.opts.AssetNodeInternalURL != "" {
 					if fetched, digest, oerr := s.fetchAssetOverrides(ctx, overrideSyncFetchTimeout); oerr == nil {
 						overrides = fetched
@@ -335,6 +457,11 @@ func (s *Syncer) Sync(ctx context.Context) error {
 				results[i] = storeIndexSyncResult{kind: k, errMsg: msg}
 				s.setStoreStat(k, StoreStat{Error: msg})
 				return
+			}
+			if k == storeutil.StoreOperators || k == storeutil.StoreThemes {
+				if merged, merr := s.mergeCommunity(k, rewritten); merr == nil {
+					rewritten = merged
+				}
 			}
 
 			indexDst := filepath.Join(s.storesRoot(), k, "index.json")
@@ -522,11 +649,23 @@ func (s *Syncer) HandlePreview(w http.ResponseWriter, r *http.Request) {
 }
 
 func pruneOrphanFiles(root string, keep map[string]bool) {
+	communityDir := filepath.Clean(filepath.Join(root, "community"))
 	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil {
 			return nil
 		}
-		if !keep[filepath.Clean(p)] {
+		cleaned := filepath.Clean(p)
+		if d.IsDir() {
+			// Protect community previews stored under previews/<kind>/community/.
+			if cleaned == communityDir {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(cleaned, communityDir+string(filepath.Separator)) {
+			return nil
+		}
+		if !keep[cleaned] {
 			_ = os.Remove(p)
 		}
 		return nil

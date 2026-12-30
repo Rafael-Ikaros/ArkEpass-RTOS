@@ -107,6 +107,18 @@ const state = {
     running: false,
     pendingDecision: null,
   },
+  hubConfig: null, // /api/v1/config.json payload (same-origin or remote OFFICIAL_HUB_BASE)
+  subModal: {
+    open: false,
+    mode: 'form', // 'form' | 'status'
+    kind: 'operators', // 'operators' | 'themes'
+    file: null,
+    precheckOk: false,
+    uploading: false,
+    turnstileWidgetId: null,
+    turnstileToken: '',
+    turnstileScriptLoading: null,
+  },
   cliHistory: [],
   cliHistIdx: -1,
 };
@@ -192,14 +204,29 @@ async function discoverSameOriginHub() {
   }
   try {
     const resp = await fetchWithTimeout('/api/v1/config.json', { cache: 'no-store' }, 2500);
-    if (!resp.ok) return null;
-    const data = await resp.json();
-    if (data && data.schema === 1 && data.manifest_url) {
-      state.sameOriginHub = data;
-      return data;
+    if (resp.ok) {
+      const data = await resp.json();
+      if (data && data.schema === 1 && data.manifest_url) {
+        state.sameOriginHub = data;
+        state.hubConfig = data;
+        return data;
+      }
     }
   } catch {
-    // Not hosted on self-hosted Hub; ignore silently.
+    // Not hosted on self-hosted Hub; try remote official Hub config below.
+  }
+  try {
+    const remoteBase = OFFICIAL_HUB_BASE.replace(/\/+$/, '');
+    const resp = await fetchWithTimeout(`${remoteBase}/api/v1/config.json`, { cache: 'no-store' }, HUB_FAST_TIMEOUT_MS);
+    if (resp.ok) {
+      const data = await resp.json();
+      if (data && data.schema === 1) {
+        state.hubConfig = data;
+        return data;
+      }
+    }
+  } catch {
+    // Official Hub unreachable; gracefully degrade.
   }
   return null;
 }
@@ -2141,6 +2168,9 @@ function applyWebTheme(theme) {
   if (btn) {
     btn.textContent = t === 'prts' ? '主题：PRTS 深色' : '主题：莱茵浅色';
   }
+  if (state.subModal && state.subModal.open && state.subModal.mode === 'form') {
+    void ensureSubmissionTurnstileRendered(true);
+  }
 }
 
 function dismissBootIntro() {
@@ -3466,6 +3496,627 @@ async function runCliCommand(cmd) {
   }
 }
 
+// ---- Community Submission & Status Lookup Modal ----
+
+const SUBMISSIONS_STORAGE_KEY = 'arkepass_web_submissions';
+const SUBMISSIONS_MAX_RECENT = 8;
+const THEME_MAX_UNCOMPRESSED_BYTES = 7 * 1024 * 1024;
+const THEME_MAX_FILES = 32;
+
+function getSubmissionHubConfig() {
+  const cfg = state.hubConfig && state.hubConfig.submissions && typeof state.hubConfig.submissions === 'object'
+    ? state.hubConfig.submissions
+    : null;
+  if (!cfg) {
+    return {
+      known: false,
+      enabled: false,
+      maxOperatorMB: 35,
+      maxThemeMB: 10,
+      requirePasscode: false,
+      turnstileSiteKey: '',
+    };
+  }
+  return {
+    known: true,
+    enabled: Boolean(cfg.enabled),
+    maxOperatorMB: Number(cfg.max_operator_mb) || 35,
+    maxThemeMB: Number(cfg.max_theme_mb) || 10,
+    requirePasscode: Boolean(cfg.require_passcode),
+    turnstileSiteKey: String(cfg.turnstile_site_key || '').trim(),
+  };
+}
+
+function resolveSubmissionsApiBase() {
+  const hubBase = resolveActiveHubBase();
+  return `${hubBase}/api/v1/submissions`;
+}
+
+function loadRecentSubmissions() {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(SUBMISSIONS_STORAGE_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.slice(0, SUBMISSIONS_MAX_RECENT) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentSubmission(entry) {
+  if (!entry || !entry.id) return;
+  const list = loadRecentSubmissions().filter((item) => item && item.id !== entry.id);
+  list.unshift({
+    id: String(entry.id),
+    kind: String(entry.kind || 'operators'),
+    name: String(entry.name || entry.item_id || entry.id),
+    created_at: String(entry.created_at || new Date().toISOString()),
+  });
+  const trimmed = list.slice(0, SUBMISSIONS_MAX_RECENT);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SUBMISSIONS_STORAGE_KEY, JSON.stringify(trimmed));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+  renderRecentSubmissionsList();
+}
+
+function renderRecentSubmissionsList() {
+  const box = $('sub-recent-list');
+  if (!box) return;
+  const list = loadRecentSubmissions();
+  if (!list.length) {
+    box.innerHTML = '<span class="card-sub">暂无本地投稿回执记录</span>';
+    return;
+  }
+  box.innerHTML = '';
+  for (const item of list) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sm sub-recent-chip';
+    btn.dataset.subRecentId = item.id;
+    const tag = item.kind === 'themes' ? '主题' : '干员';
+    btn.textContent = `${tag} · ${item.name} (${item.id})`;
+    box.appendChild(btn);
+  }
+}
+
+function loadTurnstileScriptOnce() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return Promise.resolve(null);
+  }
+  if (window.turnstile) return Promise.resolve(window.turnstile);
+  if (state.subModal.turnstileScriptLoading) return state.subModal.turnstileScriptLoading;
+  state.subModal.turnstileScriptLoading = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    script.async = true;
+    script.defer = true;
+    script.onload = () => resolve(window.turnstile || null);
+    script.onerror = () => {
+      state.subModal.turnstileScriptLoading = null;
+      reject(new Error('无法加载 Cloudflare Turnstile 验证脚本'));
+    };
+    document.head.appendChild(script);
+  });
+  return state.subModal.turnstileScriptLoading;
+}
+
+async function ensureSubmissionTurnstileRendered(forceRerender = false) {
+  const scfg = getSubmissionHubConfig();
+  const field = $('sub-turnstile-field');
+  const box = $('sub-turnstile-box');
+  if (!field || !box) return;
+
+  if (!scfg.enabled || !scfg.turnstileSiteKey) {
+    field.style.display = 'none';
+    state.subModal.turnstileToken = '';
+    return;
+  }
+  field.style.display = 'flex';
+  try {
+    const ts = await loadTurnstileScriptOnce();
+    if (!ts || typeof ts.render !== 'function') return;
+    if (state.subModal.turnstileWidgetId !== null) {
+      if (!forceRerender) return;
+      try { ts.remove(state.subModal.turnstileWidgetId); } catch { /* ignore */ }
+      state.subModal.turnstileWidgetId = null;
+    }
+    box.innerHTML = '';
+    state.subModal.turnstileToken = '';
+    state.subModal.turnstileWidgetId = ts.render(box, {
+      sitekey: scfg.turnstileSiteKey,
+      theme: state.webTheme === 'prts' ? 'dark' : 'light',
+      callback: (tok) => { state.subModal.turnstileToken = String(tok || ''); },
+      'expired-callback': () => { state.subModal.turnstileToken = ''; },
+      'error-callback': () => { state.subModal.turnstileToken = ''; },
+    });
+  } catch (err) {
+    box.innerHTML = `<span class="card-sub">${escapeHtml(err.message)}</span>`;
+  }
+}
+
+function updateSubmissionModalUI() {
+  const sm = state.subModal;
+  const scfg = getSubmissionHubConfig();
+
+  document.querySelectorAll('#sub-mode-seg button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.subMode === sm.mode);
+  });
+  if ($('sub-pane-form')) $('sub-pane-form').style.display = sm.mode === 'form' ? 'flex' : 'none';
+  if ($('sub-pane-status')) $('sub-pane-status').style.display = sm.mode === 'status' ? 'flex' : 'none';
+
+  document.querySelectorAll('#sub-kind-seg button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.subKind === sm.kind);
+  });
+
+  const isTheme = sm.kind === 'themes';
+  const maxMB = isTheme ? scfg.maxThemeMB : scfg.maxOperatorMB;
+  if ($('sub-limit-badge')) {
+    $('sub-limit-badge').textContent = isTheme ? `上限 ${maxMB} MB · 解压 ≤ 7 MiB` : `上限 ${maxMB} MB`;
+  }
+  if ($('sub-kind-hint')) {
+    $('sub-kind-hint').innerHTML = isTheme
+      ? '主题包需包含合法 <code>theme.json</code> 或 <code>epconfig.json</code>，仅允许 1~32 个扁平安全文件名（&lt;40 字符无子目录），解压总大小 ≤ 7 MiB。'
+      : '干员包需包含 <code>epconfig.json</code>（根目录或单层子目录），若含 HEVC 视频审核通过后将由 B 机自动转码为 F1C200s 8-bit H.264。';
+  }
+  if ($('sub-dropzone-title') && !sm.file) {
+    $('sub-dropzone-title').textContent = isTheme
+      ? '点击选择或拖入主题外观压缩包 (.zip)'
+      : '点击选择或拖入干员素材压缩包 (.zip)';
+  }
+  if ($('sub-faction-field')) {
+    $('sub-faction-field').style.display = isTheme ? 'none' : 'flex';
+  }
+  if ($('sub-item-id')) {
+    $('sub-item-id').placeholder = isTheme
+      ? '1~23 位小写字母/数字/下划线/连字符（留空自动生成）'
+      : '1~64 位字母/数字/点/下划线/连字符（留空自动生成）';
+  }
+  if ($('sub-passcode-field')) {
+    $('sub-passcode-field').style.display = scfg.enabled && scfg.requirePasscode ? 'flex' : 'none';
+  }
+
+  const disabledBanner = $('sub-disabled-banner');
+  const disabledMsg = $('sub-disabled-msg');
+  if (disabledBanner) {
+    if (!scfg.known) {
+      disabledBanner.style.display = 'flex';
+      if (disabledMsg) {
+        disabledMsg.textContent = '当前未能连接官方自建镜像（ep.ikarosr.top），在线投稿与进度查询暂不可用。您仍可通过 GitHub PR 提交作品。';
+      }
+    } else if (!scfg.enabled) {
+      disabledBanner.style.display = 'flex';
+      if (disabledMsg) {
+        disabledMsg.textContent = '管理员当前已暂停社区在线投稿通道，已提交的作品仍可切至「查询进度」查看状态。';
+      }
+    } else {
+      disabledBanner.style.display = 'none';
+    }
+  }
+
+  const submitBtn = $('btn-sub-submit');
+  if (submitBtn) {
+    submitBtn.disabled = sm.uploading || !scfg.enabled || !sm.file || !sm.precheckOk;
+    submitBtn.textContent = sm.uploading ? '正在上传…' : '提交投稿';
+  }
+  if ($('btn-submit-close')) {
+    $('btn-submit-close').disabled = sm.uploading;
+  }
+  if (sm.open && sm.mode === 'form') {
+    void ensureSubmissionTurnstileRendered(false);
+  }
+}
+
+function resetSubmissionFileSelection() {
+  state.subModal.file = null;
+  state.subModal.precheckOk = false;
+  if ($('sub-file-input')) $('sub-file-input').value = '';
+  if ($('sub-dropzone-sub')) $('sub-dropzone-sub').textContent = '自动在浏览器内预检目录结构、配置文件与 MP4 编码';
+  if ($('sub-precheck-box')) $('sub-precheck-box').style.display = 'none';
+  if ($('sub-error-box')) $('sub-error-box').style.display = 'none';
+  if ($('sub-receipt-box')) $('sub-receipt-box').style.display = 'none';
+  updateSubmissionModalUI();
+}
+
+function setSubmissionPrecheck(badgeText, badgeCls, msgText, ok) {
+  state.subModal.precheckOk = Boolean(ok);
+  const box = $('sub-precheck-box');
+  const badge = $('sub-precheck-badge');
+  const msg = $('sub-precheck-msg');
+  if (box) box.style.display = 'flex';
+  if (badge) {
+    badge.textContent = badgeText;
+    badge.className = `badge ${badgeCls || ''}`.trim();
+  }
+  if (msg) msg.textContent = msgText;
+  updateSubmissionModalUI();
+}
+
+async function handleSubmissionZipSelected(file) {
+  if (!file) return;
+  if ($('sub-error-box')) $('sub-error-box').style.display = 'none';
+  if ($('sub-receipt-box')) $('sub-receipt-box').style.display = 'none';
+
+  const scfg = getSubmissionHubConfig();
+  const isTheme = state.subModal.kind === 'themes';
+  const maxMB = isTheme ? scfg.maxThemeMB : scfg.maxOperatorMB;
+  const maxBytes = maxMB * 1024 * 1024;
+
+  state.subModal.file = file;
+  if ($('sub-dropzone-title')) $('sub-dropzone-title').textContent = `${file.name} (${fmtSize(file.size)})`;
+  if ($('sub-dropzone-sub')) $('sub-dropzone-sub').textContent = '正在浏览器内预检压缩包结构与编码…';
+
+  if (file.size <= 0) {
+    setSubmissionPrecheck('压缩包为空', 'danger', '所选文件大小为 0，请重新选择有效的 .zip 压缩包。', false);
+    return;
+  }
+  if (file.size > maxBytes) {
+    setSubmissionPrecheck('体积超限', 'danger', `文件大小 ${fmtSize(file.size)} 超过上限 ${maxMB} MB。`, false);
+    return;
+  }
+
+  try {
+    const ab = await file.arrayBuffer();
+    const rawFiles = await extractZipRawEntries(ab);
+    if (!rawFiles.length) {
+      throw new Error('压缩包内没有任何有效文件');
+    }
+
+    const topDirs = new Set(rawFiles.filter((f) => f.rel.includes('/')).map((f) => f.rel.split('/')[0]));
+    const hasRootFile = rawFiles.some((f) => !f.rel.includes('/'));
+    const stripPrefix = (!hasRootFile && topDirs.size === 1) ? `${[...topDirs][0]}/` : '';
+    const files = rawFiles
+      .map((f) => ({
+        rel: stripPrefix && f.rel.startsWith(stripPrefix) ? f.rel.slice(stripPrefix.length) : f.rel,
+        data: f.data,
+      }))
+      .filter((f) => f.rel);
+
+    const decoder = new TextDecoder();
+    if (!isTheme) {
+      const cfgEntry = files.find((f) => f.rel.toLowerCase() === 'epconfig.json');
+      if (!cfgEntry) {
+        throw new Error('未在根目录或单层子目录中找到 epconfig.json');
+      }
+      let cfgObj = null;
+      try {
+        cfgObj = JSON.parse(decoder.decode(cfgEntry.data).replace(/^\uFEFF/, ''));
+      } catch {
+        throw new Error('epconfig.json 格式非法，无法解析为 JSON');
+      }
+      if (cfgObj && typeof cfgObj === 'object') {
+        const autoName = String(cfgObj.name || (cfgObj.overlay && cfgObj.overlay.options && cfgObj.overlay.options.operator_name) || '').trim();
+        const autoCode = String((cfgObj.overlay && cfgObj.overlay.options && cfgObj.overlay.options.operator_code) || '').trim();
+        if ($('sub-name') && !$('sub-name').value.trim() && autoName) {
+          $('sub-name').value = autoName;
+        }
+        if ($('sub-item-id') && !$('sub-item-id').value.trim() && cfgObj.uuid) {
+          const clean = cleanDirToken(cfgObj.uuid);
+          if (/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(clean)) {
+            $('sub-item-id').value = clean;
+          }
+        }
+        if ($('sub-desc') && !$('sub-desc').value.trim() && autoCode) {
+          $('sub-desc').value = autoCode;
+        }
+      }
+
+      const mp4Files = files.filter((f) => /\.mp4$/i.test(f.rel));
+      const badList = [];
+      for (const vf of mp4Files) {
+        const info = inspectOperatorMp4Bytes(vf.data);
+        if (!info.compatible) badList.push(`${vf.rel} (${(info.codec || info.fourcc || 'unknown').toUpperCase()})`);
+      }
+
+      if ($('sub-dropzone-sub')) {
+        $('sub-dropzone-sub').textContent = `预检通过：共 ${files.length} 个文件，含 ${mp4Files.length} 个 MP4 视频`;
+      }
+      if (badList.length > 0) {
+        setSubmissionPrecheck(
+          '检测到 HEVC — B 机自动转码',
+          'warn',
+          `检测到不兼容编码（${badList.join('、')}）— 审核通过后由 B 机自动转码为 H.264，可直接投稿。`,
+          true
+        );
+      } else {
+        setSubmissionPrecheck(
+          'H.264 原生兼容',
+          'ok',
+          mp4Files.length > 0
+            ? `已通过目录与 MP4 编码体检（${mp4Files.length} 个 H.264 8-bit 视频），可直接投稿。`
+            : '已通过 epconfig.json 结构预检，可直接投稿。',
+          true
+        );
+      }
+    } else {
+      if (files.length > THEME_MAX_FILES) {
+        throw new Error(`主题包文件数量 ${files.length} 超出上限（最多 ${THEME_MAX_FILES} 个）`);
+      }
+      let totalUncomp = 0;
+      let hasMeta = false;
+      let autoName = '';
+      for (const f of files) {
+        if (f.rel.includes('/') || f.rel.length >= 40 || f.rel.includes(':') || f.rel.includes('..')) {
+          throw new Error(`主题包仅允许扁平安全文件名（<40 字符无子目录）: ${f.rel}`);
+        }
+        totalUncomp += f.data.length;
+        if (totalUncomp > THEME_MAX_UNCOMPRESSED_BYTES) {
+          throw new Error(`主题包解压总大小 ${fmtSize(totalUncomp)} 超出 7 MiB 限制`);
+        }
+        const low = f.rel.toLowerCase();
+        if (low === 'theme.json' || low === 'epconfig.json') {
+          let doc = null;
+          try {
+            doc = JSON.parse(decoder.decode(f.data).replace(/^\uFEFF/, ''));
+          } catch {
+            throw new Error(`${f.rel} 不是合法 JSON`);
+          }
+          hasMeta = true;
+          if (!autoName && doc && typeof doc.name === 'string') {
+            autoName = doc.name.trim();
+          }
+        }
+      }
+      if (!hasMeta) {
+        throw new Error('主题包必须包含合法的 theme.json 或 epconfig.json');
+      }
+      if ($('sub-name') && !$('sub-name').value.trim() && autoName) {
+        $('sub-name').value = autoName;
+      }
+      if ($('sub-dropzone-sub')) {
+        $('sub-dropzone-sub').textContent = `预检通过：共 ${files.length} 个扁平文件，解压约 ${fmtSize(totalUncomp)}`;
+      }
+      setSubmissionPrecheck(
+        '主题包体检通过',
+        'ok',
+        `符合 TPK1 扁平规范（${files.length}/${THEME_MAX_FILES} 文件，${fmtSize(totalUncomp)} / 7 MiB），可直接投稿。`,
+        true
+      );
+    }
+  } catch (err) {
+    if ($('sub-dropzone-sub')) $('sub-dropzone-sub').textContent = '压缩包预检未通过，请修正后重新选择';
+    setSubmissionPrecheck('预检未通过', 'danger', err.message || '压缩包校验失败', false);
+  }
+}
+
+function showSubmissionError(msg) {
+  const el = $('sub-error-box');
+  if (!el) return;
+  el.className = 'op-modal-result err';
+  el.textContent = msg;
+  el.style.display = 'block';
+}
+
+function uploadSubmissionWithProgress(url, formData, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+    xhr.upload.addEventListener('progress', (ev) => {
+      if (ev.lengthComputable && onProgress) {
+        onProgress(Math.round((ev.loaded / Math.max(1, ev.total)) * 100), ev.loaded, ev.total);
+      }
+    });
+    xhr.addEventListener('load', () => {
+      let data = null;
+      try {
+        data = JSON.parse(xhr.responseText || '{}');
+      } catch {
+        data = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data || { ok: true });
+      } else {
+        const msg = (data && data.error) || xhr.responseText || `HTTP ${xhr.status}`;
+        reject(new Error(String(msg).trim()));
+      }
+    });
+    xhr.addEventListener('error', () => reject(new Error('网络错误，无法连接投稿服务器')));
+    xhr.addEventListener('abort', () => reject(new Error('上传已取消')));
+    xhr.send(formData);
+  });
+}
+
+async function handleSubmissionFormSubmit(ev) {
+  if (ev) ev.preventDefault();
+  const sm = state.subModal;
+  if (sm.uploading) return;
+  if ($('sub-error-box')) $('sub-error-box').style.display = 'none';
+  if ($('sub-receipt-box')) $('sub-receipt-box').style.display = 'none';
+
+  const scfg = getSubmissionHubConfig();
+  if (!scfg.enabled) {
+    showSubmissionError('当前社区投稿通道不可用或已关闭。');
+    return;
+  }
+  if (!sm.file || !sm.precheckOk) {
+    showSubmissionError('请先选择并通过预检的 .zip 压缩包。');
+    return;
+  }
+  const name = ($('sub-name') ? $('sub-name').value : '').trim();
+  const author = ($('sub-author') ? $('sub-author').value : '').trim();
+  if (!name) {
+    showSubmissionError('请填写作品名称。');
+    if ($('sub-name')) $('sub-name').focus();
+    return;
+  }
+  if (!author) {
+    showSubmissionError('请填写作者昵称。');
+    if ($('sub-author')) $('sub-author').focus();
+    return;
+  }
+  const itemId = ($('sub-item-id') ? $('sub-item-id').value : '').trim();
+  if (itemId) {
+    const idRe = sm.kind === 'themes' ? /^[a-z0-9][a-z0-9_-]{0,22}$/ : /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+    if (!idRe.test(itemId)) {
+      showSubmissionError(sm.kind === 'themes'
+        ? '主题 ID 仅允许 1~23 位小写字母、数字、下划线或连字符，且须以小写字母/数字开头。'
+        : '干员 ID 仅允许 1~64 位字母、数字、点、下划线或连字符，且须以字母/数字开头。');
+      return;
+    }
+  }
+  const passcode = ($('sub-passcode') ? $('sub-passcode').value : '').trim();
+  if (scfg.requirePasscode && !passcode) {
+    showSubmissionError('请输入投稿口令。');
+    if ($('sub-passcode')) $('sub-passcode').focus();
+    return;
+  }
+  if (scfg.turnstileSiteKey && !sm.turnstileToken) {
+    showSubmissionError('请先完成人机安全校验。');
+    return;
+  }
+
+  const fd = new FormData();
+  fd.append('kind', sm.kind);
+  fd.append('name', name);
+  fd.append('author', author);
+  if (itemId) fd.append('item_id', itemId);
+  if (sm.kind === 'operators' && $('sub-faction') && $('sub-faction').value.trim()) {
+    fd.append('faction', $('sub-faction').value.trim());
+  }
+  if ($('sub-tags') && $('sub-tags').value.trim()) fd.append('tags', $('sub-tags').value.trim());
+  if ($('sub-desc') && $('sub-desc').value.trim()) fd.append('desc', $('sub-desc').value.trim());
+  if ($('sub-contact') && $('sub-contact').value.trim()) fd.append('contact', $('sub-contact').value.trim());
+  if (scfg.requirePasscode) fd.append('passcode', passcode);
+  if (scfg.turnstileSiteKey) fd.append('cf_turnstile_response', sm.turnstileToken);
+  fd.append('file', sm.file, sm.file.name);
+
+  const prevInput = $('sub-preview-input');
+  if (prevInput && prevInput.files && prevInput.files[0]) {
+    fd.append('preview', prevInput.files[0], prevInput.files[0].name);
+  }
+
+  sm.uploading = true;
+  updateSubmissionModalUI();
+  setProgress('sub', true, 2, '正在上传压缩包至审核队列…');
+
+  try {
+    const resp = await uploadSubmissionWithProgress(resolveSubmissionsApiBase(), fd, (pct, loaded, total) => {
+      setProgress('sub', true, Math.min(99, pct), `正在上传 (${fmtSize(loaded)} / ${fmtSize(total)})…`);
+    });
+    setProgress('sub', true, 100, '上传完成，已进入管理员审核队列！');
+    const recId = String(resp.id || '');
+    if (recId) {
+      saveRecentSubmission({ id: recId, kind: resp.kind || sm.kind, name: resp.name || name, created_at: resp.created_at });
+      if ($('sub-receipt-id')) $('sub-receipt-id').textContent = recId;
+      if ($('sub-receipt-box')) $('sub-receipt-box').style.display = 'flex';
+      if ($('sub-query-id')) $('sub-query-id').value = recId;
+    }
+    toast(`投稿成功！回执编号: ${recId}`);
+  } catch (err) {
+    setProgress('sub', false);
+    showSubmissionError(`投稿失败：${err.message}`);
+    if (typeof window !== 'undefined' && window.turnstile && sm.turnstileWidgetId !== null) {
+      try {
+        window.turnstile.reset(sm.turnstileWidgetId);
+        sm.turnstileToken = '';
+      } catch { /* ignore */ }
+    }
+  } finally {
+    sm.uploading = false;
+    updateSubmissionModalUI();
+  }
+}
+
+async function querySubmissionStatus(rawId) {
+  const id = String(rawId || ($('sub-query-id') ? $('sub-query-id').value : '')).trim();
+  const errEl = $('sub-status-err');
+  const card = $('sub-status-card');
+  if (errEl) errEl.style.display = 'none';
+  if (card) card.style.display = 'none';
+
+  if (!id) {
+    if (errEl) {
+      errEl.className = 'op-modal-result err';
+      errEl.textContent = '请输入投稿回执编号（如 sub_...）';
+      errEl.style.display = 'block';
+    }
+    return;
+  }
+  if ($('sub-query-id')) $('sub-query-id').value = id;
+
+  const btn = $('btn-sub-query');
+  if (btn) btn.disabled = true;
+  try {
+    const resp = await fetchWithTimeout(`${resolveSubmissionsApiBase()}/${encodeURIComponent(id)}`, { cache: 'no-store' }, 8000);
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok) {
+      throw new Error((data && data.error) || `HTTP ${resp.status}`);
+    }
+    if (!data || !data.id) {
+      throw new Error('服务器返回状态格式无效');
+    }
+
+    const stMap = {
+      pending: { text: '待审核', cls: 'warn' },
+      approved: { text: '已通过并上线', cls: 'ok' },
+      rejected: { text: '已驳回', cls: 'danger' },
+    };
+    const stMeta = stMap[data.status] || { text: data.status || '未知', cls: '' };
+    const archMap = { none: '未开启/未归档', queued: '归档排队中', archived: '已归档至 GitHub', failed: '归档失败（不影响镜像站使用）' };
+
+    if ($('sub-st-name')) $('sub-st-name').textContent = data.name || data.item_id || data.id;
+    if ($('sub-st-badge')) {
+      $('sub-st-badge').textContent = stMeta.text;
+      $('sub-st-badge').className = `badge ${stMeta.cls}`.trim();
+    }
+    if ($('sub-st-id')) $('sub-st-id').textContent = data.id;
+    if ($('sub-st-kind-item')) $('sub-st-kind-item').textContent = `${data.kind === 'themes' ? '主题包' : '干员素材'} · ${data.item_id || '—'}`;
+    if ($('sub-st-author')) $('sub-st-author').textContent = data.author || '匿名';
+    if ($('sub-st-transcode')) {
+      $('sub-st-transcode').textContent = data.kind === 'themes'
+        ? '不适用（主题包）'
+        : (data.transcoded_h264 ? '已由 B 机转码为 8-bit H.264' : '原生兼容 / 未转码');
+    }
+    if ($('sub-st-archive')) {
+      $('sub-st-archive').textContent = archMap[data.github_archive_status] || data.github_archive_status || '—';
+    }
+    if ($('sub-st-time')) {
+      const cAt = data.created_at ? new Date(data.created_at).toLocaleString() : '—';
+      const rAt = data.reviewed_at ? new Date(data.reviewed_at).toLocaleString() : '未审核';
+      $('sub-st-time').textContent = `${cAt} / ${rAt}`;
+    }
+    if ($('sub-st-note')) {
+      $('sub-st-note').textContent = `审核备注：${data.review_note || '暂无'}`;
+    }
+    if (card) card.style.display = 'flex';
+  } catch (err) {
+    if (errEl) {
+      errEl.className = 'op-modal-result err';
+      errEl.textContent = `查询失败：${err.message}`;
+      errEl.style.display = 'block';
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function openSubmissionModal({ mode = 'form', kind = 'operators' } = {}) {
+  if ($('mobile-more-sheet')) $('mobile-more-sheet').classList.remove('open');
+  state.subModal.open = true;
+  state.subModal.mode = mode === 'status' ? 'status' : 'form';
+  const prevKind = state.subModal.kind;
+  state.subModal.kind = kind === 'themes' ? 'themes' : 'operators';
+  if (prevKind !== state.subModal.kind) {
+    resetSubmissionFileSelection();
+  }
+  if ($('submit-modal')) $('submit-modal').classList.add('open');
+  renderRecentSubmissionsList();
+  if (!state.hubConfig) {
+    await discoverSameOriginHub();
+  }
+  updateSubmissionModalUI();
+}
+
+function closeSubmissionModal() {
+  if (state.subModal.uploading) return;
+  state.subModal.open = false;
+  if ($('submit-modal')) $('submit-modal').classList.remove('open');
+}
+
 // ---- DOM Bootstrap ----
 
 function bindDropzone(zoneEl, inputEl, onFile) {
@@ -3579,6 +4230,87 @@ function init() {
     });
   }
 
+  // Community Submission & Status Lookup Modal
+  if ($('btn-open-submit')) $('btn-open-submit').addEventListener('click', () => openSubmissionModal({ mode: 'form', kind: 'operators' }));
+  if ($('btn-mob-submit')) $('btn-mob-submit').addEventListener('click', () => openSubmissionModal({ mode: 'form', kind: 'operators' }));
+  if ($('btn-submit-operator')) $('btn-submit-operator').addEventListener('click', () => openSubmissionModal({ mode: 'form', kind: 'operators' }));
+  if ($('btn-submit-theme')) $('btn-submit-theme').addEventListener('click', () => openSubmissionModal({ mode: 'form', kind: 'themes' }));
+  if ($('btn-submit-close')) $('btn-submit-close').addEventListener('click', () => closeSubmissionModal());
+  if ($('submit-modal')) {
+    $('submit-modal').addEventListener('click', (e) => {
+      if (e.target === $('submit-modal') && !state.subModal.uploading) closeSubmissionModal();
+    });
+  }
+  document.querySelectorAll('#sub-mode-seg button').forEach((b) => {
+    b.addEventListener('click', () => {
+      if (state.subModal.uploading) return;
+      state.subModal.mode = b.dataset.subMode === 'status' ? 'status' : 'form';
+      updateSubmissionModalUI();
+      if (state.subModal.mode === 'status') renderRecentSubmissionsList();
+    });
+  });
+  document.querySelectorAll('#sub-kind-seg button').forEach((b) => {
+    b.addEventListener('click', () => {
+      if (state.subModal.uploading) return;
+      const nextKind = b.dataset.subKind === 'themes' ? 'themes' : 'operators';
+      if (nextKind !== state.subModal.kind) {
+        state.subModal.kind = nextKind;
+        resetSubmissionFileSelection();
+      }
+      updateSubmissionModalUI();
+    });
+  });
+  if ($('sub-dropzone') && $('sub-file-input')) {
+    bindDropzone($('sub-dropzone'), $('sub-file-input'), (file) => {
+      void handleSubmissionZipSelected(file);
+    });
+  }
+  if ($('sub-pane-form')) {
+    $('sub-pane-form').addEventListener('submit', (e) => {
+      void handleSubmissionFormSubmit(e);
+    });
+  }
+  if ($('btn-sub-copy-id')) {
+    $('btn-sub-copy-id').addEventListener('click', async () => {
+      const id = ($('sub-receipt-id') ? $('sub-receipt-id').textContent : '').trim();
+      if (!id || id === '—') return;
+      try {
+        await navigator.clipboard.writeText(id);
+        toast(`已复制回执编号: ${id}`);
+      } catch {
+        toast(`请手动复制回执编号: ${id}`);
+      }
+    });
+  }
+  if ($('btn-sub-goto-status')) {
+    $('btn-sub-goto-status').addEventListener('click', () => {
+      const id = ($('sub-receipt-id') ? $('sub-receipt-id').textContent : '').trim();
+      state.subModal.mode = 'status';
+      updateSubmissionModalUI();
+      renderRecentSubmissionsList();
+      if (id && id !== '—') void querySubmissionStatus(id);
+    });
+  }
+  if ($('btn-sub-query')) {
+    $('btn-sub-query').addEventListener('click', () => {
+      void querySubmissionStatus();
+    });
+  }
+  if ($('sub-query-id')) {
+    $('sub-query-id').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void querySubmissionStatus();
+      }
+    });
+  }
+  if ($('sub-recent-list')) {
+    $('sub-recent-list').addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-sub-recent-id]');
+      if (chip) void querySubmissionStatus(chip.dataset.subRecentId);
+    });
+  }
+
   // Operator Transfer Modal controls (locked while running)
   if ($('btn-op-modal-close')) {
     $('btn-op-modal-close').addEventListener('click', () => closeOpTransferModal());
@@ -3603,6 +4335,14 @@ function init() {
   if (typeof document !== 'undefined') {
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
+      if ($('submit-modal') && $('submit-modal').classList.contains('open')) {
+        if (state.subModal.uploading) {
+          e.preventDefault();
+          return;
+        }
+        closeSubmissionModal();
+        return;
+      }
       if ($('about-modal') && $('about-modal').classList.contains('open')) {
         closeAboutModal();
         return;

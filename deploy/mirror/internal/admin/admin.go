@@ -9,12 +9,15 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/fwsync"
 	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/storesync"
+	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/submissions"
 	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/telemetry"
 	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/webhook"
 	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/websync"
@@ -31,6 +34,7 @@ type Options struct {
 	FWSync               *fwsync.Syncer
 	StoreSync            *storesync.Syncer
 	WebSync              *websync.Syncer
+	Submissions          *submissions.Service
 	Coordinator          *webhook.Coordinator
 	HTTPClient           *http.Client
 }
@@ -59,6 +63,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/admin/logout", s.handleLogout)
 	mux.HandleFunc("/api/admin/devices", s.requireAuth(s.handleDevicesList))
 	mux.HandleFunc("/api/admin/devices/", s.requireAuth(s.handleDeviceBySerial))
+	mux.HandleFunc("/api/admin/submissions", s.requireAuth(s.handleSubmissionsList))
+	mux.HandleFunc("/api/admin/submissions/", s.requireAuth(s.handleSubmissionAction))
 	mux.HandleFunc("/api/admin/sync/status", s.requireAuth(s.handleSyncStatus))
 	mux.HandleFunc("/api/admin/sync/trigger", s.requireAuth(s.handleSyncTrigger))
 }
@@ -308,6 +314,181 @@ func (s *Server) handleSyncTrigger(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"accepted": true})
 }
 
+func (s *Server) handleSubmissionsList(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.opts.Submissions == nil {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(map[string]any{"total": 0, "submissions": []any{}})
+		return
+	}
+	statusFilter := r.URL.Query().Get("status")
+	kindFilter := r.URL.Query().Get("kind")
+	limit := 200
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	list, err := s.opts.Submissions.List(r.Context(), statusFilter, kindFilter, limit)
+	if err != nil {
+		http.Error(w, "failed to list submissions", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"total":       len(list),
+		"submissions": list,
+	})
+}
+
+func parseReviewNoteBody(r *http.Request) string {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 16*1024))
+	if err != nil || len(body) == 0 {
+		return ""
+	}
+	var req struct {
+		Note       string `json:"note"`
+		ReviewNote string `json:"review_note"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		return ""
+	}
+	if strings.TrimSpace(req.ReviewNote) != "" {
+		return strings.TrimSpace(req.ReviewNote)
+	}
+	return strings.TrimSpace(req.Note)
+}
+
+func (s *Server) handleSubmissionAction(w http.ResponseWriter, r *http.Request) {
+	if s.opts.Submissions == nil {
+		http.Error(w, "submissions service not configured", http.StatusServiceUnavailable)
+		return
+	}
+	rest := strings.TrimPrefix(r.URL.Path, "/api/admin/submissions/")
+	parts := strings.Split(strings.Trim(rest, "/"), "/")
+	if len(parts) == 0 || parts[0] == "" {
+		http.NotFound(w, r)
+		return
+	}
+	id := parts[0]
+	action := ""
+	if len(parts) == 2 {
+		action = parts[1]
+	} else if len(parts) > 2 {
+		http.NotFound(w, r)
+		return
+	}
+
+	switch {
+	case action == "" && r.Method == http.MethodDelete:
+		if err := s.opts.Submissions.DeleteApproved(r.Context(), id); err != nil {
+			if errors.Is(err, submissions.ErrNotFound) {
+				http.Error(w, "submission not found", http.StatusNotFound)
+				return
+			}
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "deleted": true})
+
+	case action == "preview" && r.Method == http.MethodGet:
+		sub, err := s.opts.Submissions.Get(r.Context(), id)
+		if errors.Is(err, submissions.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		prevPath := s.opts.Submissions.PreviewFilePath(sub)
+		if prevPath == "" {
+			http.NotFound(w, r)
+			return
+		}
+		f, err := os.Open(prevPath)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer f.Close()
+		st, err := f.Stat()
+		if err != nil || st.IsDir() {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		http.ServeContent(w, r, filepath.Base(prevPath), st.ModTime(), f)
+
+	case action == "download" && r.Method == http.MethodGet:
+		sub, err := s.opts.Submissions.Get(r.Context(), id)
+		if errors.Is(err, submissions.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if err := s.opts.Submissions.StreamDownload(r.Context(), w, r, sub); err != nil {
+			if errors.Is(err, submissions.ErrNotFound) {
+				http.NotFound(w, r)
+				return
+			}
+			http.Error(w, err.Error(), http.StatusBadGateway)
+		}
+
+	case action == "approve" && r.Method == http.MethodPost:
+		note := parseReviewNoteBody(r)
+		sub, err := s.opts.Submissions.Approve(r.Context(), id, note)
+		if errors.Is(err, submissions.ErrNotFound) {
+			http.Error(w, "submission not found", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "submission": sub})
+
+	case action == "reject" && r.Method == http.MethodPost:
+		note := parseReviewNoteBody(r)
+		sub, err := s.opts.Submissions.Reject(r.Context(), id, note)
+		if errors.Is(err, submissions.ErrNotFound) {
+			http.Error(w, "submission not found", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "submission": sub})
+
+	case action == "archive" && r.Method == http.MethodPost:
+		sub, err := s.opts.Submissions.RetryArchive(r.Context(), id)
+		if errors.Is(err, submissions.ErrNotFound) {
+			http.Error(w, "submission not found", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "submission": sub})
+
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
 func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -458,7 +639,7 @@ const adminHTML = `<!DOCTYPE html>
     flex-wrap: wrap;
     align-items: center;
   }
-  input[type=text], input[type=password], textarea {
+  input[type=text], input[type=password], select, textarea {
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
     background: var(--surface-sub);
@@ -468,11 +649,11 @@ const adminHTML = `<!DOCTYPE html>
     padding: var(--space-2) var(--space-4);
     max-width: 100%;
   }
-  input[type=text], input[type=password] {
+  input[type=text], input[type=password], select {
     min-height: var(--ctrl-h-md);
     line-height: 1.2;
   }
-  input[type=text]:focus, input[type=password]:focus, textarea:focus {
+  input[type=text]:focus, input[type=password]:focus, select:focus, textarea:focus {
     outline: 1px solid var(--accent);
     border-color: var(--accent);
   }
@@ -494,6 +675,34 @@ const adminHTML = `<!DOCTYPE html>
     font-weight: 600;
     cursor: pointer;
     transition: background 0.12s ease, border-color 0.12s ease;
+  }
+  button.sm { min-height: var(--ctrl-h-sm); padding: var(--space-1) var(--space-3); font-size: var(--text-xs); }
+  button.ok { background: #122e22; border-color: var(--ok); color: var(--ok); }
+  button.danger { background: #311718; border-color: var(--err); color: var(--err); }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    font-family: var(--mono);
+    font-size: var(--text-xs);
+    color: var(--muted);
+    background: var(--surface-sub);
+    white-space: nowrap;
+  }
+  .badge.ok { border-color: var(--ok); color: var(--ok); background: #122e22; }
+  .badge.warn { border-color: var(--sec); color: var(--sec); background: #2b2414; }
+  .badge.err { border-color: var(--err); color: var(--err); background: #311718; }
+  .badge.info { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  .sub-thumb {
+    width: var(--space-8);
+    height: var(--space-8);
+    object-fit: cover;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-sub);
+    display: block;
   }
   button:hover { background: var(--surface-hover); border-color: var(--text); }
   button.secondary { background: transparent; border-color: var(--border-strong); color: var(--text); }
@@ -632,6 +841,34 @@ const adminHTML = `<!DOCTYPE html>
 
     <section class="card">
       <div class="row" style="justify-content:space-between;">
+        <h2 style="margin:0;font-size:16px;">社区投稿审核（干员 / 主题）(<span id="sub-total">0</span>)</h2>
+        <div class="row">
+          <select id="sub-status-filter" onchange="loadSubmissions()">
+            <option value="pending" selected>待审核</option>
+            <option value="approved">已通过</option>
+            <option value="rejected">已驳回</option>
+            <option value="all">全部状态</option>
+          </select>
+          <select id="sub-kind-filter" onchange="loadSubmissions()">
+            <option value="all" selected>全部类型</option>
+            <option value="operators">干员素材</option>
+            <option value="themes">主题包</option>
+          </select>
+          <button class="secondary" onclick="loadSubmissions()">刷新队列</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>封面</th><th>类型 / ID / 名称</th><th>作者 / 体积</th><th>编码体检</th><th>状态 / GitHub 归档</th><th>提交时间</th><th>审核操作</th></tr>
+          </thead>
+          <tbody id="sub-rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row" style="justify-content:space-between;">
         <h2 style="margin:0;font-size:16px;">EPM 设备售后登记 (<span id="device-total">0</span>)</h2>
         <div class="row">
           <input id="search-input" type="text" placeholder="按序列号 / 型号 / 备注搜索" style="min-width:240px;" onkeydown="if(event.key==='Enter') loadDevices()">
@@ -702,7 +939,7 @@ async function login() {
     await api('/api/admin/login', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({token}) });
     document.getElementById('token-input').value = '';
     showDashboard();
-    await Promise.all([loadSyncStatus(), loadDevices()]);
+    await Promise.all([loadSyncStatus(), loadSubmissions(), loadDevices()]);
     toast('登录成功');
   } catch (e) { toast('认证失败: ' + e.message); }
 }
@@ -776,9 +1013,97 @@ async function saveNotes() {
   toast('售后备注已保存');
   await loadDevices();
 }
+async function loadSubmissions() {
+  const st = document.getElementById('sub-status-filter').value;
+  const kd = document.getElementById('sub-kind-filter').value;
+  const data = await api('/api/admin/submissions?status=' + encodeURIComponent(st) + '&kind=' + encodeURIComponent(kd));
+  document.getElementById('sub-total').textContent = data.total || 0;
+  const tbody = document.getElementById('sub-rows');
+  tbody.innerHTML = (data.submissions || []).map(s => {
+    const thumb = s.preview_rel
+      ? '<img class="sub-thumb" src="/api/admin/submissions/' + encodeURIComponent(s.id) + '/preview" alt="">'
+      : '<div class="sub-thumb" style="display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:11px;">无</div>';
+    const codecBadge = s.kind === 'themes'
+      ? '<span class="badge">主题包</span>'
+      : (s.transcoded_h264
+          ? '<span class="badge ok">已转码 H.264</span>'
+          : (s.needs_transcode
+              ? '<span class="badge warn">需转码: ' + esc((s.codecs || []).join(',') || 'HEVC') + '</span>'
+              : '<span class="badge info">H.264 兼容</span>'));
+    const stBadge = s.status === 'approved'
+      ? '<span class="badge ok">已通过</span>'
+      : (s.status === 'rejected' ? '<span class="badge err">已驳回</span>' : '<span class="badge warn">待审核</span>');
+    const archMap = { none: '未归档', queued: '归档排队', archived: '已归档', failed: '归档失败' };
+    const archCls = s.github_archive_status === 'archived' ? 'ok' : (s.github_archive_status === 'failed' ? 'err' : '');
+    const archBadge = s.status === 'approved'
+      ? (' <span class="badge ' + archCls + '" title="' + esc(s.github_archive_error || s.github_archive_url || '') + '">' + esc(archMap[s.github_archive_status] || s.github_archive_status) + '</span>')
+      : '';
+    const szMB = ((s.published_size || s.file_size || 0) / 1048576).toFixed(2) + ' MiB';
+    const actions = [
+      '<a href="/api/admin/submissions/' + encodeURIComponent(s.id) + '/download" target="_blank"><button class="sm secondary" type="button">下载</button></a>'
+    ];
+    if (s.status === 'pending') {
+      actions.push('<button class="sm ok" type="button" onclick="approveSub(\'' + esc(s.id) + '\')">通过发布</button>');
+      actions.push('<button class="sm danger" type="button" onclick="rejectSub(\'' + esc(s.id) + '\')">驳回</button>');
+    } else if (s.status === 'approved') {
+      if (s.github_archive_status === 'failed' || s.github_archive_status === 'none') {
+        actions.push('<button class="sm secondary" type="button" onclick="retryArchiveSub(\'' + esc(s.id) + '\')">重试归档</button>');
+      }
+      actions.push('<button class="sm danger" type="button" onclick="deleteSub(\'' + esc(s.id) + '\')">下架删除</button>');
+    } else {
+      actions.push('<button class="sm danger" type="button" onclick="deleteSub(\'' + esc(s.id) + '\')">删除记录</button>');
+    }
+    return '<tr>' +
+      '<td>' + thumb + '</td>' +
+      '<td><div><strong>' + esc(s.name) + '</strong> <span class="badge">' + esc(s.kind) + '</span></div><div class="mono muted">' + esc(s.item_id) + ' · ' + esc(s.id) + '</div></td>' +
+      '<td><div>' + esc(s.author || '匿名') + '</div><div class="mono muted">' + szMB + ' · ' + esc(s.file_count) + ' 文件</div></td>' +
+      '<td>' + codecBadge + '</td>' +
+      '<td>' + stBadge + archBadge + (s.review_note ? '<div class="muted">' + esc(s.review_note) + '</div>' : '') + '</td>' +
+      '<td class="mono muted">' + esc(s.created_at) + '</td>' +
+      '<td><div class="row">' + actions.join('') + '</div></td>' +
+      '</tr>';
+  }).join('') || '<tr><td colspan="7" class="muted">当前筛选下暂无社区投稿</td></tr>';
+}
+async function approveSub(id) {
+  const note = prompt('审核通过备注（可选）：', '审核通过');
+  if (note === null) return;
+  try {
+    await api('/api/admin/submissions/' + encodeURIComponent(id) + '/approve', {
+      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({note})
+    });
+    toast('已通过并发布至 B 机与商店索引');
+    await Promise.all([loadSubmissions(), loadSyncStatus()]);
+  } catch (e) { toast('通过失败: ' + e.message); }
+}
+async function rejectSub(id) {
+  const note = prompt('请输入驳回原因：', '素材格式或内容不符合要求');
+  if (note === null) return;
+  try {
+    await api('/api/admin/submissions/' + encodeURIComponent(id) + '/reject', {
+      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({note})
+    });
+    toast('已驳回并清理待审包');
+    await loadSubmissions();
+  } catch (e) { toast('驳回失败: ' + e.message); }
+}
+async function retryArchiveSub(id) {
+  try {
+    await api('/api/admin/submissions/' + encodeURIComponent(id) + '/archive', { method: 'POST' });
+    toast('已加入 GitHub 异步归档队列');
+    setTimeout(loadSubmissions, 1500);
+  } catch (e) { toast('重试归档失败: ' + e.message); }
+}
+async function deleteSub(id) {
+  if (!confirm('确定彻底下架并删除该社区投稿及 B 机文件吗？')) return;
+  try {
+    await api('/api/admin/submissions/' + encodeURIComponent(id), { method: 'DELETE' });
+    toast('已下架并清理');
+    await Promise.all([loadSubmissions(), loadSyncStatus()]);
+  } catch (e) { toast('删除失败: ' + e.message); }
+}
 (async () => {
   try {
-    await Promise.all([loadSyncStatus(), loadDevices()]);
+    await Promise.all([loadSyncStatus(), loadSubmissions(), loadDevices()]);
     showDashboard();
   } catch (_) { showLogin(); }
 })();
