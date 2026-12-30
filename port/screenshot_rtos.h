@@ -39,16 +39,28 @@ typedef struct {
     uint32_t       hwc_pat[128];
 } screenshot_scene_t;
 
-/* Pure / host-testable BMP header & single-row full-layer compositor */
+/* Pure / host-testable BMP header, aspect-fit scaler & single-row full-layer compositors */
 void screenshot_build_bmp_header(uint8_t hdr[54], uint32_t w, uint32_t h);
 void screenshot_composite_row_bgr(const screenshot_scene_t *sc, uint32_t y,
                                   uint8_t *out_bgr, uint32_t w);
+void screenshot_calc_scaled_dims(uint32_t src_w, uint32_t src_h,
+                                 uint32_t max_w, uint32_t max_h,
+                                 uint32_t *out_w, uint32_t *out_h);
+void screenshot_composite_row_rgb565_scaled(const screenshot_scene_t *sc,
+                                            uint32_t src_w, uint32_t src_h,
+                                            uint32_t dst_y, uint32_t dst_w, uint32_t dst_h,
+                                            uint8_t *out_rgb565_le);
 
 #ifndef EPASS_HOST_TEST
 typedef int (*screenshot_write_fn_t)(const uint8_t *data, size_t len, void *ctx);
 
 /* Capture live DEBE Layer 0 + Layer 1 + Layer 2 + HWC into a 24-bit BMP stream */
 int screenshot_capture_stream(screenshot_write_fn_t write_cb, void *ctx);
+
+/* Pure in-RAM downsampled DEBE composite frame -> RGB565 LE (zero FatFs / zero Flash writes) */
+int screenshot_capture_rgb565_scaled(uint8_t *out_buf, size_t out_cap,
+                                     uint32_t max_w, uint32_t max_h,
+                                     uint32_t *out_w, uint32_t *out_h);
 
 /* Capture live DEBE composite screenshot to a FatFs/VFS path (e.g. "1:/screenshot.bmp") */
 int screenshot_save_bmp(const char *path);

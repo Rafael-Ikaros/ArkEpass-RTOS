@@ -1,5 +1,6 @@
 #include "usb_epm_responder.h"
 #ifndef EPASS_HOST_TEST
+#include "screenshot_rtos.h"
 #include "syscfg.h"
 #include "vfs_storage.h"
 #endif
@@ -11,17 +12,29 @@
 #include <strings.h>
 
 #ifndef EPASS_HOST_TEST
+#include "FreeRTOS.h"
+#include "task.h"
 #include "ff.h"
 #include "vfs_storage.h"
 #endif
 
 #define EPM_CRC32_INIT        0xFFFFFFFFU
 #define EPM_RX_STALE_MS       15000ULL
+#define EPM_MUT_QUIET_MS      4000ULL
+
+static void note_storage_mutation(epm_responder_t *r);
 #define EPM_RX_BASE_CAP       4096U
 #define EPM_RX_SHRINK_THRESH  8192U
 #define EPM_IO_CHUNK_BYTES    4096U
 #define EPM_FAST_GET_MAX      (128U * 1024U)
 #define EPM_COALESCE_TX_MAX   8192U
+#define EPM_SCREEN_HDR_SIZE   12U
+#define EPM_SCREEN_FMT_RGB565 1U
+#define EPM_SCREEN_DEF_W      180U
+#define EPM_SCREEN_DEF_H      320U
+#define EPM_SCREEN_MIN_DIM    16U
+#define EPM_SCREEN_MAX_W      240U
+#define EPM_SCREEN_MAX_H      360U
 
 /* ============================================================================
  * Helpers: little-endian & IEEE CRC32 (poly 0xEDB88320)
@@ -803,6 +816,7 @@ static void handle_file_put_begin(epm_responder_t *r, uint32_t req_id,
     }
     s->transfer_id = req_id;
     s->bytes_written = 0;
+    note_storage_mutation(r);
 
     epm_kv_out_t out[2] = {
         { "status",      "ok" },
@@ -836,6 +850,7 @@ static void handle_file_put_chunk(epm_responder_t *r, uint32_t req_id,
         }
         s->bytes_written += clen;
     }
+    note_storage_mutation(r);
     send_status_ok(r, req_id);
 }
 
@@ -866,10 +881,43 @@ static void handle_file_put_end(epm_responder_t *r, uint32_t req_id,
         return;
     }
     memset(s, 0, sizeof(*s));
+    note_storage_mutation(r);
     r->dirty = true;
     if (r->dirty_cb && !epm_responder_has_active_upload(r)) r->dirty_cb(r->dirty_ctx);
     send_status_ok(r, req_id);
 }
+
+static void note_storage_mutation(epm_responder_t *r)
+{
+    if (!r) return;
+    if (r->now_ms_fn) {
+        r->last_mut_ms = r->now_ms_fn(r->now_ms_ctx);
+    }
+}
+
+#ifndef EPASS_HOST_TEST
+static FRESULT s_last_delete_fr = FR_OK;
+
+static const char *fatfs_fr_name(FRESULT fr)
+{
+    switch (fr) {
+        case FR_OK:              return "FR_OK";
+        case FR_DISK_ERR:        return "FR_DISK_ERR";
+        case FR_INT_ERR:         return "FR_INT_ERR";
+        case FR_NOT_READY:       return "FR_NOT_READY";
+        case FR_NO_FILE:         return "FR_NO_FILE";
+        case FR_NO_PATH:         return "FR_NO_PATH";
+        case FR_INVALID_NAME:    return "FR_INVALID_NAME";
+        case FR_DENIED:          return "FR_DENIED";
+        case FR_EXIST:           return "FR_EXIST";
+        case FR_WRITE_PROTECTED: return "FR_WRITE_PROTECTED";
+        case FR_LOCKED:          return "FR_LOCKED";
+        case FR_NOT_ENOUGH_CORE: return "FR_NOT_ENOUGH_CORE";
+        case FR_TOO_MANY_OPEN_FILES: return "FR_TOO_MANY_OPEN_FILES";
+        default:                 return "FR_ERR";
+    }
+}
+#endif
 
 static void handle_file_delete(epm_responder_t *r, uint32_t req_id,
                                const uint8_t *payload, uint32_t plen)
@@ -902,10 +950,20 @@ static void handle_file_delete(epm_responder_t *r, uint32_t req_id,
     }
     kv_in_free(kvs, kvc);
 
+    note_storage_mutation(r);
     if (!r->stor.delete_path || r->stor.delete_path(r->stor.sctx, norm) != 0) {
+        note_storage_mutation(r);
+#ifndef EPASS_HOST_TEST
+        char derr[96];
+        snprintf(derr, sizeof(derr), "delete failed (%s=%d)",
+                 fatfs_fr_name(s_last_delete_fr), (int)s_last_delete_fr);
+        send_error(r, req_id, derr);
+#else
         send_error(r, req_id, "delete failed");
+#endif
         return;
     }
+    note_storage_mutation(r);
     r->dirty = true;
     if (r->dirty_cb) r->dirty_cb(r->dirty_ctx);
     send_status_ok(r, req_id);
@@ -954,6 +1012,7 @@ static void handle_file_rename(epm_responder_t *r, uint32_t req_id,
         send_error(r, req_id, "rename failed");
         return;
     }
+    note_storage_mutation(r);
     r->dirty = true;
     if (r->dirty_cb) r->dirty_cb(r->dirty_ctx);
     send_status_ok(r, req_id);
@@ -1008,6 +1067,7 @@ static void handle_file_mkdir(epm_responder_t *r, uint32_t req_id,
     }
     /* Creating an empty directory cannot add a valid operator yet; avoid triggering
      * a catalog reload right before the host streams files into the new folder. */
+    note_storage_mutation(r);
     send_status_ok(r, req_id);
 }
 
@@ -1071,12 +1131,88 @@ static void handle_command_exec(epm_responder_t *r, uint32_t req_id,
     free(out_buf);
 }
 
+static void handle_screen_frame(epm_responder_t *r, uint32_t req_id,
+                                const uint8_t *payload, uint32_t plen)
+{
+    uint32_t max_w = EPM_SCREEN_DEF_W;
+    uint32_t max_h = EPM_SCREEN_DEF_H;
+
+    if (payload && plen > 0U) {
+        epm_kv_in_t kvs[EPM_MAX_KV];
+        size_t kvc = 0;
+        if (!kv_decode(payload, plen, kvs, EPM_MAX_KV, &kvc)) {
+            send_error(r, req_id, "invalid screen_frame payload");
+            return;
+        }
+        const char *ws = kv_get(kvs, kvc, "max_w");
+        const char *hs = kv_get(kvs, kvc, "max_h");
+        uint64_t val = 0;
+        if (ws && parse_u64_dec(ws, &val) && val > 0ULL) {
+            max_w = (val > EPM_SCREEN_MAX_W) ? EPM_SCREEN_MAX_W : (uint32_t)val;
+        }
+        if (hs && parse_u64_dec(hs, &val) && val > 0ULL) {
+            max_h = (val > EPM_SCREEN_MAX_H) ? EPM_SCREEN_MAX_H : (uint32_t)val;
+        }
+        kv_in_free(kvs, kvc);
+    }
+
+    if (max_w < EPM_SCREEN_MIN_DIM) max_w = EPM_SCREEN_MIN_DIM;
+    if (max_h < EPM_SCREEN_MIN_DIM) max_h = EPM_SCREEN_MIN_DIM;
+    if (max_w > EPM_SCREEN_MAX_W) max_w = EPM_SCREEN_MAX_W;
+    if (max_h > EPM_SCREEN_MAX_H) max_h = EPM_SCREEN_MAX_H;
+
+    size_t need = EPM_SCREEN_HDR_SIZE + (size_t)max_w * (size_t)max_h * 2U;
+    if (r->frame_buf_cap < need) {
+        uint8_t *nb = (uint8_t *)realloc(r->frame_buf, need);
+        if (!nb) {
+            send_error(r, req_id, "oom");
+            return;
+        }
+        r->frame_buf = nb;
+        r->frame_buf_cap = need;
+    }
+
+    uint32_t out_w = 0, out_h = 0;
+    int rc = -1;
+    if (r->frame_fn) {
+        rc = r->frame_fn(r->frame_ctx,
+                         r->frame_buf + EPM_SCREEN_HDR_SIZE,
+                         r->frame_buf_cap - EPM_SCREEN_HDR_SIZE,
+                         max_w, max_h, &out_w, &out_h);
+    }
+#ifndef EPASS_HOST_TEST
+    else {
+        rc = screenshot_capture_rgb565_scaled(r->frame_buf + EPM_SCREEN_HDR_SIZE,
+                                              r->frame_buf_cap - EPM_SCREEN_HDR_SIZE,
+                                              max_w, max_h, &out_w, &out_h);
+    }
+#endif
+    if (rc != 0 || out_w == 0U || out_h == 0U ||
+        out_w > max_w || out_h > max_h ||
+        (size_t)out_w * (size_t)out_h * 2U > r->frame_buf_cap - EPM_SCREEN_HDR_SIZE) {
+        send_error(r, req_id, "screen_frame capture failed");
+        return;
+    }
+
+    uint32_t seq = ++r->frame_seq;
+    wr_le16(r->frame_buf + 0, (uint16_t)out_w);
+    wr_le16(r->frame_buf + 2, (uint16_t)out_h);
+    wr_le16(r->frame_buf + 4, EPM_SCREEN_FMT_RGB565);
+    wr_le16(r->frame_buf + 6, 0U);
+    wr_le32(r->frame_buf + 8, seq);
+
+    uint32_t total_payload = (uint32_t)(EPM_SCREEN_HDR_SIZE + (size_t)out_w * (size_t)out_h * 2U);
+    /* Pure in-RAM read-only frame capture: never touch storage mutation / dirty_cb! */
+    (void)send_frame(r, EPM_MSG_SCREEN_FRAME, req_id, r->frame_buf, total_payload);
+}
+
 static void dispatch_frame(epm_responder_t *r, uint16_t type, uint32_t req_id,
                            const uint8_t *payload, uint32_t plen)
 {
     switch ((epm_msg_type_t)type) {
     case EPM_MSG_HELLO:          handle_hello(r, req_id); break;
     case EPM_MSG_DEVINFO:        handle_devinfo(r, req_id); break;
+    case EPM_MSG_SCREEN_FRAME:   handle_screen_frame(r, req_id, payload, plen); break;
     case EPM_MSG_FILE_LIST:      handle_file_list(r, req_id, payload, plen); break;
     case EPM_MSG_FILE_STAT:      handle_file_stat(r, req_id, payload, plen); break;
     case EPM_MSG_FILE_GET:       handle_file_get(r, req_id, payload, plen); break;
@@ -1181,6 +1317,14 @@ void epm_responder_reset(epm_responder_t *r)
     rx_maybe_shrink(r);
 }
 
+void epm_responder_set_screen_frame_cb(epm_responder_t *r,
+                                       epm_screen_frame_fn_t fn, void *ctx)
+{
+    if (!r) return;
+    r->frame_fn = fn;
+    r->frame_ctx = ctx;
+}
+
 void epm_responder_deinit(epm_responder_t *r)
 {
     if (!r) return;
@@ -1188,6 +1332,9 @@ void epm_responder_deinit(epm_responder_t *r)
     free(r->rx_buf);
     r->rx_buf = NULL;
     r->rx_cap = 0U;
+    free(r->frame_buf);
+    r->frame_buf = NULL;
+    r->frame_buf_cap = 0U;
 }
 
 bool epm_responder_has_active_upload(const epm_responder_t *r)
@@ -1195,6 +1342,19 @@ bool epm_responder_has_active_upload(const epm_responder_t *r)
     if (!r) return false;
     for (size_t i = 0; i < EPM_MAX_UPLOAD_SESS; i++) {
         if (r->uploads[i].used) return true;
+    }
+    return false;
+}
+
+bool epm_responder_is_busy(const epm_responder_t *r)
+{
+    if (!r) return false;
+    if (r->busy || epm_responder_has_active_upload(r)) return true;
+    if (r->last_mut_ms > 0ULL && r->now_ms_fn) {
+        uint64_t now = r->now_ms_fn(r->now_ms_ctx);
+        if (now >= r->last_mut_ms && (now - r->last_mut_ms) < EPM_MUT_QUIET_MS) {
+            return true;
+        }
     }
     return false;
 }
@@ -1262,7 +1422,9 @@ void epm_responder_on_rx(epm_responder_t *r, const uint8_t *data, uint32_t len)
         }
 
         /* Zero-copy dispatch: avoids doubling peak heap usage on large upload chunks */
+        r->busy = true;
         dispatch_frame(r, type, req_id, (plen > 0U) ? payload : NULL, plen);
+        r->busy = false;
 
         if (r->rx_size > total) {
             memmove(r->rx_buf, r->rx_buf + total, r->rx_size - total);
@@ -1409,12 +1571,34 @@ static int fatfs_mkdir_path(void *sctx, const char *norm_rel, bool parents)
     return -1;
 }
 
+static FRESULT fatfs_unlink_with_retry(const char *fpath)
+{
+    FRESULT fr = f_unlink(fpath);
+    for (int attempt = 0; attempt < 2 && (fr == FR_LOCKED || fr == FR_DENIED); attempt++) {
+        epass_storage_will_modify_path(fpath);
+        vTaskDelay(pdMS_TO_TICKS(40));
+        fr = f_unlink(fpath);
+    }
+    if (fr != FR_OK) {
+        s_last_delete_fr = fr;
+    }
+    return fr;
+}
+
 static int fatfs_delete_recursive(const char *fpath, int depth)
 {
-    if (depth > 8) return -1;
+    if (depth > 8) {
+        s_last_delete_fr = FR_TOO_MANY_OPEN_FILES;
+        return -1;
+    }
     FILINFO *fno = (FILINFO *)malloc(sizeof(FILINFO));
-    if (!fno) return -1;
-    if (f_stat(fpath, fno) != FR_OK) {
+    if (!fno) {
+        s_last_delete_fr = FR_NOT_ENOUGH_CORE;
+        return -1;
+    }
+    FRESULT sfr = f_stat(fpath, fno);
+    if (sfr != FR_OK) {
+        s_last_delete_fr = sfr;
         free(fno);
         return -1;
     }
@@ -1422,14 +1606,19 @@ static int fatfs_delete_recursive(const char *fpath, int depth)
     free(fno);
 
     if (!is_dir) {
-        return (f_unlink(fpath) == FR_OK) ? 0 : -1;
+        return (fatfs_unlink_with_retry(fpath) == FR_OK) ? 0 : -1;
     }
 
     DIR dir;
-    if (f_opendir(&dir, fpath) != FR_OK) return -1;
+    FRESULT dfr = f_opendir(&dir, fpath);
+    if (dfr != FR_OK) {
+        s_last_delete_fr = dfr;
+        return -1;
+    }
     FILINFO *ent = (FILINFO *)malloc(sizeof(FILINFO));
     char *child = (char *)malloc(EPM_MAX_PATH_LEN + 16);
     if (!ent || !child) {
+        s_last_delete_fr = FR_NOT_ENOUGH_CORE;
         free(ent);
         free(child);
         f_closedir(&dir);
@@ -1449,15 +1638,19 @@ static int fatfs_delete_recursive(const char *fpath, int depth)
     free(child);
     f_closedir(&dir);
     if (rc != 0) return -1;
-    return (f_unlink(fpath) == FR_OK) ? 0 : -1;
+    return (fatfs_unlink_with_retry(fpath) == FR_OK) ? 0 : -1;
 }
 
 static int fatfs_delete_path(void *sctx, const char *norm_rel)
 {
     (void)sctx;
+    s_last_delete_fr = FR_OK;
     char fpath[EPM_MAX_PATH_LEN + 8];
     bool is_sd = false;
-    if (!fatfs_map_path(norm_rel, fpath, sizeof(fpath), &is_sd)) return -1;
+    if (!fatfs_map_path(norm_rel, fpath, sizeof(fpath), &is_sd)) {
+        s_last_delete_fr = FR_NOT_READY;
+        return -1;
+    }
     epass_storage_will_modify_path(fpath);
     int rc = fatfs_delete_recursive(fpath, 0);
     if (rc == 0) {
@@ -1476,13 +1669,17 @@ static int fatfs_rename_path(void *sctx, const char *from_rel, const char *to_re
         !fatfs_map_path(to_rel,   dst, sizeof(dst), &s2) || s1 != s2) {
         return -1;
     }
-    epass_storage_will_modify_path(src);
+    size_t slen = strlen(src);
+    bool is_part = (slen > 5U && strcmp(src + slen - 5U, ".part") == 0);
+    if (!is_part) {
+        epass_storage_will_modify_path(src);
+    }
     /* FatFs f_rename fails if dst exists; unlink existing file first to match POSIX rename() */
     FILINFO *fno = (FILINFO *)malloc(sizeof(FILINFO));
     if (fno) {
         if (f_stat(dst, fno) == FR_OK && (fno->fattrib & AM_DIR) == 0) {
             epass_storage_will_modify_path(dst);
-            (void)f_unlink(dst);
+            (void)fatfs_unlink_with_retry(dst);
         }
         free(fno);
     }

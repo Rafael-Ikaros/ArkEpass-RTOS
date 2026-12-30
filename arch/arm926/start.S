@@ -105,26 +105,37 @@ halt_loop:
     mcr     p15, 0, r0, c7, c0, 4   /* ARM926EJ-S Wait For Interrupt */
     b       halt_loop
 
-/* Exception fault stubs: save fault type & LR/SPSR and dump over UART0 */
+/* Exception fault stubs: preserve r0-r12, task SP/LR, exc LR/SPSR/DFSR/FAR and dump over UART0 */
 und_handler:
+    stmfd   sp!, {r0-r12}
     mov     r0, #1
     b       fault_common
 pabt_handler:
+    stmfd   sp!, {r0-r12}
     mov     r0, #2
     b       fault_common
 dabt_handler:
+    stmfd   sp!, {r0-r12}
     mov     r0, #3
     b       fault_common
 reserved_handler:
+    stmfd   sp!, {r0-r12}
     mov     r0, #4
     b       fault_common
 fiq_handler:
+    stmfd   sp!, {r0-r12}
     mov     r0, #5
 fault_common:
+    /* Capture interrupted USR/SYS task SP & LR without switching processor mode */
+    stmfd   sp, {sp, lr}^
+    nop
+    sub     sp, sp, #8
     mov     r1, lr
     mrs     r2, spsr
     mrc     p15, 0, r3, c5, c0, 0   /* DFSR */
     mrc     p15, 0, r4, c6, c0, 0   /* FAR */
-    push    {r4}
+    stmfd   sp!, {r1-r4}
+    mov     r1, sp                  /* r1 = const uint32_t regs[19] */
+    bic     sp, sp, #7              /* Guarantee 8-byte ARM EABI stack alignment */
     bl      bsp_fault_dump_c
     b       halt_loop

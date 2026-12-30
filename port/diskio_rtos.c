@@ -220,6 +220,10 @@ DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff)
             if (s_nand_dev->ops.read_only) {
                 return RES_WRPRT;
             }
+            /* Bound synchronous TRIM to avoid blocking NAND mutex for seconds on huge files */
+            if (!range || range[1] < range[0] || (range[1] - range[0]) >= 32U) {
+                return RES_OK;
+            }
             nand_dhara_lock();
             DRESULT res = RES_OK;
             for (LBA_t s = range[0]; s <= range[1]; s++) {

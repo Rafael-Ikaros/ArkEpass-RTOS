@@ -1421,10 +1421,11 @@ static void layer_program_addr_and_geom(int layer)
     }
 
     int32_t hw_y = s_yflip ? ((int32_t)s_panel_h - ls->y - (int32_t)ls->h) : ls->y;
+    int32_t lw = (int32_t)(ls->pitch_bytes * 8U);
+
+    taskENTER_CRITICAL();
     REG32(DEBE_LAYSIZE(layer)) = ((ls->h - 1U) << 16) | (ls->w - 1U);
     REG32(DEBE_LAYCOOR(layer)) = (((uint32_t)hw_y & 0xFFFFU) << 16) | ((uint32_t)ls->x & 0xFFFFU);
-
-    int32_t lw = (int32_t)(ls->pitch_bytes * 8U);
     REG32(DEBE_LAYLINEWIDTH(layer)) = s_yflip ? (uint32_t)(-lw) : (uint32_t)lw;
 
     if (ls->dma_buf != NULL) {
@@ -1442,6 +1443,7 @@ static void layer_program_addr_and_geom(int layer)
         h4 |= (hi & 0xFUL) << (layer * 8);
         REG32(DEBE_LAYFB_H4ADD) = h4;
     }
+    taskEXIT_CRITICAL();
 }
 
 void bsp_disp_set_yflip(bool enable)
@@ -1503,8 +1505,10 @@ void bsp_disp_layer_config(int layer, int zpos, disp_pixfmt_t fmt,
     if (use_global_alpha) {
         att0 |= ((uint32_t)global_alpha << 24) | BIT(0);
     }
+    taskENTER_CRITICAL();
     REG32(DEBE_ATTCTL0(layer)) = att0;
     REG32(DEBE_ATTCTL1(layer)) = ((uint32_t)fmt & 0x0FU) << 8;
+    taskEXIT_CRITICAL();
 }
 
 void bsp_disp_layer_set_addr(int layer, const void *dma_buf)
@@ -1522,11 +1526,13 @@ void bsp_disp_layer_set_addr(int layer, const void *dma_buf)
     uint32_t lo = rel << 3;
     uint32_t hi = rel >> 29;
 
+    taskENTER_CRITICAL();
     REG32(DEBE_LAYFB_L32ADD(layer)) = lo;
     uint32_t h4 = REG32(DEBE_LAYFB_H4ADD);
     h4 &= ~(0xFUL << (layer * 8));
     h4 |= (hi & 0xFUL) << (layer * 8);
     REG32(DEBE_LAYFB_H4ADD) = h4;
+    taskEXIT_CRITICAL();
 }
 
 void bsp_disp_layer_set_pos(int layer, int32_t x, int32_t y)
@@ -1534,12 +1540,14 @@ void bsp_disp_layer_set_pos(int layer, int32_t x, int32_t y)
     if (layer < 0 || layer > 3) {
         return;
     }
+    taskENTER_CRITICAL();
     s_layers[layer].x = x;
     s_layers[layer].y = y;
     int32_t hw_y = (s_yflip && s_layers[layer].h > 0U)
         ? ((int32_t)s_panel_h - y - (int32_t)s_layers[layer].h) : y;
     REG32(DEBE_LAYCOOR(layer)) =
         (((uint32_t)hw_y & 0xFFFFU) << 16) | ((uint32_t)x & 0xFFFFU);
+    taskEXIT_CRITICAL();
 }
 
 void bsp_disp_layer_set_alpha(int layer, uint8_t alpha)
@@ -1547,6 +1555,7 @@ void bsp_disp_layer_set_alpha(int layer, uint8_t alpha)
     if (layer < 0 || layer > 3) {
         return;
     }
+    taskENTER_CRITICAL();
     s_layers[layer].global_alpha = alpha;
     s_layers[layer].use_global_alpha = (alpha < 255U);
     uint32_t att0 = REG32(DEBE_ATTCTL0(layer));
@@ -1555,6 +1564,7 @@ void bsp_disp_layer_set_alpha(int layer, uint8_t alpha)
         att0 |= ((uint32_t)alpha << 24) | BIT(0);
     }
     REG32(DEBE_ATTCTL0(layer)) = att0;
+    taskEXIT_CRITICAL();
 }
 
 void bsp_disp_layer_enable(int layer, bool enable)
@@ -1665,7 +1675,9 @@ void bsp_disp_hwc_battery_get(bool *enabled, int *percent, bool *charging,
 
 void bsp_disp_commit(void)
 {
+    taskENTER_CRITICAL();
     REG32(DEBE_REGBUFFCTL) = BIT(1) | BIT(0);
+    taskEXIT_CRITICAL();
 }
 
 bool bsp_disp_wait_vsync(uint32_t timeout_ms)
@@ -2100,12 +2112,12 @@ int bsp_disp_video_set_fb_crop(uint32_t buf_w, uint32_t buf_h,
     bool debe_l0_active = ((REG32(DEBE_MODCTL) & BIT(8)) != 0U);
     if (geom_changed || pos_changed || !debe_l0_active) {
         /* Bind DEBE Layer 0 to DEFE output: zpos=0, LAY_VDOEN=BIT(1), XRGB8888 (9<<8) */
+        taskENTER_CRITICAL();
         REG32(DEBE_ATTCTL0(0)) = (0UL << 10) | BIT(1);
         REG32(DEBE_ATTCTL1(0)) = (9UL << 8);
-        taskENTER_CRITICAL();
         REG32(DEBE_MODCTL) |= BIT(8);
-        taskEXIT_CRITICAL();
         REG32(DEBE_REGBUFFCTL) = BIT(1) | BIT(0);
+        taskEXIT_CRITICAL();
     }
     return 0;
 }

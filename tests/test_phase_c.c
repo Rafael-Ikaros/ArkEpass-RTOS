@@ -138,6 +138,33 @@ static void test_screenshot_compositor(void)
     assert(row[4 * 3 + 0] == 0 && row[4 * 3 + 1] == 255 && row[4 * 3 + 2] == 0);
     assert(row[5 * 3 + 0] == 0 && row[5 * 3 + 1] == 0 && row[5 * 3 + 2] == 0);
 
+    /* Scaled aspect-fit dimensions: 360x640 -> 180x320, 800x1280 -> 200x320 */
+    uint32_t dw = 0, dh = 0;
+    screenshot_calc_scaled_dims(360U, 640U, 180U, 320U, &dw, &dh);
+    assert(dw == 180U && dh == 320U);
+    screenshot_calc_scaled_dims(800U, 1280U, 200U, 320U, &dw, &dh);
+    assert(dw == 200U && dh == 320U);
+    screenshot_calc_scaled_dims(160U, 200U, 240U, 360U, &dw, &dh);
+    assert(dw == 160U && dh == 200U);
+
+    /* Pure in-RAM downsampled RGB565 LE compositor (16x16 -> 8x8, step=2) */
+    uint8_t row565[8 * 2];
+    memset(row565, 0, sizeof(row565));
+    screenshot_composite_row_rgb565_scaled(&sc, 16U, 16U, 0U, 8U, 8U, row565);
+    /* dx=0 -> sx=0 (50% red: R~128, G=0, B=0 -> RGB565 R5=16 -> 0x8000) */
+    uint16_t p0 = (uint16_t)(row565[0] | ((uint16_t)row565[1] << 8));
+    assert((p0 >> 11) >= 15U && (p0 >> 11) <= 17U);
+    assert(((p0 >> 5) & 0x3FU) == 0U && (p0 & 0x1FU) == 0U);
+    /* dx=1 -> sx=2 (opaque blue UI: R=0, G=0, B=255 -> 0x001F LE) */
+    uint16_t p1 = (uint16_t)(row565[2] | ((uint16_t)row565[3] << 8));
+    assert(p1 == 0x001FU);
+
+    /* Verify RGB565 LE byte order for pure green (0x07E0 -> lo=0xE0, hi=0x07) */
+    memset(row565, 0, sizeof(row565));
+    screenshot_composite_row_rgb565_scaled(&sc2, 16U, 16U, 0U, 8U, 8U, row565);
+    /* dx=1 -> sx=2 (inside sc2 overlay x=1..4 -> pure green 0x07E0) */
+    assert(row565[2] == 0xE0U && row565[3] == 0x07U);
+
     printf("[PASS] test_screenshot_compositor\n");
 }
 

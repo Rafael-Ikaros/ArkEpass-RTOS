@@ -12,6 +12,8 @@
 #include "vfs_storage.h"
 
 #define KEY_QUEUE_CAP 16U
+#define KEY_REPEAT_INITIAL_MS  380U
+#define KEY_REPEAT_INTERVAL_MS 110U
 
 typedef struct {
     uint32_t key;
@@ -22,8 +24,18 @@ static lv_indev_t *s_indev = NULL;
 static volatile bool s_muted = false;
 static volatile bool s_wait_release = false;
 static epass_key_t s_prev_hw = EPASS_KEY_NONE;
+static bool s_repeat_active = false;
+static bool s_repeat_fired = false;
+static TickType_t s_repeat_tick = 0;
 static uint32_t s_last_lv_key = 0;
 static lv_indev_state_t s_last_lv_state = LV_INDEV_STATE_RELEASED;
+
+static void reset_key_repeat(void)
+{
+    s_repeat_active = false;
+    s_repeat_fired = false;
+    s_repeat_tick = 0;
+}
 
 static key_evt_t s_q[KEY_QUEUE_CAP];
 static volatile uint32_t s_q_head = 0;
@@ -71,6 +83,7 @@ void key_rtos_mute(bool muted)
     taskENTER_CRITICAL();
     s_muted = muted;
     s_q_head = s_q_tail = 0;
+    reset_key_repeat();
     if (!muted) {
         /* Wait until the user physically releases any key held while exiting a native app
          * (e.g. KEY3 on Quick Start "开始使用通行证") so it never leaks into SCREEN_SPINNER. */
@@ -144,6 +157,7 @@ static void key_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
     static TickType_t s_pwr_down_tick = 0;
 
     if (s_wait_release) {
+        reset_key_repeat();
         if (hw == EPASS_KEY_NONE && raw_hw == EPASS_KEY_NONE) {
             s_wait_release = false;
             s_prev_hw = EPASS_KEY_NONE;
@@ -159,11 +173,13 @@ static void key_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
     }
 
     if (s_pwr_wait_idle && !s_pwr_down) {
+        reset_key_repeat();
         if (hw == EPASS_KEY_NONE && raw_hw == EPASS_KEY_NONE) {
             s_pwr_wait_idle = false;
             s_prev_hw = EPASS_KEY_NONE;
         }
     } else if (hw != s_prev_hw) {
+        reset_key_repeat();
         if (s_prev_hw == EPASS_KEY_0) {
             if (s_pwr_down && !s_pwr_long_fired) {
                 q_push(EPASS_LV_KEY_PWR_SHORT, true);
@@ -194,6 +210,11 @@ static void key_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
                 if (newk != 0) {
                     q_push(newk, true);
                 }
+                if (hw == EPASS_KEY_1 || hw == EPASS_KEY_2) {
+                    s_repeat_active = true;
+                    s_repeat_fired = false;
+                    s_repeat_tick = now_tick;
+                }
             }
             s_prev_hw = hw;
         }
@@ -202,6 +223,24 @@ static void key_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
         s_pwr_long_fired = true;
         q_push(EPASS_LV_KEY_PWR_LONG, true);
         q_push(EPASS_LV_KEY_PWR_LONG, false);
+    } else if (s_repeat_active && !s_muted && !s_pwr_wait_idle &&
+               (hw == EPASS_KEY_1 || hw == EPASS_KEY_2)) {
+        if (screens_current() == SCREEN_SPINNER) {
+            /* Disable hold-to-repeat on standby playback screen to avoid rapid operator switching */
+            reset_key_repeat();
+        } else {
+            TickType_t delay = s_repeat_fired
+                ? pdMS_TO_TICKS(KEY_REPEAT_INTERVAL_MS)
+                : pdMS_TO_TICKS(KEY_REPEAT_INITIAL_MS);
+            if ((now_tick - s_repeat_tick) >= delay) {
+                uint32_t rep_key = map_hw_key(hw);
+                if (rep_key != 0) {
+                    q_push(rep_key, true);
+                }
+                s_repeat_fired = true;
+                s_repeat_tick = now_tick;
+            }
+        }
     }
 
     /* Optional CardKB (I2C 0x5F) polling every ~50ms when present */
@@ -223,6 +262,7 @@ static void key_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
     }
 
     if (s_muted) {
+        reset_key_repeat();
         key_evt_t dummy;
         while (q_pop(&dummy)) {
         }
@@ -300,6 +340,7 @@ void key_rtos_init(void)
         return;
     }
     s_prev_hw = EPASS_KEY_NONE;
+    reset_key_repeat();
     s_last_lv_key = 0;
     s_last_lv_state = LV_INDEV_STATE_RELEASED;
     s_muted = false;

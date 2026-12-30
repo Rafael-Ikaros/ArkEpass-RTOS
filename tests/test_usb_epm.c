@@ -183,7 +183,7 @@ static void mock_unlink(void *sctx, const char *norm_rel) { (void)mock_delete_pa
  * ============================================================================ */
 
 typedef struct {
-    uint8_t buf[131072];
+    uint8_t buf[200000];
     size_t  len;
     int     dirty_count;
 } tx_cap_t;
@@ -206,6 +206,34 @@ static int mock_exec(void *ctx, const char *cmd, char *out_buf, size_t out_cap, 
 {
     (void)ctx;
     *out_len = (size_t)snprintf(out_buf, out_cap, "EXEC:%s\n", cmd);
+    return 0;
+}
+
+typedef struct {
+    uint32_t last_max_w;
+    uint32_t last_max_h;
+    int      call_count;
+} mock_screen_ctx_t;
+
+static int mock_screen_capture(void *ctx, uint8_t *out_buf, size_t out_cap,
+                               uint32_t max_w, uint32_t max_h,
+                               uint32_t *out_w, uint32_t *out_h)
+{
+    mock_screen_ctx_t *mc = (mock_screen_ctx_t *)ctx;
+    mc->last_max_w = max_w;
+    mc->last_max_h = max_h;
+    mc->call_count++;
+    uint32_t w = (max_w < 32U) ? max_w : 32U;
+    uint32_t h = (max_h < 48U) ? max_h : 48U;
+    size_t need = (size_t)w * (size_t)h * 2U;
+    if (need > out_cap) return -1;
+    for (uint32_t i = 0; i < w * h; i++) {
+        uint16_t px = (uint16_t)(0xF800U ^ (i & 0x1FU)); /* deterministic RGB565 LE pattern */
+        out_buf[i * 2U + 0U] = (uint8_t)(px & 0xFFU);
+        out_buf[i * 2U + 1U] = (uint8_t)((px >> 8) & 0xFFU);
+    }
+    *out_w = w;
+    *out_h = h;
     return 0;
 }
 
@@ -496,6 +524,45 @@ int main(void)
         assert(plen == data_len);
         assert(memcmp(pl, big_frame + EPM_HEADER_SIZE + 4U, data_len) == 0);
         free(big_frame);
+    }
+
+    /* 10. EPM_MSG_SCREEN_FRAME (31): binary header, RGB565 LE payload, clamp & zero storage mutation */
+    {
+        mock_screen_ctx_t msc;
+        memset(&msc, 0, sizeof(msc));
+        epm_responder_set_screen_frame_cb(&resp, mock_screen_capture, &msc);
+
+        int dirty_before = cap.dirty_count;
+        uint64_t mut_before = resp.last_mut_ms;
+        g_now_ms += 10000ULL;
+
+        /* 10a. Empty payload -> default max_w=180, max_h=320 */
+        cap.len = 0;
+        feed_frame_chunked(&resp, EPM_MSG_SCREEN_FRAME, 300, NULL, 0, 64);
+        expect_frame(&cap, EPM_MSG_SCREEN_FRAME, 300, &pl, &plen);
+        assert(msc.call_count == 1 && msc.last_max_w == 180U && msc.last_max_h == 320U);
+        assert(rd_le16(pl + 0) == 32U);
+        assert(rd_le16(pl + 2) == 48U);
+        assert(rd_le16(pl + 4) == 1U); /* RGB565_LE */
+        assert(rd_le16(pl + 6) == 0U); /* flags */
+        assert(rd_le32(pl + 8) == 1U); /* seq = 1 */
+        assert(plen == 12U + 32U * 48U * 2U);
+        assert(pl[12] == 0x00U && pl[13] == 0xF8U); /* pixel 0 = 0xF800 LE */
+        /* Must NOT trigger dirty_cb or storage mutation timestamp */
+        assert(cap.dirty_count == dirty_before);
+        assert(resp.last_mut_ms == mut_before);
+
+        /* 10b. KV payload with oversized dims -> clamped to 240x360, seq increments to 2 */
+        const char *sf_k[] = { "max_w", "max_h" };
+        const char *sf_v[] = { "999", "999" };
+        kvl = build_kv(kvbuf, 2, sf_k, sf_v);
+        cap.len = 0;
+        feed_frame_chunked(&resp, EPM_MSG_SCREEN_FRAME, 301, kvbuf, (uint32_t)kvl, 64);
+        expect_frame(&cap, EPM_MSG_SCREEN_FRAME, 301, &pl, &plen);
+        assert(msc.call_count == 2 && msc.last_max_w == 240U && msc.last_max_h == 360U);
+        assert(rd_le32(pl + 8) == 2U); /* seq = 2 */
+        assert(cap.dirty_count == dirty_before);
+        assert(resp.last_mut_ms == mut_before);
     }
 
     epm_responder_deinit(&resp);

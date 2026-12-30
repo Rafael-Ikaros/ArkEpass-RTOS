@@ -966,6 +966,7 @@ static bool show_elements(overlay_t* overlay, olopinfo_params_t* params, bool ha
 
     // 先把图层挪到屏外再直绘单 buffer，绘制过程不可见
     if(!handoff){
+        layer_animation_invalidate(overlay->layer_animation, DRM_WARPPER_LAYER_OVERLAY);
         drm_warpper_set_layer_alpha(overlay->drm_warpper, DRM_WARPPER_LAYER_OVERLAY, 255);
         drm_warpper_set_layer_coord(overlay->drm_warpper, DRM_WARPPER_LAYER_OVERLAY, 0, OVERLAY_HEIGHT);
     }
@@ -1068,6 +1069,12 @@ typedef struct {
     unsigned exit_generation;
     pass_card_t card;
     int name_w, staff_w, code_length;
+    char name_main[64];
+    char name_epithet[64];
+    const lv_font_t *name_main_font, *name_epithet_font;
+    int name_main_px, name_epithet_px;
+    int name_main_w, name_epithet_w, name_gap;
+    int name_main_dy, name_epithet_dy;
     uint32_t accent;
     ark_pixel_t ramp[C8PAL_THEME_RAMP_LEVELS + 1];
     // 竖排字和条码需要旋转，按干员缓存，避免在定时器每次唤醒时重新排版。
@@ -1141,6 +1148,180 @@ static int ark_text_width(const char *text, const lv_font_t *font){
     return LV_MIN(ARK_W, width);
 }
 
+static char ark_ascii_upper(char c){
+    return (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
+}
+
+static void ark_copy_trimmed(char *dst, size_t dst_sz, const char *src, size_t len){
+    if(!dst || dst_sz == 0) return;
+    while(len > 0 && (*src == ' ' || *src == '\t')){ src++; len--; }
+    while(len > 0 && (src[len - 1] == ' ' || src[len - 1] == '\t')){ len--; }
+    if(len >= dst_sz) len = dst_sz - 1;
+    if(len > 0) memcpy(dst, src, len);
+    dst[len] = '\0';
+}
+
+bool ark_split_alter_name(const char *full, char *main_out, size_t main_sz,
+                          char *epithet_out, size_t epithet_sz){
+    if(main_out && main_sz > 0) main_out[0] = '\0';
+    if(epithet_out && epithet_sz > 0) epithet_out[0] = '\0';
+    if(!full) return false;
+
+    const char *start = full;
+    size_t len = strlen(full);
+    while(len > 0 && (*start == ' ' || *start == '\t')){ start++; len--; }
+    while(len > 0 && (start[len - 1] == ' ' || start[len - 1] == '\t')){ len--; }
+    if(len == 0) return false;
+
+    /* 1. Explicit '|' delimiter, e.g. "LAPPLAND|THE DECADENZA" */
+    const char *bar = memchr(start, '|', len);
+    if(bar){
+        size_t left_len = (size_t)(bar - start);
+        size_t right_len = len - left_len - 1;
+        char tmp_main[64], tmp_ep[64];
+        ark_copy_trimmed(tmp_main, sizeof(tmp_main), start, left_len);
+        ark_copy_trimmed(tmp_ep, sizeof(tmp_ep), bar + 1, right_len);
+        if(tmp_main[0] && tmp_ep[0]){
+            ark_copy_trimmed(main_out, main_sz, tmp_main, strlen(tmp_main));
+            ark_copy_trimmed(epithet_out, epithet_sz, tmp_ep, strlen(tmp_ep));
+            return true;
+        }
+    }
+
+    /* 2. Case-insensitive " THE " starting at index >= 1 */
+    if(len >= 7){
+        for(size_t i = 1; i + 5 <= len; ++i){
+            if(start[i] == ' ' &&
+               ark_ascii_upper(start[i + 1]) == 'T' &&
+               ark_ascii_upper(start[i + 2]) == 'H' &&
+               ark_ascii_upper(start[i + 3]) == 'E' &&
+               start[i + 4] == ' '){
+                char tmp_main[64], tmp_ep[64];
+                ark_copy_trimmed(tmp_main, sizeof(tmp_main), start, i);
+                ark_copy_trimmed(tmp_ep, sizeof(tmp_ep), start + i + 1, len - (i + 1));
+                if(tmp_main[0] && tmp_ep[0]){
+                    ark_copy_trimmed(main_out, main_sz, tmp_main, strlen(tmp_main));
+                    ark_copy_trimmed(epithet_out, epithet_sz, tmp_ep, strlen(tmp_ep));
+                    return true;
+                }
+            }
+        }
+    }
+
+    ark_copy_trimmed(main_out, main_sz, start, len);
+    return false;
+}
+
+static void ark_prepare_name(pass_scan_t *a, const char *full_name){
+    a->name_main[0] = '\0';
+    a->name_epithet[0] = '\0';
+    a->name_main_font = NULL;
+    a->name_epithet_font = NULL;
+    a->name_main_px = 40;
+    a->name_epithet_px = 0;
+    a->name_main_w = 0;
+    a->name_epithet_w = 0;
+    a->name_gap = 0;
+    a->name_main_dy = 0;
+    a->name_epithet_dy = 0;
+    a->name_w = 0;
+
+    if(!full_name || !full_name[0]) return;
+
+    const int max_w = ARK_W - S(4);
+    const lv_font_t *ref_font = font_get(FONT_DISPLAY, 40);
+    const int ref_base = (int)ref_font->line_height - (int)ref_font->base_line;
+
+    bool is_alter = ark_split_alter_name(full_name, a->name_main, sizeof(a->name_main),
+                                         a->name_epithet, sizeof(a->name_epithet));
+    if(!a->name_main[0]) return;
+
+    if(is_alter){
+        static const int ep_sizes[]   = {24, 22, 20, 18, 16, 14};
+        static const int main_sizes[] = {40, 36, 32, 28, 24};
+        const int gap = S(6);
+        int chosen_main_px = 40;
+        int chosen_ep_px = 24;
+        int chosen_main_w = 0;
+        int chosen_ep_w = 0;
+        bool fitted = false;
+
+        /* First keep main at 40px and shrink epithet 24 -> 14 */
+        const lv_font_t *f_main40 = font_get(FONT_DISPLAY, 40);
+        int mw40 = fbdraw_text_width(a->name_main, f_main40, 0);
+        for(size_t ei = 0; ei < sizeof(ep_sizes) / sizeof(ep_sizes[0]); ++ei){
+            int epx = ep_sizes[ei];
+            const lv_font_t *f_ep = font_get(FONT_DISPLAY, epx);
+            int ew = fbdraw_text_width(a->name_epithet, f_ep, 0);
+            chosen_main_px = 40;
+            chosen_ep_px = epx;
+            chosen_main_w = mw40;
+            chosen_ep_w = ew;
+            if(mw40 + gap + ew + S(3) <= max_w){
+                fitted = true;
+                break;
+            }
+        }
+
+        /* If still too wide, shrink main 36 -> 24 with epithet at 14px */
+        if(!fitted){
+            const lv_font_t *f_ep14 = font_get(FONT_DISPLAY, 14);
+            int ew14 = fbdraw_text_width(a->name_epithet, f_ep14, 0);
+            for(size_t mi = 1; mi < sizeof(main_sizes) / sizeof(main_sizes[0]); ++mi){
+                int mpx = main_sizes[mi];
+                const lv_font_t *f_main = font_get(FONT_DISPLAY, mpx);
+                int mw = fbdraw_text_width(a->name_main, f_main, 0);
+                chosen_main_px = mpx;
+                chosen_ep_px = 14;
+                chosen_main_w = mw;
+                chosen_ep_w = ew14;
+                if(mw + gap + ew14 + S(3) <= max_w){
+                    break;
+                }
+            }
+        }
+
+        const lv_font_t *f_main = font_get(FONT_DISPLAY, chosen_main_px);
+        const lv_font_t *f_ep   = font_get(FONT_DISPLAY, chosen_ep_px);
+        int main_base = (int)f_main->line_height - (int)f_main->base_line;
+        int ep_base   = (int)f_ep->line_height - (int)f_ep->base_line;
+
+        a->name_main_font    = f_main;
+        a->name_epithet_font = f_ep;
+        a->name_main_px      = chosen_main_px;
+        a->name_epithet_px   = chosen_ep_px;
+        a->name_main_w     = chosen_main_w;
+        a->name_epithet_w  = chosen_ep_w;
+        a->name_gap        = gap;
+        /* Bottom-baseline alignment: anchor both main and epithet to the 40px baseline */
+        a->name_main_dy    = LV_MAX(0, ref_base - main_base);
+        a->name_epithet_dy = LV_MAX(0, ref_base - ep_base);
+        a->name_w          = LV_MIN(ARK_W, chosen_main_w + gap + chosen_ep_w + S(3));
+    }else{
+        static const int normal_sizes[] = {40, 36, 32, 28, 24, 20, 16};
+        int chosen_px = 40;
+        int chosen_w = 0;
+        for(size_t i = 0; i < sizeof(normal_sizes) / sizeof(normal_sizes[0]); ++i){
+            int px = normal_sizes[i];
+            const lv_font_t *f = font_get(FONT_DISPLAY, px);
+            int w = fbdraw_text_width(a->name_main, f, 0);
+            chosen_px = px;
+            chosen_w = w;
+            if(w + S(3) <= max_w){
+                break;
+            }
+        }
+        const lv_font_t *f_main = font_get(FONT_DISPLAY, chosen_px);
+        int main_base = (int)f_main->line_height - (int)f_main->base_line;
+        a->name_main_font    = f_main;
+        a->name_epithet_font = NULL;
+        a->name_main_px      = chosen_px;
+        a->name_main_w  = chosen_w;
+        a->name_main_dy = LV_MAX(0, ref_base - main_base);
+        a->name_w       = LV_MIN(ARK_W, chosen_w + S(3));
+    }
+}
+
 static void ark_prepare(pass_scan_t *a){
     const olopinfo_params_t *p = a->params;
     fbdraw_fb_t left = ark_surface(a->left, ARK_LEFT_W, ARK_LEFT_H);
@@ -1166,7 +1347,7 @@ static void ark_prepare(pass_scan_t *a){
         fbdraw_rect_t r = {0, 0, ARK_BAR_W, ARK_BAR_H};
         fbdraw_barcode_rot90(&fb, &r, p->barcode_text, font_get(FONT_BODY, 14));
     }
-    if(p->operator_name[0]) a->name_w = ark_text_width(p->operator_name, font_get(FONT_DISPLAY, 40));
+    ark_prepare_name(a, p->operator_name);
     if(p->staff_text[0]) a->staff_w = ark_text_width(p->staff_text, font_get(FONT_BODY, 14));
     a->code_length = lv_text_get_encoded_length(p->operator_code);
     a->accent = 0xff000000u | p->color;
@@ -1315,10 +1496,14 @@ static void ark_rule(fbdraw_fb_t *fb, int y, int phase, uint32_t accent){
     ark_box(fb, end + S(3), y, S(2), S(2), accent);
 }
 
-static void ark_text(fbdraw_fb_t *fb, int y, const char *text, int width, const lv_font_t *font){
+static void ark_text_at(fbdraw_fb_t *fb, int x, int y, const char *text, int width, const lv_font_t *font){
     if(width <= 0 || !text[0]) return;
-    fbdraw_rect_t r = {0, y - ARK_Y, width, ARK_H};
+    fbdraw_rect_t r = {x, y - ARK_Y, width, ARK_H};
     fbdraw_text(fb, &r, text, font, 0xffffffff, 0, 0);
+}
+
+static void ark_text(fbdraw_fb_t *fb, int y, const char *text, int width, const lv_font_t *font){
+    ark_text_at(fb, 0, y, text, width, font);
 }
 
 static void ark_identity(const pass_scan_t *a, fbdraw_fb_t *fb, int ms){
@@ -1326,19 +1511,30 @@ static void ark_identity(const pass_scan_t *a, fbdraw_fb_t *fb, int ms){
     int name = ark_out(ark_phase(ms, ARK_RIGHT_END, 1290));
     if(name && a->name_w){
         int edge = ark_scale(a->name_w + S(12), name) - S(6);
-        ark_text(fb, OVERLAY_ARKNIGHTS_OPNAME_OFFSET_Y, p->operator_name, a->name_w, font_get(FONT_DISPLAY, 40));
+        int base_y = OVERLAY_ARKNIGHTS_OPNAME_OFFSET_Y;
+        const lv_font_t *main_font = a->name_main_font ? a->name_main_font : font_get(FONT_DISPLAY, a->name_main_px);
+        ark_text_at(fb, 0, base_y + a->name_main_dy, a->name_main,
+                    LV_MIN(ARK_W, a->name_main_w + S(3)), main_font);
+        if(a->name_epithet[0]){
+            const lv_font_t *ep_font = a->name_epithet_font ? a->name_epithet_font : font_get(FONT_DISPLAY, a->name_epithet_px);
+            int ep_x = a->name_main_w + a->name_gap;
+            int ep_clip_w = LV_MAX(0, ARK_W - ep_x);
+            ark_text_at(fb, ep_x, base_y + a->name_epithet_dy, a->name_epithet,
+                        ep_clip_w, ep_font);
+        }
         if(name < ARK_ONE){
             for(int y = 0; y < OVERLAY_ARKNIGHTS_UPPERLINE_OFFSET_Y - ARK_Y; ++y){
                 int x = edge + S(6) - y / 4;
-                ark_box(fb, x, y, a->name_w - x, 1, 0);
-                if(x > 0 && x < a->name_w) ark_box(fb, x, y, S(3), 1, a->accent);
+                int cx = LV_MAX(0, x);
+                if(cx < a->name_w) ark_box(fb, cx, y, a->name_w - cx, 1, 0);
+                if(x > 0 && x < a->name_w) ark_box(fb, x, y, LV_MIN(S(3), a->name_w - x), 1, a->accent);
             }
-            int x = a->name_w + S(1) + ark_scale(S(10), ARK_ONE - name);
+            int x = LV_MIN(ARK_W - S(1), a->name_w + S(1) + ark_scale(S(10), ARK_ONE - name));
             int y = OVERLAY_ARKNIGHTS_UPPERLINE_OFFSET_Y - ARK_Y - S(5);
             ark_box(fb, 0, 0, S(9), S(1), a->accent);
             ark_box(fb, 0, 0, S(1), S(8), a->accent);
-            ark_box(fb, x - S(8), y, S(9), S(1), a->accent);
-            ark_box(fb, x, y - S(7), S(1), S(8), a->accent);
+            if(x >= S(8)) ark_box(fb, x - S(8), y, S(9), S(1), a->accent);
+            if(x >= 0 && y >= S(7)) ark_box(fb, x, y - S(7), S(1), S(8), a->accent);
         }
     }
     ark_rule(fb, OVERLAY_ARKNIGHTS_UPPERLINE_OFFSET_Y - ARK_Y, ark_phase(ms, 710, 1390), a->accent);

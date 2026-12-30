@@ -33,6 +33,7 @@ typedef enum {
     EPM_MSG_COMMAND_EXEC       = 20,
     EPM_MSG_COMMAND_RESULT     = 21,
     EPM_MSG_DEVINFO            = 30,
+    EPM_MSG_SCREEN_FRAME       = 31,
 } epm_msg_type_t;
 
 typedef struct {
@@ -53,6 +54,9 @@ typedef void (*epm_dirty_cb_t)(void *ctx);
 typedef uint64_t (*epm_now_ms_fn_t)(void *ctx);
 typedef int (*epm_exec_fn_t)(void *ctx, const char *cmd,
                              char *out_buf, size_t out_cap, size_t *out_len);
+typedef int (*epm_screen_frame_fn_t)(void *ctx, uint8_t *out_buf, size_t out_cap,
+                                     uint32_t max_w, uint32_t max_h,
+                                     uint32_t *out_w, uint32_t *out_h);
 
 typedef void (*epm_list_entry_cb_t)(void *uctx, const char *name, bool is_dir);
 
@@ -100,7 +104,15 @@ typedef struct {
     uint64_t             rx_last_ms;
 
     epm_upload_session_t uploads[EPM_MAX_UPLOAD_SESS];
+    uint64_t             last_mut_ms;
+    volatile bool        busy;
     bool                 dirty;
+
+    epm_screen_frame_fn_t frame_fn;
+    void                 *frame_ctx;
+    uint8_t              *frame_buf;
+    size_t                frame_buf_cap;
+    uint32_t              frame_seq;
 } epm_responder_t;
 
 uint32_t epm_crc32_update(uint32_t crc_state, const uint8_t *data, size_t len);
@@ -115,7 +127,10 @@ void epm_responder_init(epm_responder_t *r,
                         epm_now_ms_fn_t now_ms_fn, void *now_ms_ctx);
 void epm_responder_reset(epm_responder_t *r);
 void epm_responder_deinit(epm_responder_t *r);
+void epm_responder_set_screen_frame_cb(epm_responder_t *r,
+                                       epm_screen_frame_fn_t fn, void *ctx);
 bool epm_responder_has_active_upload(const epm_responder_t *r);
+bool epm_responder_is_busy(const epm_responder_t *r);
 uint32_t epm_responder_next_rx_size(const epm_responder_t *r, uint32_t max_buf, uint32_t ep_mps);
 
 /* Feed incoming Bulk OUT bytes; parses and responds to all complete frames. */

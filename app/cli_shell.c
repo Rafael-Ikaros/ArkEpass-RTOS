@@ -1184,9 +1184,20 @@ void cli_shell_process_line(const char *line, cli_write_fn_t out, void *ctx)
             prts_request_set_operator(&g_prts, idx);
             cli_printf(out, ctx, "PRTS switch -> op %d\n", idx);
         } else if (strcmp(argv[1], "reload") == 0) {
+            (void)vfs_storage_sync_nand();
             vfs_status_t vst;
             vfs_storage_get_status(&vst);
             int rc = ui_host_reload_catalog(vst.sd_mounted);
+            /* Wait up to 3s for prts_tick_thread to finish scanning so host sees updated count */
+            if (rc == 0 && !atomic_load(&g_prts.reload_suppressed)) {
+                for (int w = 0; w < 120; w++) {
+                    vTaskDelay(pdMS_TO_TICKS(25));
+                    if (!atomic_load(&g_prts.reload_requested) &&
+                        !atomic_load(&g_prts.is_auto_switch_blocked)) {
+                        break;
+                    }
+                }
+            }
             cli_printf(out, ctx, "PRTS reload rc=%d ops=%d\n", rc, g_prts.operator_count);
         } else {
             cli_printf(out, ctx, "Usage: prts [status|op <idx>|reload]\n");

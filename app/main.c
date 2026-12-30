@@ -19,11 +19,19 @@
 static void heartbeat_task(void *arg)
 {
     uint32_t secs = 0;
+    bool wdt_armed = false;
     (void)arg;
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(1000));
         secs++;
+        if (!wdt_armed && ui_host_is_running()) {
+            bsp_wdt_enable(16U);
+            wdt_armed = true;
+            printf("[wdt] hardware watchdog armed (16s timeout)\n");
+        } else if (wdt_armed) {
+            bsp_wdt_kick();
+        }
         ui_host_poll_ota_trial_confirm();
         /* Keep periodic alive log lightweight once CLI is active */
         if ((secs % 5U) == 0U && secs <= 10U) {
@@ -37,6 +45,7 @@ static void heartbeat_task(void *arg)
 void bsp_panic(const char *msg)
 {
     portDISABLE_INTERRUPTS();
+    bsp_wdt_disable();
     bsp_uart0_puts("\n*** PANIC: ");
     bsp_uart0_puts(msg ? msg : "unknown");
     bsp_uart0_puts(" ***\n(press 'r' on UART0 to reboot)\n");

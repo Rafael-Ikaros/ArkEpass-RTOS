@@ -177,6 +177,43 @@ static void test_v2_custom_and_pass_cards(void)
     prts_operator_entry_free(&op);
     printf("  [PASS] epconfig version 3 (arknights Next options)\n");
 
+    /* Test 4: long Arknights alter operator names (>20 bytes) preserved without truncation */
+    write_text(cfg_p,
+        "{\n"
+        "  \"version\": 3,\n"
+        "  \"uuid\": \"33333333-2222-4333-8444-555555555556\",\n"
+        "  \"name\": \"LAPPLAND THE DECADENZA\",\n"
+        "  \"description\": \"alter operator name buffer test\",\n"
+        "  \"loop\": { \"file\": \"loop.mp4\" },\n"
+        "  \"overlay\": {\n"
+        "    \"type\": \"arknights\",\n"
+        "    \"options\": {\n"
+        "      \"appear_time\": 100000,\n"
+        "      \"operator_name\": \"SKADI THE CORRUPTING HEART\",\n"
+        "      \"operator_code\": \"AA02\"\n"
+        "    }\n"
+        "  }\n"
+        "}\n");
+    assert(prts_operator_try_load(&prts, &op, dir, PRTS_SOURCE_NAND, 0) == 0);
+    assert(strcmp(op.operator_name, "LAPPLAND THE DECADENZA") == 0);
+    assert(strcmp(op.opinfo_params.operator_name, "SKADI THE CORRUPTING HEART") == 0);
+    prts_operator_entry_free(&op);
+    printf("  [PASS] alter operator name (22B / 26B) preserved without truncation\n");
+
+    /* Test 5: UTF-8 BOM epconfig.json + "./loop.mp4" relative path parses cleanly */
+    write_text(cfg_p,
+        "\xEF\xBB\xBF{\n"
+        "  \"version\": 3,\n"
+        "  \"uuid\": \"55555555-2222-4333-8444-555555555557\",\n"
+        "  \"name\": \"BOM_Operator\",\n"
+        "  \"loop\": { \"file\": \"./loop.mp4\" }\n"
+        "}\n");
+    assert(prts_operator_try_load(&prts, &op, dir, PRTS_SOURCE_NAND, 0) == 0);
+    assert(strcmp(op.operator_name, "BOM_Operator") == 0);
+    assert(strstr(op.loop_video.path, "/loop.mp4") != NULL);
+    prts_operator_entry_free(&op);
+    printf("  [PASS] UTF-8 BOM epconfig.json and ./loop.mp4 relative path\n");
+
     unlink(cfg_p);
     unlink(loop_p);
     rmdir(dir);

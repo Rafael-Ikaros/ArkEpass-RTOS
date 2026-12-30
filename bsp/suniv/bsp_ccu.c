@@ -36,6 +36,12 @@ uint32_t bsp_ccu_set_cpu_mhz(uint32_t mhz)
 
     uint32_t prev = REG32(CCU_PLL_CPU_CTRL);
 
+    /* Drain ARM926 write buffer before switching CPU clock mux */
+    {
+        uint32_t zero = 0U;
+        __asm volatile ("mcr p15, 0, %0, c7, c10, 4" :: "r"(zero) : "memory");
+    }
+
     /* Switch CPU clock source to OSC24M while changing PLL_CPU */
     val = REG32(CCU_CPU_CLK_SRC);
     val = (val & ~(0x3UL << 16)) | (0x1UL << 16);

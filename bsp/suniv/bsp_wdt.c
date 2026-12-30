@@ -24,12 +24,20 @@ static uint32_t wdt_sec_to_sel(uint32_t sec)
     return 0xBU; /* 16s */
 }
 
+static volatile uint32_t s_wdt_timeout_sec = 0U;
+static volatile uint32_t s_wdt_suspend_depth = 0U;
+
 void bsp_wdt_enable(uint32_t timeout_sec)
 {
-    uint32_t sel = wdt_sec_to_sel(timeout_sec);
-    REG32(WDT_CFG_REG) = WDT_CFG_SYS_RESET;
-    REG32(WDT_MODE_REG) = (sel << 4) | WDT_MODE_EN;
-    bsp_wdt_kick();
+    uint32_t cpsr = suniv_irq_save();
+    s_wdt_timeout_sec = timeout_sec ? timeout_sec : 16U;
+    if (s_wdt_suspend_depth == 0U) {
+        uint32_t sel = wdt_sec_to_sel(s_wdt_timeout_sec);
+        REG32(WDT_CFG_REG) = WDT_CFG_SYS_RESET;
+        REG32(WDT_MODE_REG) = (sel << 4) | WDT_MODE_EN;
+        REG32(WDT_CTRL_REG) = WDT_CTRL_RELOAD;
+    }
+    suniv_irq_restore(cpsr);
 }
 
 void bsp_wdt_kick(void)
@@ -39,7 +47,33 @@ void bsp_wdt_kick(void)
 
 void bsp_wdt_disable(void)
 {
-    REG32(WDT_MODE_REG) = 0;
+    uint32_t cpsr = suniv_irq_save();
+    s_wdt_timeout_sec = 0U;
+    REG32(WDT_MODE_REG) = 0U;
+    suniv_irq_restore(cpsr);
+}
+
+void bsp_wdt_suspend(void)
+{
+    uint32_t cpsr = suniv_irq_save();
+    s_wdt_suspend_depth++;
+    REG32(WDT_MODE_REG) = 0U;
+    suniv_irq_restore(cpsr);
+}
+
+void bsp_wdt_resume(void)
+{
+    uint32_t cpsr = suniv_irq_save();
+    if (s_wdt_suspend_depth > 0U) {
+        s_wdt_suspend_depth--;
+    }
+    if (s_wdt_suspend_depth == 0U && s_wdt_timeout_sec > 0U) {
+        uint32_t sel = wdt_sec_to_sel(s_wdt_timeout_sec);
+        REG32(WDT_CFG_REG) = WDT_CFG_SYS_RESET;
+        REG32(WDT_MODE_REG) = (sel << 4) | WDT_MODE_EN;
+        REG32(WDT_CTRL_REG) = WDT_CTRL_RELOAD;
+    }
+    suniv_irq_restore(cpsr);
 }
 
 void bsp_wdt_reboot_now(void)

@@ -1430,6 +1430,17 @@ void usb_service_restore_temp_mode(usb_svc_mode_t saved_mode)
 
 bool usb_service_is_transfer_active(void)
 {
+    if (s_mode == USB_SVC_MODE_EPASS && s_epm && epm_responder_is_busy(s_epm)) {
+        return true;
+    }
+    if (s_mode == USB_SVC_MODE_MTP && s_mtp && mtp_responder_is_busy(s_mtp)) {
+        return true;
+    }
+    return false;
+}
+
+bool usb_service_is_upload_active(void)
+{
     if (s_mode == USB_SVC_MODE_EPASS && s_epm && epm_responder_has_active_upload(s_epm)) {
         return true;
     }

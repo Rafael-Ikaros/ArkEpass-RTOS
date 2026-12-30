@@ -114,20 +114,34 @@ void ui_host_defer_operator_switch(int idx)
 void epass_storage_will_modify_path(const char *fatfs_path)
 {
 #ifndef EPASS_BIGSCREEN_LITE
-    if (!fatfs_path || !fatfs_path[0] || !g_mediaplayer.input_path[0]) {
+    if (!fatfs_path || !fatfs_path[0]) {
         return;
     }
-    char playing[256];
-    if (!vfs_resolve_path(g_mediaplayer.input_path, playing, sizeof(playing))) {
-        return;
+    /* Push out any pending 2.5s USB-dirty catalog rescan so background PRTS reload
+     * does not race to reopen files while host EPM/MTP is deleting or replacing them. */
+    if (s_usb_dirty_pending) {
+        s_usb_dirty_us = bsp_timer_get_us64();
+        s_usb_dirty_seq++;
     }
+
     size_t plen = strlen(fatfs_path);
     while (plen > 0U && fatfs_path[plen - 1U] == '/') {
         plen--;
     }
     if (plen == 0U) return;
-    if (strncasecmp(playing, fatfs_path, plen) == 0 &&
-        (playing[plen] == '\0' || playing[plen] == '/')) {
+
+    bool matches_playing = false;
+    if (g_mediaplayer.input_path[0]) {
+        char playing[256];
+        if (vfs_resolve_path(g_mediaplayer.input_path, playing, sizeof(playing))) {
+            if (strncasecmp(playing, fatfs_path, plen) == 0 &&
+                (playing[plen] == '\0' || playing[plen] == '/')) {
+                matches_playing = true;
+            }
+        }
+    }
+
+    if (matches_playing) {
         printf("[vfs] stopping live playback before modifying %s\n", fatfs_path);
         mediaplayer_stop(&g_mediaplayer);
     }
@@ -652,6 +666,15 @@ static void ui_task_entry(void *arg)
 
     soft_clock_init(cfg ? cfg->tz_offset_hours : 8);
 #ifndef EPASS_BIGSCREEN_LITE
+    /* Pre-warm Arknights overlay display/body fonts on the main UI thread before PRTS
+     * spawns background threads, eliminating concurrent lv_freetype_font_create() races. */
+    {
+        static const int prewarm_display_px[] = { 40, 36, 32, 28, 24, 22, 20, 18, 16, 14 };
+        for (size_t i = 0; i < sizeof(prewarm_display_px) / sizeof(prewarm_display_px[0]); i++) {
+            (void)font_get(FONT_DISPLAY, prewarm_display_px[i]);
+        }
+        (void)font_get(FONT_BODY, 14);
+    }
     prts_init(&g_prts, &g_overlay);
     (void)prts_ui_ready(&g_prts);
     (void)operator_catalog_save_cache();
@@ -911,6 +934,7 @@ static void ui_task_entry(void *arg)
                        overlay_opinfo_is_animating(&g_overlay) ||
                        s_usb_dirty_pending ||
                        usb_service_is_transfer_active() ||
+                       (mediaplayer_get_status(&g_mediaplayer) == MP_STATUS_PLAYING) ||
                        mediaplayer_is_high_load(&g_mediaplayer);
 #endif
         power_gov_tick(ui_busy);

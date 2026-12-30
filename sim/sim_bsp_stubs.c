@@ -364,6 +364,7 @@ const char *usb_service_get_serial(void) { return "SIM-EPASS-0001"; }
 const char *usb_service_get_factory_serial(void) { return "SIM-EPASS-0001"; }
 bool usb_service_is_configured(void) { return true; }
 bool usb_service_is_transfer_active(void) { return false; }
+bool usb_service_is_upload_active(void) { return false; }
 int  usb_service_poll_frame_link(void) { return 0; }
 
 void power_gov_tick(bool ui_busy) { (void)ui_busy; }

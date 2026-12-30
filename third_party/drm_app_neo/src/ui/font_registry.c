@@ -5,6 +5,16 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#if defined(EPASS_PLATFORM_F1C) && !defined(EPASS_SIMULATOR) && !defined(EPASS_HOST_TEST) && !defined(EPASS_PC_TARGET)
+#include "FreeRTOS.h"
+#include "semphr.h"
+#include "task.h"
+#define FONT_REG_USE_FREERTOS 1
+#else
+#include <pthread.h>
+#define FONT_REG_USE_FREERTOS 0
+#endif
+
 #include "utils/log.h"
 
 // 字体文件路径解析（两种后端，只影响"文件名 -> 路径"这一层）：
@@ -62,7 +72,7 @@ static void resolve_font_path(const font_face_desc_t *face, char *out, size_t ou
 }
 
 // (role, px) -> lv_font_t* 缓存。组合很少，线性查找即可。
-#define FONT_CACHE_MAX 64
+#define FONT_CACHE_MAX 96
 typedef struct {
     font_role_t role;
     int px;            // 实际像素 (已套 S())
@@ -76,9 +86,65 @@ static struct {
     int count;
 } s_reg;
 
+#if FONT_REG_USE_FREERTOS
+static SemaphoreHandle_t s_font_mtx = NULL;
+
+static void font_lock_init(void)
+{
+    if (s_font_mtx == NULL) {
+        s_font_mtx = xSemaphoreCreateRecursiveMutex();
+    }
+}
+
+static void font_lock(void)
+{
+    if (s_font_mtx != NULL && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
+        (void)xSemaphoreTakeRecursive(s_font_mtx, portMAX_DELAY);
+    }
+}
+
+static void font_unlock(void)
+{
+    if (s_font_mtx != NULL && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
+        (void)xSemaphoreGiveRecursive(s_font_mtx);
+    }
+}
+#else
+static pthread_mutex_t s_font_mtx;
+static pthread_once_t  s_font_mtx_once = PTHREAD_ONCE_INIT;
+
+static void font_lock_init_once(void)
+{
+    pthread_mutexattr_t attr;
+    pthread_mutexattr_init(&attr);
+    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&s_font_mtx, &attr);
+    pthread_mutexattr_destroy(&attr);
+}
+
+static void font_lock_init(void)
+{
+    pthread_once(&s_font_mtx_once, font_lock_init_once);
+}
+
+static void font_lock(void)
+{
+    font_lock_init();
+    pthread_mutex_lock(&s_font_mtx);
+}
+
+static void font_unlock(void)
+{
+    pthread_mutex_unlock(&s_font_mtx);
+}
+#endif
+
 int font_registry_init(void)
 {
+    font_lock_init();
+    font_lock();
     if (s_reg.inited) {
+        font_unlock();
         return 0;
     }
 #if defined(LV_USE_FREETYPE) && LV_USE_FREETYPE && (LVGL_VERSION_MAJOR >= 9)
@@ -94,6 +160,7 @@ int font_registry_init(void)
 #endif
     s_reg.count = 0;
     s_reg.inited = true;
+    font_unlock();
 #if defined(FONT_REGISTRY_DIR)
     log_info("font_registry: initialized (dir=%s, glyph_cache=%d)",
              FONT_REGISTRY_DIR, glyph_cache);
@@ -106,7 +173,9 @@ int font_registry_init(void)
 
 void font_registry_deinit(void)
 {
+    font_lock();
     if (!s_reg.inited) {
+        font_unlock();
         return;
     }
     for (int i = 0; i < s_reg.count; i++) {
@@ -120,6 +189,7 @@ void font_registry_deinit(void)
     lv_freetype_uninit();
 #endif
     s_reg.inited = false;
+    font_unlock();
 }
 
 const lv_font_t *font_get(font_role_t role, int base_px)
@@ -134,7 +204,9 @@ const lv_font_t *font_get(font_role_t role, int base_px)
         role = FONT_BODY;
     }
 #endif
+    font_lock();
     if (!s_reg.inited && font_registry_init() != 0) {
+        font_unlock();
         return LV_FONT_DEFAULT;
     }
 
@@ -143,12 +215,15 @@ const lv_font_t *font_get(font_role_t role, int base_px)
     // 命中缓存
     for (int i = 0; i < s_reg.count; i++) {
         if (s_reg.entries[i].role == role && s_reg.entries[i].px == px) {
-            return s_reg.entries[i].font;
+            const lv_font_t *hit = s_reg.entries[i].font;
+            font_unlock();
+            return hit;
         }
     }
 
     if (s_reg.count >= FONT_CACHE_MAX) {
         log_error("font_registry: cache full (%d), reusing default", FONT_CACHE_MAX);
+        font_unlock();
         return LV_FONT_DEFAULT;
     }
 
@@ -163,12 +238,9 @@ const lv_font_t *font_get(font_role_t role, int base_px)
 
     if (!font) {
         log_error("font_registry: failed to load %s @ %dpx", path, px);
+        font_unlock();
         return LV_FONT_DEFAULT;
     }
-    font_cache_entry_t *entry = &s_reg.entries[s_reg.count++];
-    entry->role = role;
-    entry->px = px;
-    entry->font = font;
     int natural_height = font->line_height;
 
     // 收紧单行字体行高 (减少上下留白, 便于垂直居中)。多行角色 lh_pct=0 保持默认。
@@ -178,23 +250,44 @@ const lv_font_t *font_get(font_role_t role, int base_px)
 
     // Tier 2B fallback 链：
     //   FONT_TITLE (宋体子集) -> FONT_BODY (完整黑体) -> FONT_ICON (FontAwesome)
-    // 确保标题中若出现极生僻字/繁体/日文汉字，自动无缝回落至完整思源黑体而不出豆腐块。
+    // 先完成递归 fallback 加载，再完整填充并发布当前条目（防止半初始化条目对外可见）。
     if (role == FONT_TITLE) {
         font->fallback = font_get(FONT_BODY, base_px);
     } else if (role != FONT_ICON) {
         font->fallback = font_get(FONT_ICON, base_px);
     }
 
+    if (s_reg.count >= FONT_CACHE_MAX) {
+        log_error("font_registry: cache full after fallback (%d), reusing default", FONT_CACHE_MAX);
+        lv_freetype_font_delete(font);
+        font_unlock();
+        return LV_FONT_DEFAULT;
+    }
+
+    int slot = s_reg.count;
+    font_cache_entry_t *entry = &s_reg.entries[slot];
+    entry->role = role;
+    entry->px = px;
+    entry->font = font;
     entry->natural = *font;
     entry->natural.line_height = natural_height;
+    s_reg.count = slot + 1;
 
+    font_unlock();
     log_info("font_registry: loaded role=%d %s @ %dpx", (int)role, s_faces[role].filename, px);
     return font;
 }
 
 const lv_font_t *font_natural_metrics(const lv_font_t *font)
 {
-    for (int i = 0; i < s_reg.count; ++i)
-        if (s_reg.entries[i].font == font) return &s_reg.entries[i].natural;
+    font_lock();
+    for (int i = 0; i < s_reg.count; ++i) {
+        if (s_reg.entries[i].font == font) {
+            const lv_font_t *nat = &s_reg.entries[i].natural;
+            font_unlock();
+            return nat;
+        }
+    }
+    font_unlock();
     return font;
 }

@@ -38,7 +38,7 @@ static inline bool overlay_layer_suppressed(int layer_id)
     return ui_plane_is_acquired() || ui_host_is_rgb565();
 }
 
-#define DRM_WARPPER_QUEUE_DEPTH 16U
+#define DRM_WARPPER_QUEUE_DEPTH 32U
 
 typedef struct {
     int32_t x;
@@ -52,6 +52,9 @@ typedef struct {
 } layer_hw_state_t;
 
 static layer_hw_state_t s_hw_state[4];
+/* Deferred 1-VSync retirement slot per layer: DEFE latches a new YUV address on the
+ * NEXT VSync after REG_RDY_EN, so the previous frame must stay pinned until then. */
+static drm_warpper_queue_item_t *s_retiring_item[4];
 
 static inline void pin_hw_layer_argb32(const layer_hw_state_t *hs)
 {
@@ -67,8 +70,9 @@ static void recycle_item(layer_t *l, drm_warpper_queue_item_t *item)
     }
     if (item->on_heap) {
         free(item);
-    } else {
-        (void)spsc_bq_try_push(&l->free_queue, item);
+    } else if (spsc_bq_try_push(&l->free_queue, item) != 0) {
+        log_warn("drm_warpper: free_queue full, retrying recycle");
+        (void)spsc_bq_push(&l->free_queue, item);
     }
 }
 
@@ -170,6 +174,16 @@ static void *display_thread_fn(void *param)
                 continue;
             }
 
+            /* A VSync has now passed since the previous flip: DEFE has finished scanning
+             * s_retiring_item[lid] and latched curr_item, so retiring_item is safe to recycle. */
+            pthread_mutex_lock(&l->lock);
+            drm_warpper_queue_item_t *retired = s_retiring_item[lid];
+            s_retiring_item[lid] = NULL;
+            pthread_mutex_unlock(&l->lock);
+            if (retired) {
+                recycle_item(l, retired);
+            }
+
             drm_warpper_queue_item_t *pending_fb = NULL;
             drm_warpper_queue_item_t *it = NULL;
 
@@ -198,13 +212,20 @@ static void *display_thread_fn(void *param)
                     recycle_item(l, pending_fb);
                 } else {
                     apply_layer_fb(w, lid, pending_fb);
+                    drm_warpper_queue_item_t *to_recycle = NULL;
                     pthread_mutex_lock(&l->lock);
                     drm_warpper_queue_item_t *old = l->curr_item;
                     l->curr_item = pending_fb;
+                    if (lid == DRM_WARPPER_LAYER_VIDEO && old != NULL) {
+                        to_recycle = s_retiring_item[lid];
+                        s_retiring_item[lid] = old;
+                    } else {
+                        to_recycle = old;
+                    }
                     pthread_cond_broadcast(&l->curr_item_cv);
                     pthread_mutex_unlock(&l->lock);
-                    if (old) {
-                        recycle_item(l, old);
+                    if (to_recycle) {
+                        recycle_item(l, to_recycle);
                     }
                     if (pending_fb->is_real_content_frame && lid == DRM_WARPPER_LAYER_VIDEO) {
                         atomic_store(&w->startup_fallback_first_frame_visible, 1);
@@ -236,6 +257,7 @@ int drm_warpper_init(drm_warpper_t *w)
     if (!w) return -1;
     memset(w, 0, sizeof(*w));
     memset(s_hw_state, 0, sizeof(s_hw_state));
+    memset(s_retiring_item, 0, sizeof(s_retiring_item));
     for (int i = 0; i < 4; i++) {
         s_hw_state[i].alpha = 255U;
     }
@@ -313,6 +335,10 @@ int drm_warpper_destroy_layer(drm_warpper_t *w, int layer_id)
     if (l->curr_item) {
         if (l->curr_item->on_heap) free(l->curr_item);
         l->curr_item = NULL;
+    }
+    if (s_retiring_item[layer_id]) {
+        if (s_retiring_item[layer_id]->on_heap) free(s_retiring_item[layer_id]);
+        s_retiring_item[layer_id] = NULL;
     }
 
     spsc_bq_destroy(&l->display_queue);
@@ -437,10 +463,19 @@ int drm_warpper_park_video_buffer(drm_warpper_t *w, const buffer_object_t *buf)
     (void)bsp_disp_wait_vsync(30U);
 
     layer_t *l = &w->layer[DRM_WARPPER_LAYER_VIDEO];
+    drm_warpper_queue_item_t *queued = NULL;
+    while (spsc_bq_try_pop(&l->display_queue, (void **)&queued) == 0 && queued != NULL) {
+        recycle_item(l, queued);
+    }
     pthread_mutex_lock(&l->lock);
     drm_warpper_queue_item_t *old = l->curr_item;
+    drm_warpper_queue_item_t *ret = s_retiring_item[DRM_WARPPER_LAYER_VIDEO];
     l->curr_item = NULL;
+    s_retiring_item[DRM_WARPPER_LAYER_VIDEO] = NULL;
     pthread_mutex_unlock(&l->lock);
+    if (ret) {
+        recycle_item(l, ret);
+    }
     if (old) {
         recycle_item(l, old);
     }

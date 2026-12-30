@@ -7,6 +7,7 @@
 
 #ifndef EPASS_HOST_TEST
 #include "bsp_spinand.h"
+#include "bsp_wdt.h"
 #include "ff.h"
 #include "vfs_storage.h"
 extern void epass_safe_reboot_quiesce(void);
@@ -303,8 +304,8 @@ int ota_inspect_file(const char *path, ota_image_info_t *out, char *err_buf, siz
     return OTA_OK;
 }
 
-int ota_flash_file(const char *path, ota_progress_cb_t cb, void *cb_ctx,
-                   char *err_buf, size_t err_sz)
+static int ota_flash_file_inner(const char *path, ota_progress_cb_t cb, void *cb_ctx,
+                                char *err_buf, size_t err_sz)
 {
     ota_image_info_t img;
     int rc = ota_inspect_file(path, &img, err_buf, err_sz);
@@ -532,6 +533,15 @@ int ota_flash_file(const char *path, ota_progress_cb_t cb, void *cb_ctx,
            (unsigned long)img.payload_crc, (unsigned)bc.tries_left);
     if (cb) cb(100, "更新完成，准备重启...", cb_ctx);
     return OTA_OK;
+}
+
+int ota_flash_file(const char *path, ota_progress_cb_t cb, void *cb_ctx,
+                   char *err_buf, size_t err_sz)
+{
+    bsp_wdt_suspend();
+    int rc = ota_flash_file_inner(path, cb, cb_ctx, err_buf, err_sz);
+    bsp_wdt_resume();
+    return rc;
 }
 
 int ota_request_rollback(char *err_buf, size_t err_sz)

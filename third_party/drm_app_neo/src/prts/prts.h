@@ -98,9 +98,11 @@ typedef struct {
     atomic_bool reload_requested;
     atomic_int is_auto_switch_blocked;
 
-    // 片源丢失(SD 拔出致 mediaplayer 停播)后挂起:停自动/请求切换,
-    // 等 mdev 触发 RELOAD_ASSETS 重开
+    // 片源丢失(SD 拔出或瞬时 SPI-NAND 总线扰动致 mediaplayer 停播)后挂起:
+    // 允许下次按键切干员或短延时自动重试自愈，不再永久锁死直到重启
     atomic_int suspended;
+    uint64_t suspend_retry_us;
+    int suspend_retry_left;
 
     // 格式化卸盘期间为 1。分区重扫触发的 reload 不能解开挂起，
     // 调用方准备好再重扫时清掉。

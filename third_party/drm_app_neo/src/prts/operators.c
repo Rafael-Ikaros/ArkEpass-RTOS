@@ -17,14 +17,33 @@
 
 static bool asset_path(char *out, size_t size, const char *base, const char *rel)
 {
-    if (!rel || !*rel || strchr(rel, '\\')) return false;
-    for (const char *p = rel; ; ) {
-        size_t n = strcspn(p, "/");
-        if (!n || (n == 1 && *p == '.') || (n == 2 && !memcmp(p, "..", 2))) return false;
-        if (!p[n]) break;
-        p += n + 1;
+    if (!rel || !*rel) return false;
+    char norm[256];
+    size_t nlen = 0;
+    const char *p = rel;
+    while (*p == '.' && (p[1] == '/' || p[1] == '\\')) {
+        p += 2;
     }
-    int len = snprintf(out, size, "%s/%s", base, rel);
+    if (!*p || *p == '/' || *p == '\\') return false;
+    while (*p) {
+        const char *seg = p;
+        while (*p && *p != '/' && *p != '\\') p++;
+        size_t slen = (size_t)(p - seg);
+        if (slen == 0 || (slen == 2 && seg[0] == '.' && seg[1] == '.')) return false;
+        if (!(slen == 1 && seg[0] == '.')) {
+            if (nlen > 0) {
+                if (nlen + 1 >= sizeof(norm)) return false;
+                norm[nlen++] = '/';
+            }
+            if (nlen + slen >= sizeof(norm)) return false;
+            memcpy(norm + nlen, seg, slen);
+            nlen += slen;
+        }
+        if (*p) p++;
+    }
+    if (nlen == 0) return false;
+    norm[nlen] = '\0';
+    int len = snprintf(out, size, "%s/%s", base, norm);
     return len >= 0 && (size_t)len < size;
 }
 
@@ -896,7 +915,17 @@ int prts_operator_try_load(prts_t *prts, prts_operator_entry_t *entry, char *pat
         parse_log_dump_context(prts->parse_log_f, path, PRTS_ASSET_CONFIG_FILENAME);
         return -1;
     }
-    cJSON *json = cJSON_ParseWithLength(bytes, length);
+    const char *json_start = bytes;
+    size_t json_len = length;
+    /* Strip optional UTF-8 BOM (0xEF 0xBB 0xBF) commonly written by Windows editors */
+    if (json_len >= 3U &&
+        (unsigned char)json_start[0] == 0xEFU &&
+        (unsigned char)json_start[1] == 0xBBU &&
+        (unsigned char)json_start[2] == 0xBFU) {
+        json_start += 3;
+        json_len -= 3;
+    }
+    cJSON *json = cJSON_ParseWithLength(json_start, json_len);
     if (!json) {
         const char *ep = cJSON_GetErrorPtr();
         char emsg[160];

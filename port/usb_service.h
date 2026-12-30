@@ -37,6 +37,7 @@ const char *usb_service_get_serial(void);
 const char *usb_service_get_factory_serial(void);
 bool usb_service_is_configured(void);
 bool usb_service_is_transfer_active(void);
+bool usb_service_is_upload_active(void);
 
 /* Phase C4: Poll MUSB FRAME register (SOF) to detect real cable unplug/replug.
  * Returns -1 on cable disconnect, +1 on cable replug, 0 steady. */

@@ -36,7 +36,10 @@
 #define FF_MAX_SS       2048
 #define FF_LBA64        0
 #define FF_MIN_GPT      0x10000000
-#define FF_USE_TRIM     1
+/* Disable synchronous per-cluster TRIM during f_unlink: deleting multi-MB MP4s
+ * on SPI-NAND DHARA FTL otherwise blocks NAND mutex for 15-45s and starves USB EPM.
+ * DHARA automatically reclaims and wear-levels overwritten sectors. */
+#define FF_USE_TRIM     0
 
 #define FF_FS_TINY      0
 #define FF_FS_EXFAT     1

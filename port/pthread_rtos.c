@@ -126,8 +126,13 @@ int pthread_mutex_unlock(pthread_mutex_t *mutex)
 
 /* ---------- Condvar ---------- */
 
+/* Dedicated FreeRTOS Direct Task Notification slot (index 0 is used by LVGL).
+ * Avoids stack-allocated StaticSemaphore_t UAF when cond_timedwait races with signal/broadcast. */
+#define PTHREAD_COND_NOTIFY_INDEX 2U
+
 typedef struct cond_waiter {
-    SemaphoreHandle_t sem;
+    TaskHandle_t task;
+    bool signaled;
     struct cond_waiter *next;
 } cond_waiter_t;
 
@@ -205,9 +210,13 @@ static int cond_wait_ticks(pthread_cond_t *cond, pthread_mutex_t *mutex, TickTyp
     if (!cv || !mutex) {
         return EINVAL;
     }
-    StaticSemaphore_t sem_buf;
+
+    /* Clear any stale notification before queueing on cv */
+    (void)ulTaskNotifyTakeIndexed(PTHREAD_COND_NOTIFY_INDEX, pdTRUE, 0);
+
     cond_waiter_t w;
-    w.sem = xSemaphoreCreateBinaryStatic(&sem_buf);
+    w.task = xTaskGetCurrentTaskHandle();
+    w.signaled = false;
     w.next = NULL;
 
     taskENTER_CRITICAL();
@@ -221,10 +230,12 @@ static int cond_wait_ticks(pthread_cond_t *cond, pthread_mutex_t *mutex, TickTyp
     taskEXIT_CRITICAL();
 
     pthread_mutex_unlock(mutex);
-    BaseType_t got = xSemaphoreTake(w.sem, ticks);
+    uint32_t got = ulTaskNotifyTakeIndexed(PTHREAD_COND_NOTIFY_INDEX, pdTRUE, ticks);
 
-    if (got != pdTRUE) {
-        taskENTER_CRITICAL();
+    bool was_signaled = false;
+    taskENTER_CRITICAL();
+    was_signaled = w.signaled;
+    if (!was_signaled) {
         cond_waiter_t *prev = NULL, *cur = cv->head;
         while (cur) {
             if (cur == &w) {
@@ -236,11 +247,19 @@ static int cond_wait_ticks(pthread_cond_t *cond, pthread_mutex_t *mutex, TickTyp
             prev = cur;
             cur = cur->next;
         }
-        taskEXIT_CRITICAL();
+    }
+    taskEXIT_CRITICAL();
+
+    /* If a signaller popped &w right as timeout expired, rendezvous with its
+     * xTaskNotifyGiveIndexed() before returning so this task's TCB stays valid
+     * and the wakeup is cleanly consumed without ever touching stack memory. */
+    if (was_signaled && got == 0U) {
+        (void)ulTaskNotifyTakeIndexed(PTHREAD_COND_NOTIFY_INDEX, pdTRUE, portMAX_DELAY);
+        got = 1U;
     }
 
     pthread_mutex_lock(mutex);
-    return (got == pdTRUE) ? 0 : ETIMEDOUT;
+    return (was_signaled || got > 0U) ? 0 : ETIMEDOUT;
 }
 
 int pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex)
@@ -275,7 +294,7 @@ int pthread_cond_signal(pthread_cond_t *cond)
     if (!cv) {
         return EINVAL;
     }
-    SemaphoreHandle_t wake = NULL;
+    TaskHandle_t wake = NULL;
     taskENTER_CRITICAL();
     if (cv->head) {
         cond_waiter_t *w = cv->head;
@@ -284,11 +303,12 @@ int pthread_cond_signal(pthread_cond_t *cond)
             cv->tail = NULL;
         }
         w->next = NULL;
-        wake = w->sem;
+        w->signaled = true;
+        wake = w->task;
     }
     taskEXIT_CRITICAL();
     if (wake) {
-        xSemaphoreGive(wake);
+        xTaskNotifyGiveIndexed(wake, PTHREAD_COND_NOTIFY_INDEX);
     }
     return 0;
 }
@@ -300,7 +320,7 @@ int pthread_cond_broadcast(pthread_cond_t *cond)
         return EINVAL;
     }
     for (;;) {
-        SemaphoreHandle_t wake = NULL;
+        TaskHandle_t wake = NULL;
         taskENTER_CRITICAL();
         if (cv->head) {
             cond_waiter_t *w = cv->head;
@@ -309,13 +329,14 @@ int pthread_cond_broadcast(pthread_cond_t *cond)
                 cv->tail = NULL;
             }
             w->next = NULL;
-            wake = w->sem;
+            w->signaled = true;
+            wake = w->task;
         }
         taskEXIT_CRITICAL();
         if (!wake) {
             break;
         }
-        xSemaphoreGive(wake);
+        xTaskNotifyGiveIndexed(wake, PTHREAD_COND_NOTIFY_INDEX);
     }
     return 0;
 }
@@ -436,7 +457,9 @@ int pthread_create(pthread_t *thread, const pthread_attr_t *attr,
     th->detached = (attr && attr->detachstate == PTHREAD_CREATE_DETACHED);
     th->done_sem = xSemaphoreCreateBinaryStatic(&th->done_sem_buf);
 
-    uint32_t stack_bytes = (attr && attr->stacksize > 0) ? (uint32_t)attr->stacksize : 32768U;
+    /* 64 KiB default pthread stack: prts_tick_thread & overlay_worker_thread invoke
+     * FreeType CFF/Smooth/Autohint rasterization (~16-25 KiB single frame on ARM926). */
+    uint32_t stack_bytes = (attr && attr->stacksize > 0) ? (uint32_t)attr->stacksize : 65536U;
     if (stack_bytes < 16384U) {
         stack_bytes = 16384U;
     }

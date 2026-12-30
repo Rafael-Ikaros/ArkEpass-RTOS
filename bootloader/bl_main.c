@@ -1187,9 +1187,24 @@ typedef enum {
 static bl_key_t poll_physical_key(void)
 {
     static epass_key_t last_k = EPASS_KEY_NONE;
+    static bool        rep_fired = false;
+    static TickType_t  rep_tick = 0;
     epass_key_t k = bsp_lradc_poll_key(s_cfg.board_rev);
-    if (k == last_k) return BL_KEY_NONE;
+    TickType_t now = xTaskGetTickCount();
+    if (k == last_k) {
+        if (k == EPASS_KEY_1 || k == EPASS_KEY_2) {
+            TickType_t delay = rep_fired ? pdMS_TO_TICKS(110U) : pdMS_TO_TICKS(380U);
+            if ((now - rep_tick) >= delay) {
+                rep_fired = true;
+                rep_tick = now;
+                return (k == EPASS_KEY_1) ? BL_KEY_UP : BL_KEY_DOWN;
+            }
+        }
+        return BL_KEY_NONE;
+    }
     last_k = k;
+    rep_fired = false;
+    rep_tick = now;
     switch (k) {
     case EPASS_KEY_1: return BL_KEY_UP;
     case EPASS_KEY_2: return BL_KEY_DOWN;

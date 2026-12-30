@@ -359,7 +359,7 @@ int vfs_storage_auto_expand_sd(void)
 
 /* Safe TF card formatter: preserves hybrid cold-boot MBR + SPL/RTOS/Bootloader (< 12 MiB)
  * if present, expanding Partition 1 to full TF card capacity; otherwise runs standard f_mkfs. */
-int vfs_storage_format_sd_safe(void)
+static int vfs_storage_format_sd_safe_inner(void)
 {
     uint8_t mbr[512];
     LBA_t card_sectors_lba = 0;
@@ -394,6 +394,18 @@ int vfs_storage_format_sd_safe(void)
         return -(int)fr;
     }
     return vfs_storage_mount_sd();
+}
+
+int vfs_storage_format_sd_safe(void)
+{
+#ifndef EPASS_HOST_TEST
+    bsp_wdt_suspend();
+#endif
+    int rc = vfs_storage_format_sd_safe_inner();
+#ifndef EPASS_HOST_TEST
+    bsp_wdt_resume();
+#endif
+    return rc;
 }
 
 int vfs_storage_mount_sd(void)
@@ -567,7 +579,7 @@ int vfs_storage_mount_nand(bool mkfs_if_empty)
     return -4;
 }
 
-int vfs_storage_format_nand_force(void)
+static int vfs_storage_format_nand_force_inner(void)
 {
     if (s_nand_ro) {
         printf("[vfs] Refusing forced NAND format while read-only\n");
@@ -639,6 +651,18 @@ int vfs_storage_format_nand_force(void)
     s_free_cache_valid = false;
     printf("[vfs] Explicit SPI-NAND format complete & mounted.\n");
     return 0;
+}
+
+int vfs_storage_format_nand_force(void)
+{
+#ifndef EPASS_HOST_TEST
+    bsp_wdt_suspend();
+#endif
+    int rc = vfs_storage_format_nand_force_inner();
+#ifndef EPASS_HOST_TEST
+    bsp_wdt_resume();
+#endif
+    return rc;
 }
 
 int vfs_storage_init(bool nand_read_only)

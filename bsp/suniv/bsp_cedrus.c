@@ -780,6 +780,7 @@ static int h264_decode_slice_locked(bsp_cedrus_session_t *sess,
         ve_write(VE_H264_CTRL, 0U);
         ve_reset_pulse();
         ve_write(VE_MODE, VE_MODE_DISABLED);
+        memset(sess->cap_ts, 0, sizeof(sess->cap_ts));
         return -1;
     }
 

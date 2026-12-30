@@ -181,7 +181,7 @@ int _getpid(void)
 void _exit(int status)
 {
     (void)status;
-    portDISABLE_INTERRUPTS();
+    bsp_panic("C runtime _exit/abort");
     for (;;) {
         uint32_t zero = 0;
         __asm volatile ("mcr p15, 0, %0, c7, c0, 4" :: "r"(zero) : "memory");

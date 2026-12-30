@@ -121,14 +121,20 @@ static void prts_log_runtime_asset_error(const char *tag, const char *op_name,
                            tag, target, reason);
 }
 
+static bool video_rejected(int error);
+
 static int play_operator_video(prts_operator_entry_t *entry, const prts_video_t *video)
 {
+    static const unsigned int retry_us[] = { 120000U, 250000U };
     int rc = mediaplayer_play_video(&g_mediaplayer, video->path, true);
     if (!rc) return 0;
-    /* Retry once on transient I/O or DMA contention before rejecting the operator */
-    usleep(60000);
-    rc = mediaplayer_play_video(&g_mediaplayer, video->path, true);
-    if (!rc) return 0;
+    /* Retry on transient SPI-NAND I/O glitches (e.g. FEL key held during switch) or DMA contention */
+    for (size_t i = 0; i < sizeof(retry_us) / sizeof(retry_us[0]); i++) {
+        if (video_rejected(rc)) break;
+        usleep(retry_us[i]);
+        rc = mediaplayer_play_video(&g_mediaplayer, video->path, true);
+        if (!rc) return 0;
+    }
     log_error("play_video failed after retry: %s (%d)", video->path, rc);
     prts_log_runtime_asset_error("VIDEO_FAIL", entry ? entry->operator_name : "", video->path, rc);
     entry->video_error = rc;
@@ -663,7 +669,11 @@ static bool switch_to_playable(prts_t *prts, int index, bool startup,
         } else {
             if (error && error != MP_PLAY_BUSY) ui_warning_playback(error);
             if (!startup) {
-                if (error == MP_PLAY_SOURCE_LOST) prts->suspended = 1;
+                if (error == MP_PLAY_SOURCE_LOST) {
+                    prts->suspended = 1;
+                    prts->suspend_retry_us = get_mono_us() + 1500000ULL;
+                    prts->suspend_retry_left = 3;
+                }
                 break;
             }
             index++;
@@ -759,18 +769,21 @@ static void prts_reload_assets(prts_t* prts,bool is_first_load) {
     bool usb_active = false;
 #if !defined(EPASS_HOST_TEST) && !defined(EPASS_PC_TARGET)
     {
-        extern bool usb_service_is_transfer_active(void);
-        usb_active = usb_service_is_transfer_active();
+        extern bool usb_service_is_upload_active(void);
+        usb_active = usb_service_is_upload_active();
     }
 #endif
 
-    /* Never wipe a live catalog into blue fallback while a USB transfer is still mid-flight */
-    if (!is_first_load && scan_ctx->operator_count == 0 && usb_active) {
+    /* Never wipe a live catalog into blue fallback while a USB transfer is still mid-flight
+     * or when a transient I/O error (e.g. FEL key held during scan) makes all manifests unreadable. */
+    if (!is_first_load && scan_ctx->operator_count == 0 &&
+        (usb_active || (errcnt > 0 && prts->operator_count > 0 && !prts->using_fallback))) {
         if (order) fclose(order);
         free_catalog_entries(scan_ctx);
         free(scan_ctx);
         atomic_store(&prts->is_auto_switch_blocked, 0);
-        log_warn("prts_reload_assets: 0 operators while USB transfer active, keeping current catalog");
+        log_warn("prts_reload_assets: 0 operators (usb=%d errcnt=%d), keeping current catalog",
+                 usb_active ? 1 : 0, errcnt);
         return;
     }
 
@@ -874,16 +887,13 @@ static void prts_reload_assets(prts_t* prts,bool is_first_load) {
             mediaplayer_stop(&g_mediaplayer);
             prts->has_switched = false;
             play_next_operator(prts, i == prts->operator_count ? 0 : i);
-        }
-#if PRTS_INDEXED
-        else {
+        } else {
             prts_operator_entry_t *entry = prts->operators[i];
             if (entry->opinfo_params.type != OPINFO_TYPE_NONE && !g_settings.ctrl_word.no_overlay_block) {
                 overlay_opinfo_load_image(&entry->opinfo_params);
                 show_opinfo(prts, entry);
             }
         }
-#endif
 
     }
 
@@ -965,9 +975,11 @@ static void prts_tick(prts_t *prts){
     if (!transitioning && !prts->suspended &&
         ((entry && entry->video_error == MP_PLAY_SOURCE_LOST) || mediaplayer_source_lost(&g_mediaplayer))) {
         if (entry) entry->video_error = 0;
-        log_warn("prts: media source lost, suspend until asset reload");
+        log_warn("prts: media source lost, suspend briefly with auto-recovery enabled");
         mediaplayer_stop(&g_mediaplayer);
         prts->suspended = 1;
+        prts->suspend_retry_us = get_mono_us() + 1500000ULL;
+        prts->suspend_retry_left = 3;
         ui_warning_playback(MP_PLAY_SOURCE_LOST);
     }
     if (!transitioning && entry) {
@@ -1007,10 +1019,39 @@ static void prts_tick(prts_t *prts){
         return;
     }
     int target_operator_index = atomic_exchange(&prts->requested_index, -1);
-    if(atomic_load(&prts->suspended) || !prts->operator_count) {
+    if (!prts->operator_count) {
         pthread_mutex_unlock(&prts->catalog_lock);
         settings_unlock(&g_settings);
         return;
+    }
+    if (atomic_load(&prts->suspended)) {
+        /* Intentional hold (e.g. format / foreground app) stays suspended until prts_resume_playback. */
+        if (atomic_load(&prts->reload_suppressed)) {
+            pthread_mutex_unlock(&prts->catalog_lock);
+            settings_unlock(&g_settings);
+            return;
+        }
+        /* Transient source-lost suspension: self-heal immediately on user switch key,
+         * or automatically retry playback once the transient SPI-NAND glitch clears. */
+        bool auto_recover = (prts->suspend_retry_left > 0 &&
+                             prts->suspend_retry_us > 0 &&
+                             get_mono_us() >= prts->suspend_retry_us);
+        if (target_operator_index != -1 || auto_recover) {
+            if (target_operator_index == -1) {
+                prts->suspend_retry_left--;
+                target_operator_index = (prts->operator_index >= 0 && prts->operator_index < prts->operator_count)
+                    ? prts->operator_index : 0;
+            }
+            atomic_store(&prts->suspended, 0);
+            prts->suspend_retry_us = 0;
+            mediaplayer_stop(&g_mediaplayer);
+            prts->has_switched = false;
+            log_info("prts: recovering from transient source-lost -> operator %d", target_operator_index);
+        } else {
+            pthread_mutex_unlock(&prts->catalog_lock);
+            settings_unlock(&g_settings);
+            return;
+        }
     }
 
     bool interval_sw = should_switch_by_interval(prts);

@@ -111,7 +111,9 @@ const char *power_gov_mode_name(power_gov_mode_t mode)
 static volatile uint32_t  s_idle_ticks = 0U;
 static volatile uint32_t  s_wfi_count  = 0U;
 static power_gov_policy_t s_pol        = { .mhz = POWER_GOV_HIGH_MHZ };
-static power_gov_mode_t   s_mode       = POWER_GOV_MODE_ECO;
+/* Default LOCKED @ 600 MHz (keep ARM926 WFI idle power-saving, avoid runtime PLL_CPU
+ * re-locking while DEBE/DEFE/VE DMA is active; CLI oc/power remains available). */
+static power_gov_mode_t   s_mode       = POWER_GOV_MODE_LOCKED;
 static uint32_t           s_locked_mhz = POWER_GOV_HIGH_MHZ;
 static uint32_t           s_switches   = 0U;
 static uint32_t           s_last_busy  = 0U;

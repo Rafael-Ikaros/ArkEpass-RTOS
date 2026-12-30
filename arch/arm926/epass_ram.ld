@@ -12,8 +12,8 @@ MEMORY
 __svc_stack_size = 0x4000;   /* 16 KiB */
 __irq_stack_size = 0x4000;   /* 16 KiB */
 __fiq_stack_size = 0x1000;   /*  4 KiB */
-__abt_stack_size = 0x1000;   /*  4 KiB */
-__und_stack_size = 0x1000;   /*  4 KiB */
+__abt_stack_size = 0x2000;   /*  8 KiB */
+__und_stack_size = 0x2000;   /*  8 KiB */
 __sys_stack_size = 0x4000;   /* 16 KiB initial C/main stack before scheduler */
 
 SECTIONS

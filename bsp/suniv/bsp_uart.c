@@ -1,9 +1,11 @@
 #include <stdio.h>
 #include "FreeRTOS.h"
 #include "semphr.h"
+#include "task.h"
 #include "bsp_ccu.h"
 #include "bsp_intc.h"
 #include "bsp_uart.h"
+#include "bsp_wdt.h"
 #include "suniv_regs.h"
 
 #define CCU_BUS_CLK_GATING2 (SUNIV_CCU_BASE + 0x068)
@@ -232,21 +234,119 @@ size_t bsp_uart0_read_isr_buffered(char *dst, size_t max_len, uint32_t timeout_m
     return n;
 }
 
-void bsp_fault_dump_c(uint32_t type, uint32_t lr, uint32_t spsr, uint32_t dfsr, uint32_t far)
+static size_t fault_append_str(char *dst, size_t cap, size_t pos, const char *s)
+{
+    if (!dst || cap == 0U || !s) return pos;
+    while (*s && pos + 1U < cap) {
+        dst[pos++] = *s++;
+    }
+    dst[pos] = '\0';
+    return pos;
+}
+
+static size_t fault_append_hex32(char *dst, size_t cap, size_t pos, uint32_t v)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    for (int shift = 28; shift >= 0 && pos + 1U < cap; shift -= 4) {
+        dst[pos++] = hex[(v >> shift) & 0xFU];
+    }
+    dst[pos] = '\0';
+    return pos;
+}
+
+/* Zero-Newlib, zero-heap ARM926 exception dump (called from ABT/UND/FIQ stack with IRQs off).
+ * regs[0..18] layout from start.S fault_common:
+ *   [0]=exc_lr [1]=spsr [2]=dfsr [3]=far [4]=task_sp [5]=task_lr [6..18]=r0..r12 */
+void bsp_fault_dump_c(uint32_t type, const uint32_t *regs)
 {
     static const char *const names[] = { "UNK", "UND", "PABT", "DABT", "RESV", "FIQ" };
     const char *name = (type < 6U) ? names[type] : "UNK";
-    char buf[160];
 
-    snprintf(buf, sizeof(buf),
-             "\n*** ARM926 EXCEPTION [%s] lr=0x%08lx spsr=0x%08lx dfsr=0x%08lx far=0x%08lx ***\n",
-             name, (unsigned long)lr, (unsigned long)spsr,
-             (unsigned long)dfsr, (unsigned long)far);
-    bsp_uart0_puts(buf);
+    bsp_wdt_disable();
 
-    snprintf(buf, sizeof(buf),
-             "EXC=%s LR=%08lx SPSR=%08lx DFSR=%08lx FAR=%08lx",
-             name, (unsigned long)lr, (unsigned long)spsr,
-             (unsigned long)dfsr, (unsigned long)far);
-    bsp_disp_panic_screen("ARM926 CPU EXCEPTION", buf);
+    uint32_t lr      = regs ? regs[0] : 0U;
+    uint32_t spsr    = regs ? regs[1] : 0U;
+    uint32_t dfsr    = regs ? regs[2] : 0U;
+    uint32_t far     = regs ? regs[3] : 0U;
+    uint32_t task_sp = regs ? regs[4] : 0U;
+    uint32_t task_lr = regs ? regs[5] : 0U;
+    uint32_t pc_est  = (type == 3U) ? (lr - 8U) :
+                       ((type == 1U || type == 2U || type == 5U) ? (lr - 4U) : lr);
+
+    const char *tname = "?";
+    if (xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED) {
+        TaskHandle_t cur = xTaskGetCurrentTaskHandle();
+        if (cur != NULL) {
+            const char *n = pcTaskGetName(cur);
+            if (n != NULL && n[0] != '\0') {
+                tname = n;
+            }
+        }
+    }
+
+    char line[160];
+    size_t p = 0U;
+    p = fault_append_str(line, sizeof(line), p, "\n*** ARM926 EXCEPTION [");
+    p = fault_append_str(line, sizeof(line), p, name);
+    p = fault_append_str(line, sizeof(line), p, "] task=");
+    p = fault_append_str(line, sizeof(line), p, tname);
+    p = fault_append_str(line, sizeof(line), p, " pc=0x");
+    p = fault_append_hex32(line, sizeof(line), p, pc_est);
+    p = fault_append_str(line, sizeof(line), p, " lr=0x");
+    p = fault_append_hex32(line, sizeof(line), p, lr);
+    p = fault_append_str(line, sizeof(line), p, " ***\n");
+    bsp_uart0_puts(line);
+
+    p = 0U;
+    p = fault_append_str(line, sizeof(line), p, "  spsr=0x");
+    p = fault_append_hex32(line, sizeof(line), p, spsr);
+    p = fault_append_str(line, sizeof(line), p, " dfsr=0x");
+    p = fault_append_hex32(line, sizeof(line), p, dfsr);
+    p = fault_append_str(line, sizeof(line), p, " far=0x");
+    p = fault_append_hex32(line, sizeof(line), p, far);
+    p = fault_append_str(line, sizeof(line), p, " sp=0x");
+    p = fault_append_hex32(line, sizeof(line), p, task_sp);
+    p = fault_append_str(line, sizeof(line), p, " tlr=0x");
+    p = fault_append_hex32(line, sizeof(line), p, task_lr);
+    p = fault_append_str(line, sizeof(line), p, "\n");
+    bsp_uart0_puts(line);
+
+    if (regs) {
+        static const char *const rnames[13] = {
+            "r0=", " r1=", " r2=", " r3=",
+            "r4=", " r5=", " r6=", " r7=",
+            "r8=", " r9=", " r10=", " r11=", " r12="
+        };
+        for (int row = 0; row < 3; row++) {
+            int first = row * 4;
+            int last  = (row == 2) ? 13 : (first + 4);
+            p = 0U;
+            p = fault_append_str(line, sizeof(line), p, "  ");
+            for (int i = first; i < last; i++) {
+                p = fault_append_str(line, sizeof(line), p, rnames[i]);
+                p = fault_append_hex32(line, sizeof(line), p, regs[6 + i]);
+            }
+            p = fault_append_str(line, sizeof(line), p, "\n");
+            bsp_uart0_puts(line);
+        }
+    }
+    bsp_uart0_puts("(press 'r' on UART0 to reboot)\n");
+
+    char summary[96];
+    p = 0U;
+    p = fault_append_str(summary, sizeof(summary), p, name);
+    p = fault_append_str(summary, sizeof(summary), p, " ");
+    p = fault_append_str(summary, sizeof(summary), p, tname);
+    p = fault_append_str(summary, sizeof(summary), p, " PC=");
+    p = fault_append_hex32(summary, sizeof(summary), p, pc_est);
+    p = fault_append_str(summary, sizeof(summary), p, " FAR=");
+    p = fault_append_hex32(summary, sizeof(summary), p, far);
+    bsp_disp_panic_screen("ARM926 CPU EXCEPTION", summary);
+
+    for (;;) {
+        int ch = bsp_uart0_getc_nonblock();
+        if (ch == 'r' || ch == 'R') {
+            bsp_wdt_reboot_now();
+        }
+    }
 }

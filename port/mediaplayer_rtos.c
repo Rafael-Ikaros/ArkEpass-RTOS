@@ -47,6 +47,8 @@ typedef struct {
     uint32_t             last_h;
     uint32_t             last_stride;
     uint32_t             last_uv_off;
+    /* Static per-slot queue items (1:1 with DPB cap slots -> zero per-frame calloc/free) */
+    drm_warpper_queue_item_t slot_items[BSP_CEDRUS_MAX_CAP_BUFS];
 } mp_rtos_priv_t;
 
 static void mp_free_sd_bufs(mp_rtos_priv_t *p)
@@ -88,17 +90,17 @@ static void mp_reclaim_free_items(mediaplayer_t *mp)
             h264_dpb_set_on_screen(&p->dpb, slot, false);
         }
         mp->items_in_flight--;
-        free(item);
     }
 }
 
 static drm_warpper_queue_item_t *mp_make_frame_item(mediaplayer_t *mp, int slot)
 {
     mp_rtos_priv_t *p = (mp_rtos_priv_t *)mp->priv;
-    drm_warpper_queue_item_t *item = (drm_warpper_queue_item_t *)calloc(1, sizeof(*item));
-    if (!item) {
+    if (!p || slot < 0 || slot >= (int)BSP_CEDRUS_MAX_CAP_BUFS) {
         return NULL;
     }
+    drm_warpper_queue_item_t *item = &p->slot_items[slot];
+    memset(item, 0, sizeof(*item));
     bool use_sd = (atomic_load(&p->sd_half_active) && p->sd_bufs[slot] != NULL);
     const uint8_t *y = use_sd ? (const uint8_t *)p->sd_bufs[slot]
                               : (const uint8_t *)p->cedrus.cap_bufs[slot];
@@ -191,7 +193,6 @@ static void mp_emit_frame(mediaplayer_t *mp, int slot, f1_pacer *pacer, uint64_t
         mp_rtos_priv_t *p = (mp_rtos_priv_t *)mp->priv;
         h264_dpb_set_on_screen(&p->dpb, slot, false);
         mp->items_in_flight--;
-        free(item);
         return;
     }
     *last_present_us = now;
@@ -287,11 +288,16 @@ static void *mp_decode_thread(void *param)
             const uint8_t *au = NULL;
             uint32_t au_sz = 0;
             int rd = MP4_ERR_IO;
-            for (int io_try = 0; io_try < 3; io_try++) {
+            /* Tolerate transient SPI-NAND bus glitches (e.g. accidental FEL press ~500ms) */
+            for (int io_try = 0; io_try < 10; io_try++) {
                 rd = mp4_read_sample(&p->demux, sample_idx, &au, &au_sz);
                 if (rd == MP4_OK && au) break;
                 if (rd != MP4_ERR_IO) break;
-                usleep(25000);
+                pthread_rwlock_rdlock(&mp->thread.rwlock);
+                stop = mp->thread.requested_stop;
+                pthread_rwlock_unlock(&mp->thread.rwlock);
+                if (stop) goto exit_thread;
+                usleep(60000);
             }
             if (rd != MP4_OK || !au) {
                 mediaplayer_set_error(mp, MEDIAPLAYER_ERROR_FATAL,
@@ -394,9 +400,17 @@ static int mp_open_and_spawn_locked(mediaplayer_t *mp)
         mp4_close(&p->demux);
         p->demux_open = false;
     }
-    if (mp4_open(&p->demux, mp->input_path) != 0) {
+    int open_mp4_rc = -1;
+    for (int open_try = 0; open_try < 4; open_try++) {
+        open_mp4_rc = mp4_open(&p->demux, mp->input_path);
+        if (open_mp4_rc == 0) break;
+        if (open_try < 3) {
+            usleep(80000);
+        }
+    }
+    if (open_mp4_rc != 0) {
         log_error("mediaplayer: mp4_open failed: %s", mp->input_path);
-        return MP_PLAY_UNAVAILABLE;
+        return MP_PLAY_SOURCE_LOST;
     }
     p->demux_open = true;
 

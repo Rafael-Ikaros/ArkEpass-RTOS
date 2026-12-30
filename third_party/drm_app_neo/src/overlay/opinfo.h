@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "config.h"
 #include "overlay/overlay.h"
@@ -161,7 +162,7 @@ typedef struct olopinfo_params {
     pass_profile_t *profile;
 
     // arknights / endfield 文字与图片
-    char operator_name[20];
+    char operator_name[64];
     char operator_code[40];
     char barcode_text[40];
     char staff_text[40];
@@ -218,3 +219,8 @@ void overlay_opinfo_forget_locked(overlay_t *overlay);
 bool overlay_opinfo_start_exit(overlay_t *overlay);
 void overlay_opinfo_finish_exit(overlay_t *overlay);
 bool overlay_opinfo_is_animating(const overlay_t *overlay);
+
+// 拆分明日方舟异格干员名（优先显式 '|'，否则忽略大小写查找 " THE "）：
+// 返回 true 表示包含异格定语，main_out 与 epithet_out 均非空；否则返回 false 且完整名称写入 main_out。
+bool ark_split_alter_name(const char *full, char *main_out, size_t main_sz,
+                          char *epithet_out, size_t epithet_sz);

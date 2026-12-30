@@ -521,10 +521,55 @@ static int spinand_read_page_locked(uint32_t page, uint32_t col, void *buf, size
     return 0;
 }
 
+static void spinand_delay_ms(uint32_t ms)
+{
+#if !defined(EPASS_SPL_BUILD) && !defined(EPASS_HOST_TEST)
+    if (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
+        vTaskDelay(pdMS_TO_TICKS(ms));
+        return;
+    }
+#endif
+    bsp_udelay(ms * 1000U);
+}
+
+/* Recover SPI0 + SPI-NAND state after a transient bus glitch (e.g. accidental FEL key press
+ * pulling SPI0 lines while running). Re-enables on-die ECC & Winbond buffer read mode. */
+static void spinand_recover_bus_locked(void)
+{
+    uint8_t rst = CMD_RESET;
+    uint8_t cfg = 0;
+    bsp_spi0_cs(false);
+    spinand_delay_ms(5U);
+    (void)bsp_spi0_cmd_write(&rst, 1, NULL, 0);
+    spinand_delay_ms(2U);
+    (void)spinand_wait_ready(NULL, 50000U);
+    s_active_die = 0xFFFFFFFFUL;
+    if (spinand_get_feature(REG_CONFIG, &cfg) == 0) {
+        cfg |= CFG_ECC_ENABLE;
+        if (s_info.id[0] == 0xEFU) {
+            cfg |= CFG_WINBOND_BUF_READ;
+        }
+        (void)spinand_set_feature(REG_CONFIG, cfg);
+    }
+    if (!s_read_only) {
+        (void)spinand_set_feature(REG_PROTECTION, 0x00U);
+    }
+}
+
 int bsp_spinand_read_page(uint32_t page, uint32_t col, void *buf, size_t len, uint8_t *ecc_status)
 {
+    int rc = -1;
     spinand_lock();
-    int rc = spinand_read_page_locked(page, col, buf, len, ecc_status);
+    for (int attempt = 0; attempt < 4; attempt++) {
+        rc = spinand_read_page_locked(page, col, buf, len, ecc_status);
+        if (rc == 0) {
+            break;
+        }
+        if (attempt < 3) {
+            spinand_recover_bus_locked();
+            spinand_delay_ms((uint32_t)(10U * (uint32_t)(attempt + 1)));
+        }
+    }
     spinand_unlock();
     return rc;
 }
