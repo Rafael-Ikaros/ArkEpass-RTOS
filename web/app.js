@@ -2,7 +2,7 @@ import { EPMWebUSBClient, normalizeEpmPath, isProtectedEpmPath } from './epm-web
 import { FELWebUSBClient, parseEPU, defaultSwapBRForScreen, buildThemePackTPK1, isValidThemeID } from './fel-webusb.js';
 
 const REPO = 'Rafael-Ikaros/ArkEpass-RTOS';
-const OFFICIAL_HUB_BASE = 'https://epm.ikarosr.top';
+const OFFICIAL_HUB_BASE = 'https://ep.ikarosr.top';
 const HUB_FAST_TIMEOUT_MS = 3500;
 const RAW_BASE = `https://raw.githubusercontent.com/${REPO}`;
 const GH_API_LATEST = `https://api.github.com/repos/${REPO}/releases/latest`;

@@ -21,7 +21,7 @@ import (
 
 const (
 	UpdateManifestSchema   = 1
-	DefaultOfficialHubURL  = "https://epm.ikarosr.top"
+	DefaultOfficialHubURL  = "https://ep.ikarosr.top"
 	DefaultAppsBranch      = "store-apps"
 	DefaultOperatorsBranch = "store-operators"
 	DefaultThemesBranch    = "store-themes"
