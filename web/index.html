@@ -99,7 +99,7 @@
       </nav>
 
       <div class="side-footer">
-        <button type="button" class="sm primary" id="btn-open-submit">社区投稿</button>
+        <button type="button" class="sm" id="btn-open-submit">社区投稿</button>
         <button type="button" class="sm" id="btn-open-about">关于 / 交流群</button>
         <a href="https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases" target="_blank" rel="noopener">桌面 / Android 客户端 ↗</a>
       </div>
@@ -676,7 +676,7 @@
       <button type="button" class="sm" data-mob-tab="themes">04 // 主题外观</button>
       <button type="button" class="sm" data-mob-tab="wifi">07 // Wi-Fi 配网</button>
       <button type="button" class="sm" data-mob-tab="cli">08 // 工具终端</button>
-      <button type="button" class="sm primary" id="btn-mob-submit">社区投稿</button>
+      <button type="button" class="sm" id="btn-mob-submit">社区投稿</button>
       <button type="button" class="sm" id="btn-mob-about">关于 / 交流群</button>
     </div>
   </div>
@@ -685,14 +685,17 @@
   <div class="modal-backdrop" id="submit-modal" role="dialog" aria-modal="true" aria-labelledby="submit-modal-title">
     <div class="modal-card submit-modal-card">
       <div class="modal-hdr">
-        <div class="card-title" id="submit-modal-title">
-          <span>社区作品投稿与进度查询</span>
-          <div class="seg" id="sub-mode-seg" role="tablist">
-            <button type="button" class="active" data-sub-mode="form">我要投稿</button>
-            <button type="button" data-sub-mode="status">查询进度</button>
-          </div>
+        <div class="sub-hdr-title" id="submit-modal-title">
+          <span class="sub-hdr-kicker">COMMUNITY // SUBMIT</span>
+          <span class="sub-hdr-name">社区作品投稿</span>
         </div>
         <button type="button" class="sm ghost" id="btn-submit-close">关闭</button>
+      </div>
+
+      <!-- Carbon Underline Mode Tabs -->
+      <div class="sub-mode-tabs" id="sub-mode-seg" role="tablist" aria-label="投稿模式切换">
+        <button type="button" class="active" role="tab" aria-selected="true" data-sub-mode="form">我要投稿</button>
+        <button type="button" role="tab" aria-selected="false" data-sub-mode="status">查询进度</button>
       </div>
 
       <div class="modal-body">
@@ -703,77 +706,103 @@
 
         <!-- Pane 1: Submit Form -->
         <form id="sub-pane-form" class="sub-pane" novalidate>
-          <div class="row spread">
-            <div class="seg" id="sub-kind-seg" role="group" aria-label="投稿类型">
-              <button type="button" class="active" data-sub-kind="operators">干员素材包 (.zip)</button>
-              <button type="button" data-sub-kind="themes">主题外观包 (.zip)</button>
+          <!-- Section 01: Package & Precheck -->
+          <section class="sub-section">
+            <div class="sub-section-hdr">01 // 素材包与预检</div>
+            <div class="row spread sub-kind-row">
+              <div class="seg" id="sub-kind-seg" role="group" aria-label="投稿类型">
+                <button type="button" class="active" data-sub-kind="operators">干员素材包 (.zip)</button>
+                <button type="button" data-sub-kind="themes">主题外观包 (.zip)</button>
+              </div>
+              <span class="badge info sub-limit-badge" id="sub-limit-badge">上限 35 MB</span>
             </div>
-            <span class="badge info" id="sub-limit-badge">上限 35 MB</span>
-          </div>
-          <div class="card-sub" id="sub-kind-hint">干员包需包含 <code>epconfig.json</code>（根目录或单层子目录），若含 HEVC 视频审核通过后将由 B 机自动转码为 F1C200s 8-bit H.264。</div>
+            <div class="card-sub" id="sub-kind-hint">干员包需包含 <code>epconfig.json</code>（根目录或单层子目录），若含 HEVC 视频审核通过后将由 B 机自动转码为 F1C200s 8-bit H.264。</div>
 
-          <div class="dropzone sub-dropzone" id="sub-dropzone">
-            <strong id="sub-dropzone-title">点击选择或拖入干员素材压缩包 (.zip)</strong>
-            <div class="card-sub" id="sub-dropzone-sub">自动在浏览器内预检目录结构、配置文件与 MP4 编码</div>
-            <input type="file" id="sub-file-input" accept=".zip" style="display:none">
-          </div>
+            <div class="dropzone sub-dropzone" id="sub-dropzone">
+              <strong id="sub-dropzone-title">点击选择或拖入干员素材压缩包 (.zip)</strong>
+              <div class="card-sub" id="sub-dropzone-sub">自动在浏览器内预检目录结构、配置文件与 MP4 编码</div>
+              <input type="file" id="sub-file-input" accept=".zip" style="display:none">
+            </div>
 
-          <div class="sub-precheck-bar" id="sub-precheck-box" style="display:none">
-            <span class="badge info" id="sub-precheck-badge">待检测</span>
-            <span class="card-sub" id="sub-precheck-msg"></span>
-          </div>
+            <div class="sub-precheck-bar" id="sub-precheck-box" style="display:none">
+              <span class="badge info" id="sub-precheck-badge">待检测</span>
+              <span class="card-sub" id="sub-precheck-msg"></span>
+            </div>
+          </section>
 
-          <div class="form-grid">
+          <!-- Section 02: Metadata & Cover -->
+          <section class="sub-section">
+            <div class="sub-section-hdr">02 // 作品元数据与封面</div>
+            <div class="sub-form-grid">
+              <div class="field">
+                <label for="sub-name">作品名称 *</label>
+                <input type="text" id="sub-name" maxlength="80" placeholder="如：荒芜拉普兰德 / 星轨主题" required>
+              </div>
+              <div class="field">
+                <label for="sub-author">作者昵称 *</label>
+                <input type="text" id="sub-author" maxlength="64" placeholder="展示在商店卡片上的署名" required>
+              </div>
+              <div class="field">
+                <label for="sub-item-id">自定义 ID（可选）</label>
+                <input type="text" id="sub-item-id" maxlength="64" placeholder="留空自动生成合法英文 ID">
+              </div>
+              <div class="field" id="sub-faction-field">
+                <label for="sub-faction">分类 / 阵营（可选）</label>
+                <input type="text" id="sub-faction" maxlength="64" placeholder="如：罗德岛 / 叙拉古 / 终末地">
+              </div>
+              <div class="field">
+                <label for="sub-tags">标签（可选）</label>
+                <input type="text" id="sub-tags" maxlength="160" placeholder="逗号分隔，如：异格, 60fps, 动态立绘">
+              </div>
+              <div class="field">
+                <label for="sub-contact">联系方式（可选）</label>
+                <input type="text" id="sub-contact" maxlength="128" placeholder="QQ / 邮箱（仅管理员可见）">
+              </div>
+            </div>
+
             <div class="field">
-              <label for="sub-name">作品名称 *</label>
-              <input type="text" id="sub-name" maxlength="80" placeholder="如：荒芜拉普兰德 / 星轨主题" required>
+              <label for="sub-desc">简介（可选）</label>
+              <textarea id="sub-desc" class="sub-textarea" rows="2" maxlength="500" placeholder="简述素材来源、分辨率或亮点说明…"></textarea>
             </div>
-            <div class="field">
-              <label for="sub-author">作者昵称 *</label>
-              <input type="text" id="sub-author" maxlength="64" placeholder="展示在商店卡片上的署名" required>
-            </div>
-            <div class="field">
-              <label for="sub-item-id">自定义 ID（可选）</label>
-              <input type="text" id="sub-item-id" maxlength="64" placeholder="留空自动生成合法英文 ID">
-            </div>
-            <div class="field" id="sub-faction-field">
-              <label for="sub-faction">分类 / 阵营（可选）</label>
-              <input type="text" id="sub-faction" maxlength="64" placeholder="如：罗德岛 / 叙拉古 / 终末地">
-            </div>
-            <div class="field">
-              <label for="sub-tags">标签（逗号分隔，可选）</label>
-              <input type="text" id="sub-tags" maxlength="160" placeholder="如：异格, 60fps, 动态立绘">
-            </div>
-            <div class="field">
-              <label for="sub-contact">联系方式（QQ / 邮箱，可选，仅管理员可见）</label>
-              <input type="text" id="sub-contact" maxlength="128" placeholder="审核有问题时方便联系您">
-            </div>
-          </div>
 
-          <div class="field">
-            <label for="sub-desc">简介（可选）</label>
-            <textarea id="sub-desc" class="sub-textarea" rows="2" maxlength="500" placeholder="简述素材来源、分辨率或亮点说明…"></textarea>
-          </div>
+            <div class="field">
+              <label>自定义封面图（可选）</label>
+              <input type="file" id="sub-preview-input" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" style="display:none">
+              <div class="sub-cover-picker" id="sub-cover-picker">
+                <div class="sub-cover-thumb-wrap">
+                  <img id="sub-preview-thumb" class="sub-cover-thumb" alt="封面预览" style="display:none">
+                  <span id="sub-preview-ph" class="sub-cover-ph">IMG</span>
+                </div>
+                <div class="sub-cover-meta">
+                  <div class="sub-cover-name" id="sub-preview-name">未选择自定义封面（留空自动取包内 preview）</div>
+                  <div class="card-sub">支持 PNG / JPG / WebP，最大 5 MB</div>
+                </div>
+                <div class="row sub-cover-actions">
+                  <button type="button" class="sm" id="btn-sub-preview-pick">选择封面图</button>
+                  <button type="button" class="sm ghost" id="btn-sub-preview-clear" style="display:none">清除</button>
+                </div>
+              </div>
+            </div>
+          </section>
 
-          <div class="field">
-            <label for="sub-preview-input">自定义封面图（可选，不传则自动取包内 preview.png/jpg）</label>
-            <input type="file" id="sub-preview-input" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp">
-          </div>
+          <!-- Section 03: Security Verification (shown only when passcode or Turnstile is enabled) -->
+          <section class="sub-section sub-security-section" id="sub-security-section" style="display:none">
+            <div class="sub-section-hdr">03 // 安全验证</div>
+            <div class="field" id="sub-passcode-field" style="display:none">
+              <label for="sub-passcode">投稿口令 *</label>
+              <input type="password" id="sub-passcode" placeholder="请输入社区群内公布的投稿口令">
+            </div>
 
-          <div class="field" id="sub-passcode-field" style="display:none">
-            <label for="sub-passcode">投稿口令 *</label>
-            <input type="password" id="sub-passcode" placeholder="请输入社区群内公布的投稿口令">
-          </div>
-
-          <div class="field" id="sub-turnstile-field" style="display:none">
-            <label>人机安全校验</label>
-            <div id="sub-turnstile-box" class="sub-turnstile-box"></div>
-          </div>
+            <div class="field" id="sub-turnstile-field" style="display:none">
+              <label>人机安全校验</label>
+              <div id="sub-turnstile-box" class="sub-turnstile-box"></div>
+            </div>
+          </section>
 
           <div class="prog-wrap" id="sub-prog-box" style="display:none">
             <div class="row spread">
               <span id="sub-prog-stage">正在上传投稿…</span>
-              <span id="sub-prog-pct" style="font-family:var(--mono);color:var(--accent)">0%</span>
+              <span id="sub-prog-pct" class="sub-prog-pct">0%</span>
             </div>
             <div class="prog-bar"><div class="prog-fill" id="sub-prog-bar"></div></div>
           </div>
@@ -793,18 +822,13 @@
               </div>
             </div>
           </div>
-
-          <div class="row spread sub-form-actions">
-            <span class="card-sub" id="sub-footer-hint">提交后将在管理员审核通过时自动上架到云端商店</span>
-            <button type="submit" class="primary" id="btn-sub-submit">提交投稿</button>
-          </div>
         </form>
 
         <!-- Pane 2: Status Lookup -->
         <div id="sub-pane-status" class="sub-pane" style="display:none">
-          <div class="row">
-            <input type="text" id="sub-query-id" placeholder="输入回执编号（如 sub_xxxxxxxxxxxxxxxx）" style="flex:1;font-family:var(--mono)">
-            <button type="button" class="primary" id="btn-sub-query">查询状态</button>
+          <div class="sub-query-row">
+            <input type="text" id="sub-query-id" class="sub-query-input" placeholder="输入回执编号（如 sub_xxxxxxxxxxxxxxxx）">
+            <button type="button" class="primary sub-query-btn" id="btn-sub-query">查询状态</button>
           </div>
 
           <div class="field">
@@ -830,6 +854,15 @@
             <div class="card-sub" id="sub-st-note">审核备注：—</div>
           </div>
           <div class="op-modal-result" id="sub-status-err" style="display:none"></div>
+        </div>
+      </div>
+
+      <!-- Sticky Bottom Form Action Bar -->
+      <div class="modal-ftr sub-modal-ftr" id="sub-modal-ftr">
+        <span class="card-sub sub-footer-hint" id="sub-footer-hint">提交后将在管理员审核通过时自动上架到云端商店</span>
+        <div class="row sub-modal-ftr-actions">
+          <button type="button" class="ghost" id="btn-sub-cancel">取消</button>
+          <button type="submit" form="sub-pane-form" class="primary" id="btn-sub-submit">提交投稿</button>
         </div>
       </div>
     </div>
