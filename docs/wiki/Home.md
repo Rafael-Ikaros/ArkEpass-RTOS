@@ -1,6 +1,6 @@
 # ArkEPass RTOS 官方文档
 
-**ArkEPass RTOS** 是专为全志 **F1C100s / F1C200s** 明日方舟电子通行证与 B0.1 10 寸价签打造的独立实时系统固件。插上电秒级开机、60 FPS 硬件流畅播放干员视频，支持防变砖免拆机升级，并且 Windows / Linux / Android / 浏览器四端都能直接管理。
+**ArkEPass RTOS** 是专为全志 **F1C100s / F1C200s** 明日方舟电子通行证（全面兼容 **「白银」** 及社区主流 F1C200s 电子通行证硬件方案）与 B0.1 10 寸价签打造的独立实时系统固件。插上电秒级开机、60 FPS 硬件流畅播放干员视频，支持防变砖免拆机升级，并且 Windows / Linux / Android / 浏览器四端都能直接管理。
 
 ---
 
@@ -10,9 +10,9 @@
 
 | 步骤 | 你要做什么 | 做到这一步会看到什么 |
 | --- | --- | --- |
-| **① 选一个管理工具** | Windows 下 `ArkEPass-Desktop-Win64-*.zip`，macOS/Linux 或不想装软件直接点开 [WebUSB 在线管理页](https://rafael-ikaros.github.io/ArkEpass-RTOS/) | 看到清爽的「莱茵生命浅色 / PRTS 深色」工业风界面 |
+| **① 选一个管理工具** | Windows 下 `ArkEPass-Desktop-Win64-*.zip`，macOS/Linux 或不想装软件直接点开 [官方国内高速 WebUSB 控制台](https://ep.ikarosr.top)（海外备选：[GitHub Pages](https://rafael-ikaros.github.io/ArkEpass-RTOS/)） | 看到清爽的「PRTS 深色 / 莱茵生命浅色」工业风界面 |
 | **② 插线刷机或升级** | 进工具箱「固件刷机」页：点「在线拉取最新标准版」→ 选主板、屏幕和喜欢的主题 → 点「一键刷机」 | 约 8 秒写完自动重启，屏幕亮起你选的主题启动仪式动画 |
-| **③ 挑主题和干员** | 进「主题外观」换 6 套官方主题，进「干员商店」从 1,180 个干员里点「安装」，进「应用商店」装 13 款应用 | 设备几秒内自动刷新，直接开始播放你挑的干员 |
+| **③ 挑主题和干员** | 进「主题外观」换 6 套官方主题，进「干员商店」从 1,180+ 个干员里点「安装」，进「应用商店」装 13 款应用 | 设备几秒内自动刷新，直接开始播放你挑的干员 |
 
 > [!TIP]
 > 第一次刷机不知道怎么按 FEL 键、怎么装驱动，或者屏幕黑屏/偏色？直接看 **[完整用户使用手册 →](User-Manual.md)**，每一步都写了「点哪里 → 会看到什么」。
@@ -39,14 +39,14 @@
 | --- | --- | --- |
 | **Windows 电脑** | `ArkEPass-Desktop-Win64-*.zip` | **功能最全**：3 步极速 FEL 线刷、10 寸 B0.1 (`lcd10`) 烧录、TF 卡写卡、6 主题推送、投屏、硬件监控、拓竹副屏与免拆机 OTA |
 | **Linux 电脑** | `ArkEPass-Desktop-Linux-amd64-*.tar.gz` | 纯 Go 免依赖，与 Windows 同款 Vue 3 界面，支持 USB EPM 管理与 FEL 线刷 |
-| **浏览器（全平台免装）** | [WebUSB 在线管理页](https://rafael-ikaros.github.io/ArkEpass-RTOS/) | **macOS / Chromebook / Win / Linux 即开即用**：面向手持通行证，支持**一键在线拉取最新标准版固件**执行 A/B OTA 或 WebUSB FEL 8 秒线刷、6 主题推送、干员/应用商店与缩略图文件管理 |
+| **浏览器（全平台免装）** | [WebUSB 在线控制台](https://ep.ikarosr.top)（海外备选：[GitHub Pages](https://rafael-ikaros.github.io/ArkEpass-RTOS/)） | **macOS / Chromebook / Win / Linux 即开即用**：支持手持通行证与 B0.1 价签，一键拉取最新标准版 / Lite 固件执行 A/B OTA 或 WebUSB FEL 8 秒线刷、6 主题推送、干员/应用商店、按需单次截屏、缩略图文件管理与**社区作品在线投稿** |
 | **Android 手机** | `ArkEPass-Android-*.apk` | **随身日常管理（精简版）**：OTG / Wi-Fi 连接管理干员、应用、文件、6 套主题与**标准版免拆机 A/B OTA**（不含 FEL 底层线刷与大屏 Lite 固件，首次刷机/救砖请用电脑或浏览器） |
 
 ---
 
-## 两大云端资源库
+## 云端资源库与社区投稿
 
-所有客户端均内置国内镜像加速（`ghfast.top` / `gh-proxy.com`），可直接在线拉取：
+所有客户端均默认接入**官方自建国内双机高速镜像（自动转码 F1C200s 8-bit H.264、不可达时自动回退）**，无需手动切换加速源即可直连拉取：
 
 ### 云端应用商店（`store-apps`，共 13 款官方 `.epapp`）
 - **桌宠与互动**：`lilith_pet`（60 FPS 莉莉丝桌宠，支持 5 档作息与 13 套主题穿搭 `data_packs` 按需选装，推荐存 TF 卡）
@@ -54,8 +54,9 @@
 - **影音与阅读**：`bilibili`（硬解客户端）、`video_player`（视频播放器）、`image_viewer`（图片查看器）、`ebook_reader`（电子书阅读器）
 - **游戏与演示**：`flappy_bird`、`game_2048`、`snake`（贪吃蛇）、`tetris`（俄罗斯方块）、`epniccc`（ST-NICCC 3D 多边形演示）
 
-### 云端干员素材库（`store-operators`，共 1,180 个素材包）
-- 覆盖 **8 大分类**，提供 **360p 轻量版**（推荐存板载 Flash）与 **720p 高清版**（推荐存 TF 卡），支持中文名搜索、懒加载预览图与一键推送热刷新。
+### 云端干员素材库 & 主题外观商店（支持网页在线投稿）
+- **干员素材库（`store-operators`）**：覆盖 **8 大分类**、1,180+ 素材包，提供 **360p 轻量版**（推荐存板载 Flash）与 **720p 高清版**（推荐存 TF 卡），支持中文名搜索、懒加载预览图与一键推送热刷新。
+- **社区在线投稿（先审后发）**：打开 [https://ep.ikarosr.top](https://ep.ikarosr.top) 点击左下角 **「社区投稿」**（或在干员/主题页点击「投稿干员」/「投稿主题」），上传 `.zip` 素材包并输入从交流群公告获取的投稿口令即可提交；审核通过后由镜像站 B 机自动完成 H.264 转码并秒级上架云端商店，且可凭回执编号随时查询审核进度。
 
 ---
 
@@ -66,4 +67,4 @@
 - **想写小游戏或原生应用**：[第三方 `.epapp` 应用开发指南 →](Third-Party-App-Guide.md) · [AI 编程助手 SDK 指南 →](SDK-AI-Development-Guide.md)
 - **想研究底层驱动与本地编译 / PC 模拟器**：[系统架构文档 →](Developer-Architecture.md)
 
-<sub>本文档存放于主仓库 <code>docs/wiki/</code>，每次推送 <code>main</code> 分支时自动同步至 GitHub Wiki。</sub>
+<sub>本文档存放于主仓库 <code>docs/wiki/</code>，每次推送 <code>main</code> 分支时自动同步至 GitHub Wiki 与官方国内文档站 <code>https://ep.ikarosr.top/wiki/</code>。</sub>

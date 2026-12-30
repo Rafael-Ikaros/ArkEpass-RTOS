@@ -1,10 +1,11 @@
-name: Sync docs/wiki to GitHub Wiki
+name: Sync docs/wiki to GitHub Wiki & Web Wiki
 
 on:
   push:
     branches: [main]
     paths:
       - "docs/wiki/**"
+      - "tools/build_web_wiki.py"
       - ".github/workflows/sync-wiki.yml"
   workflow_dispatch:
 
@@ -121,3 +122,46 @@ jobs:
           git -C "$tmp_wiki" commit -m "docs(wiki): sync ${#md_files[@]} pages from docs/wiki (${SHORT_SHA})"
           git -C "$tmp_wiki" push origin HEAD
           echo "Synced ${#md_files[@]} Markdown page(s) to GitHub Wiki."
+
+      - name: Rebuild web/wiki/wiki-data.json and commit to main if changed
+        id: build_web_wiki
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/build_web_wiki.py
+          if git diff --quiet -- web/wiki/wiki-data.json && [[ -z "$(git ls-files --others --exclude-standard -- web/wiki/wiki-data.json)" ]]; then
+            echo "web/wiki/wiki-data.json is already up to date; skipping commit."
+            echo "changed=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add web/wiki/wiki-data.json
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          git commit -m "docs(wiki): rebuild web/wiki/wiki-data.json (${SHORT_SHA})"
+          git push origin HEAD:main
+          echo "changed=true" >> "${GITHUB_OUTPUT}"
+          echo "Pushed updated web/wiki/wiki-data.json to main."
+
+      - name: Notify self-hosted mirror hub for web/ hot-sync (HMAC-SHA256 webhook)
+        if: steps.build_web_wiki.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        shell: bash
+        env:
+          MIRROR_WEBHOOK_URL: ${{ secrets.MIRROR_WEBHOOK_URL }}
+          MIRROR_WEBHOOK_SECRET: ${{ secrets.MIRROR_WEBHOOK_SECRET }}
+        run: |
+          if [[ -z "${MIRROR_WEBHOOK_URL}" || -z "${MIRROR_WEBHOOK_SECRET}" ]]; then
+            echo "Mirror webhook secrets not configured; skipping notification."
+            exit 0
+          fi
+          TS="$(date -u +%s)"
+          export HEAD_SHA="$(git rev-parse HEAD)"
+          BODY="$(python3 -c 'import json, os; print(json.dumps({"event": "web", "ref": "main", "sha": os.environ.get("HEAD_SHA", "")}, separators=(",", ":")))')"
+          SIG="$(python3 -c 'import hashlib, hmac, os, sys; msg = (sys.argv[1] + "." + sys.argv[2]).encode("utf-8"); print(hmac.new(os.environ["MIRROR_WEBHOOK_SECRET"].encode("utf-8"), msg, hashlib.sha256).hexdigest())' "${TS}" "${BODY}")"
+          curl -fsS --max-time 15 -X POST "${MIRROR_WEBHOOK_URL}" \
+            -H "Content-Type: application/json" \
+            -H "X-ArkEPass-Timestamp: ${TS}" \
+            -H "X-ArkEPass-Signature-256: sha256=${SIG}" \
+            -d "${BODY}"
+          echo "Mirror hub webhook notified (event=web, ref=main, sha=${HEAD_SHA}, ts=${TS})."

@@ -1,6 +1,10 @@
 import { EPMWebUSBClient, normalizeEpmPath, isProtectedEpmPath } from './epm-webusb.js';
 import { FELWebUSBClient, parseEPU, defaultSwapBRForScreen, buildThemePackTPK1, isValidThemeID } from './fel-webusb.js';
 
+if (typeof window !== 'undefined' && window.location && window.location.pathname === '/wiki') {
+  window.location.replace('/wiki/' + window.location.search + window.location.hash);
+}
+
 const REPO = 'Rafael-Ikaros/ArkEpass-RTOS';
 const OFFICIAL_HUB_BASE = 'https://ep.ikarosr.top';
 const HUB_FAST_TIMEOUT_MS = 3500;

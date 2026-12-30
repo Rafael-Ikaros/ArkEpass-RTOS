@@ -536,6 +536,31 @@ code {
   color: var(--muted);
 }
 
+.side-footer-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--ctrl-h-sm);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sub);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.side-footer-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--text);
+  text-decoration: none;
+}
+
 /* ==================== Main Workspace & Topbar ==================== */
 
 .main-col {

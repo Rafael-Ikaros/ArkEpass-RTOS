@@ -11,6 +11,8 @@
 - [AI 编程助手 SDK 指南](SDK-AI-Development-Guide.md)
 
 ### 常用链接
+- [WebUSB 在线控制台（国内高速）](https://ep.ikarosr.top)
+- [社区投稿入口（干员 / 主题）](https://ep.ikarosr.top)
 - [GitHub Releases 下载页](https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases)
-- [WebUSB 在线管理页](https://rafael-ikaros.github.io/ArkEpass-RTOS/)
-- [问题反馈与干员投稿](https://github.com/Rafael-Ikaros/ArkEpass-RTOS/issues/new/choose)
+- [WebUSB 海外备选（GitHub Pages）](https://rafael-ikaros.github.io/ArkEpass-RTOS/)
+- [问题反馈与建议](https://github.com/Rafael-Ikaros/ArkEpass-RTOS/issues/new/choose)

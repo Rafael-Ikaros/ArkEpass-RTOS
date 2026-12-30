@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="prts">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PRTS // WIKI · ArkEPass RTOS 官方文档</title>
+  <link rel="icon" type="image/x-icon" href="../favicon.ico">
+  <link rel="icon" type="image/png" href="../assets/logo.png">
+  <link rel="stylesheet" href="./wiki.css">
+</head>
+<body>
+  <header class="wiki-topbar">
+    <div class="wiki-topbar-left">
+      <button type="button" class="wiki-menu-btn" id="btn-wiki-menu" aria-label="展开文档导航" aria-expanded="false">☰</button>
+      <a class="wiki-brand" href="#Home">
+        <img class="wiki-brand-logo" src="../assets/logo.png" alt="ArkEPass Logo" width="32" height="32">
+        <div class="wiki-brand-text">
+          <div class="wiki-brand-kicker">PRTS // WIKI</div>
+          <div class="wiki-brand-sub">ArkEPass RTOS 文档终端</div>
+        </div>
+      </a>
+    </div>
+
+    <div class="wiki-search-wrap" id="wiki-search-wrap">
+      <input
+        type="search"
+        id="wiki-search"
+        class="wiki-search-input"
+        placeholder="搜索全部文档…（按 / 或 Ctrl+K）"
+        autocomplete="off"
+        spellcheck="false"
+        aria-label="全文搜索文档"
+      >
+      <kbd class="wiki-search-kbd" aria-hidden="true">/</kbd>
+      <div class="wiki-search-results" id="wiki-search-results" role="listbox" aria-label="搜索结果" style="display:none"></div>
+    </div>
+
+    <div class="wiki-topbar-actions">
+      <a class="wiki-btn primary" href="../">← 返回 WebUSB 控制台</a>
+      <a class="wiki-btn ghost" href="https://github.com/Rafael-Ikaros/ArkEpass-RTOS" target="_blank" rel="noopener">GitHub 仓库 ↗</a>
+    </div>
+  </header>
+
+  <div class="wiki-drawer-backdrop" id="wiki-drawer-backdrop"></div>
+
+  <div class="wiki-shell">
+    <!-- Left Navigation Sidebar -->
+    <aside class="wiki-sidebar" id="wiki-sidebar" aria-label="文档目录导航">
+      <div class="wiki-drawer-hdr">
+        <span class="wiki-drawer-title">NAVIGATION // 文档目录</span>
+        <button type="button" class="wiki-btn sm ghost" id="btn-wiki-drawer-close">关闭</button>
+      </div>
+      <nav class="wiki-nav" id="wiki-nav"></nav>
+      <div class="wiki-side-footer" id="wiki-side-links"></div>
+    </aside>
+
+    <!-- Center Reading Workspace -->
+    <main class="wiki-main" id="wiki-main">
+      <div class="wiki-article-wrap">
+        <div class="wiki-breadcrumb-bar">
+          <div class="wiki-breadcrumb" id="wiki-breadcrumb">PRTS // WIKI / 加载中…</div>
+          <div class="wiki-meta" id="wiki-meta"></div>
+        </div>
+
+        <article class="wiki-article" id="wiki-article">
+          <div class="wiki-loading">正在接入 PRTS 文档终端数据…</div>
+        </article>
+
+        <nav class="wiki-pager" id="wiki-pager" aria-label="上一篇与下一篇"></nav>
+      </div>
+    </main>
+
+    <!-- Right Sticky Table of Contents -->
+    <aside class="wiki-toc" id="wiki-toc" aria-label="本页目录">
+      <div class="wiki-toc-inner">
+        <div class="wiki-toc-hdr">ON THIS PAGE // 本页目录</div>
+        <ul class="wiki-toc-list" id="wiki-toc-list"></ul>
+      </div>
+    </aside>
+  </div>
+
+  <div class="wiki-toast" id="wiki-toast" role="status" aria-live="polite"></div>
+  <script type="module" src="./wiki.js"></script>
+</body>
+</html>
