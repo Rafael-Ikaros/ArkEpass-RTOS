@@ -2,7 +2,7 @@ import { EPMWebUSBClient, normalizeEpmPath, isProtectedEpmPath } from './epm-web
 import { FELWebUSBClient, parseEPU, defaultSwapBRForScreen, buildThemePackTPK1, isValidThemeID } from './fel-webusb.js';
 
 const REPO = 'Rafael-Ikaros/ArkEpass-RTOS';
-const OFFICIAL_HUB_BASE = 'https://hub.example.com';
+const OFFICIAL_HUB_BASE = 'https://epm.ikarosr.top';
 const HUB_FAST_TIMEOUT_MS = 3500;
 const RAW_BASE = `https://raw.githubusercontent.com/${REPO}`;
 const GH_API_LATEST = `https://api.github.com/repos/${REPO}/releases/latest`;
@@ -60,13 +60,14 @@ const felClient = new FELWebUSBClient();
 
 const state = {
   activeTab: 'overview',
-  webTheme: (typeof localStorage !== 'undefined' && localStorage.getItem('arkepass_web_theme')) || 'rhine',
+  webTheme: (typeof localStorage !== 'undefined' && localStorage.getItem('arkepass_web_theme')) || 'prts',
   mirror: (typeof localStorage !== 'undefined' && localStorage.getItem('arkepass_web_mirror') !== null)
     ? localStorage.getItem('arkepass_web_mirror')
     : OFFICIAL_HUB_BASE,
   sameOriginHub: null,
   hubReleases: [],
   selectedReleaseTag: '',
+  fwVariant: 'standard', // 'standard' | 'lite'
   devInfo: null,
   felInfo: null,
   felUITheme: 1,
@@ -96,17 +97,17 @@ const state = {
   loadedFw: null, // { name, bytes, pkg }
   snapBlobUrl: null,
   livePreview: {
-    userPaused: false,
     unsupported: false,
     inFlight: false,
-    timerId: null,
     hasFrame: false,
-    fps: 0,
-    frameTimes: [],
     lastSeq: 0,
     lastW: 0,
     lastH: 0,
-    consecutiveErrs: 0,
+  },
+  opModal: {
+    open: false,
+    running: false,
+    pendingDecision: null,
   },
   cliHistory: [],
   cliHistIdx: -1,
@@ -603,7 +604,7 @@ function updateConnectionUI() {
   $('btn-disconnect').style.display = on ? 'inline-flex' : 'none';
 
   const epmOnlyIds = [
-    'btn-sync-time', 'btn-ov-sync-time', 'btn-refresh-overview', 'btn-snap', 'btn-live-toggle',
+    'btn-sync-time', 'btn-ov-sync-time', 'btn-refresh-overview', 'btn-snap',
     'rng-brightness', 'btn-apply-brightness', 'sel-usb-mode', 'btn-switch-usb',
     'btn-apps-list-dev', 'btn-app-stop', 'btn-dbg-install',
     'btn-local-ops-refresh', 'btn-prts-reload',
@@ -701,49 +702,20 @@ async function syncDeviceTime(manual = false) {
   }
 }
 
-// ---- Tab 1: Overview, Live Preview (Zero-Flash EPM Stream) & Quick Controls ----
+// ---- Tab 1: Overview, On-Demand Single Screenshot (Zero-Flash Preferred) & Quick Controls ----
 
 let liveImageData = null;
-
-function isLivePreviewBusy() {
-  if (client.hasPendingOps) return true;
-  const progIds = ['ops-prog-box', 'apps-prog-box', 'themes-prog-box', 'fm-prog-box', 'ota-prog-box', 'fel-prog-box'];
-  for (const id of progIds) {
-    const el = $(id);
-    if (el && el.style.display && el.style.display !== 'none') return true;
-  }
-  return false;
-}
-
-function canStreamLivePreview() {
-  const lp = state.livePreview;
-  if (!client.connected || lp.unsupported || lp.userPaused) return false;
-  if (state.activeTab !== 'overview') return false;
-  if (typeof document !== 'undefined' && document.hidden) return false;
-  return true;
-}
 
 function updateLivePreviewUI(statusText = null, badgeClass = null) {
   const lp = state.livePreview;
   const badge = $('snap-live-badge');
-  const toggleBtn = $('btn-live-toggle');
   const saveBtn = $('btn-snap-save');
   const snapBtn = $('btn-snap');
-  const autoRow = $('snap-auto-row');
 
   const on = client.connected;
-  if (toggleBtn) {
-    toggleBtn.style.display = lp.unsupported ? 'none' : 'inline-flex';
-    toggleBtn.disabled = !on || lp.unsupported;
-    toggleBtn.textContent = lp.userPaused ? '恢复' : '暂停';
-    toggleBtn.classList.toggle('primary', lp.userPaused);
-  }
   if (snapBtn) {
-    snapBtn.style.display = lp.unsupported ? 'inline-flex' : 'none';
-    snapBtn.disabled = !on;
-  }
-  if (autoRow) {
-    autoRow.style.display = lp.unsupported ? 'flex' : 'none';
+    snapBtn.disabled = !on || lp.inFlight;
+    snapBtn.textContent = lp.inFlight ? '截图中…' : '截取当前画面';
   }
   if (saveBtn) {
     saveBtn.disabled = !lp.hasFrame;
@@ -758,23 +730,20 @@ function updateLivePreviewUI(statusText = null, badgeClass = null) {
   if (!on) {
     badge.textContent = '未连接';
     badge.className = 'badge';
+  } else if (lp.inFlight) {
+    badge.textContent = '截图中…';
+    badge.className = 'badge info';
+  } else if (lp.hasFrame && lp.lastW > 0 && lp.lastH > 0) {
+    badge.textContent = `已截取 · ${lp.lastW}×${lp.lastH}`;
+    badge.className = 'badge ok';
+  } else if (lp.hasFrame) {
+    badge.textContent = '已截取';
+    badge.className = 'badge ok';
   } else if (lp.unsupported) {
     badge.textContent = '兼容模式';
     badge.className = 'badge warn';
-  } else if (lp.userPaused) {
-    badge.textContent = '已暂停';
-    badge.className = 'badge';
-  } else if (state.activeTab !== 'overview' || (typeof document !== 'undefined' && document.hidden)) {
-    badge.textContent = '后台暂停';
-    badge.className = 'badge';
-  } else if (isLivePreviewBusy()) {
-    badge.textContent = '传输暂停';
-    badge.className = 'badge warn';
-  } else if (lp.fps > 0) {
-    badge.textContent = `LIVE · ${lp.fps.toFixed(1)} FPS`;
-    badge.className = 'badge ok';
   } else {
-    badge.textContent = 'LIVE · 启动中';
+    badge.textContent = '就绪 · 按需单次';
     badge.className = 'badge info';
   }
 }
@@ -809,145 +778,24 @@ function renderRgb565ToCanvas(canvas, width, height, pixels) {
   ctx.putImageData(liveImageData, 0, 0);
 }
 
-function stopLivePreview(resetView = false) {
+function resetSnapshotView() {
   const lp = state.livePreview;
-  if (lp.timerId) {
-    clearTimeout(lp.timerId);
-    lp.timerId = null;
+  lp.inFlight = false;
+  lp.hasFrame = false;
+  lp.lastSeq = 0;
+  lp.lastW = 0;
+  lp.lastH = 0;
+  lp.unsupported = false;
+  if ($('snap-canvas')) $('snap-canvas').style.display = 'none';
+  if ($('snap-img')) $('snap-img').style.display = 'none';
+  if ($('snap-placeholder')) {
+    $('snap-placeholder').style.display = '';
+    $('snap-placeholder').textContent = '连接 EPM 设备后点击「截取当前画面」按需获取单帧';
   }
-  lp.frameTimes = [];
-  lp.fps = 0;
-  if (resetView) {
-    lp.hasFrame = false;
-    lp.lastSeq = 0;
-    lp.lastW = 0;
-    lp.lastH = 0;
-    lp.unsupported = false;
-    lp.userPaused = false;
-    lp.consecutiveErrs = 0;
-    if ($('snap-canvas')) $('snap-canvas').style.display = 'none';
-    if ($('snap-img')) $('snap-img').style.display = 'none';
-    if ($('snap-placeholder')) {
-      $('snap-placeholder').style.display = '';
-      $('snap-placeholder').textContent = '连接 EPM 设备后自动开启实时画面预览';
-    }
-    if ($('snap-meta')) {
-      $('snap-meta').textContent = '纯内存实时流（零闪存写入 · 连上 EPM 自动开启）';
-    }
+  if ($('snap-meta')) {
+    $('snap-meta').textContent = '按需单次截屏（优先纯内存 EPM_MSG_SCREEN_FRAME，零闪存写入）';
   }
   updateLivePreviewUI();
-}
-
-function scheduleNextLiveFrame(delayMs = 70) {
-  const lp = state.livePreview;
-  if (lp.timerId) {
-    clearTimeout(lp.timerId);
-    lp.timerId = null;
-  }
-  if (!canStreamLivePreview()) {
-    updateLivePreviewUI();
-    return;
-  }
-  lp.timerId = setTimeout(() => {
-    lp.timerId = null;
-    void tickLivePreview();
-  }, Math.max(20, delayMs));
-}
-
-function syncLivePreviewState() {
-  const lp = state.livePreview;
-  if (!canStreamLivePreview()) {
-    if (lp.timerId) {
-      clearTimeout(lp.timerId);
-      lp.timerId = null;
-    }
-    lp.frameTimes = [];
-    lp.fps = 0;
-    updateLivePreviewUI();
-    return;
-  }
-  updateLivePreviewUI();
-  if (!lp.inFlight && !lp.timerId) {
-    scheduleNextLiveFrame(30);
-  }
-}
-
-async function tickLivePreview() {
-  const lp = state.livePreview;
-  if (lp.inFlight || !canStreamLivePreview()) {
-    updateLivePreviewUI();
-    return;
-  }
-  if (isLivePreviewBusy()) {
-    updateLivePreviewUI('传输暂停', 'warn');
-    scheduleNextLiveFrame(240);
-    return;
-  }
-
-  lp.inFlight = true;
-  const isBigScreen = Boolean(
-    state.devInfo && /800|1280|b0\.?1|lcd10/i.test(`${state.devInfo.display || ''} ${state.devInfo.screen || ''} ${state.devInfo.model || ''}`)
-  );
-  const reqW = isBigScreen ? 200 : 180;
-  const reqH = 320;
-  try {
-    const frame = await client.captureLiveFrame(reqW, reqH, 6000);
-    lp.consecutiveErrs = 0;
-    if (!client.connected) return;
-
-    const canvas = $('snap-canvas');
-    if (canvas) {
-      renderRgb565ToCanvas(canvas, frame.width, frame.height, frame.pixels);
-      canvas.style.display = 'block';
-    }
-    if ($('snap-img')) $('snap-img').style.display = 'none';
-    if ($('snap-placeholder')) $('snap-placeholder').style.display = 'none';
-
-    const now = performance.now();
-    lp.frameTimes.push(now);
-    while (lp.frameTimes.length > 1 && now - lp.frameTimes[0] > 2000) {
-      lp.frameTimes.shift();
-    }
-    if (lp.frameTimes.length >= 2) {
-      const span = (lp.frameTimes[lp.frameTimes.length - 1] - lp.frameTimes[0]) / 1000;
-      lp.fps = span > 0 ? (lp.frameTimes.length - 1) / span : 0;
-    }
-    lp.hasFrame = true;
-    lp.lastSeq = frame.seq;
-    lp.lastW = frame.width;
-    lp.lastH = frame.height;
-
-    if ($('snap-meta')) {
-      $('snap-meta').textContent = `纯内存实时流 · ${frame.width}×${frame.height} RGB565 · #${frame.seq} · 零闪存写入`;
-    }
-    updateLivePreviewUI();
-  } catch (err) {
-    if (err && err.unsupported) {
-      lp.unsupported = true;
-      lp.frameTimes = [];
-      lp.fps = 0;
-      if ($('snap-placeholder') && !lp.hasFrame) {
-        $('snap-placeholder').textContent = '旧固件不支持实时流，请点击「截取画面」';
-      }
-      if ($('snap-meta')) {
-        $('snap-meta').textContent = '旧固件不支持实时流，已回退手动截屏';
-      }
-      updateLivePreviewUI();
-      return;
-    }
-    lp.consecutiveErrs++;
-    if (!client.connected) {
-      stopLivePreview(false);
-      return;
-    }
-    const backoff = Math.min(1200, 180 * lp.consecutiveErrs);
-    scheduleNextLiveFrame(backoff);
-    return;
-  } finally {
-    lp.inFlight = false;
-  }
-
-  scheduleNextLiveFrame(70);
 }
 
 function savePreviewPng() {
@@ -993,10 +841,50 @@ function savePreviewPng() {
 }
 
 async function captureScreenshot(silent = false) {
-  if (!client.connected) return;
+  const lp = state.livePreview;
+  if (!client.connected || lp.inFlight) return;
+  lp.inFlight = true;
+  updateLivePreviewUI('截图中…', 'info');
   const meta = $('snap-meta');
-  if (!silent) meta.textContent = '正在截取设备画面（旧固件兼容模式）…';
+
   try {
+    // 1. Prefer single-shot zero-flash EPM_MSG_SCREEN_FRAME (31)
+    if (!lp.unsupported) {
+      const isBigScreen = Boolean(
+        state.devInfo && /800|1280|b0\.?1|lcd10/i.test(`${state.devInfo.display || ''} ${state.devInfo.screen || ''} ${state.devInfo.model || ''}`)
+      );
+      const reqW = isBigScreen ? 200 : 180;
+      const reqH = 320;
+      if (!silent && meta) meta.textContent = '正在请求纯内存单次截屏 (EPM_MSG_SCREEN_FRAME)…';
+      try {
+        const frame = await client.captureLiveFrame(reqW, reqH, 6000);
+        const canvas = $('snap-canvas');
+        if (canvas) {
+          renderRgb565ToCanvas(canvas, frame.width, frame.height, frame.pixels);
+          canvas.style.display = 'block';
+        }
+        if ($('snap-img')) $('snap-img').style.display = 'none';
+        if ($('snap-placeholder')) $('snap-placeholder').style.display = 'none';
+        lp.hasFrame = true;
+        lp.lastSeq = frame.seq;
+        lp.lastW = frame.width;
+        lp.lastH = frame.height;
+        const ts = new Date().toLocaleTimeString();
+        if (meta) {
+          meta.textContent = `单次内存截屏 · ${frame.width}×${frame.height} RGB565 · #${frame.seq} · 零闪存写入 · ${ts}`;
+        }
+        return;
+      } catch (err) {
+        if (err && err.unsupported) {
+          lp.unsupported = true;
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    // 2. Fallback for legacy firmware: CLI screenshot -> BMP -> delete temp file
+    if (!silent && meta) meta.textContent = '旧固件不支持内存抓帧，正在使用 CLI 截屏…';
     const res = await client.execCommand('screenshot 1:/_web_snap.bmp', 8000);
     if (res.stdout && /fail|err|unknown/i.test(res.stdout)) {
       throw new Error(res.stdout.trim());
@@ -1007,17 +895,23 @@ async function captureScreenshot(silent = false) {
     if (state.snapBlobUrl) URL.revokeObjectURL(state.snapBlobUrl);
     state.snapBlobUrl = URL.createObjectURL(blob);
     const img = $('snap-img');
-    img.src = state.snapBlobUrl;
-    img.style.display = 'block';
+    if (img) {
+      img.src = state.snapBlobUrl;
+      img.style.display = 'block';
+    }
     if ($('snap-canvas')) $('snap-canvas').style.display = 'none';
-    $('snap-placeholder').style.display = 'none';
-    state.livePreview.hasFrame = true;
-    updateLivePreviewUI();
+    if ($('snap-placeholder')) $('snap-placeholder').style.display = 'none';
+    lp.hasFrame = true;
+    lp.lastW = 0;
+    lp.lastH = 0;
     const ts = new Date().toLocaleTimeString();
-    meta.textContent = `手动截屏（旧固件兼容）：${ts} · ${fmtSize(bytes.length)}`;
+    if (meta) meta.textContent = `旧固件兼容截屏：${ts} · ${fmtSize(bytes.length)}`;
   } catch (err) {
-    meta.textContent = `截屏失败：${err.message}`;
+    if (meta) meta.textContent = `截屏失败：${err.message}`;
     if (!silent) toast(`截屏失败: ${err.message}`);
+  } finally {
+    lp.inFlight = false;
+    updateLivePreviewUI();
   }
 }
 
@@ -1064,7 +958,7 @@ async function refreshDeviceOverview() {
 async function connectDevice(allowAny = false) {
   try {
     await client.connect({ allowAny });
-    stopLivePreview(true);
+    resetSnapshotView();
     state.devInfo = await client.devInfo();
     updateConnectionUI();
     reportWebEpmTelemetry(state.devInfo);
@@ -1080,7 +974,7 @@ async function connectDevice(allowAny = false) {
     } else if (state.activeTab === 'files') {
       await loadFileManagerDir(state.fmPath);
     }
-    syncLivePreviewState();
+    updateLivePreviewUI();
   } catch (err) {
     if (err && err.name === 'NotFoundError') return;
     toast(`连接失败: ${err.message || err}`);
@@ -1089,7 +983,7 @@ async function connectDevice(allowAny = false) {
 }
 
 async function disconnectDevice() {
-  stopLivePreview(true);
+  resetSnapshotView();
   await client.disconnect();
   state.devInfo = null;
   state.installedAppsFlash.clear();
@@ -1698,28 +1592,382 @@ export function sanitizeOperatorDirId(rawId, epconfigBytes = null) {
   return `op_${Date.now().toString(36)}`;
 }
 
-async function pushOperatorZipBuffer(opId, arrayBuffer, label) {
+// ---- Pure-JS MP4 Box Codec Inspector (Zero Dependencies, 64-bit Box Size Safe) ----
+
+const MP4_CONTAINER_BOXES = new Set(['moov', 'trak', 'mdia', 'minf', 'stbl', 'edts', 'dinf']);
+const MP4_VIDEO_FOURCCS = new Set(['avc1', 'avc3', 'hvc1', 'hev1', 'av01', 'vp09', 'vp08', 'mp4v', 'mjpg', 'jpeg']);
+const MP4_FOURCC_TO_CODEC = {
+  avc1: 'h264',
+  avc3: 'h264',
+  hvc1: 'hevc',
+  hev1: 'hevc',
+  av01: 'av1',
+  vp09: 'vp9',
+  vp08: 'vp8',
+  mp4v: 'mpeg4',
+  mjpg: 'mjpeg',
+  jpeg: 'mjpeg',
+};
+const MP4_H264_HIGH10_PROFILES = new Set([110, 122, 244]);
+
+function readAscii4(bytes, offset) {
+  return String.fromCharCode(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]);
+}
+
+function readUint64AsNumber(view, offset) {
+  const hi = view.getUint32(offset, false);
+  const lo = view.getUint32(offset + 4, false);
+  return hi * 4294967296 + lo;
+}
+
+function iterMp4Boxes(bytes, view, start, end, onBox) {
+  let pos = start;
+  while (pos + 8 <= end) {
+    let size = view.getUint32(pos, false);
+    const type = readAscii4(bytes, pos + 4);
+    let hdr = 8;
+    if (size === 1) {
+      if (pos + 16 > end) break;
+      size = readUint64AsNumber(view, pos + 8);
+      hdr = 16;
+    } else if (size === 0) {
+      size = end - pos;
+    }
+    if (!Number.isFinite(size) || size < hdr || pos + size > end) break;
+    const stop = onBox(type, pos + hdr, pos + size);
+    if (stop) return true;
+    pos += size;
+  }
+  return false;
+}
+
+function parseStsdVideoEntry(bytes, view, start, end) {
+  if (start + 8 > end) return null;
+  const entryCount = view.getUint32(start + 4, false);
+  let pos = start + 8;
+  const maxEntries = Math.min(entryCount, 32);
+  for (let i = 0; i < maxEntries; i++) {
+    if (pos + 8 > end) break;
+    let esize = view.getUint32(pos, false);
+    const fccRaw = readAscii4(bytes, pos + 4);
+    let ehdr = 8;
+    if (esize === 1) {
+      if (pos + 16 > end) break;
+      esize = readUint64AsNumber(view, pos + 8);
+      ehdr = 16;
+    } else if (esize === 0) {
+      esize = end - pos;
+    }
+    if (!Number.isFinite(esize) || esize < ehdr || pos + esize > end) break;
+    const fcc = fccRaw.toLowerCase();
+    if (MP4_VIDEO_FOURCCS.has(fcc)) {
+      const entryEnd = pos + esize;
+      const width = pos + 36 <= entryEnd ? view.getUint16(pos + 32, false) : 0;
+      const height = pos + 36 <= entryEnd ? view.getUint16(pos + 34, false) : 0;
+      let profileIdc = 0;
+      let is10Bit = false;
+      if ((fcc === 'avc1' || fcc === 'avc3') && pos + 86 <= entryEnd) {
+        iterMp4Boxes(bytes, view, pos + 86, entryEnd, (subType, subS, subE) => {
+          if (subType === 'avcC' && subS + 2 <= subE) {
+            profileIdc = bytes[subS + 1];
+            if (MP4_H264_HIGH10_PROFILES.has(profileIdc)) {
+              is10Bit = true;
+            }
+            return true;
+          }
+          return false;
+        });
+      }
+      const codec = MP4_FOURCC_TO_CODEC[fcc] || fcc;
+      if (fcc === 'avc1' || fcc === 'avc3') {
+        if (is10Bit) {
+          return {
+            codec,
+            fourcc: fcc,
+            width,
+            height,
+            profileIdc,
+            compatible: false,
+            reason: `H.264 10-bit (profile_idc=${profileIdc}) 不被 F1C200s 硬件支持`,
+          };
+        }
+        return {
+          codec,
+          fourcc: fcc,
+          width,
+          height,
+          profileIdc,
+          compatible: true,
+          reason: 'H.264 8-bit 原生兼容',
+        };
+      }
+      return {
+        codec,
+        fourcc: fcc,
+        width,
+        height,
+        profileIdc: 0,
+        compatible: false,
+        reason: `不支持的视频编码 ${codec.toUpperCase()} (${fcc})`,
+      };
+    }
+    pos += esize;
+  }
+  return null;
+}
+
+export function inspectOperatorMp4Bytes(input) {
+  const bytes = input instanceof Uint8Array
+    ? input
+    : (input instanceof ArrayBuffer ? new Uint8Array(input) : new Uint8Array(0));
+  if (bytes.length < 16) {
+    return { codec: 'unknown', fourcc: '', width: 0, height: 0, profileIdc: 0, compatible: false, reason: 'MP4 数据过短' };
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let found = null;
+
+  const walk = (start, end) => {
+    return iterMp4Boxes(bytes, view, start, end, (type, payloadS, payloadE) => {
+      if (type === 'stsd') {
+        const res = parseStsdVideoEntry(bytes, view, payloadS, payloadE);
+        if (res) {
+          found = res;
+          return true;
+        }
+      } else if (MP4_CONTAINER_BOXES.has(type)) {
+        if (walk(payloadS, payloadE)) return true;
+      }
+      return false;
+    });
+  };
+
+  walk(0, bytes.length);
+  if (found) return found;
+
+  // Fallback scan around stsd marker for non-standard MP4 wrappers
+  for (let i = 4; i + 8 <= bytes.length; i++) {
+    if (bytes[i] === 0x73 && bytes[i + 1] === 0x74 && bytes[i + 2] === 0x73 && bytes[i + 3] === 0x64) {
+      const scanEnd = Math.min(bytes.length, i + 512);
+      for (let j = i + 8; j + 4 <= scanEnd; j++) {
+        const fcc = readAscii4(bytes, j).toLowerCase();
+        if (MP4_VIDEO_FOURCCS.has(fcc)) {
+          const codec = MP4_FOURCC_TO_CODEC[fcc] || fcc;
+          const compatible = fcc === 'avc1' || fcc === 'avc3';
+          return {
+            codec,
+            fourcc: fcc,
+            width: 0,
+            height: 0,
+            profileIdc: 0,
+            compatible,
+            reason: compatible ? 'H.264 8-bit 原生兼容' : `不支持的视频编码 ${codec.toUpperCase()} (${fcc})`,
+          };
+        }
+      }
+    }
+  }
+
+  return { codec: 'unknown', fourcc: '', width: 0, height: 0, profileIdc: 0, compatible: true, reason: '未检测到不兼容视频流' };
+}
+
+// ---- Centered Operator Transfer Modal Controller ----
+
+function setOpModalStage(stageText, pct) {
+  const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+  if ($('op-modal-stage')) $('op-modal-stage').textContent = stageText;
+  if ($('op-modal-pct')) $('op-modal-pct').textContent = `${clamped}%`;
+  if ($('op-modal-bar')) $('op-modal-bar').style.width = `${clamped}%`;
+}
+
+function appendOpModalLog(line) {
+  const el = $('op-modal-log');
+  if (!el || !line) return;
+  const ts = new Date().toLocaleTimeString();
+  el.textContent += `${el.textContent ? '\n' : ''}[${ts}] ${line}`;
+  el.scrollTop = el.scrollHeight;
+}
+
+function setOpModalCodecBadge(text, cls = 'info') {
+  const el = $('op-modal-codec');
+  if (!el) return;
+  el.textContent = text;
+  el.className = `badge ${cls}`.trim();
+}
+
+function openOpTransferModal({ name, id, targetLabel, thumbUrl = '' }) {
+  state.opModal.open = true;
+  state.opModal.running = true;
+  state.opModal.pendingDecision = null;
+
+  if ($('op-modal-name')) $('op-modal-name').textContent = name || id || '干员素材';
+  if ($('op-modal-id')) $('op-modal-id').textContent = id || 'local.zip';
+  if ($('op-modal-target')) $('op-modal-target').textContent = targetLabel || 'Flash 1:/assets/';
+
+  const img = $('op-modal-thumb');
+  const ph = $('op-modal-thumb-ph');
+  if (img && ph) {
+    if (thumbUrl) {
+      img.src = thumbUrl;
+      img.style.display = 'block';
+      ph.style.display = 'none';
+      img.onerror = () => {
+        img.style.display = 'none';
+        ph.style.display = 'flex';
+      };
+    } else {
+      img.style.display = 'none';
+      ph.style.display = 'flex';
+    }
+  }
+
+  setOpModalCodecBadge('待体检', 'info');
+  setOpModalStage('1/4 拉取与校验', 0);
+  if ($('op-modal-codec-warn')) $('op-modal-codec-warn').style.display = 'none';
+  if ($('op-modal-log')) $('op-modal-log').textContent = '';
+  if ($('op-modal-result')) {
+    $('op-modal-result').style.display = 'none';
+    $('op-modal-result').className = 'op-modal-result';
+    $('op-modal-result').textContent = '';
+  }
+  if ($('op-modal-manual-dl')) $('op-modal-manual-dl').style.display = 'none';
+
+  const closeBtn = $('btn-op-modal-close');
+  if (closeBtn) {
+    closeBtn.disabled = true;
+    closeBtn.textContent = '推送中…';
+    closeBtn.className = 'sm primary';
+  }
+  if ($('op-transfer-modal')) $('op-transfer-modal').classList.add('open');
+}
+
+function askOpModalCodecWarning(detailMessage) {
+  return new Promise((resolve) => {
+    const box = $('op-modal-codec-warn');
+    const txt = $('op-modal-codec-warn-txt');
+    if (txt) txt.textContent = detailMessage;
+    if (box) box.style.display = 'flex';
+    state.opModal.pendingDecision = (forcePush) => {
+      if (box) box.style.display = 'none';
+      state.opModal.pendingDecision = null;
+      resolve(Boolean(forcePush));
+    };
+  });
+}
+
+function finishOpTransferModal(summaryText) {
+  state.opModal.running = false;
+  setOpModalStage('4/4 热刷新完成', 100);
+  const resEl = $('op-modal-result');
+  if (resEl) {
+    resEl.className = 'op-modal-result ok';
+    resEl.textContent = `导入完成：${summaryText}`;
+    resEl.style.display = 'block';
+  }
+  const closeBtn = $('btn-op-modal-close');
+  if (closeBtn) {
+    closeBtn.disabled = false;
+    closeBtn.textContent = '完成';
+    closeBtn.className = 'sm primary';
+  }
+}
+
+function failOpTransferModal(errorText, { manualUrl = '', cancelled = false } = {}) {
+  state.opModal.running = false;
+  const resEl = $('op-modal-result');
+  if (resEl) {
+    resEl.className = cancelled ? 'op-modal-result' : 'op-modal-result err';
+    resEl.textContent = cancelled ? `已取消导入：${errorText}` : `导入失败：${errorText}`;
+    resEl.style.display = 'block';
+  }
+  const manualLink = $('op-modal-manual-dl');
+  if (manualLink) {
+    if (manualUrl) {
+      manualLink.href = manualUrl;
+      manualLink.style.display = 'inline-flex';
+    } else {
+      manualLink.style.display = 'none';
+    }
+  }
+  const closeBtn = $('btn-op-modal-close');
+  if (closeBtn) {
+    closeBtn.disabled = false;
+    closeBtn.textContent = '关闭';
+    closeBtn.className = 'sm';
+  }
+}
+
+function closeOpTransferModal() {
+  if (state.opModal.running) return;
+  state.opModal.open = false;
+  if ($('op-transfer-modal')) $('op-transfer-modal').classList.remove('open');
+}
+
+async function pushOperatorZipBuffer(opId, arrayBuffer, label, meta = {}) {
   if (!client.connected) {
     toast('请先连接 WebUSB EPM 设备');
     return;
   }
   const toSD = state.opsTarget === 'sd';
-  let lastPct = 10;
+  const targetPrefix = toSD ? 'TF 0:/assets/' : 'Flash 1:/assets/';
+  if (!meta.modalOpened) {
+    openOpTransferModal({
+      name: label,
+      id: opId || 'local.zip',
+      targetLabel: targetPrefix,
+      thumbUrl: meta.thumbUrl || '',
+    });
+    setOpModalStage('1/4 拉取与校验', 20);
+    appendOpModalLog(`已读取本地压缩包 ${label} (${fmtSize(arrayBuffer.byteLength)})`);
+  }
+
+  let lastPct = 25;
   try {
-    setProgress('ops', true, 10, `正在浏览器内解压 ${label}…`);
+    setOpModalStage('2/4 编码体检与解包', 28);
+    appendOpModalLog(`正在解包并校验 epconfig.json…`);
     const { files, suggestedId } = await parseOperatorZip(arrayBuffer);
     const epconfigEntry = files.find((f) => f.rel.toLowerCase() === 'epconfig.json');
     const cleanId = sanitizeOperatorDirId(opId || suggestedId, epconfigEntry ? epconfigEntry.data : null);
     const baseRel = toSD ? `sd/assets/${cleanId}` : `assets/${cleanId}`;
+    if ($('op-modal-target')) $('op-modal-target').textContent = `${targetPrefix}${cleanId}`;
+
+    // Pure-JS MP4 codec check on every .mp4 inside the ZIP
+    const mp4Files = files.filter((f) => /\.mp4$/i.test(f.rel));
+    const badVideos = [];
+    for (const vf of mp4Files) {
+      const info = inspectOperatorMp4Bytes(vf.data);
+      if (!info.compatible) {
+        badVideos.push({ rel: vf.rel, info });
+      }
+    }
+
+    if (badVideos.length > 0) {
+      const badSummary = badVideos.map((b) => `${b.rel} (${(b.info.codec || b.info.fourcc || 'unknown').toUpperCase()})`).join('、');
+      setOpModalCodecBadge(`不兼容 · ${badVideos[0].info.codec.toUpperCase()}`, 'danger');
+      setOpModalStage('2/4 编码体检异常（等待确认）', 36);
+      appendOpModalLog(`编码体检警告：${badSummary}`);
+      const warnMsg = `检测到该素材包含 F1C200s 硬件不支持的编码（如 HEVC/H.265），直接推送会在设备端提示“干员素材有问题”。建议切换至官方国内镜像（B 机自动预转码）或使用桌面端 ArkEPass Studio 自动转码推送。\n不兼容文件：${badSummary}`;
+      const forceContinue = await askOpModalCodecWarning(warnMsg);
+      if (!forceContinue) {
+        appendOpModalLog('用户已取消不兼容编码干员导入。');
+        failOpTransferModal('素材包含 F1C200s 不支持的视频编码，已中止写入设备。', { cancelled: true });
+        return;
+      }
+      appendOpModalLog('用户选择强制继续推送不兼容视频素材…');
+    } else if (mp4Files.length > 0) {
+      setOpModalCodecBadge('H.264 8-bit 兼容', 'ok');
+      appendOpModalLog(`编码体检通过：共 ${mp4Files.length} 个 MP4 均为 F1C200s 兼容 H.264 8-bit`);
+    } else {
+      setOpModalCodecBadge('无 MP4 跳过', 'info');
+      appendOpModalLog('素材包不含 MP4 视频，跳过视频编码检查');
+    }
 
     const totalBytes = files.reduce((acc, f) => acc + f.data.length, 0);
     let sentBytes = 0;
 
-    lastPct = 16;
-    setProgress('ops', true, 16, `创建设备目录 ${baseRel} (${files.length} 个文件)…`);
+    lastPct = 40;
+    setOpModalStage('3/4 推送到通行证', 40);
+    appendOpModalLog(`创建设备目录 ${baseRel}（共 ${files.length} 个文件，${fmtSize(totalBytes)}）…`);
     await client.fileMkdir(baseRel, true);
-    lastPct = 19;
-    setProgress('ops', true, 19, `目录已创建，准备推送 (${files.length} 个文件)…`);
 
     const createdDirs = new Set([baseRel]);
     for (let i = 0; i < files.length; i++) {
@@ -1734,33 +1982,32 @@ async function pushOperatorZipBuffer(opId, arrayBuffer, label) {
         }
       }
       const fileStart = sentBytes;
-      lastPct = 20 + (totalBytes > 0 ? Math.round((fileStart / totalBytes) * 74) : 0);
-      setProgress(
-        'ops',
-        true,
-        lastPct,
-        `正在写入 (${i + 1}/${files.length}) ${f.rel} (${fmtSize(f.data.length)})…`
-      );
+      lastPct = 42 + (totalBytes > 0 ? Math.round((fileStart / totalBytes) * 52) : 0);
+      setOpModalStage(`3/4 推送到通行证 (${i + 1}/${files.length})`, lastPct);
+      appendOpModalLog(`写入 ${f.rel} (${fmtSize(f.data.length)})…`);
       await client.filePut(fullRel, f.data, (done) => {
         const cur = fileStart + done;
-        const pct = 20 + (totalBytes > 0 ? Math.round((cur / totalBytes) * 74) : 74);
+        const pct = 42 + (totalBytes > 0 ? Math.round((cur / totalBytes) * 52) : 52);
         lastPct = pct;
-        setProgress('ops', true, pct, `推送 (${i + 1}/${files.length}) ${f.rel} · ${fmtSize(cur)}/${fmtSize(totalBytes)}`);
+        setOpModalStage(`3/4 推送到通行证 (${i + 1}/${files.length}) · ${fmtSize(cur)}/${fmtSize(totalBytes)}`, pct);
       });
       sentBytes += f.data.length;
     }
 
     lastPct = 96;
-    setProgress('ops', true, 96, '推送完成，正在热刷新干员目录 (prts reload)…');
+    setOpModalStage('4/4 热刷新完成', 96);
+    appendOpModalLog('文件写入完成，正在执行 prts reload 热刷新干员目录…');
     await client.execCommand('prts reload', 12000).catch(() => {});
-    lastPct = 100;
-    setProgress('ops', true, 100, `已推送干员 ${label} -> ${toSD ? '0:/assets/' : '1:/assets/'}${cleanId}`);
     await Promise.allSettled([loadLocalOperators(), refreshDeviceOverview()]);
+    const destDesc = `${targetPrefix}${cleanId}`;
+    appendOpModalLog(`全部完成！已写入 ${destDesc}`);
+    finishOpTransferModal(`干员「${label}」已写入 ${destDesc} 并热刷新生效`);
     toast(`干员「${label}」推送成功并已热刷新！`);
-    setTimeout(() => setProgress('ops', false), 1600);
   } catch (err) {
-    setProgress('ops', true, lastPct, `推送失败：${err.message}`);
+    appendOpModalLog(`失败：${err.message}`);
     appendCli(`[干员推送失败] ${label}: ${err.message}`);
+    setOpModalStage('推送失败', lastPct);
+    failOpTransferModal(err.message);
     toast(`推送干员失败: ${err.message}`, 6000);
   }
 }
@@ -1778,24 +2025,40 @@ async function pushCloudOperator(opId) {
     toast('该干员缺少压缩包地址');
     return;
   }
+  const prevUrl = resolveStoreAssetUrl('store-operators', op.preview_path, op.preview_url);
+  const toSD = state.opsTarget === 'sd';
+  openOpTransferModal({
+    name: op.name,
+    id: op.id,
+    targetLabel: toSD ? 'TF 0:/assets/' : 'Flash 1:/assets/',
+    thumbUrl: prevUrl,
+  });
+
   try {
+    setOpModalStage('1/4 拉取与校验', 6);
     const ab = await fetchWithMirrorFallback(rawUrl, (srcLabel) => {
-      setProgress('ops', true, 5, `正在拉取 ${op.name}（通道：${srcLabel}，${fmtSize(op.size)}）…`);
+      setOpModalStage('1/4 拉取与校验', 12);
+      appendOpModalLog(`尝试拉取 ${op.name}（通道：${srcLabel}，约 ${fmtSize(op.size)}）…`);
     });
+    setOpModalStage('1/4 拉取与校验', 20);
+    appendOpModalLog(`已下载 ${fmtSize(ab.byteLength)}`);
     if (op.sha256) {
+      appendOpModalLog('正在校验 SHA-256 完整性…');
       const got = await sha256Hex(new Uint8Array(ab));
       if (got && got.toLowerCase() !== String(op.sha256).toLowerCase()) {
         throw new Error('下载包 SHA-256 校验失败');
       }
+      appendOpModalLog('SHA-256 校验通过');
     }
-    await pushOperatorZipBuffer(op.id, ab, op.name);
+    setOpModalStage('1/4 拉取与校验', 25);
+    await pushOperatorZipBuffer(op.id, ab, op.name, { modalOpened: true, thumbUrl: prevUrl });
   } catch (err) {
-    setProgress('ops', false);
     const dlUrl = applyMirror(rawUrl);
-    const openManual = confirm(
-      `自动尝试直连与镜像均未能直接拉取「${op.name}」（${err.message}）。\n\n点击「确定」由浏览器直接下载该 .zip，然后拖入上方「本地导入干员压缩包」框即可一键推送！`
+    appendOpModalLog(`自动拉取失败：${err.message}`);
+    failOpTransferModal(
+      `自动尝试直连与镜像均未能拉取「${op.name}」（${err.message}）。可点击下方按钮由浏览器手动下载 .zip 后拖入本地导入框。`,
+      { manualUrl: dlUrl }
     );
-    if (openManual) window.open(dlUrl, '_blank', 'noopener');
   }
 }
 
@@ -2835,8 +3098,19 @@ async function loadHubReleases() {
   }
 }
 
-function pickStandardFirmwareFromHubRelease(rel) {
+function pickFirmwareFromHubRelease(rel, variant = 'standard') {
   const files = Array.isArray(rel && rel.files) ? rel.files : [];
+  const wantLite = String(variant || 'standard').toLowerCase() === 'lite';
+  if (wantLite) {
+    return (
+      files.find((f) => f.kind === 'epu' && f.variant === 'lite') ||
+      files.find((f) => /epass-universal-lite\.epu$/i.test(f.name)) ||
+      files.find((f) => f.kind === 'bundle' && f.variant === 'lite') ||
+      files.find((f) => /Firmware-Lite.*\.zip$/i.test(f.name)) ||
+      files.find((f) => /\.epu$/i.test(f.name) && /lite/i.test(f.name)) ||
+      null
+    );
+  }
   return (
     files.find((f) => f.kind === 'epu' && f.variant !== 'lite') ||
     files.find((f) => /epass-universal\.epu$/i.test(f.name) && !/lite/i.test(f.name)) ||
@@ -2845,6 +3119,17 @@ function pickStandardFirmwareFromHubRelease(rel) {
     files.find((f) => /\.epu$/i.test(f.name) && !/lite/i.test(f.name)) ||
     null
   );
+}
+
+function updateFwVariantUI() {
+  const isLite = state.fwVariant === 'lite';
+  document.querySelectorAll('#fw-variant-seg button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.fwVariant === state.fwVariant);
+  });
+  const btn = $('btn-fetch-latest-fw');
+  if (btn) {
+    btn.textContent = isLite ? '一键在线拉取最新 B0.1 精简版固件' : '一键在线拉取最新标准版固件';
+  }
 }
 
 async function downloadFirmwareBufferWithProgress(url, name, expectedSize, stagePrefix) {
@@ -2871,16 +3156,18 @@ async function downloadFirmwareBufferWithProgress(url, name, expectedSize, stage
   return await r.arrayBuffer();
 }
 
-async function fetchLatestStandardFirmware() {
+async function fetchLatestFirmware(variant = state.fwVariant) {
+  const wantLite = String(variant || 'standard').toLowerCase() === 'lite';
+  const variantLabel = wantLite ? '大屏精简版 (Lite · B0.1)' : '标准完整版 (Standard)';
   const btn = $('btn-fetch-latest-fw');
   if (btn) btn.disabled = true;
-  setProgress('fw-fetch', true, 5, '正在查询标准版固件…');
+  setProgress('fw-fetch', true, 5, `正在查询${variantLabel}固件…`);
   try {
-    // 1. Prefer self-hosted Hub /api/v1/releases.json (supports latest & previous version selection).
+    // 1. Prefer self-hosted Hub /api/v1/releases.json (supports variant + latest/previous selection).
     if (resolveActiveHubBase() !== null) {
       const releases = state.hubReleases.length ? state.hubReleases : await loadHubReleases();
       const targetRel = releases.find((r) => r.tag === state.selectedReleaseTag) || releases[0];
-      const hubPick = pickStandardFirmwareFromHubRelease(targetRel);
+      const hubPick = pickFirmwareFromHubRelease(targetRel, wantLite ? 'lite' : 'standard');
       if (hubPick && hubPick.url) {
         try {
           setProgress('fw-fetch', true, 12, `正在从官方镜像下载 ${targetRel.tag} · ${hubPick.name}…`);
@@ -2903,7 +3190,7 @@ async function fetchLatestStandardFirmware() {
     }
 
     // 2. Fallback: GitHub Releases API + fallback proxy mirrors.
-    setProgress('fw-fetch', true, 8, '正在查询 GitHub Releases 最新标准版固件…');
+    setProgress('fw-fetch', true, 8, `正在查询 GitHub Releases 最新${variantLabel}固件…`);
     const resp = await fetch(GH_API_LATEST, {
       headers: { Accept: 'application/vnd.github+json' },
       cache: 'no-store',
@@ -2911,13 +3198,21 @@ async function fetchLatestStandardFirmware() {
     if (!resp.ok) throw new Error(`GitHub API HTTP ${resp.status}`);
     const rel = await resp.json();
     const assets = Array.isArray(rel.assets) ? rel.assets : [];
-    const pick =
-      assets.find((a) => /epass-universal\.epu$/i.test(a.name) && !/lite/i.test(a.name)) ||
-      assets.find((a) => /OTA.*\.epu$/i.test(a.name) && !/lite/i.test(a.name)) ||
-      assets.find((a) => /Firmware-Standard.*\.zip$/i.test(a.name)) ||
-      assets.find((a) => /\.epu$/i.test(a.name) && !/lite/i.test(a.name));
+    const pick = wantLite
+      ? (
+          assets.find((a) => /epass-universal-lite\.epu$/i.test(a.name)) ||
+          assets.find((a) => /OTA.*lite.*\.epu$/i.test(a.name)) ||
+          assets.find((a) => /Firmware-Lite.*\.zip$/i.test(a.name)) ||
+          assets.find((a) => /\.epu$/i.test(a.name) && /lite/i.test(a.name))
+        )
+      : (
+          assets.find((a) => /epass-universal\.epu$/i.test(a.name) && !/lite/i.test(a.name)) ||
+          assets.find((a) => /OTA.*\.epu$/i.test(a.name) && !/lite/i.test(a.name)) ||
+          assets.find((a) => /Firmware-Standard.*\.zip$/i.test(a.name)) ||
+          assets.find((a) => /\.epu$/i.test(a.name) && !/lite/i.test(a.name))
+        );
     if (!pick) {
-      throw new Error('最新 Release 中未找到标准版 .epu / Firmware-Standard.zip 附件');
+      throw new Error(`最新 Release 中未找到${variantLabel} .epu / .zip 附件`);
     }
 
     const candidates = [];
@@ -2948,7 +3243,7 @@ async function fetchLatestStandardFirmware() {
     setTimeout(() => setProgress('fw-fetch', false), 1500);
   } catch (err) {
     setProgress('fw-fetch', false);
-    toast(`在线拉取标准版固件失败: ${err.message}`);
+    toast(`在线拉取${variantLabel}固件失败: ${err.message}`);
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -3269,11 +3564,66 @@ function init() {
       if (!state.themesStoreLoaded) loadCloudThemes(false);
       if ($('ota-cloud-box') && $('ota-cloud-box').textContent.includes('点击')) loadCloudLatestRelease();
     }
-    syncLivePreviewState();
   };
 
+  // About / Community Modal
+  const openAboutModal = () => {
+    if ($('mobile-more-sheet')) $('mobile-more-sheet').classList.remove('open');
+    if ($('about-modal')) $('about-modal').classList.add('open');
+  };
+  const closeAboutModal = () => {
+    if ($('about-modal')) $('about-modal').classList.remove('open');
+  };
+  if ($('btn-open-about')) $('btn-open-about').addEventListener('click', openAboutModal);
+  if ($('btn-mob-about')) $('btn-mob-about').addEventListener('click', openAboutModal);
+  if ($('btn-about-close')) $('btn-about-close').addEventListener('click', closeAboutModal);
+  if ($('about-modal')) {
+    $('about-modal').addEventListener('click', (e) => {
+      if (e.target === $('about-modal')) closeAboutModal();
+    });
+  }
+  if ($('about-qr-img')) {
+    $('about-qr-img').addEventListener('error', () => {
+      if ($('about-qr-wrap')) $('about-qr-wrap').style.display = 'none';
+    });
+  }
+
+  // Operator Transfer Modal controls (locked while running)
+  if ($('btn-op-modal-close')) {
+    $('btn-op-modal-close').addEventListener('click', () => closeOpTransferModal());
+  }
+  if ($('btn-op-modal-cancel-warn')) {
+    $('btn-op-modal-cancel-warn').addEventListener('click', () => {
+      if (state.opModal.pendingDecision) state.opModal.pendingDecision(false);
+    });
+  }
+  if ($('btn-op-modal-force')) {
+    $('btn-op-modal-force').addEventListener('click', () => {
+      if (state.opModal.pendingDecision) state.opModal.pendingDecision(true);
+    });
+  }
+  if ($('op-transfer-modal')) {
+    $('op-transfer-modal').addEventListener('click', (e) => {
+      if (e.target === $('op-transfer-modal') && !state.opModal.running) {
+        closeOpTransferModal();
+      }
+    });
+  }
   if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', () => syncLivePreviewState());
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if ($('about-modal') && $('about-modal').classList.contains('open')) {
+        closeAboutModal();
+        return;
+      }
+      if (state.opModal.open) {
+        if (state.opModal.running) {
+          e.preventDefault();
+          return;
+        }
+        closeOpTransferModal();
+      }
+    });
   }
 
   document.querySelectorAll('.tab-btn').forEach((btn) => {
@@ -3310,12 +3660,6 @@ function init() {
   if ($('btn-ov-sync-time')) $('btn-ov-sync-time').addEventListener('click', () => syncDeviceTime(true));
   $('btn-refresh-overview').addEventListener('click', () => refreshDeviceOverview());
   $('btn-snap').addEventListener('click', () => captureScreenshot(false));
-  if ($('btn-live-toggle')) {
-    $('btn-live-toggle').addEventListener('click', () => {
-      state.livePreview.userPaused = !state.livePreview.userPaused;
-      syncLivePreviewState();
-    });
-  }
   if ($('btn-snap-save')) {
     $('btn-snap-save').addEventListener('click', () => savePreviewPng());
   }
@@ -3354,13 +3698,6 @@ function init() {
       try {
         const res = await client.execCommand(cmd, 8000);
         toast(res.stdout ? res.stdout.trim().slice(0, 80) : `已执行: ${cmd}`);
-        if (btn.dataset.remote === '1') {
-          if (state.livePreview.unsupported && $('chk-auto-snap') && $('chk-auto-snap').checked) {
-            setTimeout(() => captureScreenshot(true), 260);
-          } else if (canStreamLivePreview() && !state.livePreview.inFlight) {
-            scheduleNextLiveFrame(120);
-          }
-        }
       } catch (err) {
         toast(`指令失败: ${err.message}`);
       }
@@ -3692,13 +4029,32 @@ function init() {
 
   // Tab 6: Flash (OTA + FEL)
   bindDropzone($('ota-dropzone'), $('ota-file-input'), handleSelectedFirmwareFile);
+  document.querySelectorAll('#fw-variant-seg button').forEach((b) => {
+    b.addEventListener('click', () => {
+      const v = b.dataset.fwVariant === 'lite' ? 'lite' : 'standard';
+      state.fwVariant = v;
+      updateFwVariantUI();
+      if (v === 'lite' && $('fel-board-rev') && $('fel-screen-type')) {
+        $('fel-board-rev').value = '4';
+        $('fel-screen-type').value = '6';
+      }
+    });
+  });
+  updateFwVariantUI();
+  if ($('fel-board-rev')) {
+    $('fel-board-rev').addEventListener('change', (e) => {
+      if (Number(e.target.value) === 4 && $('fel-screen-type')) {
+        $('fel-screen-type').value = '6';
+      }
+    });
+  }
   if ($('fw-release-select')) {
     $('fw-release-select').addEventListener('change', (e) => {
       state.selectedReleaseTag = e.target.value || '';
     });
   }
   if ($('btn-fetch-latest-fw')) {
-    $('btn-fetch-latest-fw').addEventListener('click', () => fetchLatestStandardFirmware());
+    $('btn-fetch-latest-fw').addEventListener('click', () => fetchLatestFirmware(state.fwVariant));
   }
   $('btn-ota-start').addEventListener('click', () => runOTAFlow());
   $('btn-ota-reboot').addEventListener('click', async () => {

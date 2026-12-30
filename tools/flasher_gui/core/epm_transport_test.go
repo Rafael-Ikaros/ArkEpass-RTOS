@@ -31,9 +31,10 @@ type mockEPMDevice struct {
 	putPath     string
 	putBuf      bytes.Buffer
 	putOrder    []string
-	commands    []string
-	cmdHandlers map[string]string
-	closed      bool
+	commands      []string
+	cmdHandlers   map[string]string
+	screenFrameFn func(payload []byte) (uint16, []byte)
+	closed        bool
 }
 
 func newMockEPMDevice() *mockEPMDevice {
@@ -229,6 +230,11 @@ func (m *mockEPMDevice) handleFrame(msgType uint16, payload []byte) (uint16, []b
 		binary.LittleEndian.PutUint32(res[12:16], uint32(len(out)))
 		copy(res[20:], out)
 		return epmMsgCommandRes, res
+	case epmMsgScreenFrame:
+		if m.screenFrameFn != nil {
+			return m.screenFrameFn(payload)
+		}
+		return epmMsgError, epmEncodeKV([]epmKV{{Key: "message", Val: "unsupported message type"}})
 	default:
 		return epmMsgError, epmEncodeKV([]epmKV{{Key: "message", Val: "unsupported"}})
 	}

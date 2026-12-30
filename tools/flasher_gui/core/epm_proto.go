@@ -26,9 +26,12 @@ const (
 	epmMagic            = 0x45504153 // "EPAS" LE ("SAPE" on wire)
 	epmVersion          = 1
 	epmHeaderSize       = 24
-	epmDefaultTimeoutMs = 20000
-	epmDeleteTimeoutMs  = 60000
-	epmMaxStaleFrames   = 8
+	epmDefaultTimeoutMs   = 20000
+	epmDeleteTimeoutMs    = 60000
+	epmScreenTimeoutMs    = 3000
+	epmMaxStaleFrames     = 8
+	epmScreenFrameHdrSize = 12
+	epmScreenFmtRGB565LE  = 1
 
 	epmMsgHello        = 1
 	epmMsgStatus       = 2
@@ -45,6 +48,7 @@ const (
 	epmMsgCommandExec  = 20
 	epmMsgCommandRes   = 21
 	epmMsgDevInfo      = 30
+	epmMsgScreenFrame  = 31
 
 	epmPipeOut = 0x02
 	epmPipeIn  = 0x81
@@ -948,6 +952,69 @@ func epmParseCommandResult(body []byte) string {
 		return ""
 	}
 	return string(body[hdrLen : hdrLen+int(outLen)])
+}
+
+// ErrScreenFrameUnsupported indicates the connected firmware does not implement EPM_MSG_SCREEN_FRAME (31).
+var ErrScreenFrameUnsupported = errors.New("screen_frame unsupported by device firmware")
+
+// epmParseScreenFrame validates and splits an EPM_MSG_SCREEN_FRAME payload:
+// [0:2]=width LE, [2:4]=height LE, [4:6]=format LE (1=RGB565 LE), [6:8]=reserved, [8:12]=seq LE,
+// followed by width*height*2 bytes of raw RGB565 LE pixels.
+func epmParseScreenFrame(body []byte) (w, h, fmtCode, seq uint32, pixels []byte, err error) {
+	if len(body) < epmScreenFrameHdrSize {
+		return 0, 0, 0, 0, nil, fmt.Errorf("screen_frame 响应过短 (%d 字节 < %d)", len(body), epmScreenFrameHdrSize)
+	}
+	w = uint32(binary.LittleEndian.Uint16(body[0:2]))
+	h = uint32(binary.LittleEndian.Uint16(body[2:4]))
+	fmtCode = uint32(binary.LittleEndian.Uint16(body[4:6]))
+	seq = binary.LittleEndian.Uint32(body[8:12])
+	if w == 0 || h == 0 || w > 2048 || h > 2048 {
+		return 0, 0, 0, 0, nil, fmt.Errorf("screen_frame 尺寸非法: %dx%d", w, h)
+	}
+	if fmtCode != epmScreenFmtRGB565LE {
+		return 0, 0, 0, 0, nil, fmt.Errorf("screen_frame 格式不支持: %d", fmtCode)
+	}
+	wantBytes := uint64(w) * uint64(h) * 2
+	gotBytes := uint64(len(body) - epmScreenFrameHdrSize)
+	if gotBytes != wantBytes {
+		return 0, 0, 0, 0, nil, fmt.Errorf("screen_frame 像素长度不匹配: got %d want %d (%dx%d rgb565le)", gotBytes, wantBytes, w, h)
+	}
+	return w, h, fmtCode, seq, body[epmScreenFrameHdrSize:], nil
+}
+
+// GetScreenFrame captures a pure in-RAM RGB565 LE screen frame via EPM_MSG_SCREEN_FRAME (31)
+// with zero SPI-NAND flash writes and a 3000ms read timeout.
+func (c *EPMClient) GetScreenFrame(maxW, maxH uint32) (w, h, fmtCode, seq uint32, pixels []byte, err error) {
+	if maxW == 0 {
+		maxW = 180
+	}
+	if maxH == 0 {
+		maxH = 320
+	}
+	if c.tr != nil {
+		_ = c.tr.SetReadTimeout(epmScreenTimeoutMs)
+		defer func() {
+			if c.tr != nil {
+				_ = c.tr.SetReadTimeout(epmDefaultTimeoutMs)
+			}
+		}()
+	}
+	payload := epmEncodeKV([]epmKV{
+		{Key: "max_w", Val: strconv.FormatUint(uint64(maxW), 10)},
+		{Key: "max_h", Val: strconv.FormatUint(uint64(maxH), 10)},
+	})
+	rt, body, err := c.roundtrip(epmMsgScreenFrame, payload)
+	if err != nil {
+		var devErr *epmDeviceError
+		if errors.As(err, &devErr) && strings.Contains(strings.ToLower(devErr.msg), "unsupported") {
+			return 0, 0, 0, 0, nil, fmt.Errorf("%w: %w", ErrScreenFrameUnsupported, devErr)
+		}
+		return 0, 0, 0, 0, nil, err
+	}
+	if rt != epmMsgScreenFrame {
+		return 0, 0, 0, 0, nil, fmt.Errorf("screen_frame 响应消息类型异常: got %d want %d", rt, epmMsgScreenFrame)
+	}
+	return epmParseScreenFrame(body)
 }
 
 func (c *EPMClient) ExecCommand(cmd string) (string, error) {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -3490,6 +3491,75 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			_, _ = a.fetchWifiStatus(false)
 		}()
 		writeJSON(w, map[string]any{"message": "正在断开 Wi-Fi 连接..."})
+	})
+
+	// Pure in-RAM high-FPS RGB565 LE screen frame stream over USB EPM (zero SPI-NAND flash writes)
+	mux.HandleFunc("/api/epm/screen_frame", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if a.appStore == nil {
+			http.Error(w, "EPM device not connected", http.StatusServiceUnavailable)
+			return
+		}
+		_, dev, _, _, _ := a.appStore.Snapshot()
+		if !dev.Connected {
+			http.Error(w, "EPM device not connected", http.StatusServiceUnavailable)
+			return
+		}
+
+		maxW := uint32(180)
+		maxH := uint32(320)
+		if ws := strings.TrimSpace(r.URL.Query().Get("w")); ws != "" {
+			if v, err := strconv.ParseUint(ws, 10, 32); err == nil && v > 0 {
+				maxW = uint32(v)
+			}
+		}
+		if hs := strings.TrimSpace(r.URL.Query().Get("h")); hs != "" {
+			if v, err := strconv.ParseUint(hs, 10, 32); err == nil && v > 0 {
+				maxH = uint32(v)
+			}
+		}
+
+		var (
+			fw, fh, ffmt, fseq uint32
+			pixels             []byte
+		)
+		epmErr := a.appStore.withClient(func(c *EPMClient) error {
+			var err error
+			fw, fh, ffmt, fseq, pixels, err = c.GetScreenFrame(maxW, maxH)
+			return err
+		})
+		if epmErr != nil {
+			if errors.Is(epmErr, ErrScreenFrameUnsupported) {
+				http.Error(w, epmErr.Error(), http.StatusNotImplemented)
+				return
+			}
+			var devErr *epmDeviceError
+			if errors.As(epmErr, &devErr) {
+				http.Error(w, epmErr.Error(), http.StatusBadGateway)
+				return
+			}
+			http.Error(w, epmErr.Error(), http.StatusServiceUnavailable)
+			return
+		}
+
+		fmtName := "rgb565le"
+		if ffmt != epmScreenFmtRGB565LE {
+			fmtName = fmt.Sprintf("fmt_%d", ffmt)
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Frame-Width", strconv.FormatUint(uint64(fw), 10))
+		w.Header().Set("X-Frame-Height", strconv.FormatUint(uint64(fh), 10))
+		w.Header().Set("X-Frame-Format", fmtName)
+		w.Header().Set("X-Frame-Seq", strconv.FormatUint(uint64(fseq), 10))
+		w.Header().Set("Content-Length", strconv.Itoa(len(pixels)))
+		w.WriteHeader(http.StatusOK)
+		if r.Method != http.MethodHead {
+			_, _ = w.Write(pixels)
+		}
 	})
 
 	mux.HandleFunc("/api/remote/screenshot", func(w http.ResponseWriter, r *http.Request) {

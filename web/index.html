@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="rhine">
+<html lang="zh-CN" data-theme="prts">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,7 +8,7 @@
 </head>
 <body>
   <!-- Dual-Style Web Intro Overlay (~2.0s, skippable, remembers localStorage) -->
-  <div id="boot-splash" class="boot-splash mode-rhine gone" aria-hidden="true">
+  <div id="boot-splash" class="boot-splash mode-prts gone" aria-hidden="true">
     <div class="boot-splash-ctrl">
       <button type="button" class="boot-splash-skip" id="btn-splash-skip">SKIP ›</button>
     </div>
@@ -17,7 +17,7 @@
       <div class="splash-rhine-top"></div>
       <div class="splash-rhine-hdr">
         <span>HARNESS OS // WEBUSB</span>
-        <span>REV 1.4.1</span>
+        <span>REV 1.5.0</span>
       </div>
       <div class="splash-rhine-emblem">
         <svg width="116" height="44" viewBox="0 0 116 44" fill="none" aria-hidden="true">
@@ -100,12 +100,13 @@
         <label class="field" style="gap:4px">
           <span style="font-family:var(--mono);font-size:10px;color:var(--dim)">GITHUB MIRROR</span>
           <select id="mirror-select" title="加速拉取云端商店与固件">
-            <option value="https://hub.example.com">官方国内镜像（推荐）</option>
+            <option value="https://epm.ikarosr.top">官方国内镜像（推荐）</option>
             <option value="">直连 GitHub</option>
             <option value="https://ghfast.top/">ghfast.top 加速</option>
             <option value="https://gh-proxy.com/">gh-proxy.com 加速</option>
           </select>
         </label>
+        <button type="button" class="sm" id="btn-open-about">关于 / 交流群</button>
         <a href="https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases" target="_blank" rel="noopener">桌面 / Android 客户端 ↗</a>
       </div>
     </aside>
@@ -118,7 +119,7 @@
           <h1 class="page-title" id="topbar-title">设备概览</h1>
         </div>
         <div class="topbar-actions">
-          <button type="button" class="sm" id="btn-web-theme" title="切换莱茵生命浅色 / PRTS 深色">主题：莱茵浅色</button>
+          <button type="button" class="sm" id="btn-web-theme" title="切换莱茵生命浅色 / PRTS 深色">主题：PRTS 深色</button>
           <button type="button" class="sm ghost" id="btn-replay-intro" title="重播当前风格开场动画">重播开场</button>
           <button type="button" class="sm" id="btn-sync-time" disabled title="同步浏览器时间与时区至设备">同步时间</button>
           <button type="button" class="sm" id="btn-top-fel" title="跳转到 FEL 底层线刷并连接芯片">FEL 刷机</button>
@@ -149,31 +150,26 @@
           <div class="dev-stat"><div class="k">TIME SYNC</div><div class="v" id="st-timesync">未同步</div></div>
         </div>
 
-        <!-- 01: Overview, Live Screenshot & Remote -->
+        <!-- 01: Overview, On-Demand Screenshot & Remote -->
         <section class="panel active" id="tab-overview">
           <div class="grid-overview">
             <div class="card card-accent">
               <div class="card-hdr">
                 <div class="card-title">
-                  <span>实机画面预览</span>
+                  <span>设备画面截图（按需单次）</span>
                   <span class="badge" id="snap-live-badge">未连接</span>
                 </div>
                 <div class="row">
-                  <button type="button" class="sm primary" id="btn-live-toggle" disabled>暂停</button>
+                  <button type="button" class="sm primary" id="btn-snap" disabled>截取当前画面</button>
                   <button type="button" class="sm" id="btn-snap-save" disabled>保存 PNG</button>
-                  <button type="button" class="sm primary" id="btn-snap" disabled style="display:none">截取画面</button>
                 </div>
               </div>
               <div class="snap-frame" id="snap-frame">
-                <span class="card-sub snap-placeholder" id="snap-placeholder">连接 EPM 设备后自动开启实时画面预览</span>
+                <span class="card-sub snap-placeholder" id="snap-placeholder">连接 EPM 设备后点击「截取当前画面」按需获取单帧</span>
                 <canvas id="snap-canvas" style="display:none"></canvas>
-                <img id="snap-img" alt="设备实时画面" style="display:none">
+                <img id="snap-img" alt="设备画面截图" style="display:none">
               </div>
-              <label class="row" id="snap-auto-row" style="display:none;font-size:12px;color:var(--muted);cursor:pointer">
-                <input type="checkbox" id="chk-auto-snap">
-                <span>遥控按键后自动刷新画面</span>
-              </label>
-              <div class="card-sub" id="snap-meta">纯内存实时流（零闪存写入 · 连上 EPM 自动开启）</div>
+              <div class="card-sub" id="snap-meta">按需单次截屏（优先纯内存 EPM_MSG_SCREEN_FRAME，零闪存写入）</div>
             </div>
 
             <div style="display:flex;flex-direction:column;gap:14px">
@@ -284,16 +280,8 @@
             </div>
 
             <div class="dropzone" id="ops-dropzone">
-              <strong>本地导入干员压缩包 (.zip)</strong> · 点击选择或拖入，自动校验 <code>epconfig.json</code> 并直推设备
+              <strong>本地导入干员压缩包 (.zip)</strong> · 点击选择或拖入，自动校验 <code>epconfig.json</code> 与 MP4 编码并直推设备
               <input type="file" id="ops-zip-input" accept=".zip" style="display:none">
-            </div>
-
-            <div class="prog-wrap" id="ops-prog-box" style="display:none">
-              <div class="row spread">
-                <span id="ops-prog-stage">准备推送…</span>
-                <span id="ops-prog-pct" style="font-family:var(--mono);color:var(--accent)">0%</span>
-              </div>
-              <div class="prog-bar"><div class="prog-fill" id="ops-prog-bar"></div></div>
             </div>
 
             <div class="row">
@@ -449,29 +437,33 @@
           </div>
         </section>
 
-        <!-- 06: Streamlined Standard Firmware Flashing (OTA + WebUSB FEL) -->
+        <!-- 06: Streamlined Single-Device Firmware Flashing (OTA + WebUSB FEL) -->
         <section class="panel" id="tab-flash">
           <div class="card card-accent">
             <div class="card-hdr">
               <div class="card-title">
-                标准版固件加载区
+                固件加载区（单设备 OTA / 8 秒 FEL）
                 <span class="badge" id="fw-loaded-badge">未加载固件</span>
               </div>
               <div class="row">
+                <div class="seg" id="fw-variant-seg" role="group" aria-label="固件变体">
+                  <button type="button" class="active" data-fw-variant="standard">标准完整版 (Standard)</button>
+                  <button type="button" data-fw-variant="lite">大屏精简版 (Lite · B0.1)</button>
+                </div>
                 <select id="fw-release-select" title="选择固件版本（最近 2 个正式版）" style="display:none;max-width:210px"></select>
                 <button type="button" class="primary" id="btn-fetch-latest-fw">一键在线拉取最新标准版固件</button>
               </div>
             </div>
             <div class="prog-wrap" id="fw-fetch-prog-box" style="display:none">
               <div class="row spread">
-                <span id="fw-fetch-prog-stage">正在查询最新标准版固件…</span>
+                <span id="fw-fetch-prog-stage">正在查询最新固件…</span>
                 <span id="fw-fetch-prog-pct" style="font-family:var(--mono);color:var(--accent)">0%</span>
               </div>
               <div class="prog-bar"><div class="prog-fill" id="fw-fetch-prog-bar"></div></div>
             </div>
             <div class="dropzone" id="ota-dropzone">
               <strong>或拖入本地 <code>.epu</code> / <code>.epfw</code> / Release <code>.zip</code> 固件包</strong>
-              <div class="card-sub" style="margin-top:4px" id="ota-file-label">支持直接在线一键拉取标准版固件，或拖入本地文件自动校验</div>
+              <div class="card-sub" style="margin-top:4px" id="ota-file-label">支持切换标准完整版或 B0.1 大屏精简版在线拉取，或拖入本地文件自动校验</div>
               <input type="file" id="ota-file-input" accept=".epu,.epfw,.zip" style="display:none">
             </div>
           </div>
@@ -504,7 +496,7 @@
                 <div class="card-title">8 秒底层 FEL 线刷 (WebUSB FEL)</div>
                 <span class="badge warn" id="fel-conn-badge">未连接 FEL (1F3A:EFE8)</span>
               </div>
-              <div class="card-sub">手持电子通行证专用（10 寸 B0.1 屏请使用桌面工具箱烧录）。按住 FEL 键上电并连接芯片即可一键全量写入。</div>
+              <div class="card-sub">支持手持电子通行证（v0.2~v0.6）与 10 寸价签屏（B0.1）。按住 FEL 键上电并连接芯片即可一键全量写入。</div>
 
               <div class="row">
                 <button type="button" class="sm primary" id="btn-fel-connect">连接 FEL 芯片</button>
@@ -533,6 +525,7 @@
                         <option value="2">v0.5</option>
                         <option value="1">v0.3</option>
                         <option value="0">v0.2</option>
+                        <option value="4">B0.1 10寸价签 (B0.1)</option>
                       </select>
                     </div>
                     <div class="field">
@@ -542,6 +535,7 @@
                         <option value="1">HSD 屏 (hsd)</option>
                         <option value="2">BOE 屏 (boe)</option>
                         <option value="5">HG4274 屏 (hg4274)</option>
+                        <option value="6">10寸价签屏 (lcd10，自动反色)</option>
                       </select>
                     </div>
                     <div class="field">
@@ -684,6 +678,91 @@
       <button type="button" class="sm" data-mob-tab="themes">04 // 主题外观</button>
       <button type="button" class="sm" data-mob-tab="wifi">07 // Wi-Fi 配网</button>
       <button type="button" class="sm" data-mob-tab="cli">08 // 工具终端</button>
+      <button type="button" class="sm" id="btn-mob-about">关于 / 交流群</button>
+    </div>
+  </div>
+
+  <!-- About / Community Modal -->
+  <div class="modal-backdrop" id="about-modal" role="dialog" aria-modal="true" aria-labelledby="about-modal-title">
+    <div class="modal-card about-modal-card">
+      <div class="modal-hdr">
+        <div class="card-title" id="about-modal-title">
+          <span>关于 / 交流群</span>
+          <span class="badge info">v1.5.0</span>
+        </div>
+        <button type="button" class="sm ghost" id="btn-about-close">关闭</button>
+      </div>
+      <div class="modal-body about-grid">
+        <div class="about-info">
+          <div class="about-name">ArkEPass RTOS · WebUSB 控制台</div>
+          <div class="card-sub">轻量级单设备免安装 WebUSB 控制台，支持设备遥测、按需单次截屏、干员/应用/主题推送、文件管理、单设备 A/B OTA 与 8 秒 FEL 线刷。</div>
+          <div class="kv-grid">
+            <div class="kv"><div class="k">VERSION</div><div class="v">v1.5.0</div></div>
+            <div class="kv"><div class="k">AUTHOR</div><div class="v">Rafael-Ikaros</div></div>
+          </div>
+          <div class="row">
+            <a href="https://github.com/Rafael-Ikaros/ArkEpass-RTOS" target="_blank" rel="noopener">
+              <button type="button" class="sm primary">GitHub 仓库 ↗</button>
+            </a>
+            <a href="https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases" target="_blank" rel="noopener">
+              <button type="button" class="sm">Releases 下载 ↗</button>
+            </a>
+          </div>
+          <div class="card-sub">QQ 交流群：<code>754652150</code>（Ikaros 的小基地 · 扫码加入反馈问题与获取最新固件）</div>
+        </div>
+        <div class="about-qr-wrap" id="about-qr-wrap">
+          <img id="about-qr-img" class="about-qr-img" src="./assets/qq_group_qr.jpg" alt="QQ 交流群二维码">
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Operator Transfer & MP4 Codec Check Modal -->
+  <div class="modal-backdrop" id="op-transfer-modal" role="dialog" aria-modal="true" aria-labelledby="op-modal-title">
+    <div class="modal-card op-modal-card">
+      <div class="modal-hdr">
+        <div class="card-title" id="op-modal-title">干员素材推送与编码体检</div>
+        <span class="badge info" id="op-modal-codec">待体检</span>
+      </div>
+      <div class="modal-body">
+        <div class="op-modal-head">
+          <img id="op-modal-thumb" class="op-modal-thumb" alt="干员封面" style="display:none">
+          <div id="op-modal-thumb-ph" class="op-modal-thumb-ph">OP</div>
+          <div class="op-modal-meta">
+            <div class="op-modal-name" id="op-modal-name">准备中…</div>
+            <div class="card-sub" id="op-modal-id" style="font-family:var(--mono)">—</div>
+            <div class="row">
+              <span class="badge" id="op-modal-target">Flash 1:/assets/</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="prog-wrap">
+          <div class="row spread">
+            <strong id="op-modal-stage">1/4 拉取与校验</strong>
+            <span id="op-modal-pct" style="font-family:var(--mono);color:var(--accent)">0%</span>
+          </div>
+          <div class="prog-bar"><div class="prog-fill" id="op-modal-bar"></div></div>
+        </div>
+
+        <div class="op-modal-warn" id="op-modal-codec-warn" style="display:none">
+          <div class="op-modal-warn-title">检测到 F1C200s 硬件不兼容的视频编码</div>
+          <div class="op-modal-warn-txt" id="op-modal-codec-warn-txt"></div>
+          <div class="row">
+            <button type="button" class="sm primary" id="btn-op-modal-cancel-warn">取消导入（推荐）</button>
+            <button type="button" class="sm danger" id="btn-op-modal-force">仍要强制推送</button>
+          </div>
+        </div>
+
+        <pre class="cli-out op-modal-log" id="op-modal-log">等待开始…</pre>
+        <div class="op-modal-result" id="op-modal-result" style="display:none"></div>
+      </div>
+      <div class="modal-ftr">
+        <a id="op-modal-manual-dl" href="#" target="_blank" rel="noopener" style="display:none">
+          <button type="button" class="sm amber">浏览器手动下载 .zip ↗</button>
+        </a>
+        <button type="button" class="sm primary" id="btn-op-modal-close" disabled>推送中…</button>
+      </div>
     </div>
   </div>
 
