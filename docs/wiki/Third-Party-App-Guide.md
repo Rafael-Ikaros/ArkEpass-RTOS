@@ -128,10 +128,13 @@ python3 tools/mk_epapp.py \
 
 ## 5. 上架 `store-apps` 检查清单
 
-- 目录 `apps/<slug>/` 内仅包含 `app.epapp`、`manifest.json`、`icon.png` 三个文件；
+> [!IMPORTANT]
+> **安全审核策略**：第三方 `.epapp` 应用包含在设备 ARM926 上直接执行的原生二进制代码，为保障用户设备与安全密钥隔离安全，**不开放免登录网页端投稿**。所有 `.epapp` 应用请务必通过 **GitHub Pull Request 附完整源码与构建说明** 提交至 `store-apps` 分支。
+
+- 目录 `apps/<slug>/` 内仅包含 `app.epapp`、`manifest.json`、`icon.png` 三个文件（若有可选大容量扩展包，请按 `data_packs` 规范配置外链与 `sha256`）；
 - `arm-none-eabi-nm -u` 全部外部符号均存在于最新固件 `epapp_symtab.c`；
 - 本地运行 `python3 tools/gen_store_index.py --kind apps --root <store-apps-dir> --check` 零错误通过；
-- 向 `store-apps` 分支发起 PR（无需手动编辑 `index.json`）。
+- 向 `store-apps` 分支发起 PR（无需手动编辑 `index.json`）；PR 审核合并后，GitHub Actions 会自动重建 `index.json` 并通过 HMAC-SHA256 Webhook 秒级同步至官方国内高速镜像站（`https://ep.ikarosr.top`）。
 
 ---
 

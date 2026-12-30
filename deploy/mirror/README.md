@@ -49,7 +49,7 @@ openssl rand -hex 32  # INTERNAL_SYNC_TOKEN（A/B 两机须保持一致）
 openssl rand -hex 32  # ADMIN_TOKEN（仅 A 机需要）
 ```
 
-同时修改 `HUB_DOMAIN`、`ASSET_DOMAIN`、`HUB_PUBLIC_URL`、`ASSET_NODE_PUBLIC_URL`、`ASSET_NODE_INTERNAL_URL`。国内服务器如访问 GitHub 较慢，可填写 `UPSTREAM_MIRROR_PREFIX=https://ghfast.top/` 及可选的 `GITHUB_TOKEN`。
+同时修改 `HUB_DOMAIN`、`ASSET_DOMAIN`、`HUB_PUBLIC_URL`、`ASSET_NODE_PUBLIC_URL`、`ASSET_NODE_INTERNAL_URL`。国内服务器如访问 GitHub 较慢，可填写 `UPSTREAM_MIRROR_PREFIX=https://gh-proxy.com/` 及可选的 `GITHUB_TOKEN`。
 
 ### 2. 启动 Server B（大文件节点）
 

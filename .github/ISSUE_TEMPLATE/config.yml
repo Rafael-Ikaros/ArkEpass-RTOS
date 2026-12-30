@@ -1,5 +1,11 @@
 blank_issues_enabled: true
 contact_links:
+  - name: ArkEPass WebUSB 在线控制台 & 干员/主题一键投稿（国内高速）
+    url: https://ep.ikarosr.top
+    about: 免安装在线管理设备、8 秒 FEL 线刷 / OTA，或点击左下角「社区投稿」一键上传干员/主题包（支持自动转码与回执查进度）
+  - name: ArkEPass 官方 PRTS 文档站（国内高速 Wiki）
+    url: https://ep.ikarosr.top/wiki/
+    about: 新手 3 步刷机教程、白银硬件兼容指引、干员制作投稿规范、排障 FAQ 与开发者文档
   - name: 干员素材库（store-operators）投稿规范与文档
     url: https://github.com/Rafael-Ikaros/ArkEpass-RTOS/tree/store-operators
     about: 查看目录结构、meta.json / epconfig.json 规范、普通 PR 与高清大包双轨外链提交流程

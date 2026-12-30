@@ -2,7 +2,7 @@
 
 本文档面向固件维护者与嵌入式开发者，所有地址、分区、图层与协议定义均严格对应主仓库源码。
 
-- 快速跳至：[1. 运行时内存布局](#1-运行时内存布局) · [2. 启动链与存储分区](#2-启动链与存储分区) · [3. 显示与硬解管线](#3-显示与硬解管线) · [4. USB 与 Wi-Fi 栈](#4-usb-多模式与-xr819-wi-fi) · [5. 双版边界与构建](#5-双固件边界与本地构建)
+- 快速跳至：[1. 运行时内存布局](#1-运行时内存布局) · [2. 启动链与存储分区](#2-启动链与存储分区) · [3. 显示与硬解管线](#3-显示与硬解管线) · [4. USB 与 Wi-Fi 栈](#4-usb-多模式与-xr819-wi-fi) · [5. 双版边界与构建](#5-双固件边界pc-模拟器与本地构建) · [6. 双机高速镜像与文档站](#6-自建双机高速镜像与-prts-官方文档站)
 
 ---
 
@@ -134,7 +134,7 @@ Bulk OUT `0x02` / Bulk IN `0x81`，实现于 `port/usb_epm_responder.c`、`tools
 | 主界面按键锁 | 启用 | 裁剪（无物理按键） |
 
 ```bash
-# 1. 宿主单元测试（18 项 ctest，含 test_fido_key 与 test_nt3h_ndef）
+# 1. 宿主单元测试（19 项 ctest，含 test_fido_key、test_nt3h_ndef 与条形码/文字旋转回归）
 cmake -S . -B build-host -G Ninja -DEPASS_BUILD_HOST_TESTS=ON
 cmake --build build-host -j && ctest --test-dir build-host --output-on-failure
 
@@ -149,6 +149,24 @@ cmake --build build-arm -j
 cmake -S . -B build-arm-lite -G Ninja -DCMAKE_TOOLCHAIN_FILE=toolchain-arm-suniv.cmake -DEPASS_BIGSCREEN_LITE=ON
 cmake --build build-arm-lite -j
 ```
+
+---
+
+## 6. 自建双机高速镜像与 PRTS 官方文档站
+
+为解决国内用户直连 GitHub 慢与社区干员包偶含 HEVC/10-bit 视频黑屏的问题，仓库 `deploy/mirror/` 提供零 CGO 独立 Go Module 与 Docker Compose（含 1Panel 零端口冲突编排）：
+
+- **Server A（`arkepass-hub`，公网枢纽 `https://ep.ikarosr.top`）**：
+  - **`fwsync`**：保留最新 2 个正式固件版本，本地解压合集 `.zip` 中的单文件并计算 `SHA-256`，对外提供 `schema=1` 的 `/api/v1/update-manifest.json` 与 `/api/v1/releases.json`；
+  - **`storesync`**：同步三商店轻索引与缩略图，重写大文件下载 URL 指向 Server B，内置 60 秒 TTL 轻量拉取 B 机 `/internal/asset-overrides.json` 实时更新转码后的 `sha256`/`size`，并按 `id` 去重合并已过审社区干员/主题；
+  - **`webhook` + `websync`**：验证 HMAC-SHA256 签名与 ±300s 防重放，`event=web` 事件 5 秒防抖后增量热同步 `main` 分支 `web/` 至 `/data/web/current`（零中断托管控制台与 `/wiki/`）；
+  - **`submissions` + `admin`**：共享 `<DataDir>/devices.db`（SQLite WAL），支持公开投稿（IP 限流、口令、Cloudflare Turnstile、对齐 `gen_store_index.py` 的 ZIP 体检）、`/admin` 审核台（通过即推送 B 机并秒级合并索引、后台异步归档回 GitHub Release 与 `store-*` 分支）以及 EPM 售后设备登记。
+- **Server B（`arkepass-asset-node`，大文件存储与转码节点）**：
+  - 并发增量落盘三商店大文件（支持 `Range` 断点续传与冷启动 302 兜底），自动清理孤儿文件并保护 `community_manifest.json` 中已过审社区资产；
+  - 内置纯 Go MP4 Box 探测（`InspectMP4Bytes`）+ `ffmpeg` 信号量并发转码（默认 `AUTO_TRANSCODE_HEVC=true`），将不兼容视频原子转为 F1C200s 8-bit H.264；提供受 `INTERNAL_SYNC_TOKEN` 保护的 `/internal/community/publish` 与 `/internal/community/asset` 内部发布/下架接口。
+- **PRTS 官方文档站（`web/wiki/` + `tools/build_web_wiki.py`）**：
+  - 纯 Python 标准库脚本 `tools/build_web_wiki.py` 将 `docs/wiki/_Sidebar.md` 与全部 Markdown 确定性打包为 `web/wiki/wiki-data.json`；
+  - 零外部 CDN 的 PRTS 深色前端（`web/wiki/{index.html,wiki.css,wiki.js}`）提供 XSS 安全 Markdown 渲染、全文实时检索、右侧吸顶目录与 Hash 路由；`.github/workflows/sync-wiki.yml` 在每次更新 `docs/wiki/**` 时自动同步 GitHub Wiki、重建 `wiki-data.json` 并通过 Webhook 秒级热更新 `https://ep.ikarosr.top/wiki/`。
 
 ---
 

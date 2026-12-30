@@ -29,7 +29,9 @@
    - 点击 **「一键 FEL 极速线刷」**，约 **8 秒**完成刷写与全量校验并自动重启；
    - 首次重启会显示主题 Logo + `Power By Ikaros`，随后自动播放专属 **9.6 秒启动仪式动画** 并进入「快速上手」新手教程。
 
-> **不想装软件？** macOS / Linux / Windows 用 Chrome 或 Edge 打开 [WebUSB 在线管理页](https://rafael-ikaros.github.io/ArkEpass-RTOS/)，同样支持「一键在线拉取最新标准版固件」+ 8 秒 WebUSB FEL 线刷（手持通行证 4 屏专用；10 寸 B0.1 请使用桌面工具箱）。
+> **不想装软件？** macOS / Linux / Windows 用 Chrome 或 Edge 打开 **[WebUSB 在线控制台（国内高速）](https://ep.ikarosr.top)**（海外备选：[GitHub Pages](https://rafael-ikaros.github.io/ArkEpass-RTOS/)），同样支持一键在线拉取 **标准版 (Standard)** 与 **10 寸 B0.1 精简版 (Lite)** 双变体固件，并执行 8 秒 WebUSB FEL 线刷或免拆机 A/B OTA！
+>
+> **完整图文教程与排障 FAQ**：请访问官方国内 PRTS 文档站 **[https://ep.ikarosr.top/wiki/](https://ep.ikarosr.top/wiki/)**。
 
 ---
 

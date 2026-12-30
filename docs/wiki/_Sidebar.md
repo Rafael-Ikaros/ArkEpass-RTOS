@@ -12,6 +12,7 @@
 
 ### 常用链接
 - [WebUSB 在线控制台（国内高速）](https://ep.ikarosr.top)
+- [官方 PRTS 文档站（国内高速）](https://ep.ikarosr.top/wiki/)
 - [社区投稿入口（干员 / 主题）](https://ep.ikarosr.top)
 - [GitHub Releases 下载页](https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases)
 - [WebUSB 海外备选（GitHub Pages）](https://rafael-ikaros.github.io/ArkEpass-RTOS/)
