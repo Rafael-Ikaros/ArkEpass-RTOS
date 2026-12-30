@@ -2,6 +2,32 @@
 
 本项目遵循语义化版本号规则，从 **`1.0.0`** 起依次递增发布。GitHub Actions 会自动识别本文件顶部最新版本号与对应日志内容并发布正式版 GitHub Release。
 
+## [1.5.1] - 2026-12-31
+
+### 稳定性与固件修复
+- **内存/主频稳态与软重启加固**：收敛为经过验证的 **`156 MHz` SiP DDR1 + `600 MHz` CPU** 稳态参数，修复全志硬件看门狗软重启链路，提升冷/热启动一致性。
+- **P0 长跑稳定性与交互修复**：修复长时间运行状态机隐患与物理按键连发异常；加固 EPM USB 协议通信稳定性，并支持纯内存按需单帧截屏（`EPM_MSG_SCREEN_FRAME`，零闪存写入）。
+- **官方条形码与异格排版修正**：修正明日方舟/终末地叠加层的官方 **`+90° CW`** 正序条形码文字排版（`ARKNIGHTS - <CODE>`）与异格干员双字号底对齐排版（支持 `MAIN|EPITHET` 与英文 `MAIN THE EPITHET`）。
+
+### 自建国内镜像、社区投稿与 PRTS Wiki
+- **自建国内双节点高速镜像（`deploy/mirror/`）**：
+  - 桌面工具箱、Android 配套端与 WebUSB 控制台全端默认切换至自建国内高速节点：**`https://ep.ikarosr.top`**（Server A 核心枢纽）+ **`https://repository.ikarosr.top:18443`**（Server B 大文件存储与转码节点），上游不可达时自动静默回退；新增 1Panel 零端口冲突反代编排、Webhook 驱动 `web/` 秒级热更新及国内友好 `GOPROXY` 构建配置。
+  - **云端干员库全量自动转码**：Server B 自动检测并完成全量干员包 **HEVC / 10-bit → F1C200s 8-bit H.264** 兼容转码，Server A 通过 `60s` TTL `/internal/asset-overrides.json` 实时校准转码后的 `SHA-256` 与文件体积，推送零黑屏。
+- **社区干员 / 主题自助投稿系统**：
+  - 上线网页端免登录自助投稿与进度查询弹窗，支持浏览器端 + 服务端双重 ZIP 预检、IP 限流、口令与 Cloudflare Turnstile 动态防刷校验；管理员在 `/admin` 审核通过后即由 Server B 自动转码、5 秒内合并上架全端商店并后台异步归档回 GitHub。
+- **PRTS 风格自托管 Wiki 与全仓文档同步**：
+  - 上线零外部 CDN 的 PRTS 战术终端深色官方文档站（**`https://ep.ikarosr.top/wiki/`**，由 `tools/build_web_wiki.py` 确定性构建，支持 `/` 与 `Ctrl+K` 全文实时检索、安全 Markdown 渲染、一键代码复制与 CI 自动同步）；同步刷新 `README.md`、`docs/wiki/`、`FLASH_GUIDE.md` 与 GitHub Issue 模板。
+
+### 客户端与网页端升级
+- **Android 配套端原生重写与持久化签名**：
+  - 全面重写为原生 **Kotlin + Jetpack Compose** 应用，启用持久化 Release Keystore 签名与证书指纹校验，保障后续版本无损覆盖安装。
+- **FEL 线刷即登记设备与遥测隔离**：
+  - 新增 F1C100s/F1C200s 裸机 SRAM 探针桩（`spl/fel_uid_stub.c`，链接于 `0x00002000`），在 FEL 阶段直接读取 SPI-NAND 出厂 OTP UID 并按与固件一致的 FNV-1a-32 算法计算 **`EP-0203-XXXXXXXX`** 唯一序列号，覆盖 **WebUSB 网页端**、**Windows 桌面工具箱（单刷 / 批量单次 / 批量自动连刷）** 与 **Android/Linux USB OTG FEL 线刷**，在 `/admin` 自动归并到同一台设备；
+  - 新增 `testing.Testing()` 守卫，彻底阻止 Go CI 单元测试向生产服务器发送测试遥测。
+- **WebUSB 控制台与桌面端体验升级**：
+  - 按 `DESIGN.md` + Apple HIG + Material Design 3 Compact 重塑移动端界面（单行紧凑顶栏、横向滑动状态胶囊条、5 项带安全区底栏与底部抽屉、`100dvh` 底部弹出模态框），统一使用定制 Ikaros 手持通行证 LOGO 与 Favicon，移除冗余镜像源选择器；
+  - 补齐 WebUSB FEL 的 Standard / B0.1 Lite 双变体与 `TPK1` 主题直刷、按需单次截屏与端侧纯 JS HEVC/High10 拦截；修复 `store-themes` 主题包解压字段名、模态框拖选文字误关闭与社区投稿内存 `Blob` 缓存上传；桌面工具箱同步合并干员/应用至「素材」分页并优化移动端预览体验。
+
 ## [1.5.0] - 2026-12-28
 
 ### 新增特性

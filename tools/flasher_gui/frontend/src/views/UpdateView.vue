@@ -111,7 +111,7 @@ async function setMirror(prefix: string) {
     </div>
 
     <div class="kv-grid">
-      <div class="kv"><div class="k">当前版本</div><div class="v">{{ upd?.app_version || state?.app_version || 'v1.5.0' }}</div></div>
+      <div class="kv"><div class="k">当前版本</div><div class="v">{{ upd?.app_version || state?.app_version || 'v1.5.1' }}</div></div>
       <div class="kv"><div class="k">云端最新版本</div><div class="v">{{ latestAppVersion }}</div></div>
       <div class="kv"><div class="k">运行平台</div><div class="v">{{ state?.platform || 'desktop' }}{{ isMobile ? ' (mobile)' : '' }}</div></div>
       <div class="kv"><div class="k">上次检查</div><div class="v">{{ upd?.last_checked || '尚未检查' }}</div></div>

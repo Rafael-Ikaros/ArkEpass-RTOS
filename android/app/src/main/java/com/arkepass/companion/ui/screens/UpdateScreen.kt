@@ -198,7 +198,7 @@ fun UpdateScreen(
 
         // 2. Android Companion App Update Card
         item(key = "app_update") {
-            val currentVer = upd?.appVersion?.ifBlank { state.appVersion }.orEmpty().ifBlank { "v1.5.0" }
+            val currentVer = upd?.appVersion?.ifBlank { state.appVersion }.orEmpty().ifBlank { "v1.5.1" }
             val latestVer = upd?.androidLatest?.version?.ifBlank { currentVer } ?: currentVer
             val hasAppUpdate = upd?.appUpdateAvailable == true || upd?.androidUpdateAvailable == true
 

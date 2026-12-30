@@ -37,7 +37,7 @@ extern bool hal_freertos_stop_requested(void);
 #define QS_WEBUSB_URL   "https:" "//" "rafael-ikaros." "github.io/" "ArkEpass-RTOS/"
 
 #ifndef EPASS_VERSION_STR
-#define EPASS_VERSION_STR "1.5.0"
+#define EPASS_VERSION_STR "1.5.1"
 #endif
 
 typedef struct {
