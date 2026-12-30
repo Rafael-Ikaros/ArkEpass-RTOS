@@ -55,6 +55,10 @@ type AssetConfig struct {
 	InternalSyncToken    string
 	SyncInterval         time.Duration
 	SyncConcurrency      int
+	AutoTranscodeHEVC    bool
+	TranscodeConcurrency int
+	FFmpegPath           string
+	FFprobePath          string
 	OperatorsBranch      string
 	AppsBranch           string
 	ThemesBranch         string
@@ -100,6 +104,10 @@ func LoadAssetConfig() AssetConfig {
 		InternalSyncToken:    strings.TrimSpace(os.Getenv("INTERNAL_SYNC_TOKEN")),
 		SyncInterval:         envDuration("SYNC_INTERVAL", 6*time.Hour),
 		SyncConcurrency:      envInt("SYNC_CONCURRENCY", 4, 1, 32),
+		AutoTranscodeHEVC:    envBool("AUTO_TRANSCODE_HEVC", true),
+		TranscodeConcurrency: envInt("TRANSCODE_CONCURRENCY", 1, 1, 4),
+		FFmpegPath:           strings.TrimSpace(os.Getenv("FFMPEG_PATH")),
+		FFprobePath:          strings.TrimSpace(os.Getenv("FFPROBE_PATH")),
 		OperatorsBranch:      strings.Trim(envOr("OPERATORS_BRANCH", DefaultOperatorsBranch), "/"),
 		AppsBranch:           strings.Trim(envOr("APPS_BRANCH", DefaultAppsBranch), "/"),
 		ThemesBranch:         strings.Trim(envOr("THEMES_BRANCH", DefaultThemesBranch), "/"),

@@ -2,7 +2,9 @@ package storesync
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,9 +17,12 @@ import (
 )
 
 const (
-	indexFetchTimeout   = 30 * time.Second
-	previewFetchTimeout = 30 * time.Second
-	previewWorkerCount  = 8
+	indexFetchTimeout          = 30 * time.Second
+	previewFetchTimeout        = 30 * time.Second
+	previewWorkerCount         = 8
+	overrideSyncFetchTimeout   = 8 * time.Second
+	overrideQuickFetchTimeout  = 3 * time.Second
+	defaultOverrideRefreshTTL  = 60 * time.Second
 )
 
 // Options configures Server A's lightweight store index & preview sync.
@@ -29,6 +34,9 @@ type Options struct {
 	UpstreamMirrorPrefix string
 	HubPublicURL         string
 	AssetNodePublicURL   string
+	AssetNodeInternalURL string
+	InternalSyncToken    string
+	OverrideRefreshTTL   time.Duration
 	OperatorsBranch      string
 	AppsBranch           string
 	ThemesBranch         string
@@ -58,6 +66,12 @@ type Syncer struct {
 	lastSyncAt time.Time
 	lastError  string
 	stats      map[string]StoreStat
+
+	overrideMu          sync.Mutex
+	overrideRefreshing  bool
+	lastOverrideFetch   time.Time
+	lastOverridesDigest string
+	lastOverrides       map[string]storeutil.AssetOverride
 }
 
 func New(opts Options) *Syncer {
@@ -73,9 +87,14 @@ func New(opts Options) *Syncer {
 	if opts.ThemesBranch == "" {
 		opts.ThemesBranch = "store-themes"
 	}
+	if opts.OverrideRefreshTTL <= 0 {
+		opts.OverrideRefreshTTL = defaultOverrideRefreshTTL
+	}
 	opts.GitHubRawBase = strings.TrimRight(opts.GitHubRawBase, "/")
 	opts.HubPublicURL = strings.TrimRight(opts.HubPublicURL, "/")
 	opts.AssetNodePublicURL = strings.TrimRight(opts.AssetNodePublicURL, "/")
+	opts.AssetNodeInternalURL = strings.TrimRight(strings.TrimSpace(opts.AssetNodeInternalURL), "/")
+	opts.InternalSyncToken = strings.TrimSpace(opts.InternalSyncToken)
 	c := opts.HTTPClient
 	if c == nil {
 		c = &http.Client{Timeout: 60 * time.Second}
@@ -132,6 +151,118 @@ func (s *Syncer) downloadPreviewWithTimeout(ctx context.Context, dlURL, dst, exp
 	return err
 }
 
+func (s *Syncer) operatorsRawBranchBase() string {
+	return fmt.Sprintf("%s/%s/%s", s.opts.GitHubRawBase, s.opts.GitHubRepo, s.opts.OperatorsBranch)
+}
+
+func (s *Syncer) fetchAssetOverrides(ctx context.Context, timeout time.Duration) (map[string]storeutil.AssetOverride, string, error) {
+	if s.opts.AssetNodeInternalURL == "" {
+		return nil, "", nil
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, s.opts.AssetNodeInternalURL+"/internal/asset-overrides.json", nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("User-Agent", "ArkEPass-Hub/1.0")
+	req.Header.Set("Accept", "application/json")
+	if s.opts.InternalSyncToken != "" {
+		req.Header.Set("Authorization", "Bearer "+s.opts.InternalSyncToken)
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("asset overrides HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	if err != nil {
+		return nil, "", err
+	}
+	var payload storeutil.AssetOverridesResponse
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, "", fmt.Errorf("decode asset overrides: %w", err)
+	}
+	if payload.Overrides == nil {
+		payload.Overrides = make(map[string]storeutil.AssetOverride)
+	}
+	canonical, err := json.Marshal(payload.Overrides)
+	if err != nil {
+		return nil, "", err
+	}
+	return payload.Overrides, storeutil.SHA256Bytes(canonical), nil
+}
+
+func (s *Syncer) maybeRefreshOperatorOverrides(ctx context.Context) {
+	if s.opts.AssetNodeInternalURL == "" {
+		return
+	}
+	s.overrideMu.Lock()
+	if s.overrideRefreshing || (!s.lastOverrideFetch.IsZero() && time.Since(s.lastOverrideFetch) < s.opts.OverrideRefreshTTL) {
+		s.overrideMu.Unlock()
+		return
+	}
+	s.overrideRefreshing = true
+	s.lastOverrideFetch = time.Now()
+	prevDigest := s.lastOverridesDigest
+	hasPrev := s.lastOverrides != nil
+	s.overrideMu.Unlock()
+
+	defer func() {
+		s.overrideMu.Lock()
+		s.overrideRefreshing = false
+		s.overrideMu.Unlock()
+	}()
+
+	overrides, digest, err := s.fetchAssetOverrides(ctx, overrideQuickFetchTimeout)
+	if err != nil {
+		// Fail-open: silently keep existing cached operators/index.json.
+		return
+	}
+	if hasPrev && digest == prevDigest {
+		return
+	}
+
+	opDir := filepath.Join(s.storesRoot(), storeutil.StoreOperators)
+	indexDst := filepath.Join(opDir, "index.json")
+	rawBasePath := filepath.Join(opDir, "index.raw.json")
+
+	var updated []byte
+	if rawBase, rerr := os.ReadFile(rawBasePath); rerr == nil && len(rawBase) > 0 {
+		rewritten, _, _, werr := storeutil.RewriteIndexAndExtractWithOverrides(
+			storeutil.StoreOperators,
+			rawBase,
+			s.operatorsRawBranchBase(),
+			s.opts.AssetNodePublicURL,
+			s.opts.HubPublicURL,
+			overrides,
+		)
+		if werr != nil {
+			return
+		}
+		updated = rewritten
+	} else if curIdx, rerr := os.ReadFile(indexDst); rerr == nil && len(curIdx) > 0 {
+		rewritten, _, werr := storeutil.ApplyOperatorOverrides(curIdx, overrides)
+		if werr != nil {
+			return
+		}
+		updated = rewritten
+	} else {
+		return
+	}
+
+	if err := storeutil.AtomicWriteFile(indexDst, updated, 0o644); err != nil {
+		return
+	}
+	s.overrideMu.Lock()
+	s.lastOverrides = overrides
+	s.lastOverridesDigest = digest
+	s.overrideMu.Unlock()
+}
+
 func (s *Syncer) setStoreStat(kind string, stat StoreStat) {
 	s.mu.Lock()
 	s.stats[kind] = stat
@@ -175,8 +306,29 @@ func (s *Syncer) Sync(ctx context.Context) error {
 				return
 			}
 
-			rewritten, assets, previews, err := storeutil.RewriteIndexAndExtract(
-				k, raw, rawBranchBase, s.opts.AssetNodePublicURL, s.opts.HubPublicURL,
+			var overrides map[string]storeutil.AssetOverride
+			if k == storeutil.StoreOperators {
+				rawDst := filepath.Join(s.storesRoot(), k, "index.raw.json")
+				_ = storeutil.AtomicWriteFile(rawDst, raw, 0o644)
+				if s.opts.AssetNodeInternalURL != "" {
+					if fetched, digest, oerr := s.fetchAssetOverrides(ctx, overrideSyncFetchTimeout); oerr == nil {
+						overrides = fetched
+						s.overrideMu.Lock()
+						s.lastOverrides = fetched
+						s.lastOverridesDigest = digest
+						s.lastOverrideFetch = time.Now()
+						s.overrideMu.Unlock()
+					} else {
+						// Fail-open: reuse last known overrides if any, never block Sync().
+						s.overrideMu.Lock()
+						overrides = s.lastOverrides
+						s.overrideMu.Unlock()
+					}
+				}
+			}
+
+			rewritten, assets, previews, err := storeutil.RewriteIndexAndExtractWithOverrides(
+				k, raw, rawBranchBase, s.opts.AssetNodePublicURL, s.opts.HubPublicURL, overrides,
 			)
 			if err != nil {
 				msg := fmt.Sprintf("%s rewrite: %v", k, err)
@@ -306,6 +458,10 @@ func (s *Syncer) HandleIndex(w http.ResponseWriter, r *http.Request) {
 	if kind != storeutil.StoreOperators && kind != storeutil.StoreApps && kind != storeutil.StoreThemes {
 		http.NotFound(w, r)
 		return
+	}
+
+	if kind == storeutil.StoreOperators {
+		s.maybeRefreshOperatorOverrides(r.Context())
 	}
 
 	data, err := os.ReadFile(filepath.Join(s.storesRoot(), kind, "index.json"))

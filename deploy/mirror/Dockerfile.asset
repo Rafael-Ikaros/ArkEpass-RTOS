@@ -12,7 +12,7 @@ COPY internal/ ./internal/
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/arkepass-asset-node ./cmd/arkepass-asset-node
 
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates tzdata && \
+RUN apk add --no-cache ca-certificates tzdata ffmpeg && \
     addgroup -S arkepass && adduser -S -G arkepass arkepass && \
     mkdir -p /data && chown -R arkepass:arkepass /data
 

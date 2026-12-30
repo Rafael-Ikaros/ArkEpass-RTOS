@@ -5,13 +5,14 @@
 - **Server A (`arkepass-hub`)**：轻量核心枢纽
   - 同步最新 **2 个正式固件版本**（可由 `FW_RETAIN_VERSIONS` 配置），本地从合集 `.zip` 解压缺失的 `.epu` / `.img.zip` 单文件并计算 `SHA-256`，自动裁剪旧版本。
   - 暴露 100% 兼容桌面工具箱（`schema=1`）的 `GET /api/v1/update-manifest.json`、`GET /api/v1/releases.json` 与 `/files/firmware/<tag>/<file>`。
-  - 同步三商店（`store-operators` / `store-apps` / `store-themes`）轻索引与预览缩略图，将大文件下载 URL 统一重写指向 **Server B**。
+  - 同步三商店（`store-operators` / `store-apps` / `store-themes`）轻索引与预览缩略图，将大文件下载 URL 统一重写指向 **Server B**，并自动拉取 B 机 `/internal/asset-overrides.json`（含 `60s` TTL 轻量覆盖刷新）实时同步转码后的 `sha256` 与 `size`。
   - 接收带 HMAC-SHA256 签名和 ±300s 防重放校验的 `POST /api/v1/webhook/github`，5 秒防抖刷新 A 机并异步通知 B 机。
   - 内置零 CGO SQLite WAL（`/data/devices.db`），提供公开的 `POST /api/v1/telemetry/device`（带 IP 限流）与受 `ADMIN_TOKEN` 保护的 `/admin` 售后管理后台。
   - 由 Caddy 自动签发 HTTPS 证书并同时托管仓库 `web/` 静态 WebUSB 站。
-- **Server B (`arkepass-asset-node`)**：大文件增量存储与分发节点
+- **Server B (`arkepass-asset-node`)**：大文件增量存储、自动转码与分发节点
   - 接收 A 机 `POST /internal/sync` 通知 + 启动对账 + 定时兜底（默认 `6h`）。
   - 按大小与 `SHA-256` 并发增量拉取三商店大文件（`.tmp` → 校验 → 原子重命名），自动清理索引已下架的孤儿文件。
+  - **干员包 HEVC/10-bit 自动转码适配 F1C200s**：容器内置 `ffmpeg`/`ffprobe`（默认 `AUTO_TRANSCODE_HEVC=true`，`TRANSCODE_CONCURRENCY=1`）；同步 `operators/*.zip` 时自动体检 MP4 编码，仅对不兼容视频按 Cedrus 8-bit H.264 配方原子转码并持久化至 `<DataDir>/transcode_manifest.json`，通过受 `INTERNAL_SYNC_TOKEN` 保护的 `GET /internal/asset-overrides.json` 向 Server A 暴露覆盖清单。
   - 分发 `/files/{operators,apps,themes}/...`（支持 `Range` 断点续传与不可变强缓存），**对尚未落盘的合法索引文件自动返回 `302 Found` 兜底重定向至上游源，确保零 404**。
 
 ---

@@ -31,6 +31,10 @@ func main() {
 		InternalSyncToken:    cfg.InternalSyncToken,
 		SyncConcurrency:      cfg.SyncConcurrency,
 		SyncInterval:         cfg.SyncInterval,
+		AutoTranscodeHEVC:    cfg.AutoTranscodeHEVC,
+		TranscodeConcurrency: cfg.TranscodeConcurrency,
+		FFmpegPath:           cfg.FFmpegPath,
+		FFprobePath:          cfg.FFprobePath,
 		OperatorsBranch:      cfg.OperatorsBranch,
 		AppsBranch:           cfg.AppsBranch,
 		ThemesBranch:         cfg.ThemesBranch,
@@ -56,8 +60,8 @@ func main() {
 		_ = srv.Shutdown(shutdownCtx)
 	}()
 
-	log.Printf("[arkepass-asset-node] listening on %s (data=%s, concurrency=%d)",
-		cfg.ListenAddr, cfg.DataDir, cfg.SyncConcurrency)
+	log.Printf("[arkepass-asset-node] listening on %s (data=%s, concurrency=%d, auto_transcode_hevc=%v, transcode_concurrency=%d)",
+		cfg.ListenAddr, cfg.DataDir, cfg.SyncConcurrency, cfg.AutoTranscodeHEVC, cfg.TranscodeConcurrency)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("server error: %v", err)
 	}

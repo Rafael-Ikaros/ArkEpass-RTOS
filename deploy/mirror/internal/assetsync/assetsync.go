@@ -18,6 +18,9 @@ import (
 
 const indexFetchTimeout = 30 * time.Second
 
+// TranscodeZipFunc inspects and optionally transcodes an operator .zip in place.
+type TranscodeZipFunc func(ctx context.Context, zipPath string) (transcoded bool, servedSize int64, servedSHA256 string, codecs []string, err error)
+
 // Options configures Server B's incremental large-asset synchronization and static distribution.
 type Options struct {
 	DataDir              string
@@ -28,6 +31,11 @@ type Options struct {
 	InternalSyncToken    string
 	SyncConcurrency      int
 	SyncInterval         time.Duration
+	AutoTranscodeHEVC    bool
+	TranscodeConcurrency int
+	FFmpegPath           string
+	FFprobePath          string
+	TranscodeZipFn       TranscodeZipFunc
 	OperatorsBranch      string
 	AppsBranch           string
 	ThemesBranch         string
@@ -39,25 +47,28 @@ type SyncReport struct {
 	Indexed    int      `json:"indexed"`
 	Downloaded int      `json:"downloaded"`
 	Skipped    int      `json:"skipped"`
+	Transcoded int      `json:"transcoded"`
 	Pruned     int      `json:"pruned"`
 	Errors     []string `json:"errors,omitempty"`
 }
 
 // Status is returned by GET /internal/status.
 type Status struct {
-	Running    bool       `json:"running"`
-	LastSyncAt string     `json:"last_sync_at,omitempty"`
-	LastError  string     `json:"last_error,omitempty"`
-	FileCount  int        `json:"file_count"`
-	TotalBytes int64      `json:"total_bytes"`
-	LastReport SyncReport `json:"last_report"`
+	Running         bool       `json:"running"`
+	LastSyncAt      string     `json:"last_sync_at,omitempty"`
+	LastError       string     `json:"last_error,omitempty"`
+	FileCount       int        `json:"file_count"`
+	TotalBytes      int64      `json:"total_bytes"`
+	TranscodedCount int        `json:"transcoded_count"`
+	LastReport      SyncReport `json:"last_report"`
 }
 
 // Node manages incremental large-asset sync and static file serving with 302 upstream fallback.
 type Node struct {
-	opts    Options
-	client  *http.Client
-	baseCtx context.Context
+	opts         Options
+	client       *http.Client
+	baseCtx      context.Context
+	transcodeSem chan struct{}
 
 	mu         sync.RWMutex
 	running    bool
@@ -69,6 +80,8 @@ type Node struct {
 	lastReport SyncReport
 	// catalog maps "<store>/<relpath>" -> upstream download URL (with mirror prefix applied if configured).
 	catalog map[string]string
+	// manifest maps "<store>/<relpath>" -> persisted transcode/served metadata.
+	manifest map[string]storeutil.AssetOverride
 }
 
 func New(baseCtx context.Context, opts Options) *Node {
@@ -77,6 +90,11 @@ func New(baseCtx context.Context, opts Options) *Node {
 	}
 	if opts.SyncConcurrency <= 0 {
 		opts.SyncConcurrency = 4
+	}
+	if opts.TranscodeConcurrency <= 0 {
+		opts.TranscodeConcurrency = 1
+	} else if opts.TranscodeConcurrency > 4 {
+		opts.TranscodeConcurrency = 4
 	}
 	if opts.SyncInterval <= 0 {
 		opts.SyncInterval = 6 * time.Hour
@@ -100,16 +118,122 @@ func New(baseCtx context.Context, opts Options) *Node {
 	if c == nil {
 		c = &http.Client{Timeout: 10 * time.Minute}
 	}
-	return &Node{
-		opts:    opts,
-		client:  c,
-		baseCtx: baseCtx,
-		catalog: make(map[string]string),
+	n := &Node{
+		opts:         opts,
+		client:       c,
+		baseCtx:      baseCtx,
+		transcodeSem: make(chan struct{}, opts.TranscodeConcurrency),
+		catalog:      make(map[string]string),
+		manifest:     make(map[string]storeutil.AssetOverride),
 	}
+	n.loadManifest()
+	return n
 }
 
 func (n *Node) filesRoot() string {
 	return filepath.Join(n.opts.DataDir, "files")
+}
+
+func (n *Node) manifestPath() string {
+	return filepath.Join(n.opts.DataDir, "transcode_manifest.json")
+}
+
+func (n *Node) loadManifest() {
+	raw, err := os.ReadFile(n.manifestPath())
+	if err != nil {
+		return
+	}
+	var m map[string]storeutil.AssetOverride
+	if err := json.Unmarshal(raw, &m); err == nil && m != nil {
+		n.manifest = m
+	}
+}
+
+func (n *Node) saveManifestLocked() error {
+	if n.opts.DataDir == "" {
+		return nil
+	}
+	data, err := json.MarshalIndent(n.manifest, "", "  ")
+	if err != nil {
+		return err
+	}
+	return storeutil.AtomicWriteFile(n.manifestPath(), append(data, '\n'), 0o644)
+}
+
+func (n *Node) getManifestEntry(key string) (storeutil.AssetOverride, bool) {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	ov, ok := n.manifest[key]
+	return ov, ok
+}
+
+func (n *Node) setManifestEntry(key string, ov storeutil.AssetOverride) {
+	n.mu.Lock()
+	n.manifest[key] = ov
+	_ = n.saveManifestLocked()
+	n.mu.Unlock()
+}
+
+func (n *Node) pruneManifestOrphans(succeededStores map[string]bool, keepKeys map[string]bool) {
+	n.mu.Lock()
+	changed := false
+	for k := range n.manifest {
+		slash := strings.IndexByte(k, '/')
+		if slash <= 0 {
+			delete(n.manifest, k)
+			changed = true
+			continue
+		}
+		storeKind := k[:slash]
+		if succeededStores[storeKind] && !keepKeys[k] {
+			delete(n.manifest, k)
+			changed = true
+		}
+	}
+	if changed {
+		_ = n.saveManifestLocked()
+	}
+	n.mu.Unlock()
+}
+
+func (n *Node) activeOverridesSnapshot() map[string]storeutil.AssetOverride {
+	n.mu.RLock()
+	copied := make(map[string]storeutil.AssetOverride, len(n.manifest))
+	for k, v := range n.manifest {
+		if v.Transcoded {
+			copied[k] = v
+		}
+	}
+	n.mu.RUnlock()
+
+	out := make(map[string]storeutil.AssetOverride, len(copied))
+	for k, v := range copied {
+		fullPath := filepath.Join(n.filesRoot(), filepath.FromSlash(k))
+		if st, err := os.Stat(fullPath); err == nil && !st.IsDir() && st.Size() > 0 {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func (n *Node) shouldTranscodeAsset(asset storeutil.StoreAsset) bool {
+	if !n.opts.AutoTranscodeHEVC && n.opts.TranscodeZipFn == nil {
+		return false
+	}
+	return asset.Store == storeutil.StoreOperators && strings.HasSuffix(strings.ToLower(asset.RelPath), ".zip")
+}
+
+func (n *Node) runTranscodeZip(ctx context.Context, zipPath string) (bool, int64, string, []string, error) {
+	select {
+	case n.transcodeSem <- struct{}{}:
+		defer func() { <-n.transcodeSem }()
+	case <-ctx.Done():
+		return false, 0, "", nil, ctx.Err()
+	}
+	if n.opts.TranscodeZipFn != nil {
+		return n.opts.TranscodeZipFn(ctx, zipPath)
+	}
+	return EnsureF1CCompatibleOperatorZip(ctx, zipPath, n.opts.FFmpegPath, n.opts.FFprobePath)
 }
 
 func (n *Node) rawBranchBase(storeKind string) string {
@@ -138,6 +262,7 @@ func (n *Node) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/healthz", n.HandleHealthz)
 	mux.HandleFunc("/internal/sync", n.HandleInternalSync)
 	mux.HandleFunc("/internal/status", n.HandleInternalStatus)
+	mux.HandleFunc("/internal/asset-overrides.json", n.HandleInternalOverrides)
 	mux.HandleFunc("/files/", n.HandleFiles)
 }
 
@@ -243,7 +368,7 @@ func (n *Node) Sync(ctx context.Context) (SyncReport, error) {
 		n.mu.Unlock()
 	}
 
-	var downloaded, skipped atomic.Int64
+	var downloaded, skipped, transcoded atomic.Int64
 	var dlErrsMu sync.Mutex
 	var dlErrs []string
 
@@ -266,14 +391,72 @@ func (n *Node) Sync(ctx context.Context) (SyncReport, error) {
 				if ctx.Err() != nil {
 					return
 				}
+				key := asset.Store + "/" + asset.RelPath
 				dst := filepath.Join(n.filesRoot(), asset.Store, filepath.FromSlash(asset.RelPath))
+				wantTranscode := n.shouldTranscodeAsset(asset)
+
+				// 1. Idempotent manifest check: if upstream_sha256 matches and served file on disk matches
+				//    (served_size, served_sha256), skip both download and transcode.
+				if wantTranscode {
+					if ov, ok := n.getManifestEntry(key); ok {
+						upstreamMatch := (asset.SHA256 != "" && strings.EqualFold(ov.UpstreamSHA256, asset.SHA256)) ||
+							(asset.SHA256 == "" && ov.UpstreamSHA256 != "")
+						if upstreamMatch && isUpToDate(dst, ov.ServedSize, ov.ServedSHA256) {
+							curSkipped := int(skipped.Add(1))
+							n.mu.Lock()
+							n.lastReport.Skipped = curSkipped
+							n.mu.Unlock()
+							continue
+						}
+					}
+				}
+
+				// 2. Existing disk file matches upstream (Size, SHA256):
+				//    skip download; if operator zip transcode is enabled, inspect/transcode in-place.
 				if isUpToDate(dst, asset.Size, asset.SHA256) {
-					curSkipped := int(skipped.Add(1))
-					n.mu.Lock()
-					n.lastReport.Skipped = curSkipped
-					n.mu.Unlock()
+					if !wantTranscode {
+						curSkipped := int(skipped.Add(1))
+						n.mu.Lock()
+						n.lastReport.Skipped = curSkipped
+						n.mu.Unlock()
+						continue
+					}
+					preSize, preSHA, _ := storeutil.SHA256File(dst)
+					upSHA := strings.ToLower(strings.TrimSpace(asset.SHA256))
+					if upSHA == "" {
+						upSHA = preSHA
+					}
+					didTranscode, servedSize, servedSHA, codecs, terr := n.runTranscodeZip(ctx, dst)
+					if terr != nil {
+						dlErrsMu.Lock()
+						dlErrs = append(dlErrs, fmt.Sprintf("%s transcode: %v", key, terr))
+						dlErrsMu.Unlock()
+						continue
+					}
+					n.setManifestEntry(key, storeutil.AssetOverride{
+						UpstreamSHA256: upSHA,
+						ServedSHA256:   strings.ToLower(servedSHA),
+						ServedSize:     servedSize,
+						Transcoded:     didTranscode,
+						Codecs:         codecs,
+						UpdatedAt:      time.Now().UTC().Format(time.RFC3339),
+					})
+					if didTranscode {
+						curTr := int(transcoded.Add(1))
+						n.mu.Lock()
+						n.lastReport.Transcoded = curTr
+						n.totalBytes += servedSize - preSize
+						n.mu.Unlock()
+					} else {
+						curSkipped := int(skipped.Add(1))
+						n.mu.Lock()
+						n.lastReport.Skipped = curSkipped
+						n.mu.Unlock()
+					}
 					continue
 				}
+
+				// 3. Download from upstream, verify upstream SHA-256, then optionally transcode in-place.
 				var oldSize int64
 				var existed bool
 				if st, serr := os.Stat(dst); serr == nil && !st.IsDir() {
@@ -281,7 +464,7 @@ func (n *Node) Sync(ctx context.Context) (SyncReport, error) {
 					oldSize = st.Size()
 				}
 				dlURL := storeutil.ApplyMirrorURL(asset.UpstreamURL, n.opts.UpstreamMirrorPrefix)
-				written, _, err := storeutil.DownloadFileVerified(ctx, n.client, dlURL, dst, asset.SHA256, n.opts.GitHubToken)
+				written, gotHash, err := storeutil.DownloadFileVerified(ctx, n.client, dlURL, dst, asset.SHA256, n.opts.GitHubToken)
 				if err != nil {
 					dlErrsMu.Lock()
 					dlErrs = append(dlErrs, fmt.Sprintf("%s/%s: %v", asset.Store, asset.RelPath, err))
@@ -298,21 +481,54 @@ func (n *Node) Sync(ctx context.Context) (SyncReport, error) {
 					n.totalBytes += written - oldSize
 				}
 				n.mu.Unlock()
+
+				if wantTranscode {
+					didTranscode, servedSize, servedSHA, codecs, terr := n.runTranscodeZip(ctx, dst)
+					if terr != nil {
+						// Preserve the verified downloaded original file on disk; record transcode error.
+						dlErrsMu.Lock()
+						dlErrs = append(dlErrs, fmt.Sprintf("%s transcode: %v", key, terr))
+						dlErrsMu.Unlock()
+						continue
+					}
+					upSHA := strings.ToLower(strings.TrimSpace(asset.SHA256))
+					if upSHA == "" {
+						upSHA = gotHash
+					}
+					n.setManifestEntry(key, storeutil.AssetOverride{
+						UpstreamSHA256: upSHA,
+						ServedSHA256:   strings.ToLower(servedSHA),
+						ServedSize:     servedSize,
+						Transcoded:     didTranscode,
+						Codecs:         codecs,
+						UpdatedAt:      time.Now().UTC().Format(time.RFC3339),
+					})
+					if didTranscode {
+						curTr := int(transcoded.Add(1))
+						n.mu.Lock()
+						n.lastReport.Transcoded = curTr
+						n.totalBytes += servedSize - written
+						n.mu.Unlock()
+					}
+				}
 			}
 		}()
 	}
 	wg.Wait()
 
-	// Prune orphan files only for stores whose index was successfully fetched.
+	// Prune orphan files and stale manifest entries only for stores whose index was successfully fetched.
 	keepFiles := make(map[string]bool, len(allAssets))
+	keepKeys := make(map[string]bool, len(allAssets))
 	for _, a := range allAssets {
 		p := filepath.Clean(filepath.Join(n.filesRoot(), a.Store, filepath.FromSlash(a.RelPath)))
 		keepFiles[p] = true
+		keepKeys[a.Store+"/"+a.RelPath] = true
 	}
 	pruned := 0
 	for kind := range succeededStores {
 		pruned += pruneStoreOrphans(filepath.Join(n.filesRoot(), kind), keepFiles)
 	}
+	n.pruneManifestOrphans(succeededStores, keepKeys)
 
 	fileCount, totalBytes := scanDiskUsage(n.filesRoot())
 	allErrs := append(indexErrs, dlErrs...)
@@ -320,6 +536,7 @@ func (n *Node) Sync(ctx context.Context) (SyncReport, error) {
 		Indexed:    len(allAssets),
 		Downloaded: int(downloaded.Load()),
 		Skipped:    int(skipped.Load()),
+		Transcoded: int(transcoded.Load()),
 		Pruned:     pruned,
 		Errors:     allErrs,
 	}
@@ -455,16 +672,35 @@ func (n *Node) HandleInternalStatus(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(n.Status())
 }
 
+// HandleInternalOverrides serves GET /internal/asset-overrides.json protected by INTERNAL_SYNC_TOKEN.
+func (n *Node) HandleInternalOverrides(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !n.isInternalAuthorized(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(storeutil.AssetOverridesResponse{
+		Overrides: n.activeOverridesSnapshot(),
+	})
+}
+
 // Status returns the current asset node metrics.
 func (n *Node) Status() Status {
+	activeTranscoded := len(n.activeOverridesSnapshot())
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	st := Status{
-		Running:    n.running,
-		LastError:  n.lastError,
-		FileCount:  n.fileCount,
-		TotalBytes: n.totalBytes,
-		LastReport: n.lastReport,
+		Running:         n.running,
+		LastError:       n.lastError,
+		FileCount:       n.fileCount,
+		TotalBytes:      n.totalBytes,
+		TranscodedCount: activeTranscoded,
+		LastReport:      n.lastReport,
 	}
 	if !n.lastSyncAt.IsZero() {
 		st.LastSyncAt = n.lastSyncAt.UTC().Format(time.RFC3339)

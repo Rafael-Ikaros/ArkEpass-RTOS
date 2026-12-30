@@ -719,7 +719,7 @@ async function loadSyncStatus() {
     '<div class="muted">总大小: ' + ((fw.total_bytes || 0) / 1048576).toFixed(2) + ' MiB · 上次: ' + esc(fw.last_sync_at || '-') + '</div></div>' +
     '<div class="stat"><h3>A 机三商店索引</h3><div>状态: ' + (st.last_error ? esc(st.last_error) : '正常') + '</div>' +
     '<div class="muted">上次同步: ' + esc(st.last_sync_at || '-') + ' · 触发: ' + esc(co.last_trigger || '-') + '</div></div>' +
-    '<div class="stat"><h3>B 机大文件节点</h3><div>' + (b ? ('已落盘: ' + esc(b.file_count) + ' 个文件 / ' + ((b.total_bytes || 0)/1048576).toFixed(2) + ' MiB') : ('未连通: ' + esc(data.asset_node_error || '未配置'))) + '</div>' +
+    '<div class="stat"><h3>B 机大文件节点</h3><div>' + (b ? ('已落盘: ' + esc(b.file_count) + ' 个文件 / ' + ((b.total_bytes || 0)/1048576).toFixed(2) + ' MiB · 已转码 H.264: <span class="mono">' + esc(b.transcoded_count || 0) + '</span> 个') : ('未连通: ' + esc(data.asset_node_error || '未配置'))) + '</div>' +
     '<div class="muted">上次同步: ' + esc(b ? b.last_sync_at : '-') + '</div></div>';
 }
 async function triggerSync() {

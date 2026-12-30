@@ -52,6 +52,8 @@ func main() {
 		UpstreamMirrorPrefix: cfg.UpstreamMirrorPrefix,
 		HubPublicURL:         cfg.HubPublicURL,
 		AssetNodePublicURL:   cfg.AssetNodePublicURL,
+		AssetNodeInternalURL: cfg.AssetNodeInternalURL,
+		InternalSyncToken:    cfg.InternalSyncToken,
 		OperatorsBranch:      cfg.OperatorsBranch,
 		AppsBranch:           cfg.AppsBranch,
 		ThemesBranch:         cfg.ThemesBranch,

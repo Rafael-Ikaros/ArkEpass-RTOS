@@ -39,6 +39,22 @@ type PreviewAsset struct {
 	SHA256      string `json:"sha256"`
 }
 
+// AssetOverride records a Server B transcoded asset's served metadata so Server A
+// can rewrite store index sha256/size to match the transcoded file on disk.
+type AssetOverride struct {
+	UpstreamSHA256 string   `json:"upstream_sha256"`
+	ServedSHA256   string   `json:"served_sha256"`
+	ServedSize     int64    `json:"served_size"`
+	Transcoded     bool     `json:"transcoded"`
+	Codecs         []string `json:"codecs,omitempty"`
+	UpdatedAt      string   `json:"updated_at"`
+}
+
+// AssetOverridesResponse is returned by Server B's GET /internal/asset-overrides.json.
+type AssetOverridesResponse struct {
+	Overrides map[string]AssetOverride `json:"overrides"`
+}
+
 // ApplyMirrorURL applies an optional GitHub proxy prefix to GitHub download URLs.
 func ApplyMirrorURL(rawURL, mirrorPrefix string) string {
 	u := strings.TrimSpace(rawURL)
@@ -210,6 +226,13 @@ func shouldSendGitHubToken(rawURL string) bool {
 // URLs to assetPublicURL and preview URLs to hubPublicURL, and returns the rewritten JSON alongside
 // extracted large assets (for Server B) and preview assets (for Server A).
 func RewriteIndexAndExtract(kind string, rawJSON []byte, rawBranchBase, assetPublicURL, hubPublicURL string) ([]byte, []StoreAsset, []PreviewAsset, error) {
+	return RewriteIndexAndExtractWithOverrides(kind, rawJSON, rawBranchBase, assetPublicURL, hubPublicURL, nil)
+}
+
+// RewriteIndexAndExtractWithOverrides behaves like RewriteIndexAndExtract and additionally applies
+// Server B transcoded asset overrides (updating size, sha256, and adding transcoded_h264=true)
+// for operators entries matching key "operators/<relpath>".
+func RewriteIndexAndExtractWithOverrides(kind string, rawJSON []byte, rawBranchBase, assetPublicURL, hubPublicURL string, overrides map[string]AssetOverride) ([]byte, []StoreAsset, []PreviewAsset, error) {
 	var root map[string]any
 	if err := json.Unmarshal(rawJSON, &root); err != nil {
 		return nil, nil, nil, fmt.Errorf("parse %s index.json: %w", kind, err)
@@ -249,6 +272,13 @@ func RewriteIndexAndExtract(kind string, rawJSON []byte, rawBranchBase, assetPub
 						if _, exists := item["pack_path"]; exists || packPath != "" {
 							item["pack_path"] = rewritten
 						}
+					}
+				}
+				if len(overrides) > 0 {
+					if ov, hit := overrides[StoreOperators+"/"+rel]; hit && ov.Transcoded && ov.ServedSHA256 != "" && ov.ServedSize > 0 {
+						item["size"] = ov.ServedSize
+						item["sha256"] = strings.ToLower(strings.TrimSpace(ov.ServedSHA256))
+						item["transcoded_h264"] = true
 					}
 				}
 			}
@@ -421,6 +451,65 @@ func RewriteIndexAndExtract(kind string, rawJSON []byte, rawBranchBase, assetPub
 		return nil, nil, nil, err
 	}
 	return append(out, '\n'), assets, previews, nil
+}
+
+// ApplyOperatorOverrides applies Server B transcoded asset overrides directly to an operators
+// index.json (either raw upstream or already rewritten to Server B URLs), returning the updated JSON
+// and the count of overridden operator entries.
+func ApplyOperatorOverrides(indexJSON []byte, overrides map[string]AssetOverride) ([]byte, int, error) {
+	var root map[string]any
+	if err := json.Unmarshal(indexJSON, &root); err != nil {
+		return nil, 0, fmt.Errorf("parse operators index.json: %w", err)
+	}
+	applied := 0
+	if len(overrides) > 0 {
+		items, _ := root["operators"].([]any)
+		for _, rawItem := range items {
+			item, ok := rawItem.(map[string]any)
+			if !ok {
+				continue
+			}
+			rel := extractOperatorRelFromItem(item)
+			if rel == "" {
+				continue
+			}
+			if ov, hit := overrides[StoreOperators+"/"+rel]; hit && ov.Transcoded && ov.ServedSHA256 != "" && ov.ServedSize > 0 {
+				item["size"] = ov.ServedSize
+				item["sha256"] = strings.ToLower(strings.TrimSpace(ov.ServedSHA256))
+				item["transcoded_h264"] = true
+				applied++
+			}
+		}
+	}
+	out, err := json.MarshalIndent(root, "", "  ")
+	if err != nil {
+		return nil, 0, err
+	}
+	return append(out, '\n'), applied, nil
+}
+
+func extractOperatorRelFromItem(item map[string]any) string {
+	const marker = "/files/operators/"
+	for _, field := range []string{"download_url", "pack_path"} {
+		raw := asString(item[field])
+		if idx := strings.Index(raw, marker); idx >= 0 {
+			tail := raw[idx+len(marker):]
+			if q := strings.IndexAny(tail, "?#"); q >= 0 {
+				tail = tail[:q]
+			}
+			parts := strings.Split(tail, "/")
+			for i, seg := range parts {
+				if unesc, err := url.PathUnescape(seg); err == nil {
+					parts[i] = unesc
+				}
+			}
+			if cleaned, err := CleanRelPath(strings.Join(parts, "/")); err == nil {
+				return cleaned
+			}
+		}
+	}
+	id := sanitizeSegment(asString(item["id"]))
+	return resolveAssetRelPath(asString(item["pack_path"]), asString(item["download_url"]), "packs", id+".zip")
 }
 
 func resolveAssetRelPath(relCandidate, urlCandidate, fallbackDir, fallbackName string) string {

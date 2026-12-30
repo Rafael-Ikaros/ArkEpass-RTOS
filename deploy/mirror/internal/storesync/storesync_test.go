@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -267,5 +268,163 @@ func TestStoreSyncTwoPhasePublishesAllIndexesBeforeSlowPreviews(t *testing.T) {
 		stDone.Stores[storeutil.StoreApps].Previews != 1 ||
 		stDone.Stores[storeutil.StoreThemes].Previews != 1 {
 		t.Fatalf("expected all 3 previews cached after Sync, got %+v", stDone.Stores)
+	}
+}
+
+func TestStoreSyncAppliesServerBOverridesAndTTLRefresh(t *testing.T) {
+	origWisadelSHA := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	origAmiyaSHA := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	transcodedWisadelSHA := "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	transcodedAmiyaSHA := "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+
+	upstreamSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/test/repo/store-operators/index.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"schema": 1,
+				"operators": []map[string]any{
+					{
+						"id":        "wisadel",
+						"name":      "Wisadel",
+						"pack_path": "packs/wisadel.zip",
+						"sha256":    origWisadelSHA,
+						"size":      9000,
+					},
+					{
+						"id":        "amiya",
+						"name":      "Amiya",
+						"pack_path": "packs/amiya.zip",
+						"sha256":    origAmiyaSHA,
+						"size":      5000,
+					},
+				},
+			})
+		case "/test/repo/store-apps/index.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{"schema": 1, "apps": []any{}})
+		case "/test/repo/store-themes/index.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{"schema": 1, "themes": []any{}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstreamSrv.Close()
+
+	token := "hub-to-asset-token"
+	var stage atomic.Int32 // 0 = wisadel only, 1 = wisadel + amiya, 2 = asset node error (fail-open)
+	var overrideHits atomic.Int32
+
+	assetNodeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/internal/asset-overrides.json" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		overrideHits.Add(1)
+		switch stage.Load() {
+		case 0:
+			_ = json.NewEncoder(w).Encode(storeutil.AssetOverridesResponse{
+				Overrides: map[string]storeutil.AssetOverride{
+					"operators/packs/wisadel.zip": {
+						UpstreamSHA256: origWisadelSHA,
+						ServedSHA256:   transcodedWisadelSHA,
+						ServedSize:     4321,
+						Transcoded:     true,
+						Codecs:         []string{"hevc"},
+						UpdatedAt:      "2026-12-30T15:50:00Z",
+					},
+				},
+			})
+		case 1:
+			_ = json.NewEncoder(w).Encode(storeutil.AssetOverridesResponse{
+				Overrides: map[string]storeutil.AssetOverride{
+					"operators/packs/wisadel.zip": {
+						UpstreamSHA256: origWisadelSHA,
+						ServedSHA256:   transcodedWisadelSHA,
+						ServedSize:     4321,
+						Transcoded:     true,
+					},
+					"operators/packs/amiya.zip": {
+						UpstreamSHA256: origAmiyaSHA,
+						ServedSHA256:   transcodedAmiyaSHA,
+						ServedSize:     2345,
+						Transcoded:     true,
+					},
+				},
+			})
+		default:
+			http.Error(w, "temporary outage", http.StatusServiceUnavailable)
+		}
+	}))
+	defer assetNodeSrv.Close()
+
+	syncer := New(Options{
+		DataDir:              t.TempDir(),
+		GitHubRepo:           "test/repo",
+		GitHubRawBase:        upstreamSrv.URL,
+		HubPublicURL:         "https://hub.example.com",
+		AssetNodePublicURL:   "https://assets.example.com",
+		AssetNodeInternalURL: assetNodeSrv.URL,
+		InternalSyncToken:    token,
+		OverrideRefreshTTL:   30 * time.Millisecond,
+		HTTPClient:           upstreamSrv.Client(),
+	})
+
+	if err := syncer.Sync(context.Background()); err != nil {
+		t.Fatalf("Sync failed: %v", err)
+	}
+
+	readOps := func() map[string]map[string]any {
+		rec := httptest.NewRecorder()
+		syncer.HandleIndex(rec, httptest.NewRequest(http.MethodGet, "/api/v1/store/operators/index.json", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("HandleIndex HTTP %d", rec.Code)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+			t.Fatalf("decode index: %v", err)
+		}
+		out := make(map[string]map[string]any)
+		for _, raw := range doc["operators"].([]any) {
+			m := raw.(map[string]any)
+			out[m["id"].(string)] = m
+		}
+		return out
+	}
+
+	// Immediately after Sync: wisadel overridden, amiya untouched; within TTL no extra fetch.
+	ops1 := readOps()
+	if ops1["wisadel"]["sha256"] != transcodedWisadelSHA || int64(ops1["wisadel"]["size"].(float64)) != 4321 || ops1["wisadel"]["transcoded_h264"] != true {
+		t.Fatalf("expected wisadel overridden after Sync, got %+v", ops1["wisadel"])
+	}
+	if ops1["amiya"]["sha256"] != origAmiyaSHA || int64(ops1["amiya"]["size"].(float64)) != 5000 {
+		t.Fatalf("expected amiya unchanged after Sync, got %+v", ops1["amiya"])
+	}
+	if _, hasFlag := ops1["amiya"]["transcoded_h264"]; hasFlag {
+		t.Fatalf("expected amiya not to have transcoded_h264 flag yet")
+	}
+	if overrideHits.Load() != 1 {
+		t.Fatalf("expected 1 override fetch during TTL window, got %d", overrideHits.Load())
+	}
+
+	// Server B finishes transcoding amiya -> wait past TTL -> HandleIndex refreshes operators/index.json automatically!
+	stage.Store(1)
+	time.Sleep(45 * time.Millisecond)
+	ops2 := readOps()
+	if ops2["amiya"]["sha256"] != transcodedAmiyaSHA || int64(ops2["amiya"]["size"].(float64)) != 2345 || ops2["amiya"]["transcoded_h264"] != true {
+		t.Fatalf("expected amiya overridden via TTL refresh, got %+v", ops2["amiya"])
+	}
+	if overrideHits.Load() != 2 {
+		t.Fatalf("expected 2 override fetches after TTL expiry, got %d", overrideHits.Load())
+	}
+
+	// Server B temporarily down -> wait past TTL -> fail-open serves existing index cleanly!
+	stage.Store(2)
+	time.Sleep(45 * time.Millisecond)
+	ops3 := readOps()
+	if ops3["amiya"]["sha256"] != transcodedAmiyaSHA || ops3["wisadel"]["sha256"] != transcodedWisadelSHA {
+		t.Fatalf("expected fail-open to preserve last valid overrides, got %+v", ops3)
 	}
 }
