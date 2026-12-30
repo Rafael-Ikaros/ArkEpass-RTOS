@@ -2,7 +2,7 @@
   "slug": "pc_monitor",
   "name": "电脑性能监控",
   "desc": "实时显示电脑 CPU/GPU/温度/内存/网速，支持横竖屏切换",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "entry": "app_pc_monitor_main",
   "needs_file": false,
   "needs_dma": false,

@@ -2,7 +2,7 @@
   "slug": "bilibili",
   "name": "bilibili",
   "desc": "手机风双列封面瀑布流、扫码登录、硬解播放与滚动弹幕",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "entry": "app_bilibili_main",
   "needs_file": false,
   "needs_dma": true,

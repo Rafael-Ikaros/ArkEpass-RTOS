@@ -2,7 +2,7 @@
   "slug": "tetris",
   "name": "俄罗斯方块",
   "desc": "经典俄罗斯方块，支持左右移动、旋转、长按软降、消行与计分",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "entry": "app_tetris_main",
   "needs_file": false,
   "needs_dma": false,

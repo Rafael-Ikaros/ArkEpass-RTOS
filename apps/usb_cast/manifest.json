@@ -2,7 +2,7 @@
   "slug": "usb_cast",
   "name": "USB 副屏投屏",
   "desc": "60FPS H.264 硬解与免驱 RLE565 桌面副屏，自动切换 RNDIS",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "entry": "app_usb_cast_main",
   "needs_file": false,
   "needs_dma": true,
