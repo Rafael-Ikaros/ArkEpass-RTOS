@@ -46,6 +46,22 @@ type deviceTelemetryPayload struct {
 func ReportDeviceTelemetryAsync(
 	hubBase, serial, fwVersion, hwModel, screenType, activeThemeID, clientType, clientVersion string,
 ) {
+	reportDeviceTelemetryAsync(hubBase, serial, fwVersion, hwModel, screenType, activeThemeID, clientType, clientVersion, false)
+}
+
+// ReportDeviceTelemetryForceAsync immediately registers a device serial with the Hub
+// (bypassing the 24-hour in-memory deduplication window, e.g. after an explicit FEL flash).
+// Under `go test`, it remains suppressed unless telemetryEndpointOverride is explicitly configured.
+func ReportDeviceTelemetryForceAsync(
+	hubBase, serial, fwVersion, hwModel, screenType, activeThemeID, clientType, clientVersion string,
+) {
+	reportDeviceTelemetryAsync(hubBase, serial, fwVersion, hwModel, screenType, activeThemeID, clientType, clientVersion, true)
+}
+
+func reportDeviceTelemetryAsync(
+	hubBase, serial, fwVersion, hwModel, screenType, activeThemeID, clientType, clientVersion string,
+	force bool,
+) {
 	telemetryMu.Lock()
 	override := strings.TrimSpace(telemetryEndpointOverride)
 	telemetryMu.Unlock()
@@ -69,7 +85,7 @@ func ReportDeviceTelemetryAsync(
 		return
 	}
 
-	if !markTelemetryIfDue(ser, fw) {
+	if !force && !markTelemetryIfDue(ser, fw) {
 		return
 	}
 

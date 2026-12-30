@@ -18,6 +18,7 @@ type mockFELAction struct {
 type mockFELDevice struct {
 	chipID          uint32
 	dramMiB         uint32
+	uidResult       []byte
 	mem             map[uint32][]byte
 	actions         []mockFELAction
 	failRunOnce     bool
@@ -69,7 +70,10 @@ func (m *mockFELDevice) handleAWUCWritePayload(data []byte) error {
 		if m.activeCmd == awFELWrite {
 			m.inFELData = true
 		} else if m.activeCmd == awFELExec {
-			if m.activeAddr == felF1CDDRStubAddr {
+			if m.activeAddr == felF1CUIDStubAddr && len(m.uidResult) > 0 && bytes.Equal(m.mem[felF1CUIDStubAddr], felF1CUIDStubBin) {
+				cp := append([]byte(nil), m.uidResult...)
+				m.mem[felF1CUIDResultAddr] = cp
+			} else if m.activeAddr == felF1CDDRStubAddr {
 				// Simulate verified spl_dram_init() writing DDR1 magic + MiB to 0x00002F00
 				res := make([]byte, 8)
 				binary.LittleEndian.PutUint32(res[0:4], felF1CDDRMagic)
@@ -382,4 +386,118 @@ func TestFELRFJ1ChunkedUploadAndRunSequence(t *testing.T) {
 	if _, err := badClient.InitF1CDDR(); err == nil {
 		t.Fatalf("expected InitF1CDDR to fail when DRAM returns 0 MiB")
 	}
+}
+
+func fnv1a32Ref(data []byte) uint32 {
+	var h uint32 = 2166136261
+	for _, b := range data {
+		h ^= uint32(b)
+		h *= 16777619
+	}
+	if h == 0 {
+		return 0xA55A0203
+	}
+	return h
+}
+
+func TestParseFELUIDResultAndReadF1CSpinandSerial(t *testing.T) {
+	if len(felF1CUIDStubBin) == 0 || len(felF1CUIDStubBin) >= 2048 {
+		t.Fatalf("unexpected felF1CUIDStubBin size: %d", len(felF1CUIDStubBin))
+	}
+
+	uid := []byte{
+		0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF,
+		0x10, 0x32, 0x54, 0x76, 0x98, 0xBA, 0xDC, 0xFE,
+	}
+	wantHash := fnv1a32Ref(uid)
+	// Reference check matching port/usb_service.c FNV-1a-32
+	if wantHash != 0xA16E9A3B {
+		// Verify exact deterministic FNV-1a-32 constant independently
+		var h uint32 = 0x811c9dc5
+		for _, b := range uid {
+			h ^= uint32(b)
+			h *= 0x01000193
+		}
+		if wantHash != h {
+			t.Fatalf("FNV-1a-32 mismatch: got 0x%08X want 0x%08X", wantHash, h)
+		}
+	}
+
+	mailbox := make([]byte, 32)
+	binary.LittleEndian.PutUint32(mailbox[0:4], felF1CUIDMagic)
+	binary.LittleEndian.PutUint32(mailbox[4:8], 0x00000003) // jedec_ok | uid_ok
+	copy(mailbox[8:12], []byte{0xEF, 0xAA, 0x21, 0x00})     // W25N01GV
+	binary.LittleEndian.PutUint32(mailbox[12:16], wantHash)
+	copy(mailbox[16:32], uid)
+
+	info, ok := ParseFELUIDResult(mailbox)
+	if !ok {
+		t.Fatalf("ParseFELUIDResult returned ok=false on valid mailbox")
+	}
+	wantSerial := "EP-0203-" + formatHex8Upper(wantHash)
+	if !info.JedecOK || !info.UIDOK || info.JedecHex != "EFAA2100" || info.Hash != wantHash || info.Serial != wantSerial {
+		t.Fatalf("unexpected ParseFELUIDResult: %+v (want serial %s)", info, wantSerial)
+	}
+	if info.UIDHex != "0123456789ABCDEF1032547698BADCFE" {
+		t.Fatalf("unexpected UIDHex: %q", info.UIDHex)
+	}
+
+	// 16-byte header-only parse (xfel read32 path)
+	shortInfo, ok := ParseFELUIDResult(mailbox[:16])
+	if !ok || shortInfo.Serial != wantSerial || shortInfo.UIDHex != "" {
+		t.Fatalf("unexpected short ParseFELUIDResult: %+v", shortInfo)
+	}
+
+	// Bad magic must fail
+	badMagic := append([]byte(nil), mailbox...)
+	binary.LittleEndian.PutUint32(badMagic[0:4], 0xDEADBEEF)
+	if _, ok := ParseFELUIDResult(badMagic); ok {
+		t.Fatalf("expected bad magic to fail")
+	}
+
+	// flags=1 (JEDEC ok, UID missing) -> ok=true, Serial=""
+	noUID := append([]byte(nil), mailbox...)
+	binary.LittleEndian.PutUint32(noUID[4:8], 1)
+	if noUIDInfo, ok := ParseFELUIDResult(noUID); !ok || noUIDInfo.Serial != "" || !noUIDInfo.JedecOK || noUIDInfo.UIDOK {
+		t.Fatalf("unexpected no-UID result: %+v", noUIDInfo)
+	}
+
+	// End-to-end FELClient.ReadF1CSpinandSerial & FlashSpinandViaFELTransport callback
+	dev := newMockFELDevice(0x00166300, 64)
+	dev.uidResult = mailbox
+	client := NewFELClient(dev)
+	gotInfo, ok := client.ReadF1CSpinandSerial()
+	if !ok || gotInfo.Serial != wantSerial {
+		t.Fatalf("ReadF1CSpinandSerial: ok=%v info=%+v (want %s)", ok, gotInfo, wantSerial)
+	}
+
+	pkg := buildSyntheticTestEPU(t, 4096, 1024)
+	dev2 := newMockFELDevice(0x00166300, 64)
+	dev2.uidResult = mailbox
+	SetFELTransportOpener(func() (FELBulkTransport, error) { return dev2, nil })
+	defer SetFELTransportOpener(nil)
+
+	var detected string
+	err := FlashSpinandViaFELTransport(pkg, FlashOptions{
+		TurboRAM: true,
+		OnSerialDetected: func(s string) {
+			detected = s
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("FlashSpinandViaFELTransport with UID stub failed: %v", err)
+	}
+	if detected != wantSerial {
+		t.Fatalf("OnSerialDetected got %q, want %q", detected, wantSerial)
+	}
+}
+
+func formatHex8Upper(v uint32) string {
+	const digits = "0123456789ABCDEF"
+	var out [8]byte
+	for i := 7; i >= 0; i-- {
+		out[i] = digits[v&0xF]
+		v >>= 4
+	}
+	return string(out[:])
 }

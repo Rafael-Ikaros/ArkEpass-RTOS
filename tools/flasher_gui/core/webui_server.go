@@ -841,6 +841,52 @@ func (a *AppState) reportEPMTelemetryAsync(dev *EPMDeviceInfo) {
 	)
 }
 
+func (a *AppState) reportFelFlashTelemetry(serial string, pkg *FirmwarePackage, opts FlashOptions) {
+	ser := strings.TrimSpace(serial)
+	if ser == "" {
+		return
+	}
+	a.mu.Lock()
+	mobile := a.mobileMode
+	updater := a.updater
+	a.mu.Unlock()
+
+	hubBase := DefaultOfficialHubURL
+	if updater != nil {
+		if hb := HubBaseURL(updater.Config().MirrorPrefix); hb != "" {
+			hubBase = hb
+		}
+	}
+	fwVer := ""
+	if pkg != nil {
+		fwVer = strings.TrimSpace(pkg.ReleaseTag)
+	}
+	hwModel := BoardRevName(opts.BoardRev)
+	if pkg != nil && strings.Contains(strings.ToLower(pkg.ReleaseTag), "lite") && opts.BoardRev != 4 {
+		hwModel += " (Lite)"
+	}
+	screenType := ScreenName(opts.ScreenType)
+	themeID := strings.TrimSpace(opts.ThemeID)
+	if themeID == "" {
+		themeID = "prts"
+	}
+	clientType := "toolbox-fel"
+	if mobile {
+		clientType = "android-fel"
+	}
+	ReportDeviceTelemetryForceAsync(
+		hubBase,
+		ser,
+		fwVer,
+		hwModel,
+		screenType,
+		themeID,
+		clientType,
+		DisplayAppVersion(),
+	)
+	a.appendLog(fmt.Sprintf("[遥测登记] 已向服务器登记 FEL 烧录设备: %s", ser))
+}
+
 func activeOTATag(st OTAStatusInfo) string {
 	if !st.Available {
 		return ""

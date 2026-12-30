@@ -55,17 +55,65 @@ const (
 )
 
 type FlashOptions struct {
-	TurboRAM     bool
-	FactoryClean bool
-	Preconfig    bool
-	BoardRev     uint8  // 0=v0.2, 1=v0.3, 2=v0.5, 3=v0.6, 4=B0.1
-	ScreenType   uint8  // 0=laowu, 1=hsd, 2=boe, 5=hg4274, 6=lcd10
-	SwapBR       bool
-	BootMode     uint8  // 0=hw_wizard, 1=quick_start, 2=main_screen
-	Brightness   uint8  // 1..9
-	UITheme      uint8  // Legacy hint: 0=rhine, 1=prts, ..., 0xFF=default
-	ThemeID      string // Preferred string theme ID ("prts", "rhine", or custom); empty -> "prts"
-	ThemePack    []byte // Optional pre-built TPK1 bundle uploaded to 0x80700000
+	TurboRAM         bool
+	FactoryClean     bool
+	Preconfig        bool
+	BoardRev         uint8  // 0=v0.2, 1=v0.3, 2=v0.5, 3=v0.6, 4=B0.1
+	ScreenType       uint8  // 0=laowu, 1=hsd, 2=boe, 5=hg4274, 6=lcd10
+	SwapBR           bool
+	BootMode         uint8  // 0=hw_wizard, 1=quick_start, 2=main_screen
+	Brightness       uint8  // 1..9
+	UITheme          uint8  // Legacy hint: 0=rhine, 1=prts, ..., 0xFF=default
+	ThemeID          string // Preferred string theme ID ("prts", "rhine", or custom); empty -> "prts"
+	ThemePack        []byte // Optional pre-built TPK1 bundle uploaded to 0x80700000
+	OnSerialDetected func(serial string)
+}
+
+func BoardRevName(rev uint8) string {
+	switch rev {
+	case 0:
+		return "v0.2"
+	case 1:
+		return "v0.3"
+	case 2:
+		return "v0.5"
+	case 3:
+		return "v0.6"
+	case 4:
+		return "B0.1 (10\"价签)"
+	default:
+		return "v0.6"
+	}
+}
+
+func ScreenName(scr uint8) string {
+	switch SanitizeScreenType(scr) {
+	case 0:
+		return "laowu"
+	case 1:
+		return "hsd"
+	case 2:
+		return "boe"
+	case 5:
+		return "hg4274"
+	case 6:
+		return "lcd10"
+	default:
+		return "laowu"
+	}
+}
+
+func BootModeName(m uint8) string {
+	switch m {
+	case rfjBootHwWizard:
+		return "首次硬件选择向导"
+	case rfjBootQuickStart:
+		return "跳过硬件向导 → 直进快速上手"
+	case rfjBootMainScreen:
+		return "跳过全部向导 → 直进主屏"
+	default:
+		return "直进快速上手"
+	}
 }
 
 // IsValidThemeID validates a theme ID matching ^[a-z0-9_-]{1,23}$.

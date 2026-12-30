@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -39,6 +40,7 @@ type FelDeviceStatus struct {
 var (
 	reChipID = regexp.MustCompile(`ID=0x([0-9a-fA-F]{8})`)
 	reNand   = regexp.MustCompile(`Found spi nand flash '([^']+)' with (\d+) bytes`)
+	reHexU32 = regexp.MustCompile(`0[xX]([0-9a-fA-F]{1,8})`)
 )
 
 func exeDir() string {
@@ -162,51 +164,67 @@ func sha256Hex(b []byte) string {
 
 type ProgressFn func(pct int, stage string, logLine string)
 
-func BoardRevName(rev uint8) string {
-	switch rev {
-	case 0:
-		return "v0.2"
-	case 1:
-		return "v0.3"
-	case 2:
-		return "v0.5"
-	case 3:
-		return "v0.6"
-	case 4:
-		return "B0.1 (10\"价签)"
-	default:
-		return "v0.6"
+func readXfelU32(xfelPath string, addr uint32) (uint32, error) {
+	out, err := runXfelHiddenTimeout(xfelPath, 5*time.Second, "read32", fmt.Sprintf("0x%x", addr))
+	if err != nil {
+		return 0, err
 	}
+	matches := reHexU32.FindAllStringSubmatch(out, -1)
+	if len(matches) == 0 {
+		return 0, fmt.Errorf("无法解析 read32 输出: %q", out)
+	}
+	v, err := strconv.ParseUint(matches[len(matches)-1][1], 16, 32)
+	if err != nil {
+		return 0, err
+	}
+	return uint32(v), nil
 }
 
-func ScreenName(scr uint8) string {
-	switch SanitizeScreenType(scr) {
-	case 0:
-		return "laowu"
-	case 1:
-		return "hsd"
-	case 2:
-		return "boe"
-	case 5:
-		return "hg4274"
-	case 6:
-		return "lcd10"
-	default:
-		return "laowu"
+// probeFelSpinandSerialViaXfel uploads and executes the standalone F1C SPI-NAND OTP UID stub
+// at SRAM 0x00002000 via xfel.exe and decodes EP-0203-XXXXXXXX from 0x00002F00.
+// Strictly non-fatal: any error returns false and never interrupts flashing.
+func probeFelSpinandSerialViaXfel(xfelPath string) (FELSpinandUIDInfo, bool) {
+	if strings.TrimSpace(xfelPath) == "" || len(felF1CUIDStubBin) == 0 {
+		return FELSpinandUIDInfo{}, false
 	}
-}
+	tmpDir, err := os.MkdirTemp("", "arkepass-uid-*")
+	if err != nil {
+		return FELSpinandUIDInfo{}, false
+	}
+	defer os.RemoveAll(tmpDir)
 
-func BootModeName(m uint8) string {
-	switch m {
-	case rfjBootHwWizard:
-		return "首次硬件选择向导"
-	case rfjBootQuickStart:
-		return "跳过硬件向导 → 直进快速上手"
-	case rfjBootMainScreen:
-		return "跳过全部向导 → 直进主屏"
-	default:
-		return "直进快速上手"
+	zeroFile := filepath.Join(tmpDir, "zero32.bin")
+	stubFile := filepath.Join(tmpDir, "uid_stub.bin")
+	if err := os.WriteFile(zeroFile, make([]byte, felF1CUIDResultSize), 0600); err != nil {
+		return FELSpinandUIDInfo{}, false
 	}
+	if err := os.WriteFile(stubFile, felF1CUIDStubBin, 0600); err != nil {
+		return FELSpinandUIDInfo{}, false
+	}
+
+	if _, err := runXfelHiddenTimeout(xfelPath, 5*time.Second, "write", fmt.Sprintf("0x%x", felF1CUIDResultAddr), zeroFile); err != nil {
+		return FELSpinandUIDInfo{}, false
+	}
+	if _, err := runXfelHiddenTimeout(xfelPath, 5*time.Second, "write", fmt.Sprintf("0x%x", felF1CUIDStubAddr), stubFile); err != nil {
+		return FELSpinandUIDInfo{}, false
+	}
+	if _, err := runXfelHiddenTimeout(xfelPath, 5*time.Second, "exec", fmt.Sprintf("0x%x", felF1CUIDStubAddr)); err != nil {
+		return FELSpinandUIDInfo{}, false
+	}
+
+	var raw [16]byte
+	for i := uint32(0); i < 4; i++ {
+		w, err := readXfelU32(xfelPath, felF1CUIDResultAddr+i*4)
+		if err != nil {
+			return FELSpinandUIDInfo{}, false
+		}
+		binary.LittleEndian.PutUint32(raw[i*4:(i+1)*4], w)
+	}
+	info, ok := ParseFELUIDResult(raw[:])
+	if !ok || info.Serial == "" {
+		return info, false
+	}
+	return info, true
 }
 
 // FlashSpinandOpts executes either RAM-Assisted 10x High-Speed Flash (default)
@@ -232,6 +250,16 @@ func FlashSpinandOpts(pkg *FirmwarePackage, opts FlashOptions, cb ProgressFn) er
 	spl, bl, epfw, err := pkg.ExtractForSoc(st.SocID)
 	if err != nil {
 		return err
+	}
+
+	if st.ChipID == 0x00166300 {
+		if uidInfo, ok := probeFelSpinandSerialViaXfel(st.XfelPath); ok && uidInfo.Serial != "" {
+			report(8, "已读取板载序列号: "+uidInfo.Serial,
+				fmt.Sprintf("已读取板载序列号: %s (SPI-NAND JEDEC=%s)", uidInfo.Serial, uidInfo.JedecHex))
+			if opts.OnSerialDetected != nil {
+				opts.OnSerialDetected(uidInfo.Serial)
+			}
+		}
 	}
 
 	tmpDir, err := os.MkdirTemp("", "arkepass-flash-*")

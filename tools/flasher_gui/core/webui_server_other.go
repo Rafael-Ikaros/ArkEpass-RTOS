@@ -323,6 +323,8 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 		a.mu.Unlock()
 
 		go func() {
+			var detectedSerial string
+			opts.OnSerialDetected = func(s string) { detectedSerial = s }
 			err := a.prepareFlashThemePack(&opts)
 			if err == nil {
 				err = FlashSpinandViaFELTransport(pkg, opts, a.setProgress)
@@ -332,6 +334,8 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 			a.mu.Unlock()
 			if err != nil {
 				a.setProgress(0, "USB OTG 烧录失败: "+err.Error(), "[OTG FEL 失败] "+err.Error())
+			} else if detectedSerial != "" {
+				a.reportFelFlashTelemetry(detectedSerial, pkg, opts)
 			}
 			time.Sleep(1200 * time.Millisecond)
 			a.refreshFelAsync(false)

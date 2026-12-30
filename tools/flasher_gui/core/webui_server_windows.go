@@ -351,6 +351,8 @@ func (a *AppState) startBatchSingle() {
 		BoardRevName(opts.BoardRev), ScreenName(opts.ScreenType), opts.SwapBR, BootModeName(opts.BootMode), opts.ThemeID))
 
 	go func() {
+		var detectedSerial string
+		opts.OnSerialDetected = func(s string) { detectedSerial = s }
 		err := a.prepareFlashThemePack(&opts)
 		if err == nil {
 			err = FlashSpinandOpts(pkg, opts, a.setProgress)
@@ -368,6 +370,8 @@ func (a *AppState) startBatchSingle() {
 		a.mu.Unlock()
 		if err != nil {
 			a.appendLog("[错误] " + err.Error())
+		} else if detectedSerial != "" {
+			a.reportFelFlashTelemetry(detectedSerial, pkg, opts)
 		}
 		a.refreshFelAsync(false)
 	}()
@@ -437,6 +441,8 @@ func (a *AppState) toggleBatchMode() {
 			a.batchStatus = fmt.Sprintf("正在自动烧录第 %d 台 (%s)...", a.batchOK+a.batchFail+1, st.SocName)
 			a.mu.Unlock()
 
+			var detectedSerial string
+			opts.OnSerialDetected = func(s string) { detectedSerial = s }
 			err := a.prepareFlashThemePack(&opts)
 			if err == nil {
 				err = FlashSpinandOpts(pkg, opts, a.setProgress)
@@ -453,6 +459,9 @@ func (a *AppState) toggleBatchMode() {
 				a.batchStatus = fmt.Sprintf("第 %d 台完成并重启！请拔出并接入下一台...", a.batchOK)
 			}
 			a.mu.Unlock()
+			if err == nil && detectedSerial != "" {
+				a.reportFelFlashTelemetry(detectedSerial, pkg, opts)
+			}
 			time.Sleep(1500 * time.Millisecond)
 		}
 	}()
@@ -876,6 +885,8 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 				BoardRevName(opts.BoardRev), ScreenName(opts.ScreenType), opts.SwapBR, BootModeName(opts.BootMode), opts.ThemeID))
 		}
 		go func() {
+			var detectedSerial string
+			opts.OnSerialDetected = func(s string) { detectedSerial = s }
 			err := a.prepareFlashThemePack(&opts)
 			if err == nil {
 				err = FlashSpinandOpts(pkg, opts, a.setProgress)
@@ -888,6 +899,8 @@ func (a *AppState) registerPlatformRoutes(mux *http.ServeMux) {
 			a.mu.Unlock()
 			if err != nil {
 				a.appendLog("[烧录失败] " + err.Error())
+			} else if detectedSerial != "" {
+				a.reportFelFlashTelemetry(detectedSerial, pkg, opts)
 			}
 			a.refreshFelAsync(false)
 		}()

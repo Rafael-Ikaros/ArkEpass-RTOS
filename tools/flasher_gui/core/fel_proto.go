@@ -371,6 +371,34 @@ func (c *FELClient) Run(addr uint32, expectReturn bool) error {
 	return nil
 }
 
+// ReadF1CSpinandSerial uploads and executes the standalone F1C SPI-NAND OTP UID stub
+// at SRAM 0x00002000 and decodes the EP-0203-XXXXXXXX serial from 0x00002F00.
+// Strictly non-fatal: any error returns false and never blocks flashing.
+func (c *FELClient) ReadF1CSpinandSerial() (FELSpinandUIDInfo, bool) {
+	if len(felF1CUIDStubBin) == 0 {
+		return FELSpinandUIDInfo{}, false
+	}
+	zeros := make([]byte, felF1CUIDResultSize)
+	if err := c.Download(felF1CUIDResultAddr, zeros, nil); err != nil {
+		return FELSpinandUIDInfo{}, false
+	}
+	if err := c.Download(felF1CUIDStubAddr, felF1CUIDStubBin, nil); err != nil {
+		return FELSpinandUIDInfo{}, false
+	}
+	if err := c.Run(felF1CUIDStubAddr, true); err != nil {
+		return FELSpinandUIDInfo{}, false
+	}
+	res, err := c.Upload(felF1CUIDResultAddr, felF1CUIDResultSize)
+	if err != nil {
+		return FELSpinandUIDInfo{}, false
+	}
+	info, ok := ParseFELUIDResult(res)
+	if !ok || info.Serial == "" {
+		return info, false
+	}
+	return info, true
+}
+
 // InitF1CDDR uploads and runs the verified repo-compiled F1C100s/F1C200s DDR1 init stub
 // (built from spl/spl_dram.c, linked at SRAM 0x00002000) and verifies the returned MiB at 0x00002F00.
 func (c *FELClient) InitF1CDDR() (dramMiB uint32, err error) {
@@ -496,6 +524,14 @@ func FlashSpinandViaFELTransport(pkg *FirmwarePackage, opts FlashOptions, cb fun
 	}
 	if len(bl) <= epfwHeaderSize {
 		return errors.New("固件包缺少内置中文 Bootloader，无法启动 RFJ1 极速刷写引擎")
+	}
+
+	if uidInfo, ok := c.ReadF1CSpinandSerial(); ok && uidInfo.Serial != "" {
+		report(8, "已读取板载序列号: "+uidInfo.Serial,
+			fmt.Sprintf("[OTG FEL] 已读取板载序列号: %s (SPI-NAND JEDEC=%s)", uidInfo.Serial, uidInfo.JedecHex))
+		if opts.OnSerialDetected != nil {
+			opts.OnSerialDetected(uidInfo.Serial)
+		}
 	}
 
 	report(12, "正在初始化板载 DDR1 内存 (spl_dram_init)...", "[OTG FEL] 上传并运行内置 F1C DDR1 初始化桩 (0x00002000)...")

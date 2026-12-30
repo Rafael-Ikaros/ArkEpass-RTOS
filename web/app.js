@@ -345,6 +345,31 @@ function reportWebEpmTelemetry(devInfo, fwVersion = '') {
   }).catch(() => {});
 }
 
+function reportWebFelTelemetry({ serial, fwVersion = '', hwModel = '', screenType = '', activeThemeId = '' } = {}) {
+  const ser = String(serial || '').trim();
+  if (!TELEMETRY_SERIAL_RE.test(ser)) return false;
+  const hubBase = state.sameOriginHub
+    ? ''
+    : (isHubMirror(state.mirror) ? String(state.mirror).trim().replace(/\/+$/, '') : OFFICIAL_HUB_BASE.replace(/\/+$/, ''));
+  const endpoint = `${hubBase}/api/v1/telemetry/device`;
+  const payload = {
+    serial: ser,
+    fw_version: String(fwVersion || '').trim(),
+    hw_model: String(hwModel || '').trim(),
+    screen_type: String(screenType || '').trim(),
+    active_theme_id: String(activeThemeId || '').trim(),
+    client_type: 'webusb-fel',
+    client_version: 'web',
+  };
+  fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    keepalive: true,
+  }).catch(() => {});
+  return true;
+}
+
 async function sha256Hex(bytes) {
   if (!globalThis.crypto || !crypto.subtle) return '';
   const digest = await crypto.subtle.digest('SHA-256', bytes);
@@ -693,7 +718,8 @@ function updateFelUI() {
   const badge = $('fel-conn-badge');
   if (badge) {
     if (felOn && state.felInfo) {
-      badge.textContent = `FEL 已连接 · ${state.felInfo.socName}`;
+      const serTag = state.felInfo.serial ? ` · ${state.felInfo.serial}` : '';
+      badge.textContent = `FEL 已连接 · ${state.felInfo.socName}${serTag}`;
       badge.className = 'badge ok';
     } else if (felOn) {
       badge.textContent = 'FEL 已连接 (1F3A:EFE8)';
@@ -3335,7 +3361,15 @@ async function connectFelDevice() {
     state.felInfo = ver;
     updateFelUI();
     logEl.textContent = `[WebUSB FEL] 握手成功：${ver.socName} (ChipID=0x${ver.chipID.toString(16).padStart(8, '0')}, Proto=0x${ver.protocol.toString(16).padStart(4, '0')})`;
-    toast(`已连接全志 FEL 芯片: ${ver.socName}`);
+    const uidInfo = await felClient.readSpinandSerial(ver);
+    if (uidInfo && uidInfo.serial) {
+      ver.serial = uidInfo.serial;
+      ver.jedecHex = uidInfo.jedecHex || '';
+      state.felInfo = ver;
+      updateFelUI();
+      logEl.textContent += `\n[WebUSB FEL] 设备序列号: ${ver.serial}${ver.jedecHex ? ` (SPI-NAND JEDEC=${ver.jedecHex})` : ''}`;
+    }
+    toast(`已连接全志 FEL 芯片: ${ver.socName}${ver.serial ? ` (${ver.serial})` : ''}`);
   } catch (err) {
     if (err && err.name === 'NotFoundError') return;
     logEl.textContent = `[WebUSB FEL 连接失败] ${err.message}\n提示：请拔出 TF 卡、按住 FEL 键上电，并在 Windows 下确认 1F3A:EFE8 已绑定 WinUSB 驱动。`;
@@ -3372,6 +3406,7 @@ async function runFelFlashFlow() {
     return;
   }
 
+  const prevFelInfo = state.felInfo;
   const logEl = $('fel-log');
   const appendFelLog = (line) => {
     if (!line) return;
@@ -3385,10 +3420,27 @@ async function runFelFlashFlow() {
       setProgress('fel', true, 2, `正在准备外置主题包 ${selectedThemeId} (TPK1)…`);
       opts.themePack = await prepareFelThemePack(selectedThemeId, appendFelLog);
     }
-    await felClient.flashSpinand(state.loadedFw.bytes, opts, (pct, stage, line) => {
+    const flashRes = await felClient.flashSpinand(state.loadedFw.bytes, opts, (pct, stage, line) => {
       setProgress('fel', true, pct, stage);
       appendFelLog(line);
     });
+    const serial = (flashRes && flashRes.serial) || (prevFelInfo && prevFelInfo.serial) || '';
+    if (serial) {
+      const boardNames = { 0: 'v0.2', 1: 'v0.3', 2: 'v0.5', 3: 'v0.6', 4: 'B0.1 (10"价签)' };
+      const screenNames = { 0: 'laowu', 1: 'hsd', 2: 'boe', 5: 'hg4274', 6: 'lcd10' };
+      const fwTag = (flashRes && flashRes.releaseTag) || state.loadedFw.pkg.releaseTag || '';
+      let hwModel = boardNames[opts.boardRev] || 'v0.6';
+      if (/lite/i.test(fwTag) && opts.boardRev !== 4) hwModel += ' (Lite)';
+      if (reportWebFelTelemetry({
+        serial,
+        fwVersion: fwTag,
+        hwModel,
+        screenType: screenNames[opts.screenType] || 'laowu',
+        activeThemeId: selectedThemeId,
+      })) {
+        appendFelLog(`[遥测登记] 已向服务器登记烧录设备 ${serial}`);
+      }
+    }
     state.felInfo = null;
     updateFelUI();
     toast('WebUSB FEL 8 秒线刷完成！设备正在重启');
