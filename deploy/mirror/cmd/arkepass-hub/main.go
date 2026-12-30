@@ -17,6 +17,7 @@ import (
 	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/storesync"
 	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/telemetry"
 	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/webhook"
+	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/websync"
 )
 
 func main() {
@@ -59,6 +60,18 @@ func main() {
 		ThemesBranch:         cfg.ThemesBranch,
 	})
 
+	webSync := websync.New(websync.Options{
+		DataDir:              cfg.DataDir,
+		FallbackDir:          cfg.WebFallbackDir,
+		GitHubRepo:           cfg.GitHubRepo,
+		GitHubToken:          cfg.GitHubToken,
+		GitHubAPIBase:        cfg.GitHubAPIBase,
+		GitHubRawBase:        cfg.GitHubRawBase,
+		UpstreamMirrorPrefix: cfg.UpstreamMirrorPrefix,
+		WebBranch:            cfg.WebBranch,
+		WebSubdir:            "web",
+	})
+
 	coord := webhook.NewCoordinator(ctx, webhook.CoordinatorOptions{
 		WebhookSecret:        cfg.WebhookSecret,
 		DebounceWindow:       cfg.WebhookDebounce,
@@ -67,6 +80,13 @@ func main() {
 		InternalSyncToken:    cfg.InternalSyncToken,
 		Runner: func(runCtx context.Context, reason string) error {
 			log.Printf("[hub] starting sync (reason=%s)", reason)
+			if reason == "webhook:web" {
+				if webErr := webSync.Sync(runCtx); webErr != nil {
+					log.Printf("[hub] web sync error: %v", webErr)
+					return webErr
+				}
+				return nil
+			}
 			fwErr := fw.Sync(runCtx)
 			if fwErr != nil {
 				log.Printf("[hub] firmware sync error: %v", fwErr)
@@ -75,10 +95,17 @@ func main() {
 			if stErr != nil {
 				log.Printf("[hub] stores sync error: %v", stErr)
 			}
+			webErr := webSync.Sync(runCtx)
+			if webErr != nil {
+				log.Printf("[hub] web sync error: %v", webErr)
+			}
 			if fwErr != nil {
 				return fwErr
 			}
-			return stErr
+			if stErr != nil {
+				return stErr
+			}
+			return webErr
 		},
 	})
 	coord.StartScheduler(ctx)
@@ -138,9 +165,13 @@ func main() {
 		Store:                devStore,
 		FWSync:               fw,
 		StoreSync:            stores,
+		WebSync:              webSync,
 		Coordinator:          coord,
 	})
 	adminSrv.Register(mux)
+
+	// Hot-updated WebUSB static console (fallback to /srv/web)
+	mux.HandleFunc("/", webSync.HandleWeb)
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,

@@ -17,6 +17,7 @@ import (
 	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/storesync"
 	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/telemetry"
 	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/webhook"
+	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/websync"
 )
 
 const sessionCookieName = "arkepass_admin_session"
@@ -29,6 +30,7 @@ type Options struct {
 	Store                *telemetry.Store
 	FWSync               *fwsync.Syncer
 	StoreSync            *storesync.Syncer
+	WebSync              *websync.Syncer
 	Coordinator          *webhook.Coordinator
 	HTTPClient           *http.Client
 }
@@ -252,6 +254,9 @@ func (s *Server) handleSyncStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.opts.StoreSync != nil {
 		resp["stores"] = s.opts.StoreSync.Status()
+	}
+	if s.opts.WebSync != nil {
+		resp["web"] = s.opts.WebSync.Status()
 	}
 	if s.opts.AssetNodeInternalURL != "" {
 		assetStatus, assetErr := s.fetchAssetNodeStatus(r.Context())
@@ -712,6 +717,7 @@ async function loadSyncStatus() {
   const data = await api('/api/admin/sync/status');
   const fw = data.firmware || {};
   const st = data.stores || {};
+  const wb = data.web || null;
   const co = data.coordinator || {};
   const b = data.asset_node || null;
   document.getElementById('sync-grid').innerHTML =
@@ -719,6 +725,8 @@ async function loadSyncStatus() {
     '<div class="muted">总大小: ' + ((fw.total_bytes || 0) / 1048576).toFixed(2) + ' MiB · 上次: ' + esc(fw.last_sync_at || '-') + '</div></div>' +
     '<div class="stat"><h3>A 机三商店索引</h3><div>状态: ' + (st.last_error ? esc(st.last_error) : '正常') + '</div>' +
     '<div class="muted">上次同步: ' + esc(st.last_sync_at || '-') + ' · 触发: ' + esc(co.last_trigger || '-') + '</div></div>' +
+    '<div class="stat"><h3>WebUSB 网页端同步</h3><div>' + (wb ? ('分支: <span class="mono">' + esc(wb.branch || 'main') + '</span> · 来源: <span class="mono">' + esc(wb.source || 'fallback') + '</span> · 文件: <span class="mono">' + esc(wb.file_count || 0) + '</span>') : '未启用') + '</div>' +
+    '<div class="muted">' + (wb && wb.last_error ? ('异常: ' + esc(wb.last_error)) : ('上次同步: ' + esc(wb && wb.last_sync_at ? wb.last_sync_at : '-'))) + '</div></div>' +
     '<div class="stat"><h3>B 机大文件节点</h3><div>' + (b ? ('已落盘: ' + esc(b.file_count) + ' 个文件 / ' + ((b.total_bytes || 0)/1048576).toFixed(2) + ' MiB · 已转码 H.264: <span class="mono">' + esc(b.transcoded_count || 0) + '</span> 个') : ('未连通: ' + esc(data.asset_node_error || '未配置'))) + '</div>' +
     '<div class="muted">上次同步: ' + esc(b ? b.last_sync_at : '-') + '</div></div>';
 }

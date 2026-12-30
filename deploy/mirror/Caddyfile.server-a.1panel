@@ -8,17 +8,7 @@
 :80 {
 	encode zstd gzip
 
-	@backend path /api/* /files/* /admin /admin/* /healthz
-	handle @backend {
-		reverse_proxy arkepass-hub:8080
-	}
-
-	# Host ArkEPass WebUSB static site from repository web/ directory
-	handle {
-		root * /srv/web
-		try_files {path} /index.html
-		file_server
-	}
+	reverse_proxy arkepass-hub:8080
 
 	header {
 		X-Content-Type-Options nosniff

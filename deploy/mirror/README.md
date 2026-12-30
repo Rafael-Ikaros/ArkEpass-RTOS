@@ -6,9 +6,10 @@
   - 同步最新 **2 个正式固件版本**（可由 `FW_RETAIN_VERSIONS` 配置），本地从合集 `.zip` 解压缺失的 `.epu` / `.img.zip` 单文件并计算 `SHA-256`，自动裁剪旧版本。
   - 暴露 100% 兼容桌面工具箱（`schema=1`）的 `GET /api/v1/update-manifest.json`、`GET /api/v1/releases.json` 与 `/files/firmware/<tag>/<file>`。
   - 同步三商店（`store-operators` / `store-apps` / `store-themes`）轻索引与预览缩略图，将大文件下载 URL 统一重写指向 **Server B**，并自动拉取 B 机 `/internal/asset-overrides.json`（含 `60s` TTL 轻量覆盖刷新）实时同步转码后的 `sha256` 与 `size`。
-  - 接收带 HMAC-SHA256 签名和 ±300s 防重放校验的 `POST /api/v1/webhook/github`，5 秒防抖刷新 A 机并异步通知 B 机。
-  - 内置零 CGO SQLite WAL（`/data/devices.db`），提供公开的 `POST /api/v1/telemetry/device`（带 IP 限流）与受 `ADMIN_TOKEN` 保护的 `/admin` 售后管理后台。
-  - 由 Caddy 自动签发 HTTPS 证书并同时托管仓库 `web/` 静态 WebUSB 站。
+  - 接收带 HMAC-SHA256 签名和 ±300s 防重放校验的 `POST /api/v1/webhook/github`，5 秒防抖刷新 A 机并异步通知 B 机（纯网页端 `event=web` 事件仅秒级热同步 `web/`，不冗余通知 B 机）。
+  - **WebUSB 网页端秒级自动热更新（`websync`）**：基于 GitHub Git Trees API 增量拉取 `main` 分支 `web/` 静态文件至 `/data/web/current`（未变更零下载、旧文件自动清理），`.html`/`.js`/`.css` 自动下发 `Cache-Control: no-cache`，冷启动或上游离线时无缝回退只读挂载的 `/srv/web`，由 `arkepass-hub` 统一托管（Caddy 全量反代至 `arkepass-hub:8080`）。
+  - 内置零 CGO SQLite WAL（`/data/devices.db`），提供公开的 `POST /api/v1/telemetry/device`（带 IP 限流）与受 `ADMIN_TOKEN` 保护的 `/admin` 售后管理后台（实时展示固件、三商店、WebUSB 网页端与 B 机转码状态）。
+  - 镜像构建内置国内友好的 `ARG GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct`，国内与海外服务器均可直接 `docker compose up -d --build` 一次通过。
 - **Server B (`arkepass-asset-node`)**：大文件增量存储、自动转码与分发节点
   - 接收 A 机 `POST /internal/sync` 通知 + 启动对账 + 定时兜底（默认 `6h`）。
   - 按大小与 `SHA-256` 并发增量拉取三商店大文件（`.tmp` → 校验 → 原子重命名），自动清理索引已下架的孤儿文件。

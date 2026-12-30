@@ -183,20 +183,50 @@ func (c *Coordinator) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c.ScheduleDebounced("webhook")
+	reason := "webhook"
+	var payload struct {
+		Event string `json:"event"`
+	}
+	if err := json.Unmarshal(body, &payload); err == nil {
+		if ev := strings.ToLower(strings.TrimSpace(payload.Event)); ev != "" {
+			reason = "webhook:" + ev
+		}
+	}
+
+	c.ScheduleDebounced(reason)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusAccepted)
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"accepted": true,
+		"accepted":          true,
+		"reason":            reason,
 		"debounced_seconds": int(c.opts.DebounceWindow.Seconds()),
 	})
+}
+
+func isWebOnlyReason(reason string) bool {
+	r := strings.ToLower(strings.TrimSpace(reason))
+	return r == "web" || r == "webhook:web"
+}
+
+func mergeSyncReason(prev, next string) string {
+	if prev == "" {
+		return next
+	}
+	if isWebOnlyReason(prev) && isWebOnlyReason(next) {
+		return "webhook:web"
+	}
+	// If either event requires a full sync (firmware/store/all/manual), never downgrade to web-only.
+	if isWebOnlyReason(next) {
+		return prev
+	}
+	return next
 }
 
 // ScheduleDebounced coalesces bursts within DebounceWindow before executing local sync and notifying Server B.
 func (c *Coordinator) ScheduleDebounced(reason string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.debounceReason = reason
+	c.debounceReason = mergeSyncReason(c.debounceReason, reason)
 	if c.debounceTimer != nil {
 		c.debounceTimer.Reset(c.opts.DebounceWindow)
 		return
@@ -204,6 +234,7 @@ func (c *Coordinator) ScheduleDebounced(reason string) {
 	c.debounceTimer = time.AfterFunc(c.opts.DebounceWindow, func() {
 		c.mu.Lock()
 		r := c.debounceReason
+		c.debounceReason = ""
 		c.debounceTimer = nil
 		c.mu.Unlock()
 		c.TriggerNow(r)
@@ -211,13 +242,16 @@ func (c *Coordinator) ScheduleDebounced(reason string) {
 }
 
 // TriggerNow triggers an immediate asynchronous sync + Server B notification without waiting for debounce.
+// Pure web-only events (event="web" / reason="webhook:web") skip redundant Server B notification.
 func (c *Coordinator) TriggerNow(reason string) {
-	go c.notifyAssetNode(reason)
+	if !isWebOnlyReason(reason) {
+		go c.notifyAssetNode(reason)
+	}
 
 	c.mu.Lock()
 	if c.running {
 		c.pending = true
-		c.pendingReason = reason
+		c.pendingReason = mergeSyncReason(c.pendingReason, reason)
 		c.mu.Unlock()
 		return
 	}

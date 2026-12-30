@@ -128,3 +128,66 @@ func TestHandleWebhookDebounceAndAsyncAssetNotification(t *testing.T) {
 		t.Fatalf("unexpected asset auth header: %v", gotAuth.Load())
 	}
 }
+
+func TestHandleWebhookWebOnlySkipsAssetNotification(t *testing.T) {
+	secret := "webhook-secret-web"
+	var localRuns atomic.Int32
+	var assetNotifies atomic.Int32
+	var gotReason atomic.Value
+
+	assetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assetNotifies.Add(1)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer assetSrv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	now := time.Unix(1767000000, 0)
+	coord := NewCoordinator(ctx, CoordinatorOptions{
+		WebhookSecret:        secret,
+		DebounceWindow:       30 * time.Millisecond,
+		AssetNodeInternalURL: assetSrv.URL,
+		InternalSyncToken:    "tok",
+		HTTPClient:           assetSrv.Client(),
+		Now:                  func() time.Time { return now },
+		Runner: func(ctx context.Context, reason string) error {
+			gotReason.Store(reason)
+			localRuns.Add(1)
+			return nil
+		},
+	})
+
+	body := []byte(`{"event":"web","ref":"main","sha":"deadbeef"}`)
+	ts := strconv.FormatInt(now.Unix(), 10)
+	sig := ComputeSignature(secret, ts, body)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/webhook/github", bytes.NewReader(body))
+	req.Header.Set(HeaderTimestamp, ts)
+	req.Header.Set(HeaderSignature, sig)
+	rec := httptest.NewRecorder()
+	coord.HandleWebhook(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("expected 202 Accepted, got %d", rec.Code)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if localRuns.Load() >= 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Give any stray goroutine time to fire if buggy.
+	time.Sleep(50 * time.Millisecond)
+
+	if localRuns.Load() != 1 {
+		t.Fatalf("expected 1 local run, got %d", localRuns.Load())
+	}
+	if gotReason.Load() != "webhook:web" {
+		t.Fatalf("expected reason=webhook:web, got %v", gotReason.Load())
+	}
+	if assetNotifies.Load() != 0 {
+		t.Fatalf("expected 0 asset node notifications for web-only webhook, got %d", assetNotifies.Load())
+	}
+}

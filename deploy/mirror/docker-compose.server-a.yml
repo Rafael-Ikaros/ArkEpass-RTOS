@@ -10,8 +10,10 @@ services:
     environment:
       HUB_LISTEN_ADDR: ":8080"
       DATA_DIR: "/data"
+      WEB_FALLBACK_DIR: "/srv/web"
     volumes:
       - hub_data:/data
+      - ../../web:/srv/web:ro
     expose:
       - "8080"
     healthcheck:
@@ -34,7 +36,6 @@ services:
       - "443:443/udp"
     volumes:
       - ./Caddyfile.server-a:/etc/caddy/Caddyfile:ro
-      - ../../web:/srv/web:ro
       - caddy_a_data:/data
       - caddy_a_config:/config
 

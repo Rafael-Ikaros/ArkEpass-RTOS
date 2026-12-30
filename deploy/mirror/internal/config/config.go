@@ -16,6 +16,7 @@ const (
 	DefaultOperatorsBranch = "store-operators"
 	DefaultAppsBranch      = "store-apps"
 	DefaultThemesBranch    = "store-themes"
+	DefaultWebBranch       = "main"
 )
 
 // HubConfig holds configuration for Server A (arkepass-hub).
@@ -39,6 +40,8 @@ type HubConfig struct {
 	OperatorsBranch      string
 	AppsBranch           string
 	ThemesBranch         string
+	WebBranch            string
+	WebFallbackDir       string
 	TelemetryRatePerMin  float64
 	TelemetryBurst       int
 	SyncOnStart          bool
@@ -87,6 +90,8 @@ func LoadHubConfig() HubConfig {
 		OperatorsBranch:      strings.Trim(envOr("OPERATORS_BRANCH", DefaultOperatorsBranch), "/"),
 		AppsBranch:           strings.Trim(envOr("APPS_BRANCH", DefaultAppsBranch), "/"),
 		ThemesBranch:         strings.Trim(envOr("THEMES_BRANCH", DefaultThemesBranch), "/"),
+		WebBranch:            strings.Trim(envOr("WEB_BRANCH", DefaultWebBranch), "/"),
+		WebFallbackDir:       envOr("WEB_FALLBACK_DIR", "/srv/web"),
 		TelemetryRatePerMin:  envFloat("TELEMETRY_RATE_PER_MIN", 30),
 		TelemetryBurst:       envInt("TELEMETRY_BURST", 10, 1, 1000),
 		SyncOnStart:          envBool("SYNC_ON_START", true),
