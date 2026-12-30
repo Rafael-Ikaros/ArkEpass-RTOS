@@ -41,6 +41,7 @@ func TestReportDeviceTelemetryAsyncAnd24HourDedup(t *testing.T) {
 	var nowOffset atomic.Int64
 	telemetryMu.Lock()
 	telemetryNowFn = func() time.Time { return baseNow.Add(time.Duration(nowOffset.Load())) }
+	telemetryEndpointOverride = srv.URL
 	telemetryClientFn = func() *http.Client { return srv.Client() }
 	telemetryMu.Unlock()
 
@@ -91,5 +92,26 @@ func TestReportDeviceTelemetryAsyncAnd24HourDedup(t *testing.T) {
 	}
 	if received[2].ClientType != "android" {
 		t.Fatalf("unexpected third telemetry payload: %+v", received[2])
+	}
+}
+
+func TestReportDeviceTelemetryAsyncSuppressedUnderGoTestWithoutOverride(t *testing.T) {
+	resetTelemetryStateForTest()
+	defer resetTelemetryStateForTest()
+
+	var clientCalls atomic.Int32
+	telemetryMu.Lock()
+	telemetryClientFn = func() *http.Client {
+		clientCalls.Add(1)
+		return &http.Client{Timeout: 500 * time.Millisecond}
+	}
+	telemetryMu.Unlock()
+
+	ReportDeviceTelemetryAsync("", "EPM-TEST-0001", "v1.5.0", "F1C200S", "laowu", "prts", "toolbox", "v1.5.0")
+	ReportDeviceTelemetryAsync(DefaultOfficialHubURL, "EPM-TEST-0002", "v1.5.0", "F1C200S", "laowu", "prts", "toolbox", "v1.5.0")
+	time.Sleep(80 * time.Millisecond)
+
+	if got := clientCalls.Load(); got != 0 {
+		t.Fatalf("expected 0 telemetry network calls under go test without override, got %d", got)
 	}
 }

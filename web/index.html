@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-theme="prts">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>ArkEPass RTOS · WebUSB 控制台</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico">
   <link rel="icon" type="image/png" href="./assets/logo.png">
@@ -110,6 +110,7 @@
     <div class="main-col">
       <header class="topbar">
         <div class="topbar-left">
+          <img class="mob-brand-logo" src="./assets/logo.png" alt="ArkEPass" width="24" height="24">
           <span class="page-code" id="topbar-code">01 //</span>
           <h1 class="page-title" id="topbar-title">设备概览</h1>
         </div>
@@ -658,28 +659,39 @@
     </div>
   </div>
 
-  <!-- Mobile Bottom Navigation (< 900px) -->
+  <!-- Mobile Bottom Navigation (< 900px, HIG/M3 5-item bar with safe area) -->
   <nav class="mobile-nav" aria-label="主导航">
     <button type="button" class="mob-nav-btn active" data-mob-tab="overview"><span>01</span><span>概览</span></button>
     <button type="button" class="mob-nav-btn" data-mob-tab="operators"><span>02</span><span>干员</span></button>
-    <button type="button" class="mob-nav-btn" data-mob-tab="apps"><span>03</span><span>应用</span></button>
     <button type="button" class="mob-nav-btn" data-mob-tab="files"><span>05</span><span>文件</span></button>
     <button type="button" class="mob-nav-btn" data-mob-tab="flash"><span>06</span><span>刷机</span></button>
-    <button type="button" class="mob-nav-btn" id="btn-mob-more"><span>•••</span><span>更多</span></button>
+    <button type="button" class="mob-nav-btn" id="btn-mob-more" aria-expanded="false"><span>•••</span><span>更多</span></button>
   </nav>
 
-  <div class="mobile-more-sheet" id="mobile-more-sheet">
-    <div class="row spread">
-      <strong style="font-size:13px">更多工具</strong>
+  <div class="mobile-more-backdrop" id="mobile-more-backdrop"></div>
+  <div class="mobile-more-sheet" id="mobile-more-sheet" role="dialog" aria-modal="true" aria-label="更多功能与工具">
+    <div class="row spread mobile-more-hdr">
+      <span class="mobile-more-title">MORE // 更多功能与工具</span>
       <button type="button" class="sm ghost" id="btn-mob-more-close">关闭</button>
     </div>
-    <div class="row">
-      <button type="button" class="sm" data-mob-tab="themes">04 // 主题外观</button>
-      <button type="button" class="sm" data-mob-tab="wifi">07 // Wi-Fi 配网</button>
-      <button type="button" class="sm" data-mob-tab="cli">08 // 工具终端</button>
-      <a class="side-footer-btn" href="./wiki/">官方文档 (Wiki)</a>
-      <button type="button" class="sm" id="btn-mob-submit">社区投稿</button>
-      <button type="button" class="sm" id="btn-mob-about">关于 / 交流群</button>
+    <div class="mobile-more-section">
+      <div class="mobile-more-lbl">PAGE // 页面导航</div>
+      <div class="mobile-more-grid">
+        <button type="button" class="mobile-more-item" data-mob-tab="apps">03 // 应用商店</button>
+        <button type="button" class="mobile-more-item" data-mob-tab="themes">04 // 主题外观</button>
+        <button type="button" class="mobile-more-item" data-mob-tab="wifi">07 // Wi-Fi 配网</button>
+        <button type="button" class="mobile-more-item" data-mob-tab="cli">08 // 工具终端</button>
+      </div>
+    </div>
+    <div class="mobile-more-section">
+      <div class="mobile-more-lbl">TOOLS // 工具与社区</div>
+      <div class="mobile-more-grid">
+        <button type="button" class="mobile-more-item" id="btn-mob-submit">社区投稿</button>
+        <a class="mobile-more-item" href="./wiki/" id="link-mob-wiki">官方文档 (Wiki)</a>
+        <button type="button" class="mobile-more-item" id="btn-mob-sync-time" disabled>同步时间</button>
+        <button type="button" class="mobile-more-item" id="btn-mob-replay-intro">重播开场</button>
+        <button type="button" class="mobile-more-item mobile-more-item-full" id="btn-mob-about">关于 / 交流群</button>
+      </div>
     </div>
   </div>
 

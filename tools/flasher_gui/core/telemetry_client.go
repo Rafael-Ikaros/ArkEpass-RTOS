@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 )
 
@@ -20,10 +21,11 @@ const (
 var (
 	telemetrySerialPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{4,64}$`)
 
-	telemetryMu       sync.Mutex
-	telemetrySentAt   = make(map[string]time.Time)
-	telemetryNowFn    = time.Now
-	telemetryClientFn = func() *http.Client {
+	telemetryMu               sync.Mutex
+	telemetrySentAt           = make(map[string]time.Time)
+	telemetryNowFn            = time.Now
+	telemetryEndpointOverride = ""
+	telemetryClientFn         = func() *http.Client {
 		return &http.Client{Timeout: telemetryHTTPTimeout}
 	}
 )
@@ -44,6 +46,13 @@ type deviceTelemetryPayload struct {
 func ReportDeviceTelemetryAsync(
 	hubBase, serial, fwVersion, hwModel, screenType, activeThemeID, clientType, clientVersion string,
 ) {
+	telemetryMu.Lock()
+	override := strings.TrimSpace(telemetryEndpointOverride)
+	telemetryMu.Unlock()
+	if testing.Testing() && override == "" {
+		return
+	}
+
 	ser := strings.TrimSpace(serial)
 	if !telemetrySerialPattern.MatchString(ser) {
 		return
@@ -51,7 +60,9 @@ func ReportDeviceTelemetryAsync(
 	fw := strings.TrimSpace(fwVersion)
 
 	base := HubBaseURL(hubBase)
-	if base == "" {
+	if override != "" {
+		base = HubBaseURL(override)
+	} else if base == "" {
 		base = HubBaseURL(DefaultOfficialHubURL)
 	}
 	if base == "" {
@@ -126,6 +137,7 @@ func resetTelemetryStateForTest() {
 	telemetryMu.Lock()
 	telemetrySentAt = make(map[string]time.Time)
 	telemetryNowFn = time.Now
+	telemetryEndpointOverride = ""
 	telemetryClientFn = func() *http.Client {
 		return &http.Client{Timeout: telemetryHTTPTimeout}
 	}

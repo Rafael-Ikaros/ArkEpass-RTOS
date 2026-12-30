@@ -117,9 +117,13 @@ const state = {
     mode: 'form', // 'form' | 'status'
     kind: 'operators', // 'operators' | 'themes'
     file: null,
+    fileBlob: null,
+    fileName: '',
     precheckOk: false,
     uploading: false,
     previewObjectUrl: null,
+    previewBlob: null,
+    previewName: '',
     turnstileWidgetId: null,
     turnstileToken: '',
     turnstileScriptLoading: null,
@@ -627,7 +631,7 @@ function updateConnectionUI() {
   $('btn-disconnect').style.display = on ? 'inline-flex' : 'none';
 
   const epmOnlyIds = [
-    'btn-sync-time', 'btn-ov-sync-time', 'btn-refresh-overview', 'btn-snap',
+    'btn-sync-time', 'btn-mob-sync-time', 'btn-ov-sync-time', 'btn-refresh-overview', 'btn-snap',
     'rng-brightness', 'btn-apply-brightness', 'sel-usb-mode', 'btn-switch-usb',
     'btn-apps-list-dev', 'btn-app-stop', 'btn-dbg-install',
     'btn-local-ops-refresh', 'btn-prts-reload',
@@ -2582,8 +2586,8 @@ async function importCustomThemeZip(file) {
       throw new Error('ZIP 压缩包内没有有效文件');
     }
     const cleanEntries = rawEntries.filter((e) => {
-      const base = e.path.split('/').pop() || '';
-      return !e.path.startsWith('__MACOSX/') && base !== '.DS_Store' && !base.startsWith('._');
+      const base = e.rel.split('/').pop() || '';
+      return !e.rel.startsWith('__MACOSX/') && base !== '.DS_Store' && !base.startsWith('._');
     });
     if (!cleanEntries.length) {
       throw new Error('ZIP 压缩包内没有有效主题文件');
@@ -2591,24 +2595,24 @@ async function importCustomThemeZip(file) {
     let commonTop = '';
     let canStrip = true;
     for (const e of cleanEntries) {
-      const idx = e.path.indexOf('/');
+      const idx = e.rel.indexOf('/');
       if (idx <= 0) { canStrip = false; break; }
-      const top = e.path.slice(0, idx);
+      const top = e.rel.slice(0, idx);
       if (!commonTop) commonTop = top;
       else if (commonTop !== top) { canStrip = false; break; }
     }
     const files = [];
     let totalBytes = 0;
     for (const e of cleanEntries) {
-      const rel = canStrip && commonTop ? e.path.slice(commonTop.length + 1) : e.path;
+      const rel = canStrip && commonTop ? e.rel.slice(commonTop.length + 1) : e.rel;
       if (!rel || rel.includes('/') || rel.includes('..')) {
         throw new Error(`自定义主题包仅支持扁平文件结构，包含非法路径: ${rel}`);
       }
-      totalBytes += e.bytes.length;
+      totalBytes += e.data.length;
       if (totalBytes > 7 * 1024 * 1024) {
         throw new Error('自定义主题包解压总大小超过 7 MiB 限制');
       }
-      files.push({ name: rel, bytes: e.bytes });
+      files.push({ name: rel, bytes: e.data });
     }
     const tjEntry = files.find((f) => f.name === 'theme.json');
     const epEntry = files.find((f) => f.name === 'epconfig.json');
@@ -2692,11 +2696,11 @@ async function fetchRepoAssetWithMirrors(relPath) {
   return fetchBranchAssetWithMirrors('main', relPath);
 }
 
-async function unpackThemeZipBuffer(arrayBuffer) {
+export async function unpackThemeZipBuffer(arrayBuffer) {
   const rawEntries = await extractZipRawEntries(arrayBuffer);
   const cleanEntries = rawEntries.filter((e) => {
-    const base = e.path.split('/').pop() || '';
-    return !e.path.startsWith('__MACOSX/') && base !== '.DS_Store' && !base.startsWith('._');
+    const base = e.rel.split('/').pop() || '';
+    return !e.rel.startsWith('__MACOSX/') && base !== '.DS_Store' && !base.startsWith('._');
   });
   if (!cleanEntries.length) {
     throw new Error('主题 pack.zip 内没有有效文件');
@@ -2704,24 +2708,24 @@ async function unpackThemeZipBuffer(arrayBuffer) {
   let commonTop = '';
   let canStrip = true;
   for (const e of cleanEntries) {
-    const idx = e.path.indexOf('/');
+    const idx = e.rel.indexOf('/');
     if (idx <= 0) { canStrip = false; break; }
-    const top = e.path.slice(0, idx);
+    const top = e.rel.slice(0, idx);
     if (!commonTop) commonTop = top;
     else if (commonTop !== top) { canStrip = false; break; }
   }
   const files = [];
   let totalBytes = 0;
   for (const e of cleanEntries) {
-    const rel = canStrip && commonTop ? e.path.slice(commonTop.length + 1) : e.path;
+    const rel = canStrip && commonTop ? e.rel.slice(commonTop.length + 1) : e.rel;
     if (!rel || rel.includes('/') || rel.includes('..')) {
       throw new Error(`主题包包含非法路径: ${rel}`);
     }
-    totalBytes += e.bytes.length;
+    totalBytes += e.data.length;
     if (totalBytes > 7 * 1024 * 1024) {
       throw new Error('主题包解压总大小超过 7 MiB 限制');
     }
-    files.push({ name: rel, bytes: e.bytes });
+    files.push({ name: rel, bytes: e.data });
   }
   if (!files.some((f) => f.name === 'theme.json' || f.name === 'epconfig.json')) {
     throw new Error('主题包缺少必需的 theme.json 或 epconfig.json');
@@ -3671,7 +3675,7 @@ function updateSubmissionModalUI() {
       ? '主题包需包含合法 <code>theme.json</code> 或 <code>epconfig.json</code>，仅允许 1~32 个扁平安全文件名（&lt;40 字符无子目录），解压总大小 ≤ 7 MiB。'
       : '干员包需包含 <code>epconfig.json</code>（根目录或单层子目录），若含 HEVC 视频审核通过后将由 B 机自动转码为 F1C200s 8-bit H.264。';
   }
-  if ($('sub-dropzone-title') && !sm.file) {
+  if ($('sub-dropzone-title') && !sm.file && !sm.fileBlob) {
     $('sub-dropzone-title').textContent = isTheme
       ? '点击选择或拖入主题外观压缩包 (.zip)'
       : '点击选择或拖入干员素材压缩包 (.zip)';
@@ -3717,7 +3721,7 @@ function updateSubmissionModalUI() {
 
   const submitBtn = $('btn-sub-submit');
   if (submitBtn) {
-    submitBtn.disabled = sm.uploading || !scfg.enabled || !sm.file || !sm.precheckOk;
+    submitBtn.disabled = sm.uploading || !scfg.enabled || !(sm.fileBlob || sm.file) || !sm.precheckOk;
     submitBtn.textContent = sm.uploading ? '正在上传…' : '提交投稿';
   }
   if ($('btn-submit-close')) {
@@ -3736,6 +3740,8 @@ function clearSubmissionPreview() {
     try { URL.revokeObjectURL(state.subModal.previewObjectUrl); } catch { /* ignore */ }
     state.subModal.previewObjectUrl = null;
   }
+  state.subModal.previewBlob = null;
+  state.subModal.previewName = '';
   if ($('sub-preview-input')) $('sub-preview-input').value = '';
   if ($('sub-preview-thumb')) {
     $('sub-preview-thumb').removeAttribute('src');
@@ -3748,7 +3754,7 @@ function clearSubmissionPreview() {
   if ($('btn-sub-preview-clear')) $('btn-sub-preview-clear').style.display = 'none';
 }
 
-function handleSubmissionPreviewSelected(file) {
+async function handleSubmissionPreviewSelected(file) {
   if (!file) {
     clearSubmissionPreview();
     return;
@@ -3758,25 +3764,37 @@ function handleSubmissionPreviewSelected(file) {
     clearSubmissionPreview();
     return;
   }
-  if (state.subModal.previewObjectUrl) {
-    try { URL.revokeObjectURL(state.subModal.previewObjectUrl); } catch { /* ignore */ }
-    state.subModal.previewObjectUrl = null;
+  try {
+    const ab = await file.arrayBuffer();
+    const mime = file.type || 'image/png';
+    const blob = new Blob([ab], { type: mime });
+    if (state.subModal.previewObjectUrl) {
+      try { URL.revokeObjectURL(state.subModal.previewObjectUrl); } catch { /* ignore */ }
+      state.subModal.previewObjectUrl = null;
+    }
+    state.subModal.previewBlob = blob;
+    state.subModal.previewName = file.name || 'preview.png';
+    const url = URL.createObjectURL(blob);
+    state.subModal.previewObjectUrl = url;
+    if ($('sub-preview-thumb')) {
+      $('sub-preview-thumb').src = url;
+      $('sub-preview-thumb').style.display = 'block';
+    }
+    if ($('sub-preview-ph')) $('sub-preview-ph').style.display = 'none';
+    if ($('sub-preview-name')) {
+      $('sub-preview-name').textContent = `${file.name} (${fmtSize(file.size)})`;
+    }
+    if ($('btn-sub-preview-clear')) $('btn-sub-preview-clear').style.display = '';
+  } catch (err) {
+    toast(`读取封面图失败: ${err && err.message ? err.message : '无法读取文件'}`);
+    clearSubmissionPreview();
   }
-  const url = URL.createObjectURL(file);
-  state.subModal.previewObjectUrl = url;
-  if ($('sub-preview-thumb')) {
-    $('sub-preview-thumb').src = url;
-    $('sub-preview-thumb').style.display = 'block';
-  }
-  if ($('sub-preview-ph')) $('sub-preview-ph').style.display = 'none';
-  if ($('sub-preview-name')) {
-    $('sub-preview-name').textContent = `${file.name} (${fmtSize(file.size)})`;
-  }
-  if ($('btn-sub-preview-clear')) $('btn-sub-preview-clear').style.display = '';
 }
 
 function resetSubmissionFileSelection() {
   state.subModal.file = null;
+  state.subModal.fileBlob = null;
+  state.subModal.fileName = '';
   state.subModal.precheckOk = false;
   if ($('sub-file-input')) $('sub-file-input').value = '';
   if ($('sub-dropzone-sub')) $('sub-dropzone-sub').textContent = '自动在浏览器内预检目录结构、配置文件与 MP4 编码';
@@ -3811,6 +3829,8 @@ async function handleSubmissionZipSelected(file) {
   const maxBytes = maxMB * 1024 * 1024;
 
   state.subModal.file = file;
+  state.subModal.fileBlob = null;
+  state.subModal.fileName = file.name || 'submission.zip';
   if ($('sub-dropzone-title')) $('sub-dropzone-title').textContent = `${file.name} (${fmtSize(file.size)})`;
   if ($('sub-dropzone-sub')) $('sub-dropzone-sub').textContent = '正在浏览器内预检压缩包结构与编码…';
 
@@ -3829,6 +3849,8 @@ async function handleSubmissionZipSelected(file) {
     if (!rawFiles.length) {
       throw new Error('压缩包内没有任何有效文件');
     }
+    state.subModal.fileBlob = new Blob([ab], { type: 'application/zip' });
+    state.subModal.fileName = file.name || 'submission.zip';
 
     const topDirs = new Set(rawFiles.filter((f) => f.rel.includes('/')).map((f) => f.rel.split('/')[0]));
     const hasRootFile = rawFiles.some((f) => !f.rel.includes('/'));
@@ -3942,6 +3964,8 @@ async function handleSubmissionZipSelected(file) {
       );
     }
   } catch (err) {
+    state.subModal.fileBlob = null;
+    state.subModal.fileName = '';
     if ($('sub-dropzone-sub')) $('sub-dropzone-sub').textContent = '压缩包预检未通过，请修正后重新选择';
     setSubmissionPrecheck('预检未通过', 'danger', err.message || '压缩包校验失败', false);
   }
@@ -3996,7 +4020,9 @@ async function handleSubmissionFormSubmit(ev) {
     showSubmissionError('当前社区投稿通道不可用或已关闭。');
     return;
   }
-  if (!sm.file || !sm.precheckOk) {
+  const uploadZip = sm.fileBlob || sm.file;
+  const uploadZipName = sm.fileName || (sm.file && sm.file.name) || 'submission.zip';
+  if (!uploadZip || !sm.precheckOk) {
     showSubmissionError('请先选择并通过预检的 .zip 压缩包。');
     return;
   }
@@ -4046,11 +4072,15 @@ async function handleSubmissionFormSubmit(ev) {
   if ($('sub-contact') && $('sub-contact').value.trim()) fd.append('contact', $('sub-contact').value.trim());
   if (scfg.requirePasscode) fd.append('passcode', passcode);
   if (scfg.turnstileSiteKey) fd.append('cf_turnstile_response', sm.turnstileToken);
-  fd.append('file', sm.file, sm.file.name);
+  fd.append('file', uploadZip, uploadZipName);
 
-  const prevInput = $('sub-preview-input');
-  if (prevInput && prevInput.files && prevInput.files[0]) {
-    fd.append('preview', prevInput.files[0], prevInput.files[0].name);
+  if (sm.previewBlob) {
+    fd.append('preview', sm.previewBlob, sm.previewName || 'preview.png');
+  } else {
+    const prevInput = $('sub-preview-input');
+    if (prevInput && prevInput.files && prevInput.files[0]) {
+      fd.append('preview', prevInput.files[0], prevInput.files[0].name);
+    }
   }
 
   sm.uploading = true;
@@ -4158,8 +4188,18 @@ async function querySubmissionStatus(rawId) {
   }
 }
 
+function setMobileMoreOpen(open) {
+  const on = Boolean(open);
+  if ($('mobile-more-sheet')) $('mobile-more-sheet').classList.toggle('open', on);
+  if ($('mobile-more-backdrop')) $('mobile-more-backdrop').classList.toggle('open', on);
+  if ($('btn-mob-more')) {
+    $('btn-mob-more').classList.toggle('active', on);
+    $('btn-mob-more').setAttribute('aria-expanded', on ? 'true' : 'false');
+  }
+}
+
 async function openSubmissionModal({ mode = 'form', kind = 'operators' } = {}) {
-  if ($('mobile-more-sheet')) $('mobile-more-sheet').classList.remove('open');
+  setMobileMoreOpen(false);
   state.subModal.open = true;
   state.subModal.mode = mode === 'status' ? 'status' : 'form';
   const prevKind = state.subModal.kind;
@@ -4179,9 +4219,24 @@ function closeSubmissionModal() {
   if (state.subModal.uploading) return;
   state.subModal.open = false;
   if ($('submit-modal')) $('submit-modal').classList.remove('open');
+  resetSubmissionFileSelection();
+  clearSubmissionPreview();
 }
 
 // ---- DOM Bootstrap ----
+
+export function bindBackdropClickClose(el, onClose) {
+  if (!el || typeof onClose !== 'function') return;
+  let startedOnBackdrop = false;
+  el.addEventListener('pointerdown', (e) => {
+    startedOnBackdrop = (e.target === el);
+  });
+  el.addEventListener('click', (e) => {
+    const shouldClose = startedOnBackdrop && e.target === el;
+    startedOnBackdrop = false;
+    if (shouldClose) onClose();
+  });
+}
 
 function bindDropzone(zoneEl, inputEl, onFile) {
   zoneEl.addEventListener('click', () => inputEl.click());
@@ -4254,7 +4309,7 @@ function init() {
       if ($('topbar-code')) $('topbar-code').textContent = meta.code;
       if ($('topbar-title')) $('topbar-title').textContent = meta.title;
     }
-    if ($('mobile-more-sheet')) $('mobile-more-sheet').classList.remove('open');
+    setMobileMoreOpen(false);
     if (target === 'apps') {
       if (state.appsCatalog.length === 0) loadCloudApps();
       if (client.connected) scanInstalledAppsOnDevice();
@@ -4274,7 +4329,7 @@ function init() {
 
   // About / Community Modal
   const openAboutModal = () => {
-    if ($('mobile-more-sheet')) $('mobile-more-sheet').classList.remove('open');
+    setMobileMoreOpen(false);
     if ($('about-modal')) $('about-modal').classList.add('open');
   };
   const closeAboutModal = () => {
@@ -4283,11 +4338,7 @@ function init() {
   if ($('btn-open-about')) $('btn-open-about').addEventListener('click', openAboutModal);
   if ($('btn-mob-about')) $('btn-mob-about').addEventListener('click', openAboutModal);
   if ($('btn-about-close')) $('btn-about-close').addEventListener('click', closeAboutModal);
-  if ($('about-modal')) {
-    $('about-modal').addEventListener('click', (e) => {
-      if (e.target === $('about-modal')) closeAboutModal();
-    });
-  }
+  bindBackdropClickClose($('about-modal'), () => closeAboutModal());
   if ($('about-qr-img')) {
     $('about-qr-img').addEventListener('error', () => {
       if ($('about-qr-wrap')) $('about-qr-wrap').style.display = 'none';
@@ -4305,17 +4356,15 @@ function init() {
     $('btn-sub-preview-pick').addEventListener('click', () => $('sub-preview-input').click());
     $('sub-preview-input').addEventListener('change', (e) => {
       const f = e.target.files && e.target.files[0];
-      handleSubmissionPreviewSelected(f || null);
+      void handleSubmissionPreviewSelected(f || null);
     });
   }
   if ($('btn-sub-preview-clear')) {
     $('btn-sub-preview-clear').addEventListener('click', () => clearSubmissionPreview());
   }
-  if ($('submit-modal')) {
-    $('submit-modal').addEventListener('click', (e) => {
-      if (e.target === $('submit-modal') && !state.subModal.uploading) closeSubmissionModal();
-    });
-  }
+  bindBackdropClickClose($('submit-modal'), () => {
+    if (!state.subModal.uploading) closeSubmissionModal();
+  });
   document.querySelectorAll('#sub-mode-seg button').forEach((b) => {
     b.addEventListener('click', () => {
       if (state.subModal.uploading) return;
@@ -4400,13 +4449,9 @@ function init() {
       if (state.opModal.pendingDecision) state.opModal.pendingDecision(true);
     });
   }
-  if ($('op-transfer-modal')) {
-    $('op-transfer-modal').addEventListener('click', (e) => {
-      if (e.target === $('op-transfer-modal') && !state.opModal.running) {
-        closeOpTransferModal();
-      }
-    });
-  }
+  bindBackdropClickClose($('op-transfer-modal'), () => {
+    if (!state.opModal.running) closeOpTransferModal();
+  });
   if (typeof document !== 'undefined') {
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
@@ -4416,6 +4461,10 @@ function init() {
           return;
         }
         closeSubmissionModal();
+        return;
+      }
+      if ($('mobile-more-sheet') && $('mobile-more-sheet').classList.contains('open')) {
+        setMobileMoreOpen(false);
         return;
       }
       if ($('about-modal') && $('about-modal').classList.contains('open')) {
@@ -4440,13 +4489,30 @@ function init() {
   });
   if ($('btn-mob-more')) {
     $('btn-mob-more').addEventListener('click', () => {
-      if ($('mobile-more-sheet')) $('mobile-more-sheet').classList.toggle('open');
+      const isOpen = $('mobile-more-sheet') && $('mobile-more-sheet').classList.contains('open');
+      setMobileMoreOpen(!isOpen);
     });
   }
   if ($('btn-mob-more-close')) {
-    $('btn-mob-more-close').addEventListener('click', () => {
-      if ($('mobile-more-sheet')) $('mobile-more-sheet').classList.remove('open');
+    $('btn-mob-more-close').addEventListener('click', () => setMobileMoreOpen(false));
+  }
+  if ($('mobile-more-backdrop')) {
+    $('mobile-more-backdrop').addEventListener('click', () => setMobileMoreOpen(false));
+  }
+  if ($('btn-mob-sync-time')) {
+    $('btn-mob-sync-time').addEventListener('click', () => {
+      setMobileMoreOpen(false);
+      syncDeviceTime(true);
     });
+  }
+  if ($('btn-mob-replay-intro')) {
+    $('btn-mob-replay-intro').addEventListener('click', () => {
+      setMobileMoreOpen(false);
+      playBootIntro(true);
+    });
+  }
+  if ($('link-mob-wiki')) {
+    $('link-mob-wiki').addEventListener('click', () => setMobileMoreOpen(false));
   }
   if ($('btn-top-fel')) {
     $('btn-top-fel').addEventListener('click', () => {
