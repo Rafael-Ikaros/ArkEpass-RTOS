@@ -3495,6 +3495,321 @@ async function runFelFlashFlow() {
   }
 }
 
+function isIgnoredReleaseMetaFile(name, kind) {
+  const k = String(kind || '').toLowerCase();
+  const n = String(name || '');
+  if (k === 'metadata') return true;
+  if (/^(SHA256SUMS|update-manifest\.json)/i.test(n)) return true;
+  if (/\.(sha256|sig|asc|txt)$/i.test(n)) return true;
+  return false;
+}
+
+function classifyReleaseAsset(name, kind = '', url = '') {
+  const n = String(name || '');
+  const k = String(kind || '').toLowerCase();
+  const u = String(url || '');
+  const isNodeB = /repository\.ikarosr\.top|:18443/i.test(u);
+
+  if (/Desktop-Win64/i.test(n)) {
+    return {
+      label: 'Windows 桌面工具箱（推荐）',
+      note: '免浏览器多设备刷机、传图与文件管理',
+      group: 'client',
+      order: 10,
+      recommended: true,
+      nodeBadge: isNodeB ? 'B 机高速直链' : '国内高速直链',
+    };
+  }
+  if (/Studio-Win64.*Setup\.exe$/i.test(n)) {
+    return {
+      label: 'ArkEPass Studio 素材工坊（安装包）',
+      note: '可视化干员素材制作与视频转码 · B 机高速直链',
+      group: 'client',
+      order: 20,
+      recommended: false,
+      nodeBadge: 'B 机高速直链',
+    };
+  }
+  if (/Studio-Win64.*Portable\.zip$/i.test(n)) {
+    return {
+      label: 'ArkEPass Studio 素材工坊（绿色便携版）',
+      note: '免安装解压即用 · 支持离线素材打包',
+      group: 'client',
+      order: 25,
+      recommended: false,
+      nodeBadge: isNodeB ? 'B 机高速直链' : '国内高速直链',
+    };
+  }
+  if (/Studio/i.test(n) || k === 'studio') {
+    return {
+      label: 'ArkEPass Studio 素材工坊',
+      note: '可视化干员素材与主题制作工具',
+      group: 'client',
+      order: 28,
+      recommended: false,
+      nodeBadge: isNodeB ? 'B 机高速直链' : '国内高速直链',
+    };
+  }
+  if (/Android.*\.apk$/i.test(n) || k === 'apk') {
+    return {
+      label: 'Android 配套端（APK）',
+      note: '手机 OTG 直连管理干员、主题与固件',
+      group: 'client',
+      order: 30,
+      recommended: false,
+      nodeBadge: isNodeB ? 'B 机高速直链' : '国内高速直链',
+    };
+  }
+  if (/Desktop-Linux.*arm64/i.test(n)) {
+    return {
+      label: 'Linux 桌面工具箱（arm64）',
+      note: 'Jetson Ubuntu20.04 实测',
+      group: 'client',
+      order: 42,
+      recommended: false,
+      nodeBadge: isNodeB ? 'B 机高速直链' : '国内高速直链',
+    };
+  }
+  if (/Desktop-Linux.*(amd64|x86_64)/i.test(n)) {
+    return {
+      label: 'Linux 桌面工具箱（amd64）',
+      note: 'Linux x86_64 原生桌面客户端',
+      group: 'client',
+      order: 40,
+      recommended: false,
+      nodeBadge: isNodeB ? 'B 机高速直链' : '国内高速直链',
+    };
+  }
+  if (/Desktop-Linux/i.test(n)) {
+    return {
+      label: 'Linux 桌面工具箱',
+      note: 'Linux 原生桌面客户端',
+      group: 'client',
+      order: 45,
+      recommended: false,
+      nodeBadge: isNodeB ? 'B 机高速直链' : '国内高速直链',
+    };
+  }
+  if (k === 'toolbox') {
+    return {
+      label: '桌面工具箱客户端',
+      note: '原生桌面管理工具',
+      group: 'client',
+      order: 50,
+      recommended: false,
+      nodeBadge: isNodeB ? 'B 机高速直链' : '国内高速直链',
+    };
+  }
+  if (/Firmware-Standard/i.test(n)) {
+    return {
+      label: '标准完整版离线固件包 (.zip)',
+      note: '适用于 v0.2–v0.6 标准屏幕设备（免解压直接拖入刷机）',
+      group: 'firmware',
+      order: 110,
+      recommended: false,
+      nodeBadge: isNodeB ? 'B 机高速直链' : '国内高速直链',
+    };
+  }
+  if (/Firmware-Lite/i.test(n)) {
+    return {
+      label: '大屏精简版离线固件包 (.zip)',
+      note: '适用于 B0.1 10" 价签等精简存储设备',
+      group: 'firmware',
+      order: 120,
+      recommended: false,
+      nodeBadge: isNodeB ? 'B 机高速直链' : '国内高速直链',
+    };
+  }
+  if (/epass-universal-lite\.epu$/i.test(n) || (k === 'epu' && /lite/i.test(n))) {
+    return {
+      label: '大屏精简版固件 (.epu)',
+      note: '单文件 OTA / FEL 线刷固件',
+      group: 'firmware',
+      order: 130,
+      recommended: false,
+      nodeBadge: isNodeB ? 'B 机高速直链' : '国内高速直链',
+    };
+  }
+  if (/epass-universal\.epu$/i.test(n) || k === 'epu') {
+    return {
+      label: '标准完整版固件 (.epu)',
+      note: '单文件 OTA / FEL 线刷固件',
+      group: 'firmware',
+      order: 125,
+      recommended: false,
+      nodeBadge: isNodeB ? 'B 机高速直链' : '国内高速直链',
+    };
+  }
+  if (/sdcard/i.test(n) || k === 'sdcard') {
+    return {
+      label: 'SD 卡启动/离线镜像',
+      note: '用于纯 SD 卡模式烧录启动',
+      group: 'firmware',
+      order: 140,
+      recommended: false,
+      nodeBadge: isNodeB ? 'B 机高速直链' : '国内高速直链',
+    };
+  }
+  if (k === 'bundle') {
+    return {
+      label: '离线固件包',
+      note: '完整离线刷机资源包',
+      group: 'firmware',
+      order: 145,
+      recommended: false,
+      nodeBadge: isNodeB ? 'B 机高速直链' : '国内高速直链',
+    };
+  }
+  return {
+    label: '发行附件',
+    note: '',
+    group: 'other',
+    order: 200,
+    recommended: false,
+    nodeBadge: isNodeB ? 'B 机高速直链' : '国内高速直链',
+  };
+}
+
+function friendlyReleaseAssetLabel(name, kind) {
+  return classifyReleaseAsset(name, kind).label;
+}
+
+function renderClientDownloadCard(item, sourceKind) {
+  const badgeText = sourceKind === 'hub'
+    ? (item.meta.nodeBadge || '国内高速直链')
+    : 'GitHub 备用线路';
+  const badgeCls = item.meta.recommended ? 'badge ok' : 'badge info';
+  const cardCls = item.meta.recommended ? 'dl-item recommended' : 'dl-item';
+  return `<div class="${cardCls}">
+    <div class="dl-item-main">
+      <div class="dl-item-head">
+        <span class="dl-item-title">${escapeHtml(item.meta.label)}</span>
+        <span class="${badgeCls}">${escapeHtml(badgeText)}</span>
+      </div>
+      ${item.meta.note ? `<div class="dl-item-note">${escapeHtml(item.meta.note)}</div>` : ''}
+      <div class="dl-item-file">
+        <span class="dl-item-name">${escapeHtml(item.name)}</span>
+        <span class="dl-item-size">${fmtSize(item.size)}</span>
+      </div>
+    </div>
+    <div class="dl-item-act">
+      <a href="${escapeHtml(item.url)}" target="_blank" rel="noopener">
+        <button type="button" class="sm ${item.meta.recommended ? 'primary' : ''}">高速下载 ↗</button>
+      </a>
+    </div>
+  </div>`;
+}
+
+async function loadClientDownloadsModal(forceRefresh = false) {
+  const tagEl = $('dl-modal-tag');
+  const srcEl = $('dl-modal-source');
+  const contentEl = $('dl-modal-content');
+  const fbLink = $('dl-gh-fallback');
+  const refreshBtn = $('btn-dl-refresh');
+  if (!contentEl) return;
+
+  if (refreshBtn) refreshBtn.disabled = true;
+  if (tagEl) tagEl.textContent = '正在查询最新版本…';
+  if (srcEl) srcEl.textContent = '正在连接官方 A/B 镜像节点…';
+  contentEl.innerHTML = '<div class="card-sub">正在加载最新客户端与离线固件列表…</div>';
+
+  try {
+    let releaseTag = '';
+    let pubDate = '—';
+    let releaseUrl = GH_RELEASES_PAGE;
+    let sourceKind = 'hub';
+    let rawFiles = [];
+
+    if (resolveActiveHubBase() !== null) {
+      const hubReleases = (!forceRefresh && state.hubReleases.length > 0)
+        ? state.hubReleases
+        : await loadHubReleases();
+      if (hubReleases.length > 0) {
+        const latest = hubReleases[0];
+        releaseTag = latest.tag || latest.name || 'Latest';
+        pubDate = latest.published_at ? new Date(latest.published_at).toLocaleString() : '—';
+        releaseUrl = latest.release_url || GH_RELEASES_PAGE;
+        sourceKind = 'hub';
+        rawFiles = (Array.isArray(latest.files) ? latest.files : [])
+          .filter((f) => f && f.url && !isIgnoredReleaseMetaFile(f.name, f.kind))
+          .map((f) => ({
+            name: f.name,
+            kind: f.kind || '',
+            size: f.size || 0,
+            url: f.url,
+            meta: classifyReleaseAsset(f.name, f.kind, f.url),
+          }));
+      }
+    }
+
+    if (rawFiles.length === 0) {
+      sourceKind = 'github';
+      const resp = await fetch(GH_API_LATEST, {
+        headers: { Accept: 'application/vnd.github+json' },
+        cache: 'no-store',
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const rel = await resp.json();
+      releaseTag = rel.tag_name || rel.name || 'Latest';
+      pubDate = rel.published_at ? new Date(rel.published_at).toLocaleString() : '—';
+      releaseUrl = rel.html_url || GH_RELEASES_PAGE;
+      const assets = Array.isArray(rel.assets) ? rel.assets : [];
+      rawFiles = assets
+        .filter((a) => a && a.browser_download_url && !isIgnoredReleaseMetaFile(a.name, ''))
+        .map((a) => {
+          const url = applyMirror(a.browser_download_url);
+          return {
+            name: a.name,
+            kind: '',
+            size: a.size || 0,
+            url,
+            meta: classifyReleaseAsset(a.name, '', url),
+          };
+        });
+    }
+
+    rawFiles.sort((a, b) => (a.meta.order - b.meta.order) || a.name.localeCompare(b.name));
+    const clients = rawFiles.filter((x) => x.meta.group === 'client');
+    const firmwares = rawFiles.filter((x) => x.meta.group === 'firmware');
+    const others = rawFiles.filter((x) => x.meta.group === 'other');
+
+    if (tagEl) tagEl.textContent = `最新版本 ${releaseTag}`;
+    if (srcEl) {
+      srcEl.textContent = sourceKind === 'hub'
+        ? `官方国内高速镜像 · 发布于 ${pubDate}`
+        : `GitHub 备用通道 · 发布于 ${pubDate}`;
+    }
+    if (fbLink) fbLink.href = releaseUrl;
+
+    let html = '';
+    if (clients.length > 0) {
+      html += '<div class="dl-section-hdr">01 // 客户端工具（桌面 / Studio / Android）</div>';
+      html += `<div class="dl-list">${clients.map((c) => renderClientDownloadCard(c, sourceKind)).join('')}</div>`;
+    } else {
+      html += '<div class="card-sub">当前版本暂未检索到客户端包，请点击右下角备用线路查看 GitHub Releases。</div>';
+    }
+
+    const secondaryItems = [...firmwares, ...others];
+    if (secondaryItems.length > 0) {
+      html += `<details class="dl-fw-details">
+        <summary class="dl-fw-summary">
+          <span>02 // 离线固件包（标准版 / 精简版，共 ${secondaryItems.length} 项）</span>
+          <span class="dl-fw-toggle-tip">点击展开</span>
+        </summary>
+        <div class="dl-list dl-fw-list">${secondaryItems.map((f) => renderClientDownloadCard(f, sourceKind)).join('')}</div>
+      </details>`;
+    }
+
+    contentEl.innerHTML = html;
+  } catch (err) {
+    if (tagEl) tagEl.textContent = '加载失败';
+    if (srcEl) srcEl.textContent = '未能连接镜像与 GitHub API';
+    contentEl.innerHTML = `<div class="card-sub">获取下载列表失败：${escapeHtml(err.message)}。请点击「刷新」重试，或使用右下角备用线路前往 <a href="${GH_RELEASES_PAGE}" target="_blank" rel="noopener">GitHub Releases ↗</a> 下载。</div>`;
+  } finally {
+    if (refreshBtn) refreshBtn.disabled = false;
+  }
+}
+
 async function loadCloudLatestRelease() {
   const box = $('ota-cloud-box');
   box.textContent = '正在查询云端正式版本…';
@@ -3510,12 +3825,16 @@ async function loadCloudLatestRelease() {
           <div class="kv"><div class="k">保留版本数</div><div class="v">${hubReleases.map((r) => escapeHtml(r.tag)).join(' / ')}</div></div>
         </div>`;
         for (const r of hubReleases) {
-          const files = (Array.isArray(r.files) ? r.files : []).filter((f) => f.kind !== 'metadata');
+          const files = (Array.isArray(r.files) ? r.files : [])
+            .filter((f) => f && !isIgnoredReleaseMetaFile(f.name, f.kind))
+            .slice()
+            .sort((a, b) => classifyReleaseAsset(a.name, a.kind, a.url).order - classifyReleaseAsset(b.name, b.kind, b.url).order);
           if (!files.length) continue;
           html += `<div class="card-sub" style="margin:8px 0 4px;font-weight:600">${escapeHtml(r.tag)}</div><div class="kv-grid">`;
           for (const f of files) {
+            const label = friendlyReleaseAssetLabel(f.name, f.kind);
             html += `<div class="kv">
-              <div class="k">${escapeHtml(f.kind || 'file')} · ${fmtSize(f.size)}</div>
+              <div class="k">${escapeHtml(label)} · ${fmtSize(f.size)}</div>
               <div class="row spread" style="margin-top:6px">
                 <span style="font-family:var(--mono);font-size:11.5px;word-break:break-all">${escapeHtml(f.name)}</span>
                 <a href="${escapeHtml(f.url)}" target="_blank" rel="noopener"><button type="button" class="sm primary">下载 ↗</button></a>
@@ -3539,7 +3858,9 @@ async function loadCloudLatestRelease() {
     const assets = Array.isArray(rel.assets) ? rel.assets : [];
     const pubDate = rel.published_at ? new Date(rel.published_at).toLocaleString() : '—';
 
-    const interesting = assets.filter((a) => /\.(zip|tar\.gz|apk|epu)$/i.test(a.name));
+    const interesting = assets
+      .filter((a) => /\.(zip|tar\.gz|apk|epu|exe)$/i.test(a.name) && !isIgnoredReleaseMetaFile(a.name, ''))
+      .sort((a, b) => classifyReleaseAsset(a.name, '').order - classifyReleaseAsset(b.name, '').order);
     let html = `<div class="kv-grid" style="margin-bottom:10px">
       <div class="kv"><div class="k">最新正式版本</div><div class="v">${escapeHtml(rel.tag_name || rel.name || '—')}</div></div>
       <div class="kv"><div class="k">发布时间</div><div class="v">${escapeHtml(pubDate)}</div></div>
@@ -3550,12 +3871,7 @@ async function loadCloudLatestRelease() {
       html += '<div class="kv-grid">';
       for (const a of interesting) {
         const dl = applyMirror(a.browser_download_url);
-        let tagLabel = '附件';
-        if (/Firmware-Standard/i.test(a.name)) tagLabel = '标准完整版固件 (.zip)';
-        else if (/Firmware-Lite/i.test(a.name)) tagLabel = '大屏精简版固件 (.zip)';
-        else if (/Desktop-Win64/i.test(a.name)) tagLabel = 'Windows 桌面工具箱';
-        else if (/Desktop-Linux/i.test(a.name)) tagLabel = 'Linux 纯 Go 工具箱';
-        else if (/Android/i.test(a.name)) tagLabel = 'Android 配套端 APK';
+        const tagLabel = friendlyReleaseAssetLabel(a.name, '');
 
         html += `<div class="kv">
           <div class="k">${escapeHtml(tagLabel)} · ${fmtSize(a.size)}</div>
@@ -4440,6 +4756,25 @@ function init() {
     });
   }
 
+  // Client High-Speed Downloads Modal
+  const openClientDownloadsModal = () => {
+    setMobileMoreOpen(false);
+    closeAboutModal();
+    if ($('client-downloads-modal')) $('client-downloads-modal').classList.add('open');
+    void loadClientDownloadsModal(false);
+  };
+  const closeClientDownloadsModal = () => {
+    if ($('client-downloads-modal')) $('client-downloads-modal').classList.remove('open');
+  };
+  document.querySelectorAll('[data-open-downloads]').forEach((btn) => {
+    btn.addEventListener('click', openClientDownloadsModal);
+  });
+  if ($('btn-dl-close')) $('btn-dl-close').addEventListener('click', closeClientDownloadsModal);
+  if ($('btn-dl-refresh')) $('btn-dl-refresh').addEventListener('click', () => {
+    void loadClientDownloadsModal(true);
+  });
+  bindBackdropClickClose($('client-downloads-modal'), () => closeClientDownloadsModal());
+
   // Community Submission & Status Lookup Modal
   if ($('btn-open-submit')) $('btn-open-submit').addEventListener('click', () => openSubmissionModal({ mode: 'form', kind: 'operators' }));
   if ($('btn-mob-submit')) $('btn-mob-submit').addEventListener('click', () => openSubmissionModal({ mode: 'form', kind: 'operators' }));
@@ -4560,6 +4895,10 @@ function init() {
       }
       if ($('mobile-more-sheet') && $('mobile-more-sheet').classList.contains('open')) {
         setMobileMoreOpen(false);
+        return;
+      }
+      if ($('client-downloads-modal') && $('client-downloads-modal').classList.contains('open')) {
+        closeClientDownloadsModal();
         return;
       }
       if ($('about-modal') && $('about-modal').classList.contains('open')) {

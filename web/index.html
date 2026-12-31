@@ -100,9 +100,9 @@
 
       <div class="side-footer">
         <a class="side-footer-btn" href="./wiki/">官方文档 (Wiki)</a>
+        <button type="button" class="sm primary" id="btn-open-downloads" data-open-downloads>客户端高速下载</button>
         <button type="button" class="sm" id="btn-open-submit">社区投稿</button>
         <button type="button" class="sm" id="btn-open-about">关于 / 交流群</button>
-        <a href="https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases" target="_blank" rel="noopener">桌面 / Android 客户端 ↗</a>
       </div>
     </aside>
 
@@ -131,9 +131,7 @@
             <strong>当前浏览器不支持 WebUSB</strong>
             <p>请使用 Chrome / Edge 访问，或下载免浏览器的原生桌面/Android 客户端。</p>
           </div>
-          <a href="https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases" target="_blank" rel="noopener">
-            <button type="button" class="amber">下载原生客户端 ↗</button>
-          </a>
+          <button type="button" class="amber" id="btn-compat-downloads" data-open-downloads>下载原生客户端</button>
         </div>
 
         <!-- Compact Device Status Strip -->
@@ -686,11 +684,12 @@
     <div class="mobile-more-section">
       <div class="mobile-more-lbl">TOOLS // 工具与社区</div>
       <div class="mobile-more-grid">
+        <button type="button" class="mobile-more-item" id="btn-mob-downloads" data-open-downloads>客户端高速下载</button>
         <button type="button" class="mobile-more-item" id="btn-mob-submit">社区投稿</button>
         <a class="mobile-more-item" href="./wiki/" id="link-mob-wiki">官方文档 (Wiki)</a>
         <button type="button" class="mobile-more-item" id="btn-mob-sync-time" disabled>同步时间</button>
         <button type="button" class="mobile-more-item" id="btn-mob-replay-intro">重播开场</button>
-        <button type="button" class="mobile-more-item mobile-more-item-full" id="btn-mob-about">关于 / 交流群</button>
+        <button type="button" class="mobile-more-item" id="btn-mob-about">关于 / 交流群</button>
       </div>
     </div>
   </div>
@@ -907,15 +906,42 @@
             <a href="https://github.com/Rafael-Ikaros/ArkEpass-RTOS" target="_blank" rel="noopener">
               <button type="button" class="sm primary">GitHub 仓库 ↗</button>
             </a>
-            <a href="https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases" target="_blank" rel="noopener">
-              <button type="button" class="sm">Releases 下载 ↗</button>
-            </a>
+            <button type="button" class="sm" id="btn-about-downloads" data-open-downloads>客户端高速下载</button>
           </div>
           <div class="card-sub">QQ 交流群：<code>754652150</code>（Ikaros 的小基地 · 扫码加入反馈问题与获取最新固件）</div>
         </div>
         <div class="about-qr-wrap" id="about-qr-wrap">
           <img id="about-qr-img" class="about-qr-img" src="./assets/qq_group_qr.jpg" alt="QQ 交流群二维码">
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Client High-Speed Downloads Modal -->
+  <div class="modal-backdrop" id="client-downloads-modal" role="dialog" aria-modal="true" aria-labelledby="dl-modal-title">
+    <div class="modal-card dl-modal-card">
+      <div class="modal-hdr">
+        <div class="sub-hdr-title" id="dl-modal-title">
+          <span class="sub-hdr-kicker">MIRROR // DOWNLOADS</span>
+          <span class="sub-hdr-name">客户端国内高速下载中心</span>
+        </div>
+        <div class="row">
+          <button type="button" class="sm ghost" id="btn-dl-refresh" title="重新拉取最新镜像清单">刷新</button>
+          <button type="button" class="sm ghost" id="btn-dl-close">关闭</button>
+        </div>
+      </div>
+      <div class="modal-body" id="dl-modal-body">
+        <div class="dl-meta-bar" id="dl-modal-meta">
+          <span class="badge info" id="dl-modal-tag">正在查询最新版本…</span>
+          <span class="dl-meta-source" id="dl-modal-source">正在连接官方 A/B 镜像节点…</span>
+        </div>
+        <div id="dl-modal-content" class="dl-modal-content">
+          <div class="card-sub">正在加载国内高速镜像列表…</div>
+        </div>
+      </div>
+      <div class="modal-ftr dl-modal-ftr">
+        <span class="dl-ftr-hint">自动优先使用官方国内 A/B 镜像直链分流</span>
+        <a class="dl-fallback-link" id="dl-gh-fallback" href="https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases" target="_blank" rel="noopener">备用线路：GitHub Releases ↗</a>
       </div>
     </div>
   </div>
