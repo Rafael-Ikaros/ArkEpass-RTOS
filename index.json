@@ -3,8 +3,8 @@
   "kind": "themes",
   "branch": "store-themes",
   "repo": "Rafael-Ikaros/ArkEpass-RTOS",
-  "generated_at": "2026-12-28T20:34:43Z",
-  "total": 6,
+  "generated_at": "2026-12-31T08:43:48Z",
+  "total": 7,
   "themes": [
     {
       "id": "endfield",
@@ -27,6 +27,30 @@
       "pack_size": 881109,
       "pack_sha256": "65271b9bc374bd01334b5ad24d2f6a70c90a43ef2e3974c33975562d0518fada",
       "uncompressed_size": 930752,
+      "file_count": 8,
+      "download_url": ""
+    },
+    {
+      "id": "eva",
+      "name": "新世纪福音战士 · NERV",
+      "author": "ArkEPass Official",
+      "version": "1.5.1",
+      "description": "新世纪福音战士 NERV / MAGI 战术终端暗色官方主题包（含透明开机图标、9.6s 启动仪式、待机循环与初号机觉醒彩蛋）。",
+      "is_dark": true,
+      "accent": "#FF7A00",
+      "easter_egg_name": "初号机觉醒",
+      "launch_duration_ms": 9600,
+      "tags": [
+        "official",
+        "dark",
+        "eva",
+        "nerv"
+      ],
+      "preview_path": "themes/eva/preview.png",
+      "pack_path": "themes/eva/pack.zip",
+      "pack_size": 1021995,
+      "pack_sha256": "9e68820e5ff6ca3a45d7ae523eaa5587ac809e05c29c7191908ddebf722901fb",
+      "uncompressed_size": 1075808,
       "file_count": 8,
       "download_url": ""
     },

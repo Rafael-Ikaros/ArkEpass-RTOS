@@ -1,0 +1,17 @@
+{
+  "id": "eva",
+  "name": "新世纪福音战士 · NERV",
+  "author": "ArkEPass Official",
+  "version": "1.5.1",
+  "description": "新世纪福音战士 NERV / MAGI 战术终端暗色官方主题包（含透明开机图标、9.6s 启动仪式、待机循环与初号机觉醒彩蛋）。",
+  "is_dark": true,
+  "accent": "#FF7A00",
+  "easter_egg_name": "初号机觉醒",
+  "launch_duration_ms": 9600,
+  "tags": [
+    "official",
+    "dark",
+    "eva",
+    "nerv"
+  ]
+}
