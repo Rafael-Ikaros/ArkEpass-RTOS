@@ -28,7 +28,8 @@
 
 extern bool hal_freertos_stop_requested(void);
 
-#define NFC_CARDS_JSON_PATH "1:/nfc/cards.json"
+#define NFC_CARDS_JSON_PATH    "1:/nfc/cards.json"
+#define NFC_CARDS_SD_JSON_PATH "0:/nfc/cards.json"
 
 typedef struct {
     uint32_t bg_main;
@@ -181,8 +182,19 @@ static uint32_t card_type_color(const nfc_pal_t *p, nfc_card_type_t t)
 
 static bool load_cards_from_fs(nfc_ui_t *u)
 {
+    static const char *const k_card_paths[2] = {
+        NFC_CARDS_JSON_PATH,
+        NFC_CARDS_SD_JSON_PATH,
+    };
     FIL fp;
-    if (f_open(&fp, NFC_CARDS_JSON_PATH, FA_READ) != FR_OK) {
+    bool opened = false;
+    for (int i = 0; i < 2; i++) {
+        if (f_open(&fp, k_card_paths[i], FA_READ) == FR_OK) {
+            opened = true;
+            break;
+        }
+    }
+    if (!opened) {
         return false;
     }
     FSIZE_t fsz = f_size(&fp);
@@ -363,7 +375,7 @@ static void render_ui(nfc_ui_t *u)
         }
 
         if (!u->loaded_from_json) {
-            make_lbl(u->body, "提示：可在 1:/nfc/cards.json 自定义 NDEF 卡包。",
+            make_lbl(u->body, "提示：可在 1:/nfc/cards.json 或 0:/nfc/cards.json 自定义 NDEF 卡包。",
                      f_body(11), p->text_muted, cw);
         }
         lv_label_set_text(u->footer_lbl, "K1/2 切换 · K3 写入 · 长按K3 报文 · K4 退出");

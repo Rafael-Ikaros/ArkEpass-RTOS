@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -52,6 +53,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.arkepass.companion.data.AppCatalogItem
 import com.arkepass.companion.data.AppPrefs
 import com.arkepass.companion.data.AppPrefsState
@@ -78,6 +81,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val OFFICIAL_THEME_IDS = setOf("rhine", "prts", "endfield", "starrail", "zzz", "genshin")
+
+private enum class OpInstallPhase { Running, Success, Error }
+
+private data class OpInstallDialogState(
+    val op: CloudOperatorEntry,
+    val toSd: Boolean,
+    val phase: OpInstallPhase = OpInstallPhase.Running,
+    val pct: Int = 2,
+    val stage: String = "正在准备推送任务…",
+    val errorMsg: String = "",
+    val sawBusy: Boolean = false,
+)
 
 @Composable
 fun AssetsScreen(
@@ -166,6 +181,7 @@ private fun OperatorsPane(
     var loading by remember { mutableStateOf(false) }
     var pageData by remember { mutableStateOf(CloudOperatorPage()) }
     var pendingUninstall by remember { mutableStateOf<CloudOperatorEntry?>(null) }
+    var installDialog by remember { mutableStateOf<OpInstallDialogState?>(null) }
 
     val toSd = prefs.installToSd && state.epm.sdMounted
 
@@ -191,6 +207,55 @@ private fun OperatorsPane(
     LaunchedEffect(api?.baseUrl) {
         if (api != null) {
             loadOperators(1)
+        }
+    }
+
+    // Actively refresh state while operator install progress dialog is running
+    LaunchedEffect(installDialog?.op?.id, installDialog?.phase) {
+        val cur = installDialog
+        if (cur != null && cur.phase == OpInstallPhase.Running) {
+            while (installDialog?.phase == OpInstallPhase.Running) {
+                delay(450L)
+                onRefreshState()
+            }
+        }
+    }
+
+    // Track backend progress & busy transitions for the active operator install dialog
+    LaunchedEffect(state.busy, state.progress.pct, state.progress.stage, installDialog?.phase) {
+        val cur = installDialog ?: return@LaunchedEffect
+        if (cur.phase != OpInstallPhase.Running) return@LaunchedEffect
+
+        val stageText = state.progress.stage.trim()
+        val rawPct = state.progress.pct.coerceIn(0, 100)
+        val isErr = stageText.contains("失败") || stageText.contains("错误")
+        val nextSawBusy = cur.sawBusy || state.busy || (rawPct in 5..98)
+
+        when {
+            isErr -> {
+                installDialog = cur.copy(
+                    phase = OpInstallPhase.Error,
+                    pct = rawPct,
+                    stage = stageText.ifBlank { "推送失败" },
+                    errorMsg = stageText.ifBlank { "干员素材推送失败" },
+                    sawBusy = nextSawBusy,
+                )
+            }
+            rawPct >= 99 || (nextSawBusy && !state.busy) -> {
+                installDialog = cur.copy(
+                    phase = OpInstallPhase.Success,
+                    pct = 100,
+                    stage = stageText.ifBlank { "干员「${cur.op.name}」已推送并热刷新" },
+                    sawBusy = true,
+                )
+            }
+            else -> {
+                installDialog = cur.copy(
+                    pct = maxOf(cur.pct, rawPct),
+                    stage = stageText.ifBlank { cur.stage },
+                    sawBusy = nextSawBusy,
+                )
+            }
         }
     }
 
@@ -386,16 +451,8 @@ private fun OperatorsPane(
                                     modifier = Modifier.weight(1f, fill = false),
                                 )
                                 ArkStatusBadge(
-                                    text = when {
-                                        op.isInstalled -> "已安装"
-                                        op.cached -> "已缓存"
-                                        else -> "云端"
-                                    },
-                                    tone = when {
-                                        op.isInstalled -> BadgeTone.Ok
-                                        op.cached -> BadgeTone.Info
-                                        else -> BadgeTone.Neutral
-                                    },
+                                    text = if (op.cached) "已缓存" else "云端",
+                                    tone = if (op.cached) BadgeTone.Info else BadgeTone.Neutral,
                                 )
                             }
                             Text(
@@ -439,15 +496,37 @@ private fun OperatorsPane(
                         ArkPrimaryButton(
                             text = "安装",
                             compact = true,
-                            enabled = state.epm.connected && api != null && !state.busy,
+                            enabled = state.epm.connected && api != null && !state.busy && installDialog == null,
                             onClick = {
+                                val targetToSd = toSd
+                                installDialog = OpInstallDialogState(
+                                    op = op,
+                                    toSd = targetToSd,
+                                    phase = OpInstallPhase.Running,
+                                    pct = 2,
+                                    stage = "正在提交干员「${op.name}」推送任务…",
+                                )
                                 scope.launch {
                                     try {
-                                        val res = api?.installOperator(op.id, toSd)
-                                        onToast(res?.message?.ifBlank { "开始安装 ${op.name}" } ?: "开始安装")
-                                        onRefreshState()
+                                        val res = api?.installOperator(op.id, targetToSd)
+                                        if (res == null || !res.ok) {
+                                            val errText = res?.message?.ifBlank { "启动安装失败" } ?: "后端接口未就绪"
+                                            installDialog = installDialog?.copy(
+                                                phase = OpInstallPhase.Error,
+                                                pct = 0,
+                                                stage = "启动推送失败",
+                                                errorMsg = errText,
+                                            )
+                                        } else {
+                                            onRefreshState()
+                                        }
                                     } catch (e: Throwable) {
-                                        onToast("安装失败: ${e.message}")
+                                        installDialog = installDialog?.copy(
+                                            phase = OpInstallPhase.Error,
+                                            pct = 0,
+                                            stage = "启动推送失败",
+                                            errorMsg = e.message ?: "未知错误",
+                                        )
                                     }
                                 }
                             },
@@ -500,6 +579,18 @@ private fun OperatorsPane(
         }
     }
 
+    installDialog?.let { dlg ->
+        OperatorInstallDialog(
+            dlg = dlg,
+            api = api,
+            onClose = {
+                installDialog = null
+                onRefreshState()
+                scope.launch { loadOperators(page) }
+            },
+        )
+    }
+
     pendingUninstall?.let { op ->
         ArkConfirmDialog(
             title = "卸载干员素材",
@@ -521,6 +612,205 @@ private fun OperatorsPane(
             },
             onDismiss = { pendingUninstall = null },
         )
+    }
+}
+
+@Composable
+private fun OperatorInstallDialog(
+    dlg: OpInstallDialogState,
+    api: ArkApiClient?,
+    onClose: () -> Unit,
+) {
+    val c = ArkTheme.colors
+    val done = dlg.phase != OpInstallPhase.Running
+    val badge = when (dlg.phase) {
+        OpInstallPhase.Running -> "推送中" to BadgeTone.Info
+        OpInstallPhase.Success -> "已完成" to BadgeTone.Ok
+        OpInstallPhase.Error -> "失败" to BadgeTone.Danger
+    }
+    val barColor = when (dlg.phase) {
+        OpInstallPhase.Running -> c.accent
+        OpInstallPhase.Success -> c.ok
+        OpInstallPhase.Error -> c.danger
+    }
+
+    Dialog(
+        onDismissRequest = { if (done) onClose() },
+        properties = DialogProperties(
+            dismissOnBackPress = done,
+            dismissOnClickOutside = done,
+        ),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(2.dp),
+            color = c.surface,
+            border = BorderStroke(1.dp, c.borderStrong),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ArkSectionHeader(
+                    indexTag = "PUSH //",
+                    title = "干员素材推送",
+                    badgeText = badge.first,
+                    badgeTone = badge.second,
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(c.surfaceSub, RoundedCornerShape(2.dp))
+                        .border(1.dp, c.border, RoundedCornerShape(2.dp))
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ArkPreviewImage(
+                        api = api,
+                        pathOrUrl = api?.operatorPreviewUrl(dlg.op.id).orEmpty(),
+                        placeholderLabel = "OP",
+                        modifier = Modifier.size(56.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(
+                            text = dlg.op.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = c.text,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = listOfNotNull(
+                                dlg.op.faction.takeIf { it.isNotBlank() },
+                                dlg.op.id,
+                            ).joinToString(" · "),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = c.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        ArkStatusBadge(
+                            text = if (dlg.toSd) "SD 0:/assets/" else "Flash 1:/assets/",
+                            tone = BadgeTone.Info,
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(c.surfaceSub, RoundedCornerShape(2.dp))
+                        .border(1.dp, c.border, RoundedCornerShape(2.dp))
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = dlg.stage.ifBlank { "准备中…" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.text,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${dlg.pct.coerceIn(0, 100)}%",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = barColor,
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { dlg.pct.coerceIn(0, 100).coerceAtLeast(2) / 100f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp),
+                        color = barColor,
+                        trackColor = c.border,
+                    )
+                }
+
+                if (dlg.phase == OpInstallPhase.Success) {
+                    Surface(
+                        shape = RoundedCornerShape(2.dp),
+                        color = c.okSoft,
+                        border = BorderStroke(1.dp, c.ok.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "传输已完成",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = c.ok,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "干员「${dlg.op.name}」已写入设备并完成热刷新，可直接切换查看。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = c.text,
+                            )
+                        }
+                    }
+                } else if (dlg.phase == OpInstallPhase.Error) {
+                    Surface(
+                        shape = RoundedCornerShape(2.dp),
+                        color = c.dangerSoft,
+                        border = BorderStroke(1.dp, c.danger.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "推送失败",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = c.danger,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = dlg.errorMsg.ifBlank { dlg.stage.ifBlank { "干员素材推送失败，请检查 USB 连接后重试。" } },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = c.text,
+                            )
+                        }
+                    }
+                }
+
+                ArkPrimaryButton(
+                    text = when (dlg.phase) {
+                        OpInstallPhase.Running -> "推送中…"
+                        OpInstallPhase.Success -> "完成"
+                        OpInstallPhase.Error -> "关闭"
+                    },
+                    enabled = done,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onClose,
+                )
+            }
+        }
     }
 }
 

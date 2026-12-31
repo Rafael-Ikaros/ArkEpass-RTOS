@@ -73,16 +73,6 @@ async function startOTA() {
     emit('toast', `OTA 升级失败: ${(err as Error).message}`);
   }
 }
-
-async function setMirror(prefix: string) {
-  try {
-    await apiPost('/api/update/config', { mirror_prefix: prefix });
-    emit('toast', prefix ? `已切换加速镜像: ${prefix}` : '已切换为直连 GitHub');
-    emit('refresh');
-  } catch (err) {
-    emit('toast', `保存镜像失败: ${(err as Error).message}`);
-  }
-}
 </script>
 
 <template>
@@ -117,12 +107,7 @@ async function setMirror(prefix: string) {
       <div class="kv"><div class="k">上次检查</div><div class="v">{{ upd?.last_checked || '尚未检查' }}</div></div>
     </div>
 
-    <div v-if="upd?.mirror_presets?.length" class="row">
-      <span class="muted">下载镜像源：</span>
-      <select :value="upd.config.mirror_prefix" @change="setMirror(($event.target as HTMLSelectElement).value)">
-        <option v-for="m in upd.mirror_presets" :key="m.id" :value="m.prefix">{{ m.label }}</option>
-      </select>
-    </div>
+    <div class="muted" style="font-size:12px">下载通道：官方国内高速镜像自动加速（不可达时静默回退）</div>
   </div>
 
   <!-- Standard Firmware A/B OTA -->

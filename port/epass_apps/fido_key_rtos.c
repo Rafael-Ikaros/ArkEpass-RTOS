@@ -575,13 +575,14 @@ static void fk_enter_pin_view(fido_ui_ctx_t *c, fk_pin_mode_t mode)
     fk_shuffle_pin_pad(c);
     c->pin_charset_tab = 0;
     if (mode == FK_PIN_UNLOCK) {
+        const char *vpath = fido_vault_default_path();
         int r = FIDO_VAULT_MAX_RETRIES;
-        if (fido_vault_get_retries(FIDO_VAULT_DEFAULT_PATH, c->uid16, &r) == FIDO_OK) {
+        if (fido_vault_get_retries(vpath, c->uid16, &r) == FIDO_OK) {
             c->unlock_retries = r;
         } else {
             c->unlock_retries = FIDO_VAULT_MAX_RETRIES;
         }
-        c->pin_use_passphrase = fido_vault_peek_is_passphrase(FIDO_VAULT_DEFAULT_PATH, c->uid16);
+        c->pin_use_passphrase = fido_vault_peek_is_passphrase(vpath, c->uid16);
         c->pin_cursor = c->pin_use_passphrase ? 5 : 0;
     } else if (mode == FK_PIN_CHANGE_OLD) {
         c->pin_use_passphrase = ((c->vault.hdr.flags & FIDO_VAULT_FLAG_PASSPHRASE) != 0U);
@@ -2442,15 +2443,17 @@ static void fk_submit_pin(fido_ui_ctx_t *c)
             lv_timer_handler();
         }
         int rem = 0;
+        const char *vpath = fido_vault_default_path();
+        const char *pvpath = fido_passvault_default_path();
         xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
-        int rc = fido_vault_unlock(&c->vault, FIDO_VAULT_DEFAULT_PATH, c->uid16,
+        int rc = fido_vault_unlock(&c->vault, vpath, c->uid16,
                                    c->pin_buf, c->pin_len, &rem);
         if (rc == FIDO_OK && c->pv) {
-            (void)fido_passvault_open_or_init(c->pv, &c->vault, FIDO_PASSVAULT_DEFAULT_PATH);
+            (void)fido_passvault_open_or_init(c->pv, &c->vault, pvpath);
             memcpy(c->session_pin, c->pin_buf, c->pin_len + 1U);
             c->session_pin_len = c->pin_len;
         } else if (rc == FIDO_ERR_WIPED) {
-            if (c->pv) (void)fido_passvault_wipe(c->pv, FIDO_PASSVAULT_DEFAULT_PATH);
+            if (c->pv) (void)fido_passvault_wipe(c->pv, pvpath);
             mbedtls_platform_zeroize(c->session_pin, sizeof(c->session_pin));
             c->session_pin_len = 0;
         }
@@ -2550,13 +2553,15 @@ static void fk_submit_pin(fido_ui_ctx_t *c)
     }
 
     const uint8_t *seed_ptr = (c->pin_mode == FK_PIN_RESTORE_2 && c->rec_has_seed) ? c->rec_seed : NULL;
+    const char *vpath = fido_vault_default_path();
+    const char *pvpath = fido_passvault_default_path();
     xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
-    int rc = fido_vault_create_argon2(&c->vault, FIDO_VAULT_DEFAULT_PATH, c->uid16,
+    int rc = fido_vault_create_argon2(&c->vault, vpath, c->uid16,
                                       c->pin_buf, c->pin_len, 0U, 0U,
                                       c->pin_use_passphrase, seed_ptr);
     if (rc == FIDO_OK) {
         (void)fido_vault_export_recovery(c->vault.plain.master_seed, c->rec_text, sizeof(c->rec_text));
-        if (c->pv) (void)fido_passvault_open_or_init(c->pv, &c->vault, FIDO_PASSVAULT_DEFAULT_PATH);
+        if (c->pv) (void)fido_passvault_open_or_init(c->pv, &c->vault, pvpath);
         memcpy(c->session_pin, c->pin_buf, c->pin_len + 1U);
         c->session_pin_len = c->pin_len;
     }
@@ -2566,7 +2571,9 @@ static void fk_submit_pin(fido_ui_ctx_t *c)
     c->rec_has_seed = false;
 
     if (rc != FIDO_OK) {
-        fk_show_msg(c, "创建密钥库失败", "无法写入 1:/fido/vault.bin，请检查板载存储空间。",
+        char emsg[128];
+        snprintf(emsg, sizeof(emsg), "无法写入 %s，请检查存储空间。", vpath);
+        fk_show_msg(c, "创建密钥库失败", emsg,
                     FK_RED, FK_RED_BG, FK_VIEW_ONBOARD);
     } else if (seed_ptr != NULL) {
         mbedtls_platform_zeroize(c->rec_text, sizeof(c->rec_text));
@@ -2645,8 +2652,8 @@ static void fk_exec_local_action(fido_ui_ctx_t *c)
         }
     } else if (c->local_act == FK_LOCAL_ACT_WIPE_VAULT) {
         xSemaphoreTake(c->vault_mtx, portMAX_DELAY);
-        (void)fido_vault_wipe(&c->vault, FIDO_VAULT_DEFAULT_PATH);
-        if (c->pv) (void)fido_passvault_wipe(c->pv, FIDO_PASSVAULT_DEFAULT_PATH);
+        (void)fido_vault_wipe(&c->vault, fido_vault_default_path());
+        if (c->pv) (void)fido_passvault_wipe(c->pv, fido_passvault_default_path());
         mbedtls_platform_zeroize(c->session_pin, sizeof(c->session_pin));
         c->session_pin_len = 0;
         xSemaphoreGive(c->vault_mtx);
@@ -3541,7 +3548,7 @@ int app_fido_key_main(void)
     cbs.on_wink = fk_ctap_wink_cb;
     cbs.now_ms = fk_ctap_now_ms_cb;
     cbs.user = c;
-    fido_ctap_init(&c->ctap, &c->vault, FIDO_VAULT_DEFAULT_PATH, c->uid16,
+    fido_ctap_init(&c->ctap, &c->vault, fido_vault_default_path(), c->uid16,
                    FIDO_VAULT_DEFAULT_ITERS, &cbs);
 
     (void)xTaskCreate(fido_ctap_task_entry, "fido_ctap", 3072, c, 4, &c->ctap_task);
@@ -3705,7 +3712,7 @@ int app_fido_key_main(void)
 
     /* Initial view: Unlock PIN Pad if vault exists, else First-Boot Setup Wizard */
     c->last_activity_us = bsp_timer_get_us64();
-    if (fido_vault_exists(FIDO_VAULT_DEFAULT_PATH)) {
+    if (fido_vault_exists(fido_vault_default_path())) {
         fk_enter_pin_view(c, FK_PIN_UNLOCK);
     } else {
         c->menu_idx = 0;

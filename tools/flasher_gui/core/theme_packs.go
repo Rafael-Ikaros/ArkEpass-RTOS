@@ -1295,9 +1295,18 @@ func (s *AppStoreService) InstallThemePackWithStoreConfig(themeID string, apply 
 		packNames[tid] = meta.Name
 	}
 
+	_, dev, _, _, _ := s.Snapshot()
+	useSD := dev.SDMounted && dev.NANDTotalBytes == 0
+	themesRoot := "themes"
+	dispDrive := "1:"
+	if useSD {
+		themesRoot = "sd/themes"
+		dispDrive = "0:"
+	}
+
 	installed := make([]string, 0, len(targetIDs))
 	err := s.withClient(func(c *EPMClient) error {
-		_ = c.Mkdir("themes")
+		_ = c.Mkdir(themesRoot)
 		for _, tid := range targetIDs {
 			files := packFiles[tid]
 			names := make([]string, 0, len(files))
@@ -1306,19 +1315,19 @@ func (s *AppStoreService) InstallThemePackWithStoreConfig(themeID string, apply 
 			}
 			sort.Strings(names)
 
-			remoteDir := "themes/" + tid
+			remoteDir := themesRoot + "/" + tid
 			if merr := c.Mkdir(remoteDir); merr != nil {
-				return fmt.Errorf("创建设备目录 1:/%s 失败: %w", remoteDir, merr)
+				return fmt.Errorf("创建设备目录 %s/themes/%s 失败: %w", dispDrive, tid, merr)
 			}
 			for _, fname := range names {
 				remotePath := remoteDir + "/" + fname
 				if perr := c.PutFile(remotePath, files[fname]); perr != nil {
-					return fmt.Errorf("推送 1:/%s 失败: %w", remotePath, perr)
+					return fmt.Errorf("推送 %s/themes/%s/%s 失败: %w", dispDrive, tid, fname, perr)
 				}
 			}
 			installed = append(installed, tid)
 			if onLog != nil {
-				onLog(fmt.Sprintf("[主题包] 已推送 %s (%s) 共 %d 个文件到 1:/themes/%s/", packNames[tid], tid, len(names), tid))
+				onLog(fmt.Sprintf("[主题包] 已推送 %s (%s) 共 %d 个文件到 %s/themes/%s/", packNames[tid], tid, len(names), dispDrive, tid))
 			}
 		}
 

@@ -32,6 +32,7 @@ extern "C" {
 #define FIDO_STATIC_MIN_LEN       32U
 #define FIDO_STATIC_MAX_LEN       64U
 #define FIDO_VAULT_DEFAULT_PATH   "1:/fido/vault.bin"
+#define FIDO_VAULT_SD_PATH        "0:/fido/vault.bin"
 #define FIDO_CRED_ID_LEN          64U  /* magic(4) + iv(12) + ct(32) + tag(16) */
 #define FIDO_RECOVERY_STR_MIN_CAP 80U
 
@@ -148,6 +149,7 @@ int fido_hkdf_sha256(const uint8_t *salt, size_t salt_len,
                      uint8_t *okm, size_t okm_len);
 
 /* ---- Vault Lifecycle ---- */
+const char *fido_vault_default_path(void);
 bool     fido_vault_exists(const char *path);
 int      fido_vault_get_retries(const char *path, const uint8_t uid16[16], int *out_retries);
 bool     fido_vault_peek_is_passphrase(const char *path, const uint8_t uid16[16]);

@@ -574,6 +574,7 @@ int  vfs_storage_format_nand_force(void) { return 0; }
 bool vfs_storage_is_sd_mounted(void) { return true; }
 bool vfs_storage_is_nand_mounted(void) { return true; }
 bool vfs_storage_is_nand_read_only(void) { return false; }
+const char *vfs_storage_active_data_drive(void) { return "1:"; }
 bool vfs_storage_is_nand_format_blocked(void) { return false; }
 bool vfs_nand_should_auto_mkfs(bool dhara_resumed, bool data_blank) { (void)dhara_resumed; (void)data_blank; return false; }
 void vfs_storage_invalidate_free_cache(void) {}

@@ -650,6 +650,37 @@ async function deletePathRecursive(rawOrRelPath, isDirHint = null) {
 
 // ---- Connection & UI State ----
 
+function isDeviceSdOnly(d = state.devInfo) {
+  return Boolean(d && d.sdMounted && !(Number(d.nandTotalBytes || 0) > 0));
+}
+
+function applyPureSdModeDefaults(d = state.devInfo) {
+  if (!isDeviceSdOnly(d)) return;
+  let changed = false;
+  if (state.appsTarget !== 'sd') {
+    state.appsTarget = 'sd';
+    changed = true;
+  }
+  if (state.opsTarget !== 'sd') {
+    state.opsTarget = 'sd';
+    changed = true;
+  }
+  if (!state.fmPath || String(state.fmPath).startsWith('1:/')) {
+    state.fmPath = '0:/';
+  }
+  if (typeof document !== 'undefined') {
+    document.querySelectorAll('#apps-target-seg button').forEach((x) => {
+      x.classList.toggle('active', x.dataset.target === 'sd');
+    });
+    document.querySelectorAll('#ops-target-seg button').forEach((x) => {
+      x.classList.toggle('active', x.dataset.target === 'sd');
+    });
+  }
+  if (changed) {
+    renderAppsGrid();
+  }
+}
+
 function updateConnectionUI() {
   const on = client.connected;
   $('btn-connect').style.display = on ? 'none' : 'inline-flex';
@@ -695,6 +726,7 @@ function updateConnectionUI() {
   }
 
   const d = state.devInfo;
+  applyPureSdModeDefaults(d);
   if (pill) pill.classList.add('online');
   if (pillTxt) pillTxt.textContent = d.serial ? `EPM · ${d.serial.slice(-8)}` : 'EPM ONLINE';
   if ($('st-conn')) {
@@ -1013,6 +1045,7 @@ async function connectDevice(allowAny = false) {
     await client.connect({ allowAny });
     resetSnapshotView();
     state.devInfo = await client.devInfo();
+    applyPureSdModeDefaults(state.devInfo);
     updateConnectionUI();
     reportWebEpmTelemetry(state.devInfo);
     toast(`已连接设备: ${state.devInfo.model || state.devInfo.serial || 'ArkEPass'}`);
@@ -2666,14 +2699,18 @@ async function importCustomThemeZip(file) {
       throw new Error(`无法解析合法主题 ID（需 1..23 位 [a-z0-9_-]）: ${rawId}`);
     }
 
-    await client.fileMkdir('themes', true).catch(() => {});
-    await client.fileMkdir(`themes/${themeId}`, true).catch(() => {});
+    const sdOnly = isDeviceSdOnly();
+    const themesRoot = sdOnly ? 'sd/themes' : 'themes';
+    const themesDisp = sdOnly ? '0:/themes' : '1:/themes';
+    await client.fileMkdir(themesRoot, true).catch(() => {});
+    await client.fileMkdir(`${themesRoot}/${themeId}`, true).catch(() => {});
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       const pct = Math.round(15 + (i / Math.max(1, files.length)) * 75);
-      setProgress('themes', true, pct, `正在推送自定义主题 ${themeId}/${f.name} (${i + 1}/${files.length})…`);
-      await client.filePut(`themes/${themeId}/${f.name}`, f.bytes);
+      setProgress('themes', true, pct, `正在推送自定义主题 ${themesDisp}/${themeId}/${f.name} (${i + 1}/${files.length})…`);
+      await client.filePut(`${themesRoot}/${themeId}/${f.name}`, f.bytes);
     }
+    appendCli(`[主题包] 已推送自定义主题 ${displayName || themeId} (${files.length} 个文件) 至 ${themesDisp}/${themeId}/`);
 
     setProgress('themes', true, 95, `正在切换并重载主题 ${displayName || themeId}…`);
     await client.execCommand(`ui theme ${themeId}`, 5000);
@@ -2768,12 +2805,15 @@ async function pushThemePacksToDevice(themeId, applyAfter = true) {
   if (!targets.length) return;
 
   try {
-    await client.fileMkdir('themes', true).catch(() => {});
+    const sdOnly = isDeviceSdOnly();
+    const themesRoot = sdOnly ? 'sd/themes' : 'themes';
+    const themesDisp = sdOnly ? '0:/themes' : '1:/themes';
+    await client.fileMkdir(themesRoot, true).catch(() => {});
     for (let ti = 0; ti < targets.length; ti++) {
       const t = targets[ti];
       const basePct = Math.round((ti / Math.max(1, targets.length)) * 90);
       const spanPct = Math.max(10, Math.round(90 / Math.max(1, targets.length)));
-      await client.fileMkdir(`themes/${t.id}`, true).catch(() => {});
+      await client.fileMkdir(`${themesRoot}/${t.id}`, true).catch(() => {});
 
       let pushedViaStore = false;
       if (t.isStore && (t.pack_path || t.download_url)) {
@@ -2789,9 +2829,10 @@ async function pushThemePacksToDevice(themeId, applyAfter = true) {
           const files = await unpackThemeZipBuffer(zipBytes.buffer.slice(zipBytes.byteOffset, zipBytes.byteOffset + zipBytes.byteLength));
           for (let fi = 0; fi < files.length; fi++) {
             const pct = basePct + Math.round(((fi + 1) / Math.max(1, files.length)) * spanPct);
-            setProgress('themes', true, pct, `正在推送 ${t.name}/${files[fi].name} (${fi + 1}/${files.length})…`);
-            await client.filePut(`themes/${t.id}/${files[fi].name}`, files[fi].bytes);
+            setProgress('themes', true, pct, `正在推送 ${themesDisp}/${t.id}/${files[fi].name} (${fi + 1}/${files.length})…`);
+            await client.filePut(`${themesRoot}/${t.id}/${files[fi].name}`, files[fi].bytes);
           }
+          appendCli(`[主题包] 已推送 ${t.name} (${files.length} 个文件) 至 ${themesDisp}/${t.id}/`);
           pushedViaStore = true;
         } catch (storeErr) {
           if (!t.isOfficial) throw storeErr;
@@ -2803,10 +2844,11 @@ async function pushThemePacksToDevice(themeId, applyAfter = true) {
         for (let fi = 0; fi < files.length; fi++) {
           const fname = files[fi];
           const pct = basePct + Math.round(((fi + 1) / Math.max(1, files.length)) * spanPct);
-          setProgress('themes', true, pct, `正在拉取并推送 ${t.name}/${fname} (${fi + 1}/${files.length})…`);
+          setProgress('themes', true, pct, `正在拉取并推送 ${themesDisp}/${t.id}/${fname} (${fi + 1}/${files.length})…`);
           const bytes = await fetchRepoAssetWithMirrors(`assets/theme_packs/${t.id}/${fname}`);
-          await client.filePut(`themes/${t.id}/${fname}`, bytes);
+          await client.filePut(`${themesRoot}/${t.id}/${fname}`, bytes);
         }
+        appendCli(`[主题包] 已推送 ${t.name} (${files.length} 个文件) 至 ${themesDisp}/${t.id}/`);
       }
     }
     if (applyAfter && targets.length === 1) {

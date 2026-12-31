@@ -38,6 +38,7 @@
 #include "net_service.h"
 #include "ui/font_registry.h"
 #include "ui_host.h"
+#include "vfs_storage.h"
 
 #include "mbedtls/ctr_drbg.h"
 #include "mbedtls/entropy.h"
@@ -81,7 +82,8 @@ int mbedtls_hardware_poll(void *data, unsigned char *output, size_t len, size_t 
     return 0;
 }
 
-#define BILI_COOKIE_PATH       "1:/bili_cookie.txt"
+#define BILI_COOKIE_FLASH_PATH "1:/bili_cookie.txt"
+#define BILI_COOKIE_SD_PATH    "0:/bili_cookie.txt"
 #define BILI_CACHE_SD_FF       "0:/.bili_cache.mp4"
 #define BILI_CACHE_SD_VFS      "/sd/.bili_cache.mp4"
 #define BILI_CACHE_FLASH_FF    "1:/.bili_cache.mp4"
@@ -333,10 +335,27 @@ static const lv_font_t *bl_font_body(int sz)
 
 /* ---------- Persistent Cookie & Dynamic Storage Detection ---------- */
 
+static const char *bili_cookie_write_path(void)
+{
+    const char *drv = vfs_storage_active_data_drive();
+    return (drv && drv[0] == '0') ? BILI_COOKIE_SD_PATH : BILI_COOKIE_FLASH_PATH;
+}
+
 static bool bili_load_cookie(bili_ctx_t *b)
 {
+    static const char *const k_cookie_paths[2] = {
+        BILI_COOKIE_FLASH_PATH,
+        BILI_COOKIE_SD_PATH,
+    };
     FIL f;
-    if (f_open(&f, BILI_COOKIE_PATH, FA_READ) != FR_OK) {
+    bool opened = false;
+    for (int i = 0; i < 2; i++) {
+        if (f_open(&f, k_cookie_paths[i], FA_READ) == FR_OK) {
+            opened = true;
+            break;
+        }
+    }
+    if (!opened) {
         return false;
     }
     UINT br = 0;
@@ -352,7 +371,7 @@ static bool bili_load_cookie(bili_ctx_t *b)
 static void bili_save_cookie(const char *cookie)
 {
     FIL f;
-    if (f_open(&f, BILI_COOKIE_PATH, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) {
+    if (f_open(&f, bili_cookie_write_path(), FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) {
         return;
     }
     UINT bw = 0;
@@ -362,7 +381,8 @@ static void bili_save_cookie(const char *cookie)
 
 static void bili_clear_cookie(bili_ctx_t *b)
 {
-    (void)f_unlink(BILI_COOKIE_PATH);
+    (void)f_unlink(BILI_COOKIE_FLASH_PATH);
+    (void)f_unlink(BILI_COOKIE_SD_PATH);
     b->cookie_hdr[0] = '\0';
     b->logged_in = false;
     memset(&b->nav, 0, sizeof(b->nav));
@@ -386,12 +406,15 @@ static void bili_refresh_cache_storage(bili_ctx_t *b)
     (void)f_unlink(BILI_CACHE_SD_FF);
     (void)f_unlink(BILI_CACHE_FLASH_FF);
 
+    bool sd_only = !vfs_storage_is_nand_mounted() && vfs_storage_is_sd_mounted();
     uint64_t sd_free = bili_volume_free_bytes("0:");
-    if (sd_free >= 16ULL * 1024ULL * 1024ULL) {
+    if (sd_free >= 16ULL * 1024ULL * 1024ULL || sd_only) {
         b->cache_use_sd = true;
         b->cache_free_mb = (uint32_t)(sd_free / (1024ULL * 1024ULL));
-        uint64_t lim = sd_free - (10ULL * 1024ULL * 1024ULL);
+        uint64_t lim = (sd_free > 10ULL * 1024ULL * 1024ULL) ? (sd_free - 10ULL * 1024ULL * 1024ULL)
+                                                            : (8ULL * 1024ULL * 1024ULL);
         if (lim > 96ULL * 1024ULL * 1024ULL) lim = 96ULL * 1024ULL * 1024ULL;
+        if (lim < 6ULL * 1024ULL * 1024ULL)  lim = 6ULL * 1024ULL * 1024ULL;
         b->cache_max_bytes = (uint32_t)lim;
         snprintf(b->cache_ff_path, sizeof(b->cache_ff_path), "%s", BILI_CACHE_SD_FF);
         snprintf(b->cache_vfs_path, sizeof(b->cache_vfs_path), "%s", BILI_CACHE_SD_VFS);

@@ -71,7 +71,9 @@ int epapp_load_mem(const uint8_t *pkg, size_t pkg_len,
 void epapp_unload(epapp_loaded_t *mod);
 
 #ifndef EPASS_HOST_TEST
-/* Load .epapp from FatFs path (e.g. "1:/apps/bilibili/app.epapp"), flush caches, run, and unload. */
+/* Load .epapp from FatFs path (e.g. "1:/apps/bilibili/app.epapp"), flush caches, run, and unload.
+ * epapp_run_file_ex writes a human-readable error message to err_buf if loading fails before app entry. */
+int epapp_run_file_ex(const char *ff_path, int argc, char **argv, char *err_buf, size_t err_cap);
 int epapp_run_file(const char *ff_path, int argc, char **argv);
 #endif
 

@@ -3,7 +3,6 @@ package com.arkepass.companion.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -34,11 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.arkepass.companion.data.AppPrefs
-import com.arkepass.companion.data.AppPrefsState
 import com.arkepass.companion.data.AppStateSnapshot
 import com.arkepass.companion.data.ArkApiClient
-import com.arkepass.companion.data.MirrorPreset
 import com.arkepass.companion.ui.components.ArkCard
 import com.arkepass.companion.ui.components.ArkConfirmDialog
 import com.arkepass.companion.ui.components.ArkOutlinedButton
@@ -51,20 +47,11 @@ import com.arkepass.companion.ui.theme.ArkTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val DEFAULT_MIRROR_PRESETS = listOf(
-    MirrorPreset(id = "direct", label = "直连 GitHub", prefix = ""),
-    MirrorPreset(id = "ghfast", label = "ghfast.top", prefix = "https://ghfast.top/"),
-    MirrorPreset(id = "ghproxy", label = "gh-proxy.com", prefix = "https://gh-proxy.com/"),
-)
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UpdateScreen(
     state: AppStateSnapshot,
-    prefs: AppPrefsState,
-    appPrefs: AppPrefs,
     api: ArkApiClient?,
-    onMirrorChanged: (String) -> Unit,
     onRefreshState: () -> Unit,
     onToast: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -75,16 +62,10 @@ fun UpdateScreen(
     val upd = state.update
     var checking by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
+    var clearingCache by remember { mutableStateOf(false) }
     var showOtaDialog by remember { mutableStateOf(false) }
     var showConfirmSlotDialog by remember { mutableStateOf(false) }
     var showRollbackDialog by remember { mutableStateOf(false) }
-
-    val mirrorOptions = remember(upd?.mirrorPresets) {
-        val backend = upd?.mirrorPresets.orEmpty()
-        if (backend.isNotEmpty()) backend else DEFAULT_MIRROR_PRESETS
-    }
-    // Use prefs.mirrorPrefix directly; ArkEpassApp syncs backend value outside the 4s override window
-    val activeMirror = prefs.mirrorPrefix
 
     // Strictly Standard firmware ONLY on Android App (never show Lite options)
     val standardVariant = remember(upd?.firmwareVariants) {
@@ -147,63 +128,15 @@ fun UpdateScreen(
                     }
                 }
             }
-        // 1. Download Mirror Selector Card
-        item(key = "mirror_selector") {
-            ArkCard(accentTop = true) {
-                ArkSectionHeader(
-                    indexTag = "04 //",
-                    title = "下载加速镜像源",
-                    badgeText = if (activeMirror.isBlank()) "直连" else "镜像加速",
-                    badgeTone = if (activeMirror.isBlank()) BadgeTone.Neutral else BadgeTone.Info,
-                )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    mirrorOptions.forEach { preset ->
-                        val selected = preset.prefix == activeMirror
-                        Surface(
-                            shape = RoundedCornerShape(2.dp),
-                            color = if (selected) c.accentSoft else c.surfaceSub,
-                            border = BorderStroke(1.dp, if (selected) c.accent else c.border),
-                            modifier = Modifier.clickable(enabled = api != null) {
-                                onMirrorChanged(preset.prefix)
-                                scope.launch {
-                                    try {
-                                        api?.updateConfig(mirrorPrefix = preset.prefix)
-                                        onToast(
-                                            if (preset.prefix.isBlank()) "已切换为直连 GitHub"
-                                            else "已切换加速镜像: ${preset.label}"
-                                        )
-                                        onRefreshState()
-                                    } catch (e: Throwable) {
-                                        onToast("保存镜像失败: ${e.message}")
-                                    }
-                                }
-                            },
-                        ) {
-                            Text(
-                                text = preset.label,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) c.accent else c.text,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2. Android Companion App Update Card
+        // 1. Android Companion App Update Card
         item(key = "app_update") {
             val currentVer = upd?.appVersion?.ifBlank { state.appVersion }.orEmpty().ifBlank { "v1.5.1" }
             val latestVer = upd?.androidLatest?.version?.ifBlank { currentVer } ?: currentVer
             val hasAppUpdate = upd?.appUpdateAvailable == true || upd?.androidUpdateAvailable == true
 
-            ArkCard {
+            ArkCard(accentTop = true) {
                 ArkSectionHeader(
+                    indexTag = "04 //",
                     title = "Android 配套端更新",
                     badgeText = if (hasAppUpdate) "有新版本" else "已是最新",
                     badgeTone = if (hasAppUpdate) BadgeTone.Warn else BadgeTone.Ok,
@@ -331,7 +264,7 @@ fun UpdateScreen(
             }
         }
 
-        // 3. Standard Firmware A/B OTA Card ONLY (no Lite firmware options)
+        // 2. Standard Firmware A/B OTA Card ONLY (no Lite firmware options)
         item(key = "fw_ota") {
             val devFw = upd?.deviceFirmware
             val fwBadge = when {
@@ -441,6 +374,44 @@ fun UpdateScreen(
                         )
                     }
                 }
+            }
+        }
+
+        // 3. Local Cache Maintenance Card
+        item(key = "cache_maint") {
+            ArkCard {
+                ArkSectionHeader(
+                    indexTag = "MAINT //",
+                    title = "本地缓存管理",
+                    badgeText = "存储维护",
+                    badgeTone = BadgeTone.Neutral,
+                )
+                Text(
+                    text = "清理手机本地已下载的干员压缩包缓存与预览缩略图内存缓存，释放存储空间（不会删除通行证设备内已安装的素材）。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.muted,
+                )
+                ArkOutlinedButton(
+                    text = if (clearingCache) "正在清理缓存…" else "清理素材与缩略图缓存",
+                    enabled = api != null && !clearingCache && !state.busy,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        scope.launch {
+                            clearingCache = true
+                            try {
+                                val res = api?.clearOperatorCache()
+                                api?.clearBitmapCache()
+                                val msg = res?.message?.ifBlank { "已清理素材与缩略图缓存" } ?: "已清理素材与缩略图缓存"
+                                onToast(msg)
+                                onRefreshState()
+                            } catch (e: Throwable) {
+                                onToast("清理缓存失败: ${e.message}")
+                            } finally {
+                                clearingCache = false
+                            }
+                        }
+                    },
+                )
             }
         }
         }

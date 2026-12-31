@@ -482,19 +482,32 @@ void epapp_unload(epapp_loaded_t *mod)
 
 #ifndef EPASS_HOST_TEST
 
-int epapp_run_file(const char *ff_path, int argc, char **argv)
+int epapp_run_file_ex(const char *ff_path, int argc, char **argv, char *err_buf, size_t err_cap)
 {
-    if (!ff_path || !ff_path[0]) return -1;
+    if (err_buf && err_cap > 0U) {
+        err_buf[0] = '\0';
+    }
+    if (!ff_path || !ff_path[0]) {
+        set_err(err_buf, err_cap, "应用文件路径无效");
+        return -1;
+    }
 
     FIL f;
-    if (f_open(&f, ff_path, FA_READ) != FR_OK) {
-        printf("[epapp] open failed: %s\n", ff_path);
+    FRESULT ofr = f_open(&f, ff_path, FA_READ);
+    if (ofr != FR_OK) {
+        printf("[epapp] open failed (fr=%d): %s\n", (int)ofr, ff_path);
+        if (err_buf && err_cap > 0U) {
+            snprintf(err_buf, err_cap, "无法打开文件 (fr=%d)", (int)ofr);
+        }
         return -2;
     }
     FSIZE_t fsz = f_size(&f);
     if (fsz < EPAPP_HDR_SIZE || fsz > 2U * 1024U * 1024U) {
         f_close(&f);
         printf("[epapp] invalid file size %lu: %s\n", (unsigned long)fsz, ff_path);
+        if (err_buf && err_cap > 0U) {
+            snprintf(err_buf, err_cap, "文件尺寸异常 (%lu B)", (unsigned long)fsz);
+        }
         return -3;
     }
 
@@ -502,6 +515,9 @@ int epapp_run_file(const char *ff_path, int argc, char **argv)
     if (!pkg) {
         f_close(&f);
         printf("[epapp] OOM reading %lu B: %s\n", (unsigned long)fsz, ff_path);
+        if (err_buf && err_cap > 0U) {
+            snprintf(err_buf, err_cap, "内存不足（需 %lu KB）", (unsigned long)((fsz + 1023U) / 1024U));
+        }
         return -4;
     }
     UINT br = 0;
@@ -510,6 +526,9 @@ int epapp_run_file(const char *ff_path, int argc, char **argv)
     if (fr != FR_OK || br != (UINT)fsz) {
         free(pkg);
         printf("[epapp] read error fr=%d (%u/%lu): %s\n", (int)fr, br, (unsigned long)fsz, ff_path);
+        if (err_buf && err_cap > 0U) {
+            snprintf(err_buf, err_cap, "读取失败 (fr=%d)", (int)fr);
+        }
         return -5;
     }
 
@@ -520,6 +539,21 @@ int epapp_run_file(const char *ff_path, int argc, char **argv)
     free(pkg);
     if (rc != 0) {
         printf("[epapp] load failed (%d) %s: %s\n", rc, ff_path, err);
+        if (err_buf && err_cap > 0U) {
+            if (rc == -2) {
+                snprintf(err_buf, err_cap, "应用头部无效或 ABI 版本不匹配");
+            } else if (rc == -3) {
+                snprintf(err_buf, err_cap, "CRC32 校验失败（包已损坏）");
+            } else if (strncmp(err, "unresolved symbol:", 18) == 0) {
+                const char *sym = err + 18;
+                while (*sym == ' ') sym++;
+                snprintf(err_buf, err_cap, "符号不兼容: %s", sym);
+            } else if (strstr(err, "OOM") != NULL) {
+                snprintf(err_buf, err_cap, "内存不足（模块分配失败）");
+            } else {
+                snprintf(err_buf, err_cap, "%s", err[0] ? err : "模块加载失败");
+            }
+        }
         return rc;
     }
 
@@ -545,6 +579,11 @@ int epapp_run_file(const char *ff_path, int argc, char **argv)
     epapp_unload(&mod);
     printf("[epapp] unloaded %s (rc=%d)\n", ff_path, app_rc);
     return app_rc;
+}
+
+int epapp_run_file(const char *ff_path, int argc, char **argv)
+{
+    return epapp_run_file_ex(ff_path, argc, argv, NULL, 0U);
 }
 
 #endif /* !EPASS_HOST_TEST */

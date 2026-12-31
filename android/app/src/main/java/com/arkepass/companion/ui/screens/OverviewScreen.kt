@@ -1,6 +1,7 @@
 package com.arkepass.companion.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,10 +12,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
@@ -29,13 +32,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.arkepass.companion.R
 import com.arkepass.companion.data.AppPrefs
 import com.arkepass.companion.data.AppStateSnapshot
 import com.arkepass.companion.data.ArkApiClient
@@ -65,10 +74,17 @@ fun OverviewScreen(
     val c = ArkTheme.colors
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    val uriHandler = LocalUriHandler.current
 
     var rebootBusy by remember { mutableStateOf(false) }
     var showRebootDialog by remember { mutableStateOf(false) }
+    var showQrDialog by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
+
+    fun openExternalLink(url: String) {
+        runCatching { uriHandler.openUri(url) }
+            .onFailure { onToast("无法打开链接: ${it.message ?: url}") }
+    }
 
     val connected = state.isConnected
 
@@ -292,6 +308,194 @@ fun OverviewScreen(
                             },
                         )
                     }
+                }
+            }
+
+            item(key = "about_project") {
+                ArkCard {
+                    ArkSectionHeader(
+                        indexTag = "ABOUT //",
+                        title = "关于 ArkEPass",
+                        badgeText = state.appVersion.ifBlank { "v1.5.1" },
+                        badgeTone = BadgeTone.Info,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.brand_logo),
+                            contentDescription = "ArkEPass Logo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .border(1.dp, c.border, RoundedCornerShape(4.dp)),
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = "ArkEPass RTOS · EP设备管理器",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = c.text,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "开源 F1C200s 电子通行证随身管理端，支持 60FPS 硬解干员库、动态 .epapp 应用、6 套主题外观、免拆机 A/B OTA 与文件管理。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = c.muted,
+                            )
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            TelemetryCell(
+                                label = "AUTHOR",
+                                value = "Rafael-Ikaros",
+                                modifier = Modifier.weight(1f),
+                            )
+                            TelemetryCell(
+                                label = "OFFICIAL HUB",
+                                value = "ep.ikarosr.top",
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            TelemetryCell(
+                                label = "QQ GROUP",
+                                value = "754652150（Ikaros 的小基地）",
+                                modifier = Modifier.weight(1f),
+                            )
+                            TelemetryCell(
+                                label = "LICENSE / STACK",
+                                value = "开源免费 · Kotlin + Go",
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ArkOutlinedButton(
+                            text = "官方文档 Wiki ↗",
+                            compact = true,
+                            onClick = { openExternalLink("https://ep.ikarosr.top/wiki/") },
+                        )
+                        ArkOutlinedButton(
+                            text = "网页端 / 投稿 ↗",
+                            compact = true,
+                            onClick = { openExternalLink("https://ep.ikarosr.top") },
+                        )
+                        ArkOutlinedButton(
+                            text = "GitHub 仓库 ↗",
+                            compact = true,
+                            onClick = { openExternalLink("https://github.com/Rafael-Ikaros/ArkEpass-RTOS") },
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(2.dp),
+                        color = c.surfaceSub,
+                        border = BorderStroke(1.dp, c.border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showQrDialog = true },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.qq_group_qr),
+                                contentDescription = "QQ 交流群二维码",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(72.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .border(1.dp, c.borderStrong, RoundedCornerShape(2.dp)),
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "QQ 交流群 · 754652150",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = c.text,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "点击放大扫码加群，反馈问题、获取最新固件与社区投稿公告。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = c.muted,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showQrDialog) {
+        Dialog(onDismissRequest = { showQrDialog = false }) {
+            Surface(
+                shape = RoundedCornerShape(2.dp),
+                color = c.surface,
+                border = BorderStroke(1.dp, c.borderStrong),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    ArkSectionHeader(
+                        indexTag = "QQ //",
+                        title = "Ikaros 的小基地",
+                        badgeText = "754652150",
+                        badgeTone = BadgeTone.Info,
+                    )
+                    Image(
+                        painter = painterResource(id = R.drawable.qq_group_qr),
+                        contentDescription = "QQ 交流群二维码大图",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                            .background(c.surfaceSub, RoundedCornerShape(2.dp))
+                            .border(1.dp, c.border, RoundedCornerShape(2.dp))
+                            .padding(8.dp),
+                    )
+                    Text(
+                        text = "使用手机 QQ 扫描二维码加入交流群",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.muted,
+                    )
+                    ArkPrimaryButton(
+                        text = "关闭",
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { showQrDialog = false },
+                    )
                 }
             }
         }

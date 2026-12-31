@@ -164,6 +164,42 @@ func devIoctl(h uintptr, code uint32) bool {
 	return r != 0
 }
 
+type winDiskWriteSeeker struct {
+	h uintptr
+}
+
+func (w *winDiskWriteSeeker) Seek(offset int64, whence int) (int64, error) {
+	var method uint32
+	switch whence {
+	case io.SeekStart:
+		method = 0 // FILE_BEGIN
+	case io.SeekCurrent:
+		method = 1 // FILE_CURRENT
+	case io.SeekEnd:
+		method = 2 // FILE_END
+	default:
+		return 0, errors.New("invalid seek whence")
+	}
+	var newPos int64
+	r, _, e := procSetFilePointerEx.Call(w.h, uintptr(offset), uintptr(unsafe.Pointer(&newPos)), uintptr(method))
+	if r == 0 {
+		return 0, fmt.Errorf("SetFilePointerEx(%d) failed: %v", offset, e)
+	}
+	return newPos, nil
+}
+
+func (w *winDiskWriteSeeker) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	var bw uint32
+	r, _, e := procWriteFile.Call(w.h, uintptr(unsafe.Pointer(&p[0])), uintptr(len(p)), uintptr(unsafe.Pointer(&bw)), 0)
+	if r == 0 || int(bw) != len(p) {
+		return int(bw), fmt.Errorf("WriteFile(%d B) failed: %v", len(p), e)
+	}
+	return int(bw), nil
+}
+
 func WriteSDImageToDisk(img *SDImageInfo, disk USBDisk, cb ProgressFn) error {
 	report := func(pct int, stage, line string) {
 		if cb != nil {
@@ -263,6 +299,8 @@ func WriteSDImageToDisk(img *SDImageInfo, disk USBDisk, cb ProgressFn) error {
 
 	const chunkSz = 1024 * 1024
 	buf := make([]byte, chunkSz)
+	var origMBR [epassSDSectorSize]byte
+	haveMBR := false
 	srcHasher := sha256.New()
 	var written int64
 	t0 := time.Now()
@@ -279,6 +317,10 @@ func WriteSDImageToDisk(img *SDImageInfo, disk USBDisk, cb ProgressFn) error {
 		}
 		if n == 0 {
 			break
+		}
+		if !haveMBR && written == 0 && n >= epassSDSectorSize {
+			copy(origMBR[:], buf[:epassSDSectorSize])
+			haveMBR = true
 		}
 		// Pad final block to 512-byte sector boundary if needed
 		writeLen := (n + 511) &^ 511
@@ -324,13 +366,44 @@ func WriteSDImageToDisk(img *SDImageInfo, disk USBDisk, cb ProgressFn) error {
 			float64(verified)/(1024*1024), float64(written)/(1024*1024)), "")
 	}
 	rbSha := hex.EncodeToString(rbHasher.Sum(nil))
-	report(98, "比对校验哈希...", fmt.Sprintf("回读 SHA-256: %s", rbSha))
+	report(96, "比对校验哈希...", fmt.Sprintf("回读 SHA-256: %s", rbSha))
 	if rbSha != srcSha {
 		return errors.New("TF 卡回读 SHA-256 不一致！请更换读卡器或 TF 卡后重试")
 	}
 
+	diskWriter := &winDiskWriteSeeker{h: dh}
+	if wiped, werr := WipeGPTBackupTail(diskWriter, disk.Size, uint64(img.SizeBytes)); werr != nil {
+		report(97, "清理旧 GPT 尾部备份表失败（已跳过）", fmt.Sprintf("[警告] 清理磁盘末尾 GPT 备份扇区失败: %v", werr))
+	} else if wiped {
+		report(97, "已清理旧卡末尾 GPT 备份分区表...", "已清零磁盘末尾 33 个扇区（16.5 KiB）旧 GPT 备份表。")
+	}
+
+	expanded := false
+	if haveMBR {
+		plan, ok, perr := BuildSDExpandPlan(origMBR[:], disk.Size, epassSDExpandSerial)
+		if perr != nil {
+			return fmt.Errorf("计算全盘 FAT32 扩容几何失败: %w", perr)
+		}
+		if ok && plan != nil {
+			report(98, fmt.Sprintf("正在整合扩容整卡 FAT32 (%.1f GB)...", float64(plan.PartSectors)*512/(1024*1024*1024)),
+				fmt.Sprintf("按整卡容量扩容分区 1 (LBA %d 起共 %d 扇区, SPC=%d, FAT=%d 扇区)，LBA 0..24575 引导区保持零改动...",
+					plan.StartLBA, plan.PartSectors, plan.SectorsPerCluster, plan.FATSectors))
+			if err := ApplySDExpandPlan(diskWriter, plan, chunkSz); err != nil {
+				return fmt.Errorf("整合扩容全盘 FAT32 失败: %w", err)
+			}
+			expanded = true
+		}
+	}
+
+	procFlushFileBuffers.Call(dh)
 	devIoctl(dh, ioctlUpdateProps)
-	report(100, "TF 卡制作完成！插入通行证首次开机将自动扩容至全卡容量", "100% SHA-256 回读校验通过！可安全拔出 TF 卡插入通行证上电启动。")
+	if expanded {
+		report(100, "TF 卡制作完成！已自动整合扩容为整卡 FAT32 容量，可直接拷入素材与应用",
+			"100% SHA-256 回读校验通过并已完成全卡 FAT32 扩容！可直接拷入素材/应用或插入通行证上电启动。")
+	} else {
+		report(100, "TF 卡制作完成！插入通行证上电即可启动",
+			"100% SHA-256 回读校验通过！可安全拔出 TF 卡插入通行证上电启动。")
+	}
 	return nil
 }
 

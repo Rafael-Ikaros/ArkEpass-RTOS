@@ -42,6 +42,17 @@ bool vfs_storage_is_nand_mounted(void)      { return s_nand_mounted; }
 bool vfs_storage_is_nand_read_only(void)    { return s_nand_ro; }
 bool vfs_storage_is_nand_format_blocked(void) { return s_nand_format_blocked; }
 
+const char *vfs_storage_active_data_drive(void)
+{
+    if (s_nand_mounted && !s_nand_ro) {
+        return "1:";
+    }
+    if (s_sd_mounted) {
+        return "0:";
+    }
+    return "1:";
+}
+
 bool vfs_nand_should_auto_mkfs(bool dhara_resumed, bool data_blank)
 {
     /* Only auto-format truly virgin/erased NAND. Any existing DHARA metadata or
@@ -330,31 +341,43 @@ int vfs_storage_auto_expand_sd(void)
         return 0;
     }
 
-    /* Only auto-expand untouched factory image (label="EPASS-SD   ", serial=0x20261220) */
+    /* Only auto-expand untouched factory image (serial=0x20261220, with label="EPASS-SD   "
+     * or compact <= 64 MiB factory partition if OS modified the volume label). */
     if (disk_read(DISK_PDRV_SD, vbr, (LBA_t)EPASS_SD_FAT_START_SECTOR, 1U) != RES_OK) {
         return 0;
     }
+    uint32_t vbr_serial = rd_le32(vbr + 67);
+    bool label_match = (memcmp(vbr + 71, "EPASS-SD   ", 11) == 0);
     if (vbr[510] != 0x55 || vbr[511] != 0xAA ||
-        memcmp(vbr + 71, "EPASS-SD   ", 11) != 0 ||
-        rd_le32(vbr + 67) != 0x20261220UL) {
+        vbr_serial != 0x20261220UL ||
+        (!label_match && p1_secs > 131072U)) {
         return 0;
     }
 
     printf("[vfs] Auto-expanding TF card FAT32: %lu MiB -> %lu MiB...\n",
            (unsigned long)(p1_secs / 2048U), (unsigned long)(target_secs / 2048U));
 
+#ifndef EPASS_HOST_TEST
+    bsp_wdt_suspend();
+#endif
+    int rc = 1;
     wr_le32(mbr + 446 + 12, target_secs);
     if (disk_write(DISK_PDRV_SD, mbr, 0, 1U) != RES_OK) {
         printf("[vfs] MBR update failed during SD auto-expand\n");
-        return -1;
+        rc = -1;
+    } else {
+        int frc = sd_format_fat32_partition(EPASS_SD_FAT_START_SECTOR, target_secs, 0x2026E001UL);
+        if (frc != 0) {
+            printf("[vfs] SD auto-expand FAT32 format failed (rc=%d)\n", frc);
+            rc = frc;
+        } else {
+            printf("[vfs] TF card auto-expanded cleanly to %lu MiB!\n", (unsigned long)(target_secs / 2048U));
+        }
     }
-    int rc = sd_format_fat32_partition(EPASS_SD_FAT_START_SECTOR, target_secs, 0x2026E001UL);
-    if (rc != 0) {
-        printf("[vfs] SD auto-expand FAT32 format failed (rc=%d)\n", rc);
-        return rc;
-    }
-    printf("[vfs] TF card auto-expanded cleanly to %lu MiB!\n", (unsigned long)(target_secs / 2048U));
-    return 1;
+#ifndef EPASS_HOST_TEST
+    bsp_wdt_resume();
+#endif
+    return rc;
 }
 
 /* Safe TF card formatter: preserves hybrid cold-boot MBR + SPL/RTOS/Bootloader (< 12 MiB)

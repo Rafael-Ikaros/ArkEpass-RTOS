@@ -736,6 +736,7 @@ func (a *AppState) SelectEPMDevice(targetID string) (activeID string, dev *EPMDe
 		}
 	}
 	if dev != nil && dev.Connected {
+		a.applyPureSDFallback(dev)
 		a.appendLog(fmt.Sprintf("[EPM] 已切换至目标设备: %s (%s)", activeID, dev.Model))
 		a.maybeAutoSyncDeviceTime(epmTimeSyncKey(dev, activeID))
 		a.reportEPMTelemetryAsync(dev)
@@ -786,6 +787,7 @@ func (a *AppState) probeEpmAsync(verbose bool) {
 			if needRead {
 				_, _ = a.syncBambuFromDevice(false)
 			}
+			a.applyPureSDFallback(dev)
 			if verbose || wifiEmpty {
 				a.refreshWifiStatusAsync(false)
 			}
@@ -795,6 +797,18 @@ func (a *AppState) probeEpmAsync(verbose bool) {
 		}
 		a.refreshEPMDevices()
 	}()
+}
+
+// applyPureSDFallback switches default install targets to TF card (0:/) when the connected
+// device runs in pure SD mode (1:/ NAND unmounted and 0:/ SD mounted).
+func (a *AppState) applyPureSDFallback(dev *EPMDeviceInfo) {
+	if dev == nil || !dev.Connected || !dev.SDMounted || dev.NANDTotalBytes > 0 {
+		return
+	}
+	if a.appStore != nil && !a.appStore.TargetSD() {
+		a.appStore.SetTargetSD(true)
+		a.appendLog("[EPM] 检测到纯 SD 卡系统（板载 1:/ 未挂载），已自动切换应用/素材默认安装目标至 TF 卡 (0:/)")
+	}
 }
 
 func (a *AppState) reportEPMTelemetryAsync(dev *EPMDeviceInfo) {
@@ -3879,23 +3893,49 @@ func (a *AppState) startHTTPServer() (string, *http.Server, error) {
 			writeJSON(w, map[string]any{"error": "云端干员库中未找到该干员"})
 			return
 		}
+		toSD := req.ToSD
+		if !toSD && a.appStore != nil {
+			_, dev, _, _, _ := a.appStore.Snapshot()
+			if dev.Connected && dev.SDMounted && dev.NANDTotalBytes == 0 {
+				toSD = true
+			}
+		}
+		a.mu.Lock()
+		if a.busy {
+			a.mu.Unlock()
+			writeJSON(w, map[string]any{"error": "当前有其他传输任务正在进行，请稍候"})
+			return
+		}
+		a.busy = true
+		a.progressPct = 2
+		a.progressStage = fmt.Sprintf("准备推送干员「%s」...", item.Name)
+		a.mu.Unlock()
 		go func() {
+			clearBusy := func() {
+				a.mu.Lock()
+				a.busy = false
+				a.mu.Unlock()
+			}
 			zipPath := CachedOperatorZipPath(a.cloudStore.OpsCacheRoot(), opID)
 			if st, err := os.Stat(zipPath); err != nil || st.IsDir() || st.Size() == 0 {
 				a.setProgress(5, fmt.Sprintf("正在下载干员素材「%s」...", item.Name), "")
 				downloaded, derr := a.cloudStore.DownloadOperatorSync(opID, a.appendLog)
 				if derr != nil {
-					a.setProgress(0, "干员素材下载失败", "[干员推送] "+derr.Error())
+					a.setProgress(0, "干员素材下载失败: "+derr.Error(), "[干员推送] "+derr.Error())
+					clearBusy()
 					return
 				}
 				zipPath = downloaded
 			}
-			if err := a.appStore.InstallOperatorZip(item.ID, item.Name, zipPath, req.ToSD, a.setProgress, nil); err != nil {
+			if err := a.appStore.InstallOperatorZip(item.ID, item.Name, zipPath, toSD, a.setProgress, func(err error) {
+				clearBusy()
+			}); err != nil {
 				a.setProgress(0, "干员推送失败: "+err.Error(), "[干员推送] "+err.Error())
+				clearBusy()
 			}
 		}()
 		dstName := "板载 Flash"
-		if req.ToSD {
+		if toSD {
 			dstName = "TF 卡"
 		}
 		writeJSON(w, map[string]any{"ok": true, "message": fmt.Sprintf("开始下载并热推送干员「%s」到%s...", item.Name, dstName)})

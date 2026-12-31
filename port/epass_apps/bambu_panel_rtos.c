@@ -254,14 +254,19 @@ static void bambu_load_config(bambu_cfg_t *cfg)
         }
     }
 
-    /* First run: create editable template on Flash so user can edit via MTP or Toolbox */
-    (void)f_mkdir("1:/assets");
-    if (f_open(&f, "1:/assets/bambulab.txt", FA_CREATE_ALWAYS | FA_WRITE) == FR_OK) {
+    /* First run: create editable template on active data drive (1: if mounted, else 0:) */
+    const char *drv = vfs_storage_active_data_drive();
+    char dir_path[24];
+    char tpl_path[40];
+    snprintf(dir_path, sizeof(dir_path), "%s/assets", drv);
+    snprintf(tpl_path, sizeof(tpl_path), "%s/assets/bambulab.txt", drv);
+    (void)f_mkdir(dir_path);
+    if (f_open(&f, tpl_path, FA_CREATE_ALWAYS | FA_WRITE) == FR_OK) {
         const char *tpl = bambu_cfg_default_template();
         UINT bw = 0;
         (void)f_write(&f, tpl, (UINT)strlen(tpl), &bw);
         f_close(&f);
-        printf("[bambu] created default template 1:/assets/bambulab.txt\n");
+        printf("[bambu] created default template %s\n", tpl_path);
     }
 }
 

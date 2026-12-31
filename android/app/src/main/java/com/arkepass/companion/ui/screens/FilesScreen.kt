@@ -107,9 +107,17 @@ fun FilesScreen(
         }
     }
 
-    LaunchedEffect(api?.baseUrl, state.epm.connected, refreshSignal) {
+    LaunchedEffect(api?.baseUrl, state.epm.connected, state.epm.sdMounted, state.epm.nandTotal, refreshSignal) {
         if (api != null && state.epm.connected) {
-            loadDir(curPath)
+            val target = if (state.epm.sdMounted && state.epm.nandTotal == 0L && curPath.startsWith("1:")) {
+                drive = "0:"
+                curPath = "0:/"
+                appPrefs.setLastFilePath("0:/")
+                "0:/"
+            } else {
+                curPath
+            }
+            loadDir(target)
         }
     }
 

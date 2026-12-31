@@ -26,6 +26,7 @@ int  vfs_storage_format_nand_force(void);
 bool vfs_storage_is_sd_mounted(void);
 bool vfs_storage_is_nand_mounted(void);
 bool vfs_storage_is_nand_read_only(void);
+const char *vfs_storage_active_data_drive(void);
 bool vfs_storage_is_nand_format_blocked(void);
 bool vfs_nand_should_auto_mkfs(bool dhara_resumed, bool data_blank);
 void vfs_storage_invalidate_free_cache(void);

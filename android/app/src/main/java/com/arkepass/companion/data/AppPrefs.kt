@@ -12,14 +12,13 @@ import kotlinx.coroutines.flow.update
  * Read synchronously on cold start from SharedPreferences to prevent any frame-0 theme flash.
  */
 data class AppPrefsState(
-    val uiTheme: String = THEME_RHINE,
+    val uiTheme: String = THEME_PRTS,
     val lastTab: String = TAB_OVERVIEW,
     val lastAssetsSubTab: String = ASSETS_OPERATORS,
     val installToSd: Boolean = false,
     val lastFilePath: String = DEFAULT_FILE_PATH,
     val selectedDeviceId: String = "",
     val operatorSearch: String = "",
-    val mirrorPrefix: String = "",
 ) {
     val isDark: Boolean
         get() = uiTheme == THEME_PRTS
@@ -56,11 +55,11 @@ class AppPrefs(context: Context) {
         get() = _state.value
 
     private fun readSnapshot(): AppPrefsState {
-        val rawTheme = prefs.getString(KEY_UI_THEME, AppPrefsState.THEME_RHINE)
-        val theme = if (rawTheme == AppPrefsState.THEME_PRTS) {
-            AppPrefsState.THEME_PRTS
-        } else {
+        val rawTheme = prefs.getString(KEY_UI_THEME, AppPrefsState.THEME_PRTS)
+        val theme = if (rawTheme == AppPrefsState.THEME_RHINE) {
             AppPrefsState.THEME_RHINE
+        } else {
+            AppPrefsState.THEME_PRTS
         }
 
         val rawTab = prefs.getString(KEY_LAST_TAB, AppPrefsState.TAB_OVERVIEW)
@@ -93,7 +92,6 @@ class AppPrefs(context: Context) {
             lastFilePath = rawPath,
             selectedDeviceId = prefs.getString(KEY_SELECTED_DEVICE_ID, "").orEmpty(),
             operatorSearch = prefs.getString(KEY_OPERATOR_SEARCH, "").orEmpty(),
-            mirrorPrefix = prefs.getString(KEY_MIRROR_PREFIX, "").orEmpty(),
         )
     }
 
@@ -165,13 +163,6 @@ class AppPrefs(context: Context) {
         _state.update { it.copy(operatorSearch = query) }
     }
 
-    fun setMirrorPrefix(prefix: String) {
-        val normalized = prefix.trim()
-        if (_state.value.mirrorPrefix == normalized) return
-        prefs.edit().putString(KEY_MIRROR_PREFIX, normalized).apply()
-        _state.update { it.copy(mirrorPrefix = normalized) }
-    }
-
     companion object {
         private const val PREFS_NAME = "arkepass_prefs"
         private const val KEY_UI_THEME = "ui_theme"
@@ -181,6 +172,5 @@ class AppPrefs(context: Context) {
         private const val KEY_LAST_FILE_PATH = "last_file_path"
         private const val KEY_SELECTED_DEVICE_ID = "selected_device_id"
         private const val KEY_OPERATOR_SEARCH = "operator_search"
-        private const val KEY_MIRROR_PREFIX = "mirror_prefix"
     }
 }

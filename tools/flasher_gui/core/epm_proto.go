@@ -1404,6 +1404,12 @@ func (s *AppStoreService) SetTargetSD(toSD bool) {
 	s.mu.Unlock()
 }
 
+func (s *AppStoreService) TargetSD() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.toSD
+}
+
 // ToggleAppDataPack updates selection of an optional data pack; required packs cannot be deselected.
 func (s *AppStoreService) ToggleAppDataPack(slug, packID string, selected bool) bool {
 	s.mu.Lock()

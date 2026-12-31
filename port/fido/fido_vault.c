@@ -22,6 +22,7 @@
 #include "bsp_spinand.h"
 #include "bsp_timer.h"
 #include "ff.h"
+#include "vfs_storage.h"
 #endif
 
 /* ---- Air-Gap Security Lock ---- */
@@ -264,9 +265,33 @@ static void vault_ensure_parent_dir(const char *path)
 #endif
 }
 
+const char *fido_vault_default_path(void)
+{
+#ifndef EPASS_HOST_TEST
+    if ((!vfs_storage_is_nand_mounted() || vfs_storage_is_nand_read_only()) &&
+        vfs_storage_is_sd_mounted()) {
+        return FIDO_VAULT_SD_PATH;
+    }
+#endif
+    return FIDO_VAULT_DEFAULT_PATH;
+}
+
+static const char *vault_resolve_path(const char *path)
+{
+    if (!path || !path[0]) {
+        return fido_vault_default_path();
+    }
+#ifndef EPASS_HOST_TEST
+    if (strcmp(path, FIDO_VAULT_DEFAULT_PATH) == 0) {
+        return fido_vault_default_path();
+    }
+#endif
+    return path;
+}
+
 bool fido_vault_exists(const char *path)
 {
-    if (!path || !path[0]) path = FIDO_VAULT_DEFAULT_PATH;
+    path = vault_resolve_path(path);
 #ifdef EPASS_HOST_TEST
     struct stat st;
     return stat(path, &st) == 0 && st.st_size > 0;
@@ -628,7 +653,7 @@ static bool vault_disk_header_valid(const fido_vault_header_t *hdr, size_t file_
 
 int fido_vault_get_retries(const char *path, const uint8_t uid16[16], int *out_retries)
 {
-    if (!path || !path[0]) path = FIDO_VAULT_DEFAULT_PATH;
+    path = vault_resolve_path(path);
     if (!uid16 || !out_retries) return FIDO_ERR_INVALID;
 
     uint8_t *disk = NULL;
@@ -657,7 +682,7 @@ int fido_vault_get_retries(const char *path, const uint8_t uid16[16], int *out_r
 
 bool fido_vault_peek_is_passphrase(const char *path, const uint8_t uid16[16])
 {
-    if (!path || !path[0]) path = FIDO_VAULT_DEFAULT_PATH;
+    path = vault_resolve_path(path);
     if (!uid16) return false;
 
     uint8_t *disk = NULL;
@@ -698,7 +723,7 @@ int fido_vault_create_argon2(fido_vault_t *vault, const char *path,
     if (!vault || !uid16 || !pin || pin_len < 4U || pin_len > 63U) {
         return FIDO_ERR_INVALID;
     }
-    if (!path || !path[0]) path = FIDO_VAULT_DEFAULT_PATH;
+    path = vault_resolve_path(path);
 
     fido_vault_lock(vault);
     snprintf(vault->path, sizeof(vault->path), "%s", path);
@@ -754,7 +779,7 @@ int fido_vault_create(fido_vault_t *vault, const char *path,
                                         0U, 0U, false, optional_seed32);
     }
     /* Explicit non-zero kdf_iters -> legacy PBKDF2 v2 creation (backwards-compat & migration tests) */
-    if (!path || !path[0]) path = FIDO_VAULT_DEFAULT_PATH;
+    path = vault_resolve_path(path);
 
     fido_vault_lock(vault);
     snprintf(vault->path, sizeof(vault->path), "%s", path);
@@ -797,7 +822,7 @@ int fido_vault_unlock(fido_vault_t *vault, const char *path,
                       int *out_retries_left)
 {
     if (!vault || !uid16 || !pin || pin_len == 0U) return FIDO_ERR_INVALID;
-    if (!path || !path[0]) path = FIDO_VAULT_DEFAULT_PATH;
+    path = vault_resolve_path(path);
 
     uint8_t *disk = NULL;
     size_t disk_len = 0;
@@ -1049,11 +1074,11 @@ int fido_vault_wipe(fido_vault_t *vault, const char *path)
     char target[128];
     target[0] = '\0';
     if (path && path[0]) {
-        snprintf(target, sizeof(target), "%s", path);
+        snprintf(target, sizeof(target), "%s", vault_resolve_path(path));
     } else if (vault && vault->path[0]) {
         snprintf(target, sizeof(target), "%s", vault->path);
     } else {
-        snprintf(target, sizeof(target), "%s", FIDO_VAULT_DEFAULT_PATH);
+        snprintf(target, sizeof(target), "%s", fido_vault_default_path());
     }
     if (vault) {
         fido_vault_lock(vault);

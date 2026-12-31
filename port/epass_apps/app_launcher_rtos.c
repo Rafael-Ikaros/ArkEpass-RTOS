@@ -273,15 +273,18 @@ epass_app_id_t epass_apps_find_by_slug(const char *slug)
 #include "task.h"
 #include "lvgl.h"
 #include "bsp_disp.h"
+#include "bsp_timer.h"
 #ifndef EPASS_BIGSCREEN_LITE
 #include "epapp_loader.h"
 #include "prts/prts.h"
 #include "render/mediaplayer.h"
 #endif
 #include "ff.h"
+#include "hal_input.h"
 #include "key_rtos.h"
 #include "next_ui/ui_status_bar_next.h"
 #include "power_gov.h"
+#include "ui/font_registry.h"
 #include "ui_screens/screen_manager.h"
 #include "ui_screens/ui_services.h"
 
@@ -442,6 +445,124 @@ bool epass_apps_is_running(void)
     return s_running;
 }
 
+#ifndef EPASS_BIGSCREEN_LITE
+static void show_epapp_load_error(lv_obj_t *app_scr, const char *app_name,
+                                  const char *err_msg, const char *epapp_path)
+{
+    if (!app_scr) return;
+
+    uint32_t sw = DISP_SAFE_WIDTH, sh = DISP_SAFE_HEIGHT;
+    bsp_disp_get_safe_size(&sw, &sh);
+    int sc = (sw >= 640U) ? 2 : 1;
+
+    bsp_disp_layer_enable(2, true);
+    lv_obj_clean(app_scr);
+    lv_obj_set_style_bg_color(app_scr, lv_color_hex(0x0B1018U), 0);
+    lv_obj_set_style_bg_opa(app_scr, LV_OPA_COVER, 0);
+    lv_obj_set_scrollable(app_scr, false);
+
+    int card_w = (int)sw - 36 * sc;
+    if (card_w < 200) card_w = 200;
+
+    lv_obj_t *card = lv_obj_create(app_scr);
+    lv_obj_remove_style_all(card);
+    lv_obj_set_width(card, card_w);
+    lv_obj_set_height(card, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_color(card, lv_color_hex(0x141E2DU), 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(card, lv_color_hex(0xEF4444U), 0);
+    lv_obj_set_style_border_width(card, 2 * sc, 0);
+    lv_obj_set_style_radius(card, 4 * sc, 0);
+    lv_obj_set_style_pad_all(card, 16 * sc, 0);
+    lv_obj_set_style_pad_row(card, 8 * sc, 0);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_center(card);
+
+    const lv_font_t *ft_title = font_get(FONT_TITLE, 18 * sc);
+    const lv_font_t *ft_sub   = font_get(FONT_TITLE, 14 * sc);
+    const lv_font_t *ft_body  = font_get(FONT_BODY, 13 * sc);
+    const lv_font_t *ft_small = font_get(FONT_BODY, 11 * sc);
+    if (!ft_title) ft_title = lv_font_get_default();
+    if (!ft_sub)   ft_sub   = lv_font_get_default();
+    if (!ft_body)  ft_body  = lv_font_get_default();
+    if (!ft_small) ft_small = lv_font_get_default();
+
+    int inner_w = card_w - 32 * sc;
+
+    lv_obj_t *l_hdr = lv_label_create(card);
+    lv_label_set_text(l_hdr, "应用启动失败");
+    lv_obj_set_style_text_font(l_hdr, ft_title, 0);
+    lv_obj_set_style_text_color(l_hdr, lv_color_hex(0xF87171U), 0);
+
+    lv_obj_t *l_name = lv_label_create(card);
+    lv_label_set_text(l_name, (app_name && app_name[0]) ? app_name : "动态应用");
+    lv_obj_set_style_text_font(l_name, ft_sub, 0);
+    lv_obj_set_style_text_color(l_name, lv_color_hex(0xF1F5F9U), 0);
+    lv_obj_set_width(l_name, inner_w);
+    lv_obj_set_style_text_align(l_name, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(l_name, LV_LABEL_LONG_WRAP);
+
+    lv_obj_t *l_err = lv_label_create(card);
+    lv_label_set_text(l_err, (err_msg && err_msg[0]) ? err_msg : "模块加载失败");
+    lv_obj_set_style_text_font(l_err, ft_body, 0);
+    lv_obj_set_style_text_color(l_err, lv_color_hex(0xFBBF24U), 0);
+    lv_obj_set_width(l_err, inner_w);
+    lv_obj_set_style_text_align(l_err, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(l_err, LV_LABEL_LONG_WRAP);
+
+    if (epapp_path && epapp_path[0]) {
+        lv_obj_t *l_path = lv_label_create(card);
+        lv_label_set_text(l_path, epapp_path);
+        lv_obj_set_style_text_font(l_path, ft_small, 0);
+        lv_obj_set_style_text_color(l_path, lv_color_hex(0x94A3B8U), 0);
+        lv_obj_set_width(l_path, inner_w);
+        lv_obj_set_style_text_align(l_path, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_long_mode(l_path, LV_LABEL_LONG_WRAP);
+    }
+
+    lv_obj_t *l_hint = lv_label_create(card);
+    lv_label_set_text(l_hint, "请确认固件与商店应用版本一致\n按任意键返回...");
+    lv_obj_set_style_text_font(l_hint, ft_small, 0);
+    lv_obj_set_style_text_color(l_hint, lv_color_hex(0x94A3B8U), 0);
+    lv_obj_set_width(l_hint, inner_w);
+    lv_obj_set_style_text_align(l_hint, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(l_hint, LV_LABEL_LONG_WRAP);
+
+    lv_timer_handler();
+    bsp_disp_commit();
+
+    hal_input_t inp;
+    bool has_inp = (hal_input_init(&inp) == 0);
+    if (has_inp) {
+        hal_input_event_t ev;
+        while (hal_input_next_event(&inp, &ev)) {
+            /* Drain any buffered key release/press before the error banner */
+        }
+    }
+
+    uint64_t t0 = bsp_timer_get_us64();
+    while (!hal_freertos_stop_requested() && (bsp_timer_get_us64() - t0) < 2500000ULL) {
+        if (has_inp) {
+            hal_input_event_t ev;
+            bool dismiss = false;
+            while (hal_input_next_event(&inp, &ev)) {
+                if (ev.pressed && !ev.repeat) {
+                    dismiss = true;
+                }
+            }
+            if (dismiss) break;
+        }
+        lv_timer_handler();
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+
+    if (has_inp) {
+        hal_input_destroy(&inp);
+    }
+}
+#endif
+
 bool epass_apps_poll_and_run_pending(void)
 {
     epass_app_id_t id;
@@ -538,7 +659,11 @@ bool epass_apps_poll_and_run_pending(void)
     } else if (id == EPASS_APP_FIRSTBOOT_HW) {
         rc = app_firstboot_hw_main();
     } else if (is_dyn) {
-        rc = epapp_run_file(dyn->epapp_ff_path, 2, argv);
+        char load_err[128] = {0};
+        rc = epapp_run_file_ex(dyn->epapp_ff_path, 2, argv, load_err, sizeof(load_err));
+        if (rc < 0 && load_err[0] != '\0') {
+            show_epapp_load_error(app_scr, dyn->name, load_err, dyn->epapp_ff_path);
+        }
     } else {
         rc = -1;
     }

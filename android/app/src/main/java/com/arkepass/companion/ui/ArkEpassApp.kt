@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -50,7 +51,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,6 +63,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.arkepass.companion.R
 import com.arkepass.companion.data.AppPrefs
 import com.arkepass.companion.data.AppPrefsState
 import com.arkepass.companion.data.AppStateSnapshot
@@ -119,7 +123,6 @@ fun ArkEpassApp(
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     var restoredSelectedDevice by remember { mutableStateOf(false) }
     var syncedAppsToSdForSession by remember { mutableStateOf(false) }
-    var mirrorOverrideUntilMs by remember { mutableLongStateOf(0L) }
 
     val density = LocalDensity.current
     val imeVisible = WindowInsets.ime.getBottom(density) > 0
@@ -144,15 +147,6 @@ fun ArkEpassApp(
             if (snap.logs.isNotEmpty()) {
                 lastLogSeq = maxOf(lastLogSeq, snap.logs.maxOf { it.seq })
             }
-            // Keep backend mirror_prefix as source of truth outside the optimistic override window
-            val nowMs = System.currentTimeMillis()
-            if (nowMs > mirrorOverrideUntilMs) {
-                snap.update?.config?.mirrorPrefix?.let { backendMirror ->
-                    if (backendMirror != appPrefs.current.mirrorPrefix) {
-                        appPrefs.setMirrorPrefix(backendMirror)
-                    }
-                }
-            }
             // Restore persisted selectedDeviceId once on first server-ready poll
             if (!restoredSelectedDevice && snap.epm.devices.isNotEmpty()) {
                 restoredSelectedDevice = true
@@ -167,12 +161,22 @@ fun ArkEpassApp(
                     }
                 }
             }
+            // Pure SD card mode (1:/ NAND unmounted, 0:/ SD mounted): force installToSd & 0:/ file root
+            val pureSd = snap.epm.connected && snap.epm.sdMounted && snap.epm.nandTotal == 0L
+            if (pureSd) {
+                if (!appPrefs.current.installToSd) {
+                    appPrefs.setInstallToSd(true)
+                }
+                if (appPrefs.current.lastFilePath.startsWith("1:")) {
+                    appPrefs.setLastFilePath("0:/")
+                }
+            }
             // Sync persisted installToSd to Go backend /api/apps/target once per connect/mount
             if (!snap.epm.connected || !snap.epm.sdMounted) {
                 syncedAppsToSdForSession = false
             } else if (!syncedAppsToSdForSession) {
                 syncedAppsToSdForSession = true
-                val wantSd = appPrefs.current.installToSd
+                val wantSd = pureSd || appPrefs.current.installToSd
                 if (wantSd != snap.apps.toSd) {
                     try {
                         client.setAppsTargetSd(wantSd)
@@ -378,13 +382,7 @@ fun ArkEpassApp(
 
                     AppPrefsState.TAB_UPDATE -> UpdateScreen(
                         state = appState,
-                        prefs = prefs,
-                        appPrefs = appPrefs,
                         api = api,
-                        onMirrorChanged = { prefix ->
-                            mirrorOverrideUntilMs = System.currentTimeMillis() + 4_000L
-                            appPrefs.setMirrorPrefix(prefix)
-                        },
                         onRefreshState = { scope.launch { pollOnce() } },
                         onToast = ::showToast,
                     )
@@ -432,20 +430,14 @@ private fun ArkTopBar(
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                 modifier = Modifier.weight(1f),
             ) {
-                Box(
+                Image(
+                    painter = painterResource(id = R.drawable.brand_logo),
+                    contentDescription = "ArkEPass Logo",
+                    contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(26.dp)
-                        .background(c.accent, RoundedCornerShape(2.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "EP",
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 11.sp,
-                        color = c.onAccent,
-                    )
-                }
+                        .clip(RoundedCornerShape(4.dp)),
+                )
                 Text(
                     text = "$tabNum //",
                     fontFamily = FontFamily.Monospace,

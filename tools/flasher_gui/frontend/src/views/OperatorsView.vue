@@ -147,8 +147,7 @@ onMounted(() => loadPage(1));
           </div>
         </div>
         <div class="row spread">
-          <span v-if="op.installed_flash || op.installed_sd" class="badge ok">已安装</span>
-          <span v-else-if="op.cached" class="badge info">已缓存</span>
+          <span v-if="op.cached" class="badge info">已缓存</span>
           <span v-else class="badge">云端</span>
           <div class="row">
             <button type="button" class="sm primary" :disabled="!state?.epm?.connected || state?.busy" @click="installOperator(op)">安装</button>

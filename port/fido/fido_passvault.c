@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #else
 #include "ff.h"
+#include "vfs_storage.h"
 #endif
 
 /* ---- Disk Structures ---- */
@@ -249,11 +250,35 @@ int fido_passvault_save(fido_passvault_t *pv)
     return wrc;
 }
 
+const char *fido_passvault_default_path(void)
+{
+#ifndef EPASS_HOST_TEST
+    if ((!vfs_storage_is_nand_mounted() || vfs_storage_is_nand_read_only()) &&
+        vfs_storage_is_sd_mounted()) {
+        return FIDO_PASSVAULT_SD_PATH;
+    }
+#endif
+    return FIDO_PASSVAULT_DEFAULT_PATH;
+}
+
+static const char *pv_resolve_path(const char *path)
+{
+    if (!path || !path[0]) {
+        return fido_passvault_default_path();
+    }
+#ifndef EPASS_HOST_TEST
+    if (strcmp(path, FIDO_PASSVAULT_DEFAULT_PATH) == 0) {
+        return fido_passvault_default_path();
+    }
+#endif
+    return path;
+}
+
 int fido_passvault_open_or_init(fido_passvault_t *pv, const fido_vault_t *vault, const char *path)
 {
     if (!pv || !vault) return FIDO_ERR_INVALID;
     if (!vault->unlocked) return FIDO_ERR_LOCKED;
-    if (!path || !path[0]) path = FIDO_PASSVAULT_DEFAULT_PATH;
+    path = pv_resolve_path(path);
 
     uint8_t key[32];
     int rc = fido_passvault_derive_local_key(vault, key);
@@ -344,11 +369,11 @@ int fido_passvault_wipe(fido_passvault_t *pv, const char *path)
     char target[96];
     target[0] = '\0';
     if (path && path[0]) {
-        pv_str_copy(target, sizeof(target), path);
+        pv_str_copy(target, sizeof(target), pv_resolve_path(path));
     } else if (pv && pv->path[0]) {
         pv_str_copy(target, sizeof(target), pv->path);
     } else {
-        pv_str_copy(target, sizeof(target), FIDO_PASSVAULT_DEFAULT_PATH);
+        pv_str_copy(target, sizeof(target), fido_passvault_default_path());
     }
     if (pv) {
         fido_passvault_lock(pv);

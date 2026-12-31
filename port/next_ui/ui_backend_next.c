@@ -1266,8 +1266,8 @@ int sd_format_start(sd_format_t *f)
     f->destructive = true;
     f->phase = SD_FORMAT_CREATING_FILESYSTEM;
     f->progress = 50;
-    /* Re-format EPASS-NAND data volume cleanly */
-    if (vfs_storage_init(true) == 0) {
+    /* Safely re-format TF card Partition 1 to full capacity while preserving LBA 0..24575 boot area */
+    if (vfs_storage_format_sd_safe() == 0) {
         f->phase = SD_FORMAT_COMPLETE;
         f->progress = 100;
         f->destructive = false;

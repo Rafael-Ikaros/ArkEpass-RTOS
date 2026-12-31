@@ -35,6 +35,7 @@ CORE_SDK_SYMS = [
     "h264_dpb_set_on_screen", "h264_dpb_mark_displayed",
     "hal_input_init", "hal_input_next_event", "hal_input_destroy",
     "hal_freertos_stop_requested", "font_get",
+    "vfs_storage_active_data_drive", "vfs_storage_is_nand_mounted", "vfs_storage_is_sd_mounted",
     "game_platform_init", "game_platform_init_ex",
     "game_platform_acquire_frame", "game_platform_present",
     "game_platform_destroy", "game_platform_width", "game_platform_height",

@@ -22,6 +22,7 @@ extern "C" {
 
 #define FIDO_PASSVAULT_MAX               64U
 #define FIDO_PASSVAULT_DEFAULT_PATH      "1:/fido/passvault.bin"
+#define FIDO_PASSVAULT_SD_PATH           "0:/fido/passvault.bin"
 #define FIDO_PASSVAULT_MAGIC             "EPPW"
 #define FIDO_PASSVAULT_VERSION           1U
 #define FIDO_PASSVAULT_BACKUP_MAGIC      "EPPB"
@@ -51,6 +52,7 @@ typedef struct {
 int  fido_passvault_derive_local_key(const fido_vault_t *vault, uint8_t out_key32[32]);
 
 /* Lifecycle & persistence */
+const char *fido_passvault_default_path(void);
 int  fido_passvault_open_or_init(fido_passvault_t *pv, const fido_vault_t *vault, const char *path);
 int  fido_passvault_save(fido_passvault_t *pv);
 void fido_passvault_lock(fido_passvault_t *pv);

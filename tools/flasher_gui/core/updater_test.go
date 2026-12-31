@@ -731,10 +731,15 @@ func TestUpdateSnapshotSameOrNewerLocalAndMobileFilter(t *testing.T) {
 }
 
 func TestOfficialHubPresetPriorityAndGitHubFallback(t *testing.T) {
-	// 1. Builtin presets must put official_hub first and DefaultUpdaterConfig must default to it.
+	// 1. Builtin presets must put official_hub first, exclude deprecated ghfast.top, and DefaultUpdaterConfig must default to it.
 	presets := BuiltinMirrorPresets()
-	if len(presets) < 4 || presets[0].ID != "official_hub" || presets[0].Prefix != DefaultOfficialHubURL {
+	if len(presets) < 3 || presets[0].ID != "official_hub" || presets[0].Prefix != DefaultOfficialHubURL {
 		t.Fatalf("expected official_hub first in BuiltinMirrorPresets, got %+v", presets)
+	}
+	for _, p := range presets {
+		if strings.Contains(strings.ToLower(p.Prefix), "ghfast.top") || strings.EqualFold(p.ID, "ghfast") {
+			t.Fatalf("deprecated ghfast.top must not appear in BuiltinMirrorPresets: %+v", p)
+		}
 	}
 	defCfg := DefaultUpdaterConfig()
 	if defCfg.MirrorPrefix != DefaultOfficialHubURL {
@@ -810,5 +815,27 @@ func TestOfficialHubPresetPriorityAndGitHubFallback(t *testing.T) {
 	}
 	if m2.Firmware.Version != "v1.5.8-gh" || ghHits.Load() != 1 {
 		t.Fatalf("expected fallback to GitHub manifest, got ver=%q ghHits=%d", m2.Firmware.Version, ghHits.Load())
+	}
+}
+
+func TestLoadUpdaterConfigMigratesLegacyGhfastToOfficialHub(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "updater_config.json")
+	legacyJSON := `{"repo":"Rafael-Ikaros/ArkEpass-RTOS","mirror_prefix":"https://ghfast.top/","auto_check":true}`
+	if err := os.WriteFile(cfgPath, []byte(legacyJSON), 0o644); err != nil {
+		t.Fatalf("write legacy config: %v", err)
+	}
+	got := LoadUpdaterConfig(cfgPath)
+	if got.MirrorPrefix != DefaultOfficialHubURL {
+		t.Fatalf("expected legacy ghfast.top migrated to %q, got %q", DefaultOfficialHubURL, got.MirrorPrefix)
+	}
+
+	// Non-ghfast persisted configs (e.g. direct "" or gh-proxy.com) must remain intact.
+	directPath := filepath.Join(t.TempDir(), "updater_config_direct.json")
+	if err := os.WriteFile(directPath, []byte(`{"repo":"Rafael-Ikaros/ArkEpass-RTOS","mirror_prefix":""}`), 0o644); err != nil {
+		t.Fatalf("write direct config: %v", err)
+	}
+	gotDirect := LoadUpdaterConfig(directPath)
+	if gotDirect.MirrorPrefix != "" {
+		t.Fatalf("expected direct mirror_prefix preserved, got %q", gotDirect.MirrorPrefix)
 	}
 }

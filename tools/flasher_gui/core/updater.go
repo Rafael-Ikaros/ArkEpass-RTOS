@@ -35,12 +35,11 @@ type BuiltinMirrorPreset struct {
 	Prefix string `json:"prefix"`
 }
 
-// BuiltinMirrorPresets returns recommended mirror options for users.
+// BuiltinMirrorPresets returns recommended mirror options for fallback downloads.
 func BuiltinMirrorPresets() []BuiltinMirrorPreset {
 	return []BuiltinMirrorPreset{
 		{ID: "official_hub", Label: "官方国内镜像（推荐）", Prefix: DefaultOfficialHubURL},
 		{ID: "direct", Label: "直连 GitHub", Prefix: ""},
-		{ID: "ghfast", Label: "ghfast.top 加速", Prefix: "https://ghfast.top/"},
 		{ID: "ghproxy", Label: "gh-proxy.com 加速", Prefix: "https://gh-proxy.com/"},
 	}
 }
@@ -343,6 +342,10 @@ func LoadUpdaterConfig(path string) UpdaterConfig {
 		return cfg
 	}
 	_ = json.Unmarshal(raw, &cfg)
+	// Migrate deprecated ghfast.top mirror from older persisted configs to the official Hub.
+	if strings.Contains(strings.ToLower(cfg.MirrorPrefix), "ghfast.top") {
+		cfg.MirrorPrefix = DefaultOfficialHubURL
+	}
 	return cfg.normalized()
 }
 
