@@ -443,9 +443,19 @@ void cli_shell_process_line(const char *line, void (*out)(const char *, void *),
 }
 
 /* Dynamic .epapp loader stub for PC simulator (ARM ELF cannot execute natively on x86_64) */
-int epapp_run_file(const char *epapp_ff_path, const char *arg_file)
+int epapp_run_file_ex(const char *ff_path, int argc, char **argv, char *err_buf, size_t err_cap)
 {
-    printf("[sim] Dynamic ARM .epapp '%s' skipped on x86_64 simulator (arg=%s)\n",
-           epapp_ff_path ? epapp_ff_path : "", arg_file ? arg_file : "");
+    (void)argc;
+    (void)argv;
+    printf("[sim] Dynamic ARM .epapp '%s' skipped on x86_64 simulator\n",
+           ff_path ? ff_path : "");
+    if (err_buf && err_cap > 0U) {
+        snprintf(err_buf, err_cap, "PC 模拟器不支持直接运行 ARM .epapp");
+    }
     return -1;
+}
+
+int epapp_run_file(const char *ff_path, int argc, char **argv)
+{
+    return epapp_run_file_ex(ff_path, argc, argv, NULL, 0U);
 }
