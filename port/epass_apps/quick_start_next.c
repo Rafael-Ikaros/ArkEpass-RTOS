@@ -413,7 +413,7 @@ static void render_page(qs_ctx_t *ctx)
 
         lv_obj_t *c2 = make_panel(th, ctx->body, cw, 14, 12, th->card_sub, th->border, th->sec);
         add_section_head(th, c2, UI_ICON_BOLT, "核心特性", th->sec, cw - 28 * sc);
-        add_lbl(c2, "秒级冷启动、60FPS 干员硬解播放、六套官方视觉主题，以及免拆机 A/B 安全升级。",
+        add_lbl(c2, "秒级冷启动、60FPS 干员硬解播放、七套官方视觉主题，以及免拆机 A/B 安全升级。",
                 qs_fbody(13), th->muted, cw - 28 * sc);
 
         lv_label_set_text(ctx->footer_lbl, "KEY2 下一页   |   KEY4 跳过向导");
@@ -531,9 +531,9 @@ static void render_page(qs_ctx_t *ctx)
         add_lbl(ctx->body, "04 // 主题与安全密钥", qs_ftitle(20), th->ink, cw);
 
         lv_obj_t *c1 = make_panel(th, ctx->body, cw, 14, 12, th->card, th->border, th->accent);
-        add_section_head(th, c1, UI_ICON_IMAGES, "六套官方视觉主题", th->accent, cw - 28 * sc);
+        add_section_head(th, c1, UI_ICON_IMAGES, "七套官方视觉主题", th->accent, cw - 28 * sc);
         add_lbl(c1,
-                "支持「莱茵生命 / 明日方舟 PRTS / 终末地 / 星穹铁道 / 绝区零 / 原神」六套官方主题，可在刷机定制或「设置 - 显示 - 主题」中免重启即时切换。",
+                "支持「莱茵生命 / 明日方舟 PRTS / 终末地 / 星穹铁道 / 绝区零 / 原神 / EVA · NERV」七套官方主题，可在刷机定制或「设置 - 显示 - 主题」中免重启即时切换。",
                 qs_fbody(13), th->ink, cw - 28 * sc);
 
         lv_obj_t *c2 = make_panel(th, ctx->body, cw, 14, 12, th->card, th->border, th->sec);
