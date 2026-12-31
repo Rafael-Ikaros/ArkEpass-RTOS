@@ -251,7 +251,7 @@ function Invoke-AutoUpdate {
         }
 
         # Refuse to overwrite if working tree has local uncommitted changes.
-        $statusRes = Invoke-NativeCommand -FilePath "git" -Arguments @("-C", $RepoDir, "status", "--porcelain", "--ignore-submodules=dirty")
+        $statusRes = Invoke-NativeCommand -FilePath "git" -Arguments @("-C", $RepoDir, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=dirty")
         if ($statusRes.ExitCode -ne 0) {
             Write-Log "git status failed: $($statusRes.Output)" "ERROR"
             $script:ExitCode = 1

@@ -129,7 +129,7 @@ if [[ ! -d "$MIRROR_DIR" ]]; then
   exit 1
 fi
 
-DIRTY_OUT="$(git -C "$REPO_DIR" status --porcelain --ignore-submodules=dirty)"
+DIRTY_OUT="$(git -C "$REPO_DIR" status --porcelain --untracked-files=no --ignore-submodules=dirty)"
 if [[ -n "$DIRTY_OUT" ]]; then
   log "Working tree in $REPO_DIR has uncommitted changes; refusing to overwrite and exiting safely." "WARN"
   exit 0

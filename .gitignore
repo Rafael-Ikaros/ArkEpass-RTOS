@@ -49,3 +49,8 @@ android/app/libs/*.jar
 *.keystore
 *.jks
 
+# Self-hosted mirror local secrets
+deploy/mirror/.env
+deploy/mirror/.env.*
+!deploy/mirror/.env.example
+!deploy/mirror/.env.*.example
