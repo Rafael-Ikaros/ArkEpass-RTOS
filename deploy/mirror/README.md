@@ -135,3 +135,38 @@ go test -v ./...
 CGO_ENABLED=0 go build ./cmd/arkepass-hub
 CGO_ENABLED=0 go build ./cmd/arkepass-asset-node
 ```
+
+---
+
+## 双机自动更新（定时守护脚本）
+
+`deploy/mirror/scripts/` 提供轻量化定时自更新守护脚本：仅当 `deploy/mirror/` 出现新提交时才自动编译并平滑切换服务，内置防重入锁、脏工作树保护、`/healthz` 健康检查、失败自动回滚与 2 MB 日志轮转（无 `deploy/mirror/` 改动时仅快进源码，不重启线上服务）。
+
+### B 机（Windows Server 2025 + NSSM）：注册每 15 分钟计划任务（`SYSTEM` 运行）
+
+以管理员身份打开 PowerShell，可先演练一次（`-DryRun`），确认无误后注册计划任务：
+
+```powershell
+# 手动演练（仅打印计划动作，不动服务）
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "F:\ArkEPass-AssetNode\src\ArkEpass-RTOS\deploy\mirror\scripts\auto-update-asset-node.ps1" -DryRun
+
+# 注册每 15 分钟自动运行的 Windows 计划任务（SYSTEM 账户）
+$action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument '-NoProfile -ExecutionPolicy Bypass -File "F:\ArkEPass-AssetNode\src\ArkEpass-RTOS\deploy\mirror\scripts\auto-update-asset-node.ps1"'
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 15) -RepetitionDuration ([TimeSpan]::MaxValue)
+$principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+Register-ScheduledTask -TaskName "ArkEPassAssetNode-AutoUpdate" -Action $action -Trigger $trigger -Principal $principal -Force
+```
+
+> 可通过 `-RepoDir`、`-BinPath`、`-ServiceName`、`-HealthUrl`、`-Branch`、`-LogFile`、`-Force` 按需覆盖默认参数。
+
+### A 机（Linux 1Panel VPS + Docker Compose）：注册每 15 分钟 `cron`
+
+```bash
+chmod +x /opt/arkepass/ArkEpass-RTOS/deploy/mirror/scripts/auto-update-hub.sh
+
+# 手动演练（仅打印计划动作，不动容器）
+/opt/arkepass/ArkEpass-RTOS/deploy/mirror/scripts/auto-update-hub.sh --dry-run
+
+# 写入 root crontab（每 15 分钟检查一次；若使用非默认 compose 文件可加 COMPOSE_FILE=...）
+(crontab -l 2>/dev/null | grep -v 'auto-update-hub.sh'; echo '*/15 * * * * REPO_DIR=/opt/arkepass/ArkEpass-RTOS HEALTH_URL=http://127.0.0.1:18080/healthz /opt/arkepass/ArkEpass-RTOS/deploy/mirror/scripts/auto-update-hub.sh >/dev/null 2>&1') | crontab -
+```
