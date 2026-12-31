@@ -1160,13 +1160,48 @@ select:focus {
   flex-direction: column;
   gap: var(--space-3);
   min-width: 0;
+  overflow: hidden;
+}
+
+.app-card img,
+.theme-card img {
+  max-width: 100%;
+  height: auto;
+  display: block;
 }
 
 .app-card-head,
-.op-card-head {
+.op-card-head,
+.app-top {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.app-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  flex: 1;
+}
+
+.app-name {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  min-width: 0;
+}
+
+.app-desc {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .app-icon,
@@ -1177,6 +1212,120 @@ select:focus {
   border: 1px solid var(--border);
   background: var(--surface);
   flex-shrink: 0;
+}
+
+/* Operator Store Card with Contained Portrait Cover */
+.op-card {
+  overflow: hidden;
+  padding: 0;
+  gap: 0;
+}
+
+.op-cover {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 9 / 10;
+  max-height: 220px;
+  overflow: hidden;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.op-cover::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 48%;
+  background: linear-gradient(to top, rgba(10, 13, 19, 0.72), rgba(10, 13, 19, 0));
+  pointer-events: none;
+}
+
+.op-cover img {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: cover;
+  object-position: center 20%;
+  display: block;
+}
+
+.op-cover-badges {
+  position: absolute;
+  left: var(--space-2);
+  right: var(--space-2);
+  bottom: var(--space-2);
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  pointer-events: none;
+  flex-wrap: wrap;
+}
+
+.op-cover-badges .badge {
+  background: rgba(15, 20, 29, 0.86);
+  color: #eef3fa;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.op-cover-badges .badge.info {
+  background: rgba(12, 34, 48, 0.88);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.65);
+}
+
+.op-body {
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  flex: 1;
+}
+
+.op-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  min-width: 0;
+}
+
+.op-title > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.op-title > .card-sub {
+  flex-shrink: 0;
+}
+
+.op-sub {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.op-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding-top: var(--space-1);
 }
 
 .local-ops-list,
@@ -1240,6 +1389,7 @@ select:focus {
   gap: var(--space-3);
   position: relative;
   min-width: 0;
+  overflow: hidden;
 }
 
 .theme-card.active {
@@ -2341,6 +2491,10 @@ select:focus {
   .ops-grid,
   .theme-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .op-cover {
+    max-height: calc(var(--space-9) * 4 + var(--space-5));
   }
 
   .ctrl-box .row {

@@ -1,0 +1,517 @@
+name: Build ArkEPass Studio Desktop (Win64)
+
+on:
+  workflow_run:
+    workflows: ["Build ArkEPass FreeRTOS Firmware"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional existing GitHub Release tag (default: auto-extract from CHANGELOG.md, e.g. v1.5.1)"
+        type: string
+        required: false
+        default: ""
+      studio_ref:
+        description: "Branch, tag, or commit of Rafael-Ikaros/neo-assetmake-next"
+        type: string
+        required: false
+        default: "master"
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: build-studio-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-studio:
+    name: Build ArkEPass Studio Desktop (Win64)
+    runs-on: windows-latest
+    timeout-minutes: 75
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event != 'pull_request')
+    env:
+      MEDIA_TOOLS_ARCHIVE: media-tools-r79-v1.zip
+      MEDIA_TOOLS_MANIFEST: resources/packaging/media-tools-r79-v1.json
+      MEDIA_TOOLS_URL: ${{ vars.MEDIA_TOOLS_R79_URL || 'https://github.com/Rafael-Ikaros/neo-assetmake-next/releases/download/media-tools-r79-v1/media-tools-r79-v1.zip' }}
+      MEDIA_TOOLS_SHA256: ${{ vars.MEDIA_TOOLS_R79_SHA256 || '50f86a516fbfc97812e2c6ea500ba1a06937d4cda5e2bc211c071309a6ce7dd4' }}
+      RAVU_BUNDLE_ARCHIVE: .cache/ravu-native-download/assetmaker-ravu.zip
+      RAVU_BUNDLE_URL: ${{ vars.RAVU_BUNDLE_URL || 'https://github.com/Rafael-Ikaros/neo-assetmake-next/releases/download/media-tools-r79-v1/assetmaker-ravu-shared-01.zip' }}
+      RAVU_BUNDLE_SHA256: ${{ vars.RAVU_BUNDLE_SHA256 || '1e49e5cc4bc2904987b90b59fdcb7223838ae754fe338e860948a6fafcff2438' }}
+
+    steps:
+      - name: Checkout ArkEpass-RTOS
+        uses: actions/checkout@v4
+        with:
+          path: rtos
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
+          fetch-depth: 1
+
+      - name: Checkout Rafael-Ikaros/neo-assetmake-next
+        uses: actions/checkout@v4
+        with:
+          repository: Rafael-Ikaros/neo-assetmake-next
+          ref: ${{ inputs.studio_ref || 'master' }}
+          path: studio
+          submodules: false
+          fetch-depth: 1
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve release version & metadata
+        id: ver
+        shell: pwsh
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          WORKFLOW_RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          $releaseTag = $env:INPUT_RELEASE_TAG.Trim()
+          if ([string]::IsNullOrWhiteSpace($releaseTag)) {
+            $tagArgs = @("rtos/tools/extract_changelog.py", "--changelog", "rtos/CHANGELOG.md")
+            if ($env:GITHUB_EVENT_NAME -eq "workflow_run" -and $env:WORKFLOW_RUN_HEAD_BRANCH -like "v*") {
+              $tagArgs += @("--tag", $env:WORKFLOW_RUN_HEAD_BRANCH)
+            }
+            $jsonOut = & python @tagArgs
+            if ($LASTEXITCODE -ne 0) {
+              throw "Failed to extract version from rtos/CHANGELOG.md"
+            }
+            $parsed = $jsonOut | ConvertFrom-Json
+            $releaseTag = [string]$parsed.tag
+          }
+          if (-not $releaseTag.StartsWith("v")) {
+            $releaseTag = "v$releaseTag"
+          }
+          $verName = $releaseTag.TrimStart("v")
+          $shortSha = (git -C rtos rev-parse --short=7 HEAD).Trim()
+          $buildDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd")
+
+          "release_tag=$releaseTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "ver_name=$verName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "short_sha=$shortSha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "build_date=$buildDate" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Resolved RELEASE_TAG=$releaseTag VER_NAME=$verName SHORT_SHA=$shortSha BUILD_DATE=$buildDate"
+
+      - name: Setup Node 22 for Vue 3 frontend
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: rtos/tools/flasher_gui/frontend/package-lock.json
+
+      - name: Setup Go 1.24
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: true
+          cache-dependency-path: rtos/tools/flasher_gui/go.sum
+
+      - name: Build Vue 3 single-file WebUI frontend
+        working-directory: rtos/tools/flasher_gui/frontend
+        shell: pwsh
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build Go Sidecar & stage xfel/Zadig into studio/bin
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.ver.outputs.release_tag }}
+          SHORT_SHA: ${{ steps.ver.outputs.short_sha }}
+          BUILD_DATE: ${{ steps.ver.outputs.build_date }}
+        run: |
+          $workspace = (Get-Location).Path
+          $studioBin = Join-Path $workspace "studio\bin"
+          $studioDrivers = Join-Path $studioBin "Drivers"
+          New-Item -ItemType Directory -Path $studioBin, $studioDrivers -Force | Out-Null
+
+          Push-Location (Join-Path $workspace "rtos\tools\flasher_gui")
+          try {
+            $env:GOOS = "windows"
+            $env:GOARCH = "amd64"
+            $env:CGO_ENABLED = "0"
+            $sidecarOut = Join-Path $studioBin "arkepass-sidecar.exe"
+            $ldflags = "-s -w -X main.AppVersion=$($env:RELEASE_TAG) -X main.AppCommit=$($env:SHORT_SHA) -X main.AppBuildDate=$($env:BUILD_DATE)"
+            & go build -ldflags=$ldflags -o $sidecarOut .
+            if ($LASTEXITCODE -ne 0) {
+              throw "go build arkepass-sidecar.exe failed with exit code $LASTEXITCODE"
+            }
+          } finally {
+            Pop-Location
+          }
+
+          $xfelTmp = Join-Path $env:RUNNER_TEMP "xfel-win-$([guid]::NewGuid())"
+          $xfelArchive = Join-Path $xfelTmp "xfel.7z"
+          $xfelExtract = Join-Path $xfelTmp "extracted"
+          New-Item -ItemType Directory -Path $xfelExtract -Force | Out-Null
+          Invoke-WebRequest `
+            -Uri "https://github.com/xboot/xfel/releases/download/v1.4.0/xfel-windows-v1.4.0.7z" `
+            -OutFile $xfelArchive `
+            -MaximumRetryCount 3
+          & 7z x -y "-o$xfelExtract" $xfelArchive
+          if ($LASTEXITCODE -ne 0) {
+            throw "7z extraction of xfel-windows-v1.4.0.7z failed"
+          }
+
+          $xfelExe = Get-ChildItem -Path $xfelExtract -Recurse -File -Filter "xfel.exe" | Select-Object -First 1
+          $libusbDll = Get-ChildItem -Path $xfelExtract -Recurse -File -Filter "libusb-1.0.dll" | Select-Object -First 1
+          if (-not $xfelExe -or -not $libusbDll) {
+            throw "Missing xfel.exe or libusb-1.0.dll inside xfel-windows-v1.4.0.7z"
+          }
+          Copy-Item -LiteralPath $xfelExe.FullName -Destination (Join-Path $studioBin "xfel.exe") -Force
+          Copy-Item -LiteralPath $libusbDll.FullName -Destination (Join-Path $studioBin "libusb-1.0.dll") -Force
+
+          $zadigFiles = @(Get-ChildItem -Path $xfelExtract -Recurse -File -Filter "zadig*.exe")
+          foreach ($zf in $zadigFiles) {
+            Copy-Item -LiteralPath $zf.FullName -Destination (Join-Path $studioDrivers $zf.Name) -Force
+          }
+          $zadigPng = Get-ChildItem -Path $xfelExtract -Recurse -File -Filter "zadig.png" | Select-Object -First 1
+          if ($zadigPng) {
+            Copy-Item -LiteralPath $zadigPng.FullName -Destination (Join-Path $studioDrivers "zadig.png") -Force
+          }
+
+          foreach ($req in @("arkepass-sidecar.exe", "xfel.exe", "libusb-1.0.dll")) {
+            $p = Join-Path $studioBin $req
+            if (-not (Test-Path -LiteralPath $p -PathType Leaf)) {
+              throw "Required studio/bin binary missing: $p"
+            }
+          }
+          Get-ChildItem -Path $studioBin -Recurse -File | Select-Object FullName, Length
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "studio/simulator -> target"
+
+      - name: Build Rust simulator
+        working-directory: studio/simulator
+        shell: pwsh
+        run: |
+          cargo build --release --locked
+          if (-not (Test-Path -LiteralPath "target\release\arknights_pass_simulator.exe" -PathType Leaf)) {
+            throw "Rust simulator binary missing after cargo build --release --locked"
+          }
+
+      - name: Install uv 0.10.10
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.10.10"
+          enable-cache: true
+          cache-dependency-glob: |
+            studio/pyproject.toml
+            studio/uv.lock
+
+      - name: Sync Studio Python dependencies
+        working-directory: studio
+        shell: pwsh
+        run: |
+          uv sync --locked
+
+      - name: Cache R79 media tools archive
+        uses: actions/cache@v4
+        id: cache-media-tools
+        with:
+          path: studio/media-tools-r79-v1.zip
+          key: media-tools-r79-v1-${{ hashFiles('studio/resources/packaging/media-tools-r79-v1.json') }}-${{ env.MEDIA_TOOLS_SHA256 }}
+
+      - name: Download R79 media tools on cache miss
+        if: steps.cache-media-tools.outputs.cache-hit != 'true'
+        working-directory: studio
+        shell: pwsh
+        run: |
+          Write-Host "Downloading R79 media tools from $($env:MEDIA_TOOLS_URL)..."
+          Invoke-WebRequest `
+            -Uri $env:MEDIA_TOOLS_URL `
+            -OutFile $env:MEDIA_TOOLS_ARCHIVE `
+            -MaximumRetryCount 3
+          $sizeMb = (Get-Item -LiteralPath $env:MEDIA_TOOLS_ARCHIVE).Length / 1MB
+          Write-Host "Downloaded $($env:MEDIA_TOOLS_ARCHIVE): $($sizeMb.ToString('F2')) MB"
+
+      - name: Verify & extract R79 media tools into studio/
+        working-directory: studio
+        shell: pwsh
+        run: |
+          if (-not (Test-Path -LiteralPath $env:MEDIA_TOOLS_ARCHIVE -PathType Leaf)) {
+            throw "Media tools archive not found: $($env:MEDIA_TOOLS_ARCHIVE)"
+          }
+          uv run --no-sync python media_distribution.py verify-archive `
+            --archive $env:MEDIA_TOOLS_ARCHIVE `
+            --manifest $env:MEDIA_TOOLS_MANIFEST `
+            --sha256 $env:MEDIA_TOOLS_SHA256
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          uv run --no-sync python media_distribution.py extract-archive `
+            --archive $env:MEDIA_TOOLS_ARCHIVE `
+            --app-dir . `
+            --manifest $env:MEDIA_TOOLS_MANIFEST `
+            --sha256 $env:MEDIA_TOOLS_SHA256
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Cache approved RAVU ZIP
+        uses: actions/cache@v4
+        id: cache-ravu-bundle
+        with:
+          path: studio/.cache/ravu-native-download/assetmaker-ravu.zip
+          key: ravu-native-${{ hashFiles('studio/resources/packaging/vs-ravu.json') }}-${{ env.RAVU_BUNDLE_SHA256 }}
+
+      - name: Download approved RAVU ZIP on cache miss
+        if: steps.cache-ravu-bundle.outputs.cache-hit != 'true'
+        working-directory: studio
+        shell: pwsh
+        run: |
+          $directory = Split-Path -Parent $env:RAVU_BUNDLE_ARCHIVE
+          New-Item -ItemType Directory -Path $directory -Force | Out-Null
+          Invoke-WebRequest -Uri $env:RAVU_BUNDLE_URL -OutFile $env:RAVU_BUNDLE_ARCHIVE -MaximumRetryCount 3
+
+      - name: Verify ZIP and install locked RAVU bundle
+        working-directory: studio
+        shell: pwsh
+        run: |
+          if (-not (Test-Path -LiteralPath $env:RAVU_BUNDLE_ARCHIVE -PathType Leaf)) {
+            throw "RAVU bundle archive not found: $($env:RAVU_BUNDLE_ARCHIVE)"
+          }
+          uv run --no-sync python -I native/assetmaker_placebo/bundle_archive.py install `
+            --archive $env:RAVU_BUNDLE_ARCHIVE `
+            --sha256 $env:RAVU_BUNDLE_SHA256 `
+            --app-dir .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Sync version into Studio build files & install Inno Setup
+        working-directory: studio
+        shell: pwsh
+        env:
+          VER_NAME: ${{ steps.ver.outputs.ver_name }}
+        run: |
+          $version = $env:VER_NAME
+          Write-Host "Syncing Studio version to $version"
+
+          $installerIss = Get-Content -LiteralPath "installer.iss" -Raw -Encoding utf8
+          $installerIss = $installerIss -replace '#define MyAppVersion "[^"]+"', "#define MyAppVersion `"$version`""
+          Set-Content -LiteralPath "installer.iss" -Value $installerIss -NoNewline -Encoding utf8
+
+          $constantsPy = Get-Content -LiteralPath "config/constants.py" -Raw -Encoding utf8
+          $constantsPy = $constantsPy -replace 'APP_VERSION = "[^"]+"', "APP_VERSION = `"$version`""
+          Set-Content -LiteralPath "config/constants.py" -Value $constantsPy -NoNewline -Encoding utf8
+
+          $pyprojectToml = Get-Content -LiteralPath "pyproject.toml" -Raw -Encoding utf8
+          $pyprojectToml = $pyprojectToml -replace '(?m)^version = "[^"]+"', "version = `"$version`""
+          Set-Content -LiteralPath "pyproject.toml" -Value $pyprojectToml -NoNewline -Encoding utf8
+
+          choco install innosetup -y
+
+      - name: Build ArkEPass Studio (cx_Freeze + Portable ZIP + Inno Setup)
+        working-directory: studio
+        shell: pwsh
+        env:
+          PYTHONWARNINGS: "ignore::SyntaxWarning"
+        run: |
+          uv run --no-sync python build.py --skip-flasher
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Configure software Vulkan for runtime tests
+        shell: pwsh
+        run: |
+          $roots = @(
+            (Join-Path $env:ProgramFiles 'Google\Chrome\Application'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application')
+          )
+          $icd = foreach ($root in $roots) {
+            Get-ChildItem -Path (Join-Path $root '*\vk_swiftshader_icd.json') -File -ErrorAction SilentlyContinue |
+              Where-Object {
+                Test-Path -LiteralPath (Join-Path $_.DirectoryName 'vk_swiftshader.dll') -PathType Leaf
+              }
+          }
+          $icd = $icd | Sort-Object { [version]$_.Directory.Name } -Descending | Select-Object -First 1
+          if (-not $icd) {
+            throw 'The Windows runner does not have a Chrome or Edge SwiftShader Vulkan driver.'
+          }
+
+          # Native VSPipe loader rejects relative library_path in browser SwiftShader manifests.
+          $driver = Get-Content -LiteralPath $icd.FullName -Raw | ConvertFrom-Json
+          $driver.ICD.library_path = Join-Path $icd.DirectoryName 'vk_swiftshader.dll'
+          # Hosted Windows jobs run as administrators, so Vulkan ignores VK_DRIVER_FILES.
+          $icdRoot = Join-Path $env:ProgramFiles 'AssetMakerCI'
+          New-Item -Path $icdRoot -ItemType Directory -Force | Out-Null
+          $manifest = Join-Path $icdRoot 'assetmaker-swiftshader-icd.json'
+          $driver | ConvertTo-Json -Depth 4 -Compress | Set-Content -LiteralPath $manifest -Encoding utf8NoBOM
+
+          $registry = 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers'
+          if (-not (Test-Path -LiteralPath $registry)) {
+            New-Item -Path $registry -Force | Out-Null
+          }
+          New-ItemProperty -LiteralPath $registry -Name $manifest -PropertyType DWord -Value 0 -Force | Out-Null
+          "VK_LOADER_DEBUG=error" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Using runner SwiftShader from $($icd.DirectoryName)"
+
+      - name: Verify frozen Studio binaries & run smoke test
+        shell: pwsh
+        run: |
+          $required = @(
+            "studio/ArknightsPassMaker/bin/arkepass-sidecar.exe",
+            "studio/ArknightsPassMaker/bin/xfel.exe",
+            "studio/ArknightsPassMaker/bin/libusb-1.0.dll",
+            "studio/ArknightsPassMaker/vs_worker.exe",
+            "studio/ArknightsPassMaker/ArknightsPassMaker.exe"
+          )
+          foreach ($f in $required) {
+            if (-not (Test-Path -LiteralPath $f -PathType Leaf)) {
+              throw "Required frozen Studio artifact missing: $f"
+            }
+          }
+
+          $report = Join-Path $env:RUNNER_TEMP "studio-smoke-report.json"
+          $smokeCwd = Join-Path $env:RUNNER_TEMP "studio-smoke-cwd"
+          New-Item -ItemType Directory -Path $smokeCwd -Force | Out-Null
+          $exe = (Resolve-Path -LiteralPath "studio/ArknightsPassMaker/ArknightsPassMaker.exe").Path
+
+          $psi = [System.Diagnostics.ProcessStartInfo]::new()
+          $psi.FileName = $exe
+          $psi.WorkingDirectory = $smokeCwd
+          $psi.UseShellExecute = $false
+          $psi.ArgumentList.Add("--smoke-test")
+          $psi.ArgumentList.Add("--report")
+          $psi.ArgumentList.Add($report)
+
+          $proc = [System.Diagnostics.Process]::Start($psi)
+          if (-not $proc.WaitForExit(240000)) {
+            taskkill /PID $proc.Id /T /F
+            if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report }
+            throw "ArknightsPassMaker.exe --smoke-test exceeded 240s timeout"
+          }
+          if (-not (Test-Path -LiteralPath $report -PathType Leaf)) {
+            throw "Smoke test did not produce report at $report (exit=$($proc.ExitCode))"
+          }
+          Get-Content -LiteralPath $report
+          $res = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+          if ($proc.ExitCode -ne 0 -or $res.success -ne $true) {
+            throw "Studio smoke test failed (exit=$($proc.ExitCode), success=$($res.success))"
+          }
+          Write-Host "Studio frozen binary check & --smoke-test PASSED."
+
+      - name: Stage canonical Studio release deliverables
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.ver.outputs.release_tag }}
+        run: |
+          New-Item -ItemType Directory -Path "dist-studio" -Force | Out-Null
+          $setupExe = @(Get-ChildItem -Path "studio/dist" -Filter "*_Setup.exe" -File)
+          $portableZip = @(Get-ChildItem -Path "studio/dist" -Filter "*-windows-portable.zip" -File)
+          if ($setupExe.Count -ne 1) {
+            throw "Expected exactly 1 *_Setup.exe in studio/dist, found $($setupExe.Count)"
+          }
+          if ($portableZip.Count -ne 1) {
+            throw "Expected exactly 1 *-windows-portable.zip in studio/dist, found $($portableZip.Count)"
+          }
+          $dstSetup = "dist-studio/ArkEPass-Studio-Win64-$($env:RELEASE_TAG)-Setup.exe"
+          $dstPortable = "dist-studio/ArkEPass-Studio-Win64-$($env:RELEASE_TAG)-Portable.zip"
+          Copy-Item -LiteralPath $setupExe[0].FullName -Destination $dstSetup -Force
+          Copy-Item -LiteralPath $portableZip[0].FullName -Destination $dstPortable -Force
+          Get-ChildItem -Path "dist-studio" -File | Select-Object Name, Length
+
+      - name: Upload Studio build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: arkepass-studio-win64-${{ steps.ver.outputs.release_tag }}
+          path: |
+            dist-studio/ArkEPass-Studio-Win64-*-Setup.exe
+            dist-studio/ArkEPass-Studio-Win64-*-Portable.zip
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Attach Studio installers & merged SHA256SUMS to GitHub Release
+        if: steps.ver.outputs.release_tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.ver.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "::warning::GitHub Release ${RELEASE_TAG} does not exist yet; skipping release upload."
+            exit 0
+          fi
+
+          SETUP_ASSET="dist-studio/ArkEPass-Studio-Win64-${RELEASE_TAG}-Setup.exe"
+          PORTABLE_ASSET="dist-studio/ArkEPass-Studio-Win64-${RELEASE_TAG}-Portable.zip"
+
+          gh release download "${RELEASE_TAG}" -p "SHA256SUMS" -D dist-studio --clobber || true
+
+          python - <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
+
+          rel_tag = os.environ["RELEASE_TAG"]
+          dist_dir = Path("dist-studio")
+          targets = [
+              f"ArkEPass-Studio-Win64-{rel_tag}-Setup.exe",
+              f"ArkEPass-Studio-Win64-{rel_tag}-Portable.zip",
+          ]
+
+          def sha256_file(p: Path) -> str:
+              h = hashlib.sha256()
+              with p.open("rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest().lower()
+
+          sums_path = dist_dir / "SHA256SUMS"
+          kept_lines = []
+          if sums_path.is_file():
+              for raw in sums_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                  line = raw.strip()
+                  if not line:
+                      continue
+                  parts = line.split(None, 1)
+                  name = parts[1].lstrip("*").strip() if len(parts) == 2 else ""
+                  if name in targets or name.startswith("ArkEPass-Studio-Win64-"):
+                      continue
+                  kept_lines.append(line)
+
+          for name in targets:
+              digest = sha256_file(dist_dir / name)
+              kept_lines.append(f"{digest}  {name}")
+
+          sums_path.write_text("\n".join(kept_lines) + "\n", encoding="utf-8", newline="\n")
+          print(sums_path.read_text(encoding="utf-8"))
+          PY
+
+          gh release upload "${RELEASE_TAG}" \
+            "${SETUP_ASSET}" \
+            "${PORTABLE_ASSET}" \
+            dist-studio/SHA256SUMS \
+            --clobber
+
+      - name: Notify self-hosted mirror hub (HMAC-SHA256 webhook)
+        if: steps.ver.outputs.release_tag != ''
+        continue-on-error: true
+        shell: bash
+        env:
+          MIRROR_WEBHOOK_URL: ${{ secrets.MIRROR_WEBHOOK_URL }}
+          MIRROR_WEBHOOK_SECRET: ${{ secrets.MIRROR_WEBHOOK_SECRET }}
+          WEBHOOK_EVENT: firmware
+          REL_TAG: ${{ steps.ver.outputs.release_tag }}
+        run: |
+          if [[ -z "${MIRROR_WEBHOOK_URL}" || -z "${MIRROR_WEBHOOK_SECRET}" ]]; then
+            echo "Mirror webhook secrets not configured; skipping notification."
+            exit 0
+          fi
+          TS="$(date -u +%s)"
+          BODY="$(python -c 'import json, os; print(json.dumps({"event": os.environ["WEBHOOK_EVENT"], "tag": os.environ.get("REL_TAG", ""), "source": "build-studio", "repo": os.environ.get("GITHUB_REPOSITORY", ""), "sha": os.environ.get("GITHUB_SHA", "")}, separators=(",", ":")))')"
+          SIG="$(python -c 'import hashlib, hmac, os, sys; msg = (sys.argv[1] + "." + sys.argv[2]).encode("utf-8"); print(hmac.new(os.environ["MIRROR_WEBHOOK_SECRET"].encode("utf-8"), msg, hashlib.sha256).hexdigest())' "${TS}" "${BODY}")"
+          curl -fsS --max-time 15 -X POST "${MIRROR_WEBHOOK_URL}" \
+            -H "Content-Type: application/json" \
+            -H "X-ArkEPass-Timestamp: ${TS}" \
+            -H "X-ArkEPass-Signature-256: sha256=${SIG}" \
+            -d "${BODY}"
+          echo "Mirror hub webhook notified (event=${WEBHOOK_EVENT}, tag=${REL_TAG}, ts=${TS})."

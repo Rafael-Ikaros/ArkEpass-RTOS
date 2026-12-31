@@ -313,6 +313,7 @@ jobs:
             echo ""
             echo "### 发布产物说明（极简 4 主文件 + 清单）"
             echo "#### 1. 客户端软件（推荐优先下载 · 内置软件自更新与固件按需下载）"
+            echo "- **Windows 完整版 ArkEPass Studio（内置素材工坊 + RIFE DLC 支持）**：\`ArkEPass-Studio-Win64-${REL_TAG}-Setup.exe\`（安装版）/ \`ArkEPass-Studio-Win64-${REL_TAG}-Portable.zip\`（绿色免安装版；由 Studio 流水线自动构建附加）"
             echo "- **Windows 轻量桌面版**：\`ArkEPass-Desktop-Win64-${REL_TAG}.zip\`（含 \`ArkEPass-Flasher.exe\` + \`xfel.exe\` + \`libusb-1.0.dll\` + \`Drivers/zadig\`；不含大体积固件，内置「更新中心」、应用商店、干员素材库与全通路免 FEL OTA）"
             echo "- **Linux 轻量桌面版（amd64，纯 Go 免 CGO）**：\`ArkEPass-Desktop-Linux-amd64-${REL_TAG}.tar.gz\`（含 \`arkepass-toolbox\` + \`99-arkepass.rules\` + \`install-udev.sh\`；原生支持 USB EPM 管理与 USB FEL 极速线刷）"
             echo "- **Linux 轻量桌面版（arm64，纯 Go 免 CGO）**：\`ArkEPass-Desktop-Linux-arm64-${REL_TAG}.tar.gz\`（含 \`arkepass-toolbox\` + \`99-arkepass.rules\` + \`install-udev.sh\`；**兼容性声明：仅在 Jetson AGX Xavier (Ubuntu 20.04) 实测通过，不代表其他高低版本 ARM Linux 可用**）"
@@ -376,11 +377,13 @@ jobs:
           fi
 
           # Canonical main deliverables + 2 verification/update manifests for this release tag.
-          # Keep ArkEPass-Android-${REL_TAG}.apk if present (managed & updated by android-companion.yml).
+          # Keep Android APK (android-companion.yml) and ArkEPass Studio Win64 installers (build-studio.yml) if present.
           KEEP_LIST=(
             "ArkEPass-Desktop-Win64-${REL_TAG}.zip"
             "ArkEPass-Desktop-Linux-amd64-${REL_TAG}.tar.gz"
             "ArkEPass-Desktop-Linux-arm64-${REL_TAG}.tar.gz"
+            "ArkEPass-Studio-Win64-${REL_TAG}-Setup.exe"
+            "ArkEPass-Studio-Win64-${REL_TAG}-Portable.zip"
             "ArkEPass-RTOS-Firmware-Standard-${REL_TAG}.zip"
             "ArkEPass-RTOS-Firmware-Lite-${REL_TAG}.zip"
             "ArkEPass-Themes-${REL_TAG}.zip"
