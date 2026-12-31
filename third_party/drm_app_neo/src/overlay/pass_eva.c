@@ -1,16 +1,20 @@
 #include "overlay/pass_theme.h"
 #include <lvgl/lvgl.h>
+#include <stdio.h>
 #include <stdlib.h>
 
-#define EVA_AMBER      0xffff7a00u
-#define EVA_VOID       0xff0a0b0eu
-#define EVA_PANEL      0xff14161du
-#define EVA_CRIMSON    0xffe5192du
-#define EVA_GREEN      0xff4af626u
-#define EVA_DIM_GREEN  0xff1a5a12u
-#define EVA_WHITE      0xfff4efe6u
-#define EVA_GRID       0xff5a4836u
-#define EVA_DARK_AMBER 0xff7a3a00u
+#define EVA_AMBER      0xffff9818u
+#define EVA_VOID       0xff050608u
+#define EVA_PANEL      0xff0d1016u
+#define EVA_CRIMSON    0xffe81928u
+#define EVA_CYAN       0xff3be8ffu
+#define EVA_GREEN      0xff8ee845u
+#define EVA_DIM_GREEN  0xff1a4814u
+#define EVA_WHITE      0xffeef5fcu
+#define EVA_GRID       0xff333d4eu
+#define EVA_DARK_AMBER 0xff7a4408u
+#define EVA_GHOST_RED  0xff2a0a08u
+#define EVA_GHOST_GRN  0xff0e2a0cu
 
 static int eva_sine(int angle, int amplitude)
 {
@@ -74,37 +78,145 @@ static void eva_corner_brackets(fbdraw_fb_t *fb, int x, int y, int w, int h,
     theme_box(fb, x + w - thick, y + h - arm, thick, arm, color);
 }
 
-/* Draw the iconic MAGI 3-core triad module (M1 / B2 / C3) when no custom logo is supplied. */
+/* Pure-integer 7-segment LED renderer with unlit dark ghost '8' segments.
+ * Bits: a(0)=top, b(1)=top-right, c(2)=bot-right, d(3)=bot, e(4)=bot-left, f(5)=top-left, g(6)=mid. */
+static uint8_t eva_7seg_mask(char ch)
+{
+    switch (ch) {
+    case '0': return 0x3Fu;
+    case '1': return 0x06u;
+    case '2': return 0x5Bu;
+    case '3': return 0x4Fu;
+    case '4': return 0x66u;
+    case '5': return 0x6Du;
+    case '6': return 0x7Du;
+    case '7': return 0x07u;
+    case '8': return 0x7Fu;
+    case '9': return 0x6Fu;
+    case '-': return 0x40u;
+    default:  return 0x00u;
+    }
+}
+
+static void eva_draw_7seg_digit(fbdraw_fb_t *fb, int x, int y, int w, int h, int t,
+                                char ch, uint32_t fg, uint32_t ghost)
+{
+    if (w < 4 || h < 7 || t < 1) return;
+    int mid = y + (h - t) / 2;
+    int hw = w - 2 * t;
+    if (hw < 2) hw = 2;
+    int vh_top = mid - (y + t);
+    int vh_bot = (y + h - t) - (mid + t);
+    if (vh_top < 1) vh_top = 1;
+    if (vh_bot < 1) vh_bot = 1;
+
+    uint8_t lit = eva_7seg_mask(ch);
+    /* Pass 0 draws dark unlit ghost '8'; pass 1 lights active segments. */
+    for (int pass = 0; pass < 2; ++pass) {
+        uint8_t mask = (pass == 0) ? 0x7Fu : lit;
+        uint32_t col = (pass == 0) ? ghost : fg;
+        if (!mask || !col) continue;
+        if (mask & 0x01u) theme_box(fb, x + t, y, hw, t, col);                   /* a */
+        if (mask & 0x02u) theme_box(fb, x + w - t, y + t, t, vh_top, col);       /* b */
+        if (mask & 0x04u) theme_box(fb, x + w - t, mid + t, t, vh_bot, col);     /* c */
+        if (mask & 0x08u) theme_box(fb, x + t, y + h - t, hw, t, col);           /* d */
+        if (mask & 0x10u) theme_box(fb, x, mid + t, t, vh_bot, col);             /* e */
+        if (mask & 0x20u) theme_box(fb, x, y + t, t, vh_top, col);               /* f */
+        if (mask & 0x40u) theme_box(fb, x + t, mid, hw, t, col);                 /* g */
+    }
+}
+
+static void eva_draw_7seg_str(fbdraw_fb_t *fb, int x, int y, int dw, int dh, int thick,
+                              int gap, const char *s, uint32_t fg, uint32_t ghost)
+{
+    if (!s) return;
+    int cx = x;
+    int dot_s = thick > 1 ? thick : 2;
+    for (const char *p = s; *p; ++p) {
+        char ch = *p;
+        if ((ch >= '0' && ch <= '9') || ch == '-') {
+            eva_draw_7seg_digit(fb, cx, y, dw, dh, thick, ch, fg, ghost);
+            cx += dw + gap;
+        } else if (ch == ':') {
+            int dy1 = y + dh / 3 - dot_s / 2;
+            int dy2 = y + (dh * 2) / 3 - dot_s / 2;
+            theme_box(fb, cx + 1, dy1, dot_s, dot_s, fg);
+            theme_box(fb, cx + 1, dy2, dot_s, dot_s, fg);
+            cx += dot_s + 2 + gap;
+        } else if (ch == '.') {
+            theme_box(fb, cx, y + dh - dot_s, dot_s, dot_s, fg);
+            cx += dot_s + gap;
+        } else if (ch == '%') {
+            int pw = dw > 7 ? 7 : dw;
+            theme_box(fb, cx, y + 1, 2, 2, fg);
+            theme_box(fb, cx + pw - 2, y + dh - 3, 2, 2, fg);
+            theme_line(fb, cx + pw - 1, y + 1, cx + 1, y + dh - 2, 1, fg);
+            cx += pw + gap;
+        } else {
+            cx += dw / 2 + gap;
+        }
+    }
+}
+
+/* Top HUD recessed activity-limit / telemetry 7-segment LED bezel (120 x 23). */
+static void eva_top_timer_bezel(fbdraw_fb_t *fb, int x, int y, int t_ms, uint32_t tint)
+{
+    theme_box(fb, x, y, 118, 23, EVA_VOID);
+    eva_frame_rect(fb, x, y, 118, 23, 1, EVA_DARK_AMBER);
+    theme_box(fb, x + 2, y + 2, 2, 19, EVA_CRIMSON);
+    theme_text(fb, x + 6, y + 6, 22, 9, "LMT", tint, THEME_LEFT);
+
+    int elapsed_cs = (t_ms > 0) ? ((t_ms / 10) % 30000) : 0;
+    int rem = 29999 - elapsed_cs;
+    int mm = rem / 6000;
+    int ss = (rem / 100) % 60;
+    int cs = rem % 100;
+    char buf[12];
+    snprintf(buf, sizeof(buf), "%02d:%02d:%02d", mm, ss, cs);
+
+    /* 6*9 + 2*4 + 7*2 = 76 px, comfortably fits inside [x+30 .. x+114] */
+    uint32_t led_col = (tint == EVA_AMBER) ? EVA_AMBER : tint;
+    if ((t_ms / 500) % 6 == 5) led_col = EVA_CRIMSON;
+    eva_draw_7seg_str(fb, x + 32, y + 4, 9, 15, 2, 2, buf, led_col, EVA_GHOST_RED);
+}
+
+/* Draw Direction-A solid high-contrast interlocking MAGI 3-core triad (B2 / M1 / C3). */
 static void eva_magi_triad(fbdraw_fb_t *fb, int x, int y, uint32_t tint)
 {
     theme_box(fb, x, y, 108, 40, EVA_VOID);
     eva_frame_rect(fb, x, y, 108, 40, 1, EVA_GRID);
     eva_corner_brackets(fb, x, y, 108, 40, 6, 1, tint);
 
-    /* Inter-core bus traces */
-    theme_box(fb, x + 53, y + 19, 2, 10, EVA_DARK_AMBER);
-    theme_box(fb, x + 28, y + 25, 52, 1, EVA_DARK_AMBER);
+    /* Inter-core glowing bus traces behind central hub */
+    theme_box(fb, x + 53, y + 17, 2, 12, EVA_CYAN);
+    theme_box(fb, x + 36, y + 24, 36, 1, tint);
 
-    /* Top center core: B2 (BALTHASAR-2) */
-    theme_box(fb, x + 36, y + 4, 36, 15, EVA_PANEL);
-    eva_frame_rect(fb, x + 36, y + 4, 36, 15, 1, tint);
-    theme_box(fb, x + 38, y + 6, 3, 11, EVA_GREEN);
-    theme_text(fb, x + 42, y + 5, 28, 11, "B2", EVA_WHITE, THEME_CENTER);
+    /* Top center core: B2 (solid electric-cyan chamfered block + inverted black label) */
+    theme_box(fb, x + 28, y + 3, 52, 15, EVA_CYAN);
+    theme_box(fb, x + 28, y + 3, 3, 3, EVA_VOID);
+    theme_box(fb, x + 77, y + 3, 3, 3, EVA_VOID);
+    theme_box(fb, x + 28, y + 15, 3, 3, EVA_VOID);
+    theme_box(fb, x + 77, y + 15, 3, 3, EVA_VOID);
+    theme_text(fb, x + 32, y + 4, 44, 12, "B2", EVA_VOID, THEME_CENTER);
 
-    /* Bottom-left core: M1 (MELCHIOR-1) */
-    theme_box(fb, x + 6, y + 22, 42, 14, EVA_PANEL);
-    eva_frame_rect(fb, x + 6, y + 22, 42, 14, 1, tint);
-    theme_box(fb, x + 8, y + 24, 3, 10, tint);
-    theme_text(fb, x + 12, y + 23, 34, 11, "M1", EVA_WHITE, THEME_CENTER);
+    /* Bottom-left core: M1 (solid luminous amber chamfered block + inverted black label) */
+    theme_box(fb, x + 5, y + 21, 46, 16, tint);
+    theme_box(fb, x + 47, y + 21, 4, 4, EVA_VOID);
+    theme_box(fb, x + 5, y + 34, 3, 3, EVA_VOID);
+    theme_text(fb, x + 8, y + 22, 38, 12, "M1", eva_ink_on(tint), THEME_CENTER);
 
-    /* Bottom-right core: C3 (CASPER-3) */
-    theme_box(fb, x + 60, y + 22, 42, 14, EVA_PANEL);
-    eva_frame_rect(fb, x + 60, y + 22, 42, 14, 1, EVA_CRIMSON);
-    theme_box(fb, x + 62, y + 24, 3, 10, EVA_CRIMSON);
-    theme_text(fb, x + 66, y + 23, 34, 11, "C3", EVA_WHITE, THEME_CENTER);
+    /* Bottom-right core: C3 (solid crimson chamfered block + inverted black label) */
+    theme_box(fb, x + 57, y + 21, 46, 16, EVA_CRIMSON);
+    theme_box(fb, x + 57, y + 21, 4, 4, EVA_VOID);
+    theme_box(fb, x + 100, y + 34, 3, 3, EVA_VOID);
+    theme_text(fb, x + 62, y + 22, 38, 12, "C3", EVA_VOID, THEME_CENTER);
+
+    /* Central interlocking micro hub */
+    theme_box(fb, x + 51, y + 18, 6, 6, EVA_VOID);
+    theme_box(fb, x + 52, y + 19, 4, 4, EVA_CYAN);
 }
 
-/* Draw real-time dual-harmonic A.T. Field / Sync Rate oscilloscope using integer lv_trigo_sin. */
+/* Draw real-time dual-harmonic A.T. Field / Sync Rate oscilloscope + live green 7-seg readout. */
 static void eva_scope_window(fbdraw_fb_t *fb, int x, int y, int t_ms, uint32_t tint)
 {
     const int sw = 114;
@@ -113,29 +225,35 @@ static void eva_scope_window(fbdraw_fb_t *fb, int x, int y, int t_ms, uint32_t t
     theme_box(fb, x, y, sw, sh, EVA_VOID);
     eva_frame_rect(fb, x, y, sw, sh, 1, tint);
 
-    /* Subtle dark amber coordinate grid */
+    /* Top header strip with live green 7-segment sync ratio (e.g. 98.4%) */
+    theme_box(fb, x + 1, y + 1, sw - 2, 18, EVA_PANEL);
+    theme_box(fb, x + 1, y + 19, sw - 2, 1, EVA_DARK_AMBER);
+    theme_text(fb, x + 4, y + 5, 34, 9, "SYNC", tint, THEME_LEFT);
+
+    int sync_tenths = 984 + eva_sine((t_ms % 3200) * 360 / 3200, 6); /* 97.8%..99.0% */
+    if (sync_tenths < 0) sync_tenths = 0;
+    if (sync_tenths > 999) sync_tenths = 999;
+    char sbuf[10];
+    snprintf(sbuf, sizeof(sbuf), "%02d.%d%%", sync_tenths / 10, sync_tenths % 10);
+    /* 3*8 + 2 + 7 + 4*2 = 41 px -> placed cleanly at x+58..x+108 */
+    eva_draw_7seg_str(fb, x + 56, y + 3, 8, 13, 2, 2, sbuf, EVA_GREEN, EVA_GHOST_GRN);
+
+    /* Subtle dark amber coordinate grid in lower waveform viewport (y+20..y+59) */
     for (int gx = 16; gx < sw - 2; gx += 16) {
-        theme_box(fb, x + gx, y + 12, 1, sh - 14, EVA_GRID);
+        theme_box(fb, x + gx, y + 20, 1, sh - 22, EVA_GRID);
     }
-    for (int gy = 18; gy < sh - 2; gy += 12) {
+    for (int gy = 29; gy < sh - 2; gy += 10) {
         theme_box(fb, x + 2, y + gy, sw - 4, 1, EVA_GRID);
     }
 
-    /* Scope header strip */
-    theme_box(fb, x + 1, y + 1, sw - 2, 11, EVA_PANEL);
-    theme_box(fb, x + 1, y + 12, sw - 2, 1, EVA_DARK_AMBER);
-    theme_text(fb, x + 4, y + 1, 86, 9, "SYNC // WAVE", tint, THEME_LEFT);
-    int pulse_phase = eva_sine((t_ms % 1200) * 360 / 1200, 100);
-    theme_box(fb, x + sw - 9, y + 4, 5, 5, pulse_phase >= 0 ? EVA_GREEN : EVA_DIM_GREEN);
-
     /* Center zero-axis */
-    int mid_y = y + 36;
+    int mid_y = y + 40;
     theme_box(fb, x + 3, mid_y, sw - 6, 1, EVA_DARK_AMBER);
 
     /* Breathing envelope + scrolling dual-harmonic curve (pure integer math) */
     int phase1 = (t_ms % 1800) * 360 / 1800;
     int phase2 = (t_ms % 1100) * 360 / 1100;
-    int breath = 10 + (eva_sine((t_ms % 2600) * 360 / 2600, 4) + 4) / 2; /* 10..14 */
+    int breath = 9 + (eva_sine((t_ms % 2600) * 360 / 2600, 4) + 4) / 2; /* 9..13 */
     int prev_y1 = mid_y;
     int prev_y2 = mid_y;
     int plot_w = sw - 8;
@@ -143,13 +261,13 @@ static void eva_scope_window(fbdraw_fb_t *fb, int x, int y, int t_ms, uint32_t t
     for (int i = 0; i < plot_w; i += 2) {
         int a1 = i * 7 + phase1;
         int a2 = i * 13 - phase2;
-        int dy1 = eva_sine(a1, breath) + eva_sine(a1 * 2 + phase2, 4);
+        int dy1 = eva_sine(a1, breath) + eva_sine(a1 * 2 + phase2, 3);
         int dy2 = eva_sine(a2, breath - 3);
 
-        if (dy1 > 19) dy1 = 19;
-        if (dy1 < -19) dy1 = -19;
-        if (dy2 > 18) dy2 = 18;
-        if (dy2 < -18) dy2 = -18;
+        if (dy1 > 16) dy1 = 16;
+        if (dy1 < -16) dy1 = -16;
+        if (dy2 > 15) dy2 = 15;
+        if (dy2 < -15) dy2 = -15;
 
         int py1 = mid_y - dy1;
         int py2 = mid_y - dy2;
@@ -184,20 +302,25 @@ static void eva_art(pass_card_t *card, const olopinfo_params_t *params)
     uint32_t ink = eva_ink_on(tint);
 
     /* ---- TOP HUD (y = 0..56) ---- */
-    /* Top-left NERV hazard stripe + EVA unit code badge + MAGI SYNC status */
-    eva_hazard_bar(fb, 8, 8, 212, 8, 12, tint, EVA_VOID);
-    theme_box(fb, 8, 16, 212, 29, EVA_VOID);
-    eva_frame_rect(fb, 8, 16, 212, 29, 1, tint);
+    /* Ultra-thin Ninebot-EVA electric-cyan & amber vertical edge light accents */
+    theme_box(fb, 2, 8, 2, 41, EVA_CYAN);
+    theme_box(fb, 356, 8, 2, 41, EVA_CYAN);
 
-    theme_box(fb, 11, 19, 82, 23, tint);
-    theme_text(fb, 13, 22, 78, 15, p->code[0] ? p->code : "EVA-01", ink, THEME_CENTER);
+    /* Top-left NERV hazard stripe + EVA unit code badge + live 7-segment activity-limit bezel */
+    eva_hazard_bar(fb, 8, 8, 222, 6, 12, tint, EVA_VOID);
+    theme_box(fb, 8, 14, 222, 31, EVA_VOID);
+    eva_frame_rect(fb, 8, 14, 222, 31, 1, EVA_GRID);
+    theme_box(fb, 8, 14, 2, 31, EVA_CYAN);
 
-    theme_disc(fb, 105, 30, 4, EVA_GREEN);
-    theme_text(fb, 115, 23, 101, 13, "MAGI // SYNC", EVA_WHITE, THEME_LEFT);
+    theme_box(fb, 12, 18, 75, 23, tint);
+    theme_text(fb, 14, 21, 71, 15, p->code[0] ? p->code : "EVA-01", ink, THEME_CENTER);
+
+    theme_disc(fb, 96, 30, 3, EVA_GREEN);
+    eva_top_timer_bezel(fb, 108, 19, 0, tint);
 
     /* Bottom telemetry hairline under top-left HUD */
-    theme_box(fb, 8, 47, 150, 2, tint);
-    theme_box(fb, 162, 47, 58, 2, EVA_CRIMSON);
+    theme_box(fb, 8, 47, 156, 2, EVA_CYAN);
+    theme_box(fb, 168, 47, 62, 2, tint);
 
     /* Top-right: custom PASS_LOGO or iconic MAGI 3-core triad */
     card->has_logo = theme_image(fb, params, PASS_LOGO, 240, 8, 112, 40);
@@ -206,6 +329,9 @@ static void eva_art(pass_card_t *card, const olopinfo_params_t *params)
     }
 
     /* ---- BOTTOM TACTICAL PANEL (y = 464..640) ---- */
+    /* Ultra-thin left & right electric-cyan / amber side glow strips */
+    theme_box(fb, 2, 468, 2, 166, EVA_CYAN);
+    theme_box(fb, 356, 468, 2, 166, tint);
     /* Top edge strip (y = 468..490): group (left) + role (right crimson alert block) */
     theme_box(fb, 8, 468, 196, 22, EVA_VOID);
     eva_frame_rect(fb, 8, 468, 196, 22, 1, tint);
@@ -305,11 +431,14 @@ static void eva_frame(theme_frame_t *f)
         fbdraw_fb_t *top = theme_region(f, 0, 0, 360, 56);
         int a = theme_ease(theme_phase(t, 0, 400));
         int b = theme_ease(theme_phase(t, 240, 720));
-        theme_reveal(f, 0, 0, 226, 56, theme_scale(226, a - eject - THEME_ONE), 0);
-        theme_reveal(f, 226, 0, 134, 56, theme_scale(134, THEME_ONE - b + eject), 0);
-        /* Entry validation strobe on status LED (alternating green/crimson) */
+        theme_reveal(f, 0, 0, 234, 56, theme_scale(234, a - eject - THEME_ONE), 0);
+        theme_reveal(f, 234, 0, 126, 56, theme_scale(126, THEME_ONE - b + eject), 0);
+        /* Entry validation strobe on status LED + live 7-segment bezel once settled */
         if (!eject && t > 380 && t < 740) {
-            theme_disc(top, 105, 30, 4, ((t / 70) % 2) ? EVA_CRIMSON : EVA_GREEN);
+            theme_disc(top, 96, 30, 3, ((t / 70) % 2) ? EVA_CRIMSON : EVA_GREEN);
+        }
+        if (!eject && t >= 400) {
+            eva_top_timer_bezel(top, 108, 19, t - 400, tint);
         }
         theme_present(f);
     }
@@ -365,22 +494,24 @@ static void eva_idle(theme_frame_t *f)
 {
     int t = f->idle_ms;
 
-    /* Subtle green/dim-green sync LED heartbeat in top HUD */
-    fbdraw_fb_t *led = theme_region(f, 100, 25, 11, 11);
-    theme_reveal(f, 0, 0, 11, 11, 0, 0);
+    /* Live status LED heartbeat + ticking 7-segment activity-limit bezel in top HUD (138 x 25 = 3,450 px) */
+    fbdraw_fb_t *hud = theme_region(f, 90, 18, 138, 25);
+    theme_reveal(f, 0, 0, 138, 25, 0, 0);
     int beat = eva_sine((t % 2000) * 360 / 2000, 100);
-    theme_disc(led, 5, 5, 4, beat > -30 ? EVA_GREEN : EVA_DIM_GREEN);
+    theme_disc(hud, 6, 12, 3, beat > -30 ? EVA_GREEN : EVA_DIM_GREEN);
+    eva_top_timer_bezel(hud, 18, 1, t, f->card->accent);
     theme_present(f);
 
-    /* Continuous fluid dual-harmonic sync waveform in right oscilloscope window */
+    /* Continuous fluid dual-harmonic sync waveform + green 7-segment readout (114 x 61 = 6,954 px) */
     fbdraw_fb_t *scope = theme_region(f, 230, 499, 114, 61);
     eva_scope_window(scope, 0, 0, t, f->card->accent);
     theme_present(f);
 }
 
 static const uint32_t eva_palette[] = {
-    EVA_VOID, EVA_PANEL, EVA_AMBER, EVA_CRIMSON,
+    EVA_VOID, EVA_PANEL, EVA_AMBER, EVA_CRIMSON, EVA_CYAN,
     EVA_GREEN, EVA_DIM_GREEN, EVA_WHITE, EVA_GRID, EVA_DARK_AMBER,
+    EVA_GHOST_RED, EVA_GHOST_GRN,
 };
 
 const pass_design_t theme_eva = {

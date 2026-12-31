@@ -1,8 +1,8 @@
 {
     "version": 1,
     "uuid": "3de46ad7-11a1-4eda-bb64-a692f5873a07",
-    "name": "待机 · NERV 终端",
-    "description": "新世纪福音战士 NERV / MAGI 高清待机空素材",
+    "name": "待机 · MAGI 终端",
+    "description": "新世纪福音战士 NERV / MAGI 手持战术终端高清待机空素材",
     "screen": "360x640",
     "intro": {
         "enabled": false

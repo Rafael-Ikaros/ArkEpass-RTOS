@@ -17,8 +17,5 @@
             "background_color": "#000000",
             "image": "easter_egg.jpg"
         }
-    },
-    "transition_loop": {
-        "type": "none"
     }
 }

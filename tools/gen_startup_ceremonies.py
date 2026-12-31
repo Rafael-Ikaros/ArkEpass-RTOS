@@ -23,6 +23,25 @@ import sys
 from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gen_fallback_assets import (  # noqa: E402
+    EVA_V4_AMBER,
+    EVA_V4_BG,
+    EVA_V4_COOL_WHT,
+    EVA_V4_CYAN,
+    EVA_V4_LIME,
+    EVA_V4_ORANGE,
+    _reg_hex_pts,
+    apply_crt_phosphor_bloom,
+    draw_eva_green_hex_wave_wipe,
+    draw_eva_mincho,
+    draw_eva_side_bars,
+    draw_eva_v4_dashboard_2x,
+    draw_eva_v4_edge_trim,
+    draw_eva_v4_floating_hexes,
+    eva_v4_spiral_hex_cells,
+)
+
 REPO = Path(__file__).resolve().parent.parent
 OUT_DIR = REPO / "assets" / "theme_packs"
 FALLBACK_PRTS_DIR = REPO / "assets" / "fallback" / "prts"
@@ -33,15 +52,23 @@ SW, SH = 720, 1280  # 2x supersampled canvas for crisp AA lines & circles
 FPS = 30
 N_FRAMES = 288      # 9.60 seconds
 
-# Fonts
+
+def _pick_font(*candidates: str) -> str:
+    for c in candidates:
+        if Path(c).is_file():
+            return c
+    return candidates[0]
+
+
+# Fonts (cross-platform Windows + WSL)
 F_BEBAS = str(REPO / "assets" / "fonts" / "BebasNeue.otf")
-F_SANS_CN = r"C:\Windows\Fonts\msyh.ttc"
-F_SANS_CN_BD = r"C:\Windows\Fonts\msyhbd.ttc"
-F_SERIF_EN = r"C:\Windows\Fonts\georgia.ttf"
-F_SERIF_EN_BD = r"C:\Windows\Fonts\georgiab.ttf"
-F_MONO = r"C:\Windows\Fonts\consola.ttf"
-F_MONO_BD = r"C:\Windows\Fonts\consolab.ttf"
-F_BAHN = r"C:\Windows\Fonts\bahnschrift.ttf"
+F_SANS_CN = _pick_font(r"C:\Windows\Fonts\msyh.ttc", "/mnt/c/Windows/Fonts/msyh.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")
+F_SANS_CN_BD = _pick_font(r"C:\Windows\Fonts\msyhbd.ttc", "/mnt/c/Windows/Fonts/msyhbd.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")
+F_SERIF_EN = _pick_font(r"C:\Windows\Fonts\georgia.ttf", "/mnt/c/Windows/Fonts/georgia.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf")
+F_SERIF_EN_BD = _pick_font(r"C:\Windows\Fonts\georgiab.ttf", "/mnt/c/Windows/Fonts/georgiab.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf")
+F_MONO = _pick_font("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", "/mnt/c/Windows/Fonts/consola.ttf", r"C:\Windows\Fonts\consola.ttf")
+F_MONO_BD = _pick_font("/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf", "/mnt/c/Windows/Fonts/consolab.ttf", r"C:\Windows\Fonts\consolab.ttf")
+F_BAHN = _pick_font(r"C:\Windows\Fonts\bahnschrift.ttf", "/mnt/c/Windows/Fonts/bahnschrift.ttf", F_MONO_BD)
 F_SERIF_CN = str(REPO / "assets" / "fonts" / "SourceHanSerifSC-Heavy-sub.otf")
 
 _FONT_CACHE = {}
@@ -816,182 +843,199 @@ def gen_genshin_frames(standby: Image.Image, egg: Image.Image):
 
 
 # =============================================================================
-# 6. EVA - NERV CENTRAL DOGMA / MAGI-01 SUPERCOMPUTER BOOT CEREMONY
+# 6. EVA v4 - NINEBOT PRECISION INSTRUMENT × MAGI TERMINAL 6-ACT CEREMONY
 # =============================================================================
 def gen_eva_frames(standby: Image.Image, egg: Image.Image):
-    VOID = (10, 11, 14)
-    PANEL = (20, 22, 29)
-    AMBER = (255, 122, 0)
-    AMBER_DIM = (118, 62, 16)
-    CRIMSON = (229, 25, 45)
-    GREEN = (74, 246, 38)
-    WHITE = (244, 239, 230)
-    GRID = (58, 42, 28)
+    AMBER = EVA_V4_AMBER
+    ORANGE = EVA_V4_ORANGE
+    LIME = EVA_V4_LIME
+    WHITE = EVA_V4_COOL_WHT
+    BG = EVA_V4_BG
 
-    def draw_hazard(d: ImageDraw.ImageDraw, x0: int, y0: int, x1: int, y1: int, pitch: int = 44, col=AMBER):
-        d.rectangle([x0, y0, x1, y1], fill=VOID)
-        h = y1 - y0
-        for sx in range(x0 - h, x1 + pitch, pitch):
-            d.polygon([(sx, y1), (sx + pitch // 2, y1), (sx + pitch // 2 + h, y0), (sx + h, y0)], fill=col)
+    hex_cells_37 = eva_v4_spiral_hex_cells(SW * 0.5, SH * 0.50, hex_r=44.0, gap=6.0, rings=3)
+    selftest_labels = (
+        "電源回路", "光学同期", "神経接続", "冷却循環", "暗号鍵",
+        "通信網", "記憶領域", "描画核", "監視系",
+    )
+    magi_green_hexes = (
+        (SW // 2,       790, "B-02", "正常 · 承認", 16),
+        (SW // 2 - 144, 988, "M-01", "正常 · 承認", 28),
+        (SW // 2 + 144, 988, "C-03", "正常 · 承認", 40),
+    )
 
-    def draw_eva_chrome(d: ImageDraw.ImageDraw, f_idx: int, status_txt: str, alert_red: bool = False):
-        # Background subtle telemetry grid
-        for gx in range(60, SW, 60):
-            d.line([(gx, 64), (gx, SH - 64)], fill=(24, 18, 14), width=1)
-        for gy in range(80, SH - 64, 80):
-            d.line([(24, gy), (SW - 24, gy)], fill=(24, 18, 14), width=1)
-        # Top & bottom NERV hazard bars
-        bar_col = CRIMSON if alert_red else AMBER
-        draw_hazard(d, 0, 0, SW, 32, 48, bar_col)
-        draw_hazard(d, 0, SH - 32, SW, SH, 48, bar_col)
-        # Top status telemetry strip
-        d.rectangle([28, 46, SW - 28, 96], fill=PANEL, outline=bar_col, width=2)
-        d.rectangle([28, 46, 40, 96], fill=bar_col)
-        d.text((54, 56), "NERV // MAGI-01 CENTRAL DOGMA", font=font(F_MONO_BD, 20), fill=WHITE)
-        led_col = CRIMSON if (alert_red and (f_idx // 4) % 2 == 0) else GREEN
-        d.ellipse([SW - 64, 62, SW - 46, 80], fill=led_col)
-        # Bottom status bar
-        d.rectangle([28, SH - 94, SW - 28, SH - 46], fill=PANEL, outline=GRID, width=2)
-        d.text((46, SH - 80), status_txt, font=font(F_MONO_BD, 18), fill=AMBER)
-        d.text((SW - 170, SH - 80), f"FRM {f_idx:03d}/288", font=font(F_MONO, 17), fill=WHITE)
-
-    def draw_octagon(d: ImageDraw.ImageDraw, cx: float, cy: float, r: float, col, width: int = 5):
-        pts = []
-        for i in range(8):
-            a = math.radians(22.5 + i * 45.0)
-            pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
-        d.polygon(pts, outline=col, width=width)
+    f_micro = font(F_MONO_BD, 16)
+    f_code = font(F_MONO_BD, 22)
+    f_hex_id = font(F_BEBAS, 42)
 
     for f in range(N_FRAMES):
-        im = Image.new("RGB", (SW, SH), VOID)
-        d = ImageDraw.Draw(im)
-        cx, cy = SW // 2, SH // 2
+        if f < 48:
+            # Act 1 (f=0..47, 0.0-1.6s): 37-cell solid amber-orange honeycomb assembling in spiral wave
+            im = Image.new("RGBA", (SW, SH), BG)
+            d = ImageDraw.Draw(im, "RGBA")
+            p = f / 47.0
+            draw_eva_v4_edge_trim(im, d, accent_col=AMBER)
+            draw_eva_side_bars(im, AMBER, AMBER, intensity=ease_out(min(1.0, p * 1.45)))
 
-        if f < 36:
-            # Act 1: CRT scanline ignition + high-voltage amber horizontal beam expanding
-            p = ease_out(f / 30.0)
-            beam_w = int(lerp(24, SW - 48, p))
-            beam_h = int(lerp(3, 180, clamp01((f - 10) / 22.0)))
-            d.rectangle([cx - beam_w // 2, cy - beam_h // 2, cx + beam_w // 2, cy + beam_h // 2],
-                        fill=PANEL, outline=AMBER, width=3)
-            d.line([(cx - beam_w // 2, cy), (cx + beam_w // 2, cy)], fill=WHITE if f < 14 else AMBER, width=3)
-            if f >= 14:
-                a = clamp01((f - 14) / 18.0)
-                draw_centered_text(d, cx, cy - 26, "MAGI SYSTEM BOOT", font=font(F_BEBAS, 54), fill=lerp_rgb(VOID, AMBER, a), spacing=5)
-                draw_centered_text(d, cx, cy + 36, "INITIALIZING NERV TERMINAL...", font=font(F_MONO, 20), fill=lerp_rgb(VOID, WHITE, a))
-            draw_hazard(d, 0, 0, SW, int(32 * p), 48, AMBER)
-            draw_hazard(d, 0, SH - int(32 * p), SW, SH, 48, AMBER)
+            # Top-left 4 faint micro telemetry lines
+            for idx, txt in enumerate(("MAGI_OS // INIT", "SYS_CHK // 0x01", "NERV_IO // READY", "PWR_INT // 100%")):
+                if f >= idx * 4:
+                    a_txt = int(min(155, 65 + 90 * clamp01((f - idx * 4) / 14.0)))
+                    d.text((52, 92 + idx * 24), txt, font=f_micro, fill=(138, 152, 174, a_txt))
 
-        elif f < 102:
-            # Act 2: MELCHIOR-1 / BALTHASAR-2 / CASPER-3 sequential ACCEPT lock
-            draw_eva_chrome(d, f, "MAGI CONSENSUS // 3-CORE VOTING")
-            local = f - 36
-            draw_centered_text(d, cx, 170, "MAGI SUPERCOMPUTER", font=font(F_BEBAS, 56), fill=AMBER, spacing=6)
-            draw_centered_text(d, cx, 222, "SUPERCOMPUTER CONSENSUS CHECK", font=font(F_MONO, 20), fill=WHITE, spacing=2)
+            # 37 honeycomb cells lighting up one-by-one in spiral order with soft glow
+            lit_exact = ease_in_out(p) * len(hex_cells_37)
+            lit_cnt = min(len(hex_cells_37), int(lit_exact) + 1)
+            for idx, (hx, hy) in enumerate(hex_cells_37[:lit_cnt]):
+                cell_p = clamp01(lit_exact - idx)
+                sc = 0.72 + 0.28 * ease_out(cell_p)
+                pts = _reg_hex_pts(hx, hy, 41.0 * sc, pointy=True)
+                # Subtle bright pop when each cell ignites
+                pop = max(0.0, 1.0 - cell_p * 2.2)
+                c_fill = (
+                    255,
+                    min(255, int(152 + 82 * pop)),
+                    min(255, int(24 + 140 * pop)),
+                    int(255 * max(0.35, cell_p)),
+                )
+                d.polygon(pts, fill=c_fill, outline=(255, 210, 120, int(210 * cell_p)), width=2)
+            out_rgb = apply_crt_phosphor_bloom(im, bloom_weight=0.36, chroma_px=0, scan_alpha=8)
 
-            # Bus lines linking the 3 cores
-            d.line([(cx, 390), (cx, 560)], fill=AMBER_DIM, width=5)
-            d.line([(185, 560), (535, 560)], fill=AMBER_DIM, width=5)
+        elif f < 100:
+            # Act 2 (f=48..99, 1.6-3.3s): 9 thin horizontal amber self-test bars + 3 lime-green MAGI hexagons
+            local = f - 48
+            im = Image.new("RGBA", (SW, SH), BG)
+            d = ImageDraw.Draw(im, "RGBA")
+            draw_eva_v4_edge_trim(im, d, accent_col=AMBER)
+            draw_eva_v4_floating_hexes(im, d, phase=local / 52.0, opacity=0.50)
+            draw_eva_side_bars(im, AMBER, AMBER, intensity=1.0)
 
-            cores = [
-                (cx, 360, "BALTHASAR-2", "CORE 02", local >= 18),
-                (185, 620, "MELCHIOR-1", "CORE 01", local >= 36),
-                (535, 620, "CASPER-3", "CORE 03", local >= 52),
-            ]
-            for bx, by, name, sub, accepted in cores:
-                w2, h2 = 148, 92
-                bcol = GREEN if accepted else AMBER
-                d.rectangle([bx - w2, by - h2, bx + w2, by + h2], fill=PANEL, outline=bcol, width=4)
-                d.rectangle([bx - w2, by - h2, bx + w2, by - h2 + 30], fill=bcol)
-                draw_centered_text(d, bx, by - h2 + 15, sub, font=font(F_MONO_BD, 18), fill=VOID)
-                draw_centered_text(d, bx, by - 12, name, font=font(F_BEBAS, 34), fill=WHITE, spacing=2)
-                st_txt = "ACCEPT" if accepted else "VOTING..."
-                st_col = GREEN if accepted else AMBER
-                d.rectangle([bx - 82, by + 24, bx + 82, by + 64], fill=VOID, outline=st_col, width=2)
-                draw_centered_text(d, bx, by + 44, st_txt, font=font(F_MONO_BD, 22), fill=st_col)
+            # Upper half: 9 ultra-thin horizontal amber self-test bars
+            y0 = 136
+            bar_x0, bar_x1 = 204, 646
+            bar_span = bar_x1 - bar_x0
+            for idx, lbl in enumerate(selftest_labels):
+                ry = y0 + idx * 46
+                prog = ease_out(clamp01((local - idx * 2.5) / 20.0))
+                draw_eva_mincho(im, 186, ry + 4, lbl, 22, (206, 178, 144, 255) if prog > 0.05 else (76, 82, 94, 255), scale_x=0.76, stroke_width=0, align="right")
+                d.rectangle([bar_x0, ry, bar_x1, ry + 6], fill=(24, 28, 36, 255))
+                if prog > 0.0:
+                    fill_x = bar_x0 + int(bar_span * prog)
+                    b_col = LIME if prog >= 0.999 else ORANGE
+                    d.rectangle([bar_x0, ry, fill_x, ry + 6], fill=b_col)
+                st_str = "OK" if prog >= 0.999 else f"{int(prog * 99):02d}%"
+                d.text((bar_x1 + 12, ry - 6), st_str, font=f_micro, fill=LIME if prog >= 0.999 else AMBER)
 
-            accepted_cnt = sum(1 for _, _, _, _, ok in cores if ok)
-            draw_centered_text(d, cx, 860, f"CONSENSUS: {accepted_cnt} / 3 CORES ONLINE",
-                               font=font(F_MONO_BD, 24), fill=GREEN if accepted_cnt == 3 else AMBER)
+            # Thin horizontal divider separating self-test & MAGI triad
+            d.line([(60, 610), (SW - 60, 610)], fill=(42, 50, 64, 255), width=1)
+            d.text((64, 624), "MAGI-01 CONSENSUS VERIFICATION", font=f_micro, fill=(116, 132, 152, 255))
 
-        elif f < 166:
-            # Act 3: Dual-harmonic sync curve 00.0% -> 400.0% + PATTERN BLUE / NORMAL
-            local = f - 102
-            prog = ease_in_out(local / 58.0)
-            sync_val = prog * 400.0
-            is_blue = 18 <= local < 42
-            draw_eva_chrome(d, f, "SYNC RATIO TELEMETRY // LCL ACTIVE", alert_red=is_blue)
+            # Lower half: 3 lime-green (#8EE845) solid regular hexagons lighting up in triangular topology
+            d.line([(SW // 2, 858), (SW // 2, 932)], fill=(64, 86, 52, 255), width=2)
+            d.line([(SW // 2 - 144, 932), (SW // 2 + 144, 932)], fill=(64, 86, 52, 255), width=2)
+            for hx, hy, cid, verdict, on_f in magi_green_hexes:
+                pts = _reg_hex_pts(hx, hy, 88.0, pointy=True)
+                if local >= on_f:
+                    appear = ease_out(clamp01((local - on_f) / 8.0))
+                    c_fill = (
+                        int(18 + (LIME[0] - 18) * appear),
+                        int(30 + (LIME[1] - 30) * appear),
+                        int(14 + (LIME[2] - 14) * appear),
+                        255,
+                    )
+                    d.polygon(pts, fill=c_fill, outline=(218, 255, 172, 255), width=3)
+                    bb = d.textbbox((0, 0), cid, font=f_hex_id)
+                    d.text((hx - (bb[2] - bb[0]) / 2 - bb[0], hy - 44), cid, font=f_hex_id, fill=BG)
+                    d.line([(hx - 54, hy + 4), (hx + 54, hy + 4)], fill=BG, width=2)
+                    draw_eva_mincho(im, hx, hy + 30, verdict, 26, BG, scale_x=0.76, stroke_width=1, align="center")
+                else:
+                    d.polygon(pts, fill=(10, 12, 15, 255), outline=(92, 62, 24, 255), width=2)
+                    bb = d.textbbox((0, 0), cid, font=f_hex_id)
+                    d.text((hx - (bb[2] - bb[0]) / 2 - bb[0], hy - 22), cid, font=f_hex_id, fill=(122, 92, 52, 255))
+            out_rgb = apply_crt_phosphor_bloom(im, bloom_weight=0.34, chroma_px=0, scan_alpha=8)
 
-            # Oscilloscope frame
-            sx0, sy0, sx1, sy1 = 44, 210, SW - 44, 610
-            d.rectangle([sx0, sy0, sx1, sy1], fill=(8, 12, 10), outline=AMBER, width=4)
-            for gx in range(sx0 + 56, sx1, 56):
-                d.line([(gx, sy0), (gx, sy1)], fill=GRID, width=1)
-            for gy in range(sy0 + 50, sy1, 50):
-                d.line([(sx0, gy), (sx1, gy)], fill=GRID, width=1)
-            mid_y = (sy0 + sy1) // 2
-            d.line([(sx0, mid_y), (sx1, mid_y)], fill=AMBER_DIM, width=2)
+        elif f < 136:
+            # Act 3 (f=100..135, 3.3-4.5s): Minimalist pure black + giant pure-white Mincho '起動'
+            local = f - 100
+            fade = ease_out(clamp01(local / 10.0)) * (1.0 if local < 28 else clamp01((35 - local) / 7.0))
+            im = Image.new("RGBA", (SW, SH), BG)
+            d = ImageDraw.Draw(im, "RGBA")
+            draw_eva_v4_edge_trim(im, d, accent_col=AMBER)
+            draw_eva_side_bars(im, AMBER, AMBER, intensity=0.85 + 0.15 * fade)
 
-            # Dual harmonic neon-green & amber curves
-            amp = 32.0 + 115.0 * prog
-            pts_g = []
-            pts_a = []
-            for x in range(sx0 + 8, sx1 - 8, 6):
-                u = (x - sx0) * 0.032 + f * 0.24
-                yg = mid_y - int(amp * math.sin(u) + (amp * 0.25) * math.sin(u * 2.0 - f * 0.18))
-                ya = mid_y - int((amp * 0.72) * math.sin(u * 1.4 - f * 0.30))
-                yg = max(sy0 + 8, min(sy1 - 8, yg))
-                ya = max(sy0 + 8, min(sy1 - 8, ya))
-                pts_g.append((x, yg))
-                pts_a.append((x, ya))
-            d.line(pts_a, fill=AMBER, width=3)
-            d.line(pts_g, fill=GREEN, width=5)
+            c_w = (
+                int(5 + (WHITE[0] - 5) * fade),
+                int(6 + (WHITE[1] - 6) * fade),
+                int(8 + (WHITE[2] - 8) * fade),
+                255,
+            )
+            draw_eva_mincho(im, SW // 2, 578, "起動", 156, c_w, scale_x=0.72, stroke_width=2, align="center", glow=(238, 245, 252, int(130 * fade)))
 
-            draw_centered_text(d, cx, 710, "SYNCHRONIZATION RATIO", font=font(F_MONO_BD, 24), fill=AMBER, spacing=3)
-            draw_centered_text(d, cx, 795, f"{sync_val:05.1f}%", font=font(F_BEBAS, 108), fill=GREEN if sync_val >= 100.0 else WHITE, spacing=4)
+            if fade > 0.15:
+                draw_eva_mincho(im, 336, 728, "特務機関 NERV", 28, (206, 216, 230, int(255 * fade)), scale_x=0.76, stroke_width=0, align="right")
+                bx0, by0, bx1, by1 = 356, 710, 506, 746
+                d.rectangle([bx0, by0, bx1, by1], fill=(ORANGE[0], ORANGE[1], ORANGE[2], int(255 * fade)))
+                mb = d.textbbox((0, 0), "MAGI-01", font=f_code)
+                d.text(((bx0 + bx1) / 2 - (mb[2] - mb[0]) / 2 - mb[0], (by0 + by1) / 2 - (mb[3] - mb[1]) / 2 - mb[1]),
+                       "MAGI-01", font=f_code, fill=BG)
+            out_rgb = apply_crt_phosphor_bloom(im, bloom_weight=0.30, chroma_px=0, scan_alpha=8)
 
-            badge_col = (30, 144, 255) if is_blue else GREEN
-            badge_txt = "PATTERN BLUE // DETECTED" if is_blue else "PATTERN: NORMAL"
-            d.rectangle([110, 880, SW - 110, 944], fill=badge_col)
-            draw_centered_text(d, cx, 912, badge_txt, font=font(F_MONO_BD, 24), fill=VOID)
+        elif f < 196:
+            # Act 4 (f=136..195, 4.5-6.5s): Precision dashboard fades in + full-width diagonal hazard '待機中' banner
+            local = f - 136
+            dash_p = ease_out(clamp01(local / 16.0))
+            ban_p = ease_out(clamp01((local - 8) / 14.0))
+            im = draw_eva_v4_dashboard_2x(
+                mode="standby_locked",
+                mm_ss="04:59",
+                cs_str="99",
+                wave_phase=local * 0.12,
+                hex_phase=local / 60.0,
+                side_intensity=0.92 + 0.08 * math.sin(local * 0.22),
+                digits_alpha=0.26 * dash_p,
+                banner_alpha=ban_p,
+            )
+            out_rgb = apply_crt_phosphor_bloom(im, bloom_weight=0.30, chroma_px=0, scan_alpha=8)
 
-        elif f < 212:
-            # Act 4: Expanding octagonal amber/crimson A.T. Field halo + ENTRY PLUG INSERTED
-            local = f - 166
-            p = ease_out(local / 40.0)
-            draw_eva_chrome(d, f, "A.T. FIELD DEPLOYMENT // PLUG DEPTH +42", alert_red=(local < 22))
-            acy = cy - 60
-            for k in range(5):
-                rr = (55 + k * 54) * (0.45 + 0.65 * p)
-                col = CRIMSON if (k % 2 == 0) else AMBER
-                draw_octagon(d, cx, acy, rr, col, width=6 - min(4, k))
-            # Center crosshair reticle
-            d.line([(cx - 46, acy), (cx + 46, acy)], fill=WHITE, width=3)
-            d.line([(cx, acy - 46), (cx, acy + 46)], fill=WHITE, width=3)
-            d.rectangle([90, 820, SW - 90, 896], fill=CRIMSON)
-            draw_centered_text(d, cx, 858, "ENTRY PLUG INSERTED", font=font(F_BEBAS, 50), fill=WHITE, spacing=4)
-            draw_centered_text(d, cx, 946, "A.T. FIELD NEUTRALIZED  //  LCL PRESSURIZED",
-                               font=font(F_MONO_BD, 20), fill=AMBER)
+        elif f < 252:
+            # Act 5 (f=196..251, 6.5-8.4s): Bright green honeycomb wave wipe -> Electric ice-cyan side bars + cool-white 04:59:99
+            local = f - 196
+            cs = max(72, 99 - max(0, local - 18))
+            sync_v = 98.4 + 0.25 * math.sin(local * 0.22)
+            after_im = draw_eva_v4_dashboard_2x(
+                mode="active",
+                mm_ss="04:59",
+                cs_str=f"{cs:02d}",
+                sync_val=sync_v,
+                wave_phase=local * 0.18,
+                hex_phase=local / 56.0,
+                side_intensity=1.0,
+            )
+            if local <= 24:
+                before_im = draw_eva_v4_dashboard_2x(
+                    mode="standby_locked",
+                    mm_ss="04:59",
+                    cs_str="99",
+                    wave_phase=local * 0.12,
+                    hex_phase=local / 56.0,
+                    side_intensity=1.0,
+                    digits_alpha=0.26,
+                    banner_alpha=1.0,
+                )
+                im = draw_eva_green_hex_wave_wipe(before_im, after_im, local / 24.0, band_w=172.0)
+                out_rgb = apply_crt_phosphor_bloom(im, bloom_weight=0.34, chroma_px=0, scan_alpha=8)
+            else:
+                out_rgb = apply_crt_phosphor_bloom(after_im, bloom_weight=0.28, chroma_px=0, scan_alpha=8)
 
         else:
-            # Act 5: NERV TERMINAL READY (and Act 6 egg flash + dissolve)
-            local = ease_out((f - 212) / 28.0)
-            draw_eva_chrome(d, f, "NERV TERMINAL READY // ALL SYSTEMS NOMINAL")
-            draw_octagon(d, cx, cy - 110, 128 * (0.85 + 0.15 * local), AMBER, width=5)
-            draw_octagon(d, cx, cy - 110, 96 * (0.85 + 0.15 * local), CRIMSON, width=3)
-            draw_centered_text(d, cx, cy - 110, "NERV", font=font(F_BEBAS, 76), fill=CRIMSON, spacing=8)
-            draw_centered_text(d, cx, cy + 72, "NERV TERMINAL READY", font=font(F_BEBAS, 56), fill=WHITE, spacing=5)
-            draw_centered_text(d, cx, cy + 132, "新世纪福音战士 · 适格者端末已就绪",
-                               font=font(F_SANS_CN_BD, 28), fill=AMBER)
-            draw_centered_text(d, cx, cy + 186, "GOD'S IN HIS HEAVEN. ALL'S RIGHT WITH THE WORLD.",
-                               font=font(F_MONO, 16), fill=(180, 152, 120))
+            # Act 6 (f=252..287, 8.4-9.6s): 200ms crimson honeycomb 緊急事態 egg flash -> smooth dissolve to v4 standby
+            active_tail = draw_eva_v4_dashboard_2x(
+                mode="active", mm_ss="04:59", cs_str="99", sync_val=98.4,
+                wave_phase=(f - 196) * 0.18, hex_phase=(f - 196) / 56.0, side_intensity=1.0,
+            )
+            out_rgb = apply_crt_phosphor_bloom(active_tail, bloom_weight=0.28, chroma_px=0, scan_alpha=8)
+            out_rgb = apply_ending_egg_and_dissolve(out_rgb, f, egg, standby, egg_start=252, egg_len=6, tint=(232, 25, 40))
 
-        # Subtle CRT horizontal scanline overlay across the ceremony
-        for sy in range(0, SH, 10):
-            d.line([(0, sy), (SW, sy)], fill=(0, 0, 0), width=1)
-
-        im = apply_ending_egg_and_dissolve(im, f, egg, standby, egg_start=248, egg_len=6, tint=(229, 25, 45))
-        yield im
+        yield out_rgb
 
 
 def encode_ceremony(theme_id: str, frame_gen, sheet_out: Path | None = None):
@@ -1000,6 +1044,7 @@ def encode_ceremony(theme_id: str, frame_gen, sheet_out: Path | None = None):
     theme_dir = OUT_DIR / theme_id
     theme_dir.mkdir(parents=True, exist_ok=True)
     out_mp4 = theme_dir / "intro.mp4"
+    rel_out = os.path.relpath(out_mp4, REPO).replace("\\", "/")
     cmd = [
         ff, "-y", "-loglevel", "error",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
@@ -1010,13 +1055,13 @@ def encode_ceremony(theme_id: str, frame_gen, sheet_out: Path | None = None):
         "-preset", "medium",
         "-g", "60", "-bf", "0",
         "-movflags", "+faststart",
-        str(out_mp4),
+        rel_out,
     ]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, cwd=str(REPO))
     assert proc.stdin is not None
 
-    # Save 6 keyframes for visual inspection contact sheet (covers all 6 acts + egg flash)
-    key_indices = [18, 76, 134, 188, 230, 250]
+    # Save 6 keyframes for visual inspection contact sheet (EVA v4 showcases all 6 precision acts)
+    key_indices = [28, 82, 118, 166, 208, 236] if theme_id == "eva" else [18, 76, 134, 188, 230, 250]
     sheet_imgs = {}
 
     for idx, img_2x in enumerate(frame_gen):

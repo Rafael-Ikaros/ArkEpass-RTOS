@@ -3812,7 +3812,7 @@ async function loadClientDownloadsModal(forceRefresh = false) {
 
 async function loadCloudLatestRelease() {
   const box = $('ota-cloud-box');
-  box.textContent = '正在查询云端正式版本…';
+  box.textContent = '正在查询离线固件归档…';
   try {
     if (resolveActiveHubBase() !== null) {
       const hubReleases = await loadHubReleases();
@@ -3822,14 +3822,16 @@ async function loadCloudLatestRelease() {
         let html = `<div class="kv-grid" style="margin-bottom:10px">
           <div class="kv"><div class="k">最新正式版本（官方镜像）</div><div class="v">${escapeHtml(latest.tag || '—')}</div></div>
           <div class="kv"><div class="k">发布时间</div><div class="v">${escapeHtml(pubDate)}</div></div>
-          <div class="kv"><div class="k">保留版本数</div><div class="v">${hubReleases.map((r) => escapeHtml(r.tag)).join(' / ')}</div></div>
+          <div class="kv"><div class="k">归档版本</div><div class="v">${hubReleases.map((r) => escapeHtml(r.tag)).join(' / ')}</div></div>
         </div>`;
+        let fwSections = 0;
         for (const r of hubReleases) {
           const files = (Array.isArray(r.files) ? r.files : [])
-            .filter((f) => f && !isIgnoredReleaseMetaFile(f.name, f.kind))
+            .filter((f) => f && !isIgnoredReleaseMetaFile(f.name, f.kind) && classifyReleaseAsset(f.name, f.kind, f.url).group === 'firmware')
             .slice()
             .sort((a, b) => classifyReleaseAsset(a.name, a.kind, a.url).order - classifyReleaseAsset(b.name, b.kind, b.url).order);
           if (!files.length) continue;
+          fwSections += 1;
           html += `<div class="card-sub" style="margin:8px 0 4px;font-weight:600">${escapeHtml(r.tag)}</div><div class="kv-grid">`;
           for (const f of files) {
             const label = friendlyReleaseAssetLabel(f.name, f.kind);
@@ -3843,7 +3845,10 @@ async function loadCloudLatestRelease() {
           }
           html += '</div>';
         }
-        html += '<div class="card-sub" style="margin-top:8px">提示：可在上方版本下拉框切换最新或上一版本 .epu 直接在线刷入。</div>';
+        if (fwSections === 0) {
+          html += '<div class="card-sub">当前归档中暂未检索到可下载的离线固件包。</div>';
+        }
+        html += '<div class="card-sub" style="margin-top:8px">提示：Standard / Lite 固件 <code>.zip</code> 或 <code>.epu</code> 可直接拖入本页最上方「统一固件加载区」刷入；桌面工具箱 / Studio / Android 客户端请点击右上角「客户端高速下载」。</div>';
         box.innerHTML = html;
         return;
       }
@@ -3859,8 +3864,8 @@ async function loadCloudLatestRelease() {
     const pubDate = rel.published_at ? new Date(rel.published_at).toLocaleString() : '—';
 
     const interesting = assets
-      .filter((a) => /\.(zip|tar\.gz|apk|epu|exe)$/i.test(a.name) && !isIgnoredReleaseMetaFile(a.name, ''))
-      .sort((a, b) => classifyReleaseAsset(a.name, '').order - classifyReleaseAsset(b.name, '').order);
+      .filter((a) => /\.(zip|tar\.gz|epu|bin|img)$/i.test(a.name) && !isIgnoredReleaseMetaFile(a.name, '') && classifyReleaseAsset(a.name, '', a.browser_download_url).group === 'firmware')
+      .sort((a, b) => classifyReleaseAsset(a.name, '', a.browser_download_url).order - classifyReleaseAsset(b.name, '', b.browser_download_url).order);
     let html = `<div class="kv-grid" style="margin-bottom:10px">
       <div class="kv"><div class="k">最新正式版本</div><div class="v">${escapeHtml(rel.tag_name || rel.name || '—')}</div></div>
       <div class="kv"><div class="k">发布时间</div><div class="v">${escapeHtml(pubDate)}</div></div>
@@ -3882,11 +3887,13 @@ async function loadCloudLatestRelease() {
         </div>`;
       }
       html += '</div>';
+    } else {
+      html += '<div class="card-sub">当前版本暂未检索到离线固件包附件。</div>';
     }
-    html += '<div class="card-sub" style="margin-top:8px">提示：下载 Standard / Lite 固件 <code>.zip</code> 后无需解压，直接拖入本页最上方「统一固件加载区」即可用于 OTA 或 FEL 8 秒线刷！</div>';
+    html += '<div class="card-sub" style="margin-top:8px">提示：下载 Standard / Lite 固件 <code>.zip</code> 后无需解压，直接拖入本页最上方「统一固件加载区」即可用于 OTA 或 FEL 8 秒线刷；客户端工具请点击右上角「客户端高速下载」。</div>';
     box.innerHTML = html;
   } catch (err) {
-    box.innerHTML = `<div class="card-sub">查询失败：${escapeHtml(err.message)}。请直接访问 <a href="${GH_RELEASES_PAGE}" target="_blank" rel="noopener">GitHub Releases ↗</a> 下载最新固件包。</div>`;
+    box.innerHTML = `<div class="card-sub">查询离线固件归档失败：${escapeHtml(err.message)}。请稍后重试或直接访问 <a href="${GH_RELEASES_PAGE}" target="_blank" rel="noopener">GitHub Releases ↗</a> 获取离线固件包。</div>`;
   }
 }
 
