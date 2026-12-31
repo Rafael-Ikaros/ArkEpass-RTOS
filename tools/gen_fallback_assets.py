@@ -13,6 +13,7 @@ Each external theme pack under assets/theme_packs/{rhine,prts,endfield,starrail,
 Only assets/fallback/prts/{epconfig.json, intro.jpg, pr_glitch.jpg, intro.mp4, loop.mp4} is kept
 for built-in firmware ROMFS to save > 1.0 MiB of SPI-NAND slot space.
 """
+import argparse
 import json
 import math
 import os
@@ -110,7 +111,7 @@ def write_epconfig(
         },
     }
     p = out_dir / "epconfig.json"
-    p.write_text(json.dumps(cfg, ensure_ascii=False, indent=4) + "\n", encoding="utf-8")
+    p.write_text(json.dumps(cfg, ensure_ascii=False, indent=4) + "\n", encoding="utf-8", newline="\n")
     return p
 
 
@@ -217,6 +218,23 @@ THEME_VISUAL_SPECS = {
             "radius": 8, "stripe_h": 2, "bar_w": 3, "dual_stripe_mode": 0,
         },
     },
+    "eva": {
+        "code_tag": "NERV // MAGI-01", "is_dark": True, "glass_opa": 236, "border_opa": 255, "tile_style": "dark",
+        "primary": "#FF7A00", "primary_focus": "#FFA033", "warning": "#FFB000", "danger": "#E5192D",
+        "danger_focus": "#FF3B4E", "success": "#4AF626", "accent": "#FF7A00", "accent_secondary": "#4AF626",
+        "neutral": "#2A2420", "muted": "#9E8468", "surface": "#14161D", "info": "#FF7A00",
+        "on_accent": "#0A0B0E", "bg": "#0A0B0E", "text": "#F4EFE6",
+        "splash_bg": "#0A0B0E", "splash_accent": "#FF7A00", "splash_text": "#F4EFE6",
+        "qs": {
+            "brand_tag": "NERV // MAGI TERMINAL",
+            "intro_lead": "MAGI 超级计算机三核联机完毕，适格者，请确认当前终端与存储概况：",
+            "canvas": "#0A0B0E", "card": "#14161D", "card_sub": "#1C1F2A", "border": "#5A4836", "track": "#2A2420",
+            "accent": "#FF7A00", "on_accent": "#0A0B0E", "accent_soft": "#2F1D0E",
+            "sec": "#4AF626", "on_sec": "#0A0B0E", "sec_soft": "#122B12",
+            "ok": "#4AF626", "ok_soft": "#122B12", "ink": "#F4EFE6", "muted": "#9E8468",
+            "radius": 0, "stripe_h": 4, "bar_w": 4, "dual_stripe_mode": 2,
+        },
+    },
 }
 
 
@@ -241,7 +259,7 @@ def write_theme_meta(
         if k != "code_tag":
             meta[k] = v
     p = out_dir / "theme.json"
-    p.write_text(json.dumps(meta, ensure_ascii=False, indent=4) + "\n", encoding="utf-8")
+    p.write_text(json.dumps(meta, ensure_ascii=False, indent=4) + "\n", encoding="utf-8", newline="\n")
     return p
 
 
@@ -653,6 +671,195 @@ def gen_genshin_loop(base: Image.Image):
         yield Image.alpha_composite(base_rgba, ov).convert("RGB").tobytes()
 
 
+def _draw_hazard_rgba(draw: ImageDraw.ImageDraw, x0: int, y0: int, x1: int, y1: int,
+                      pitch: int, col_a, col_b) -> None:
+    draw.rectangle([x0, y0, x1, y1], fill=col_b)
+    h = y1 - y0
+    for sx in range(x0 - h, x1 + pitch, pitch):
+        poly = [(sx, y1), (sx + pitch // 2, y1), (sx + pitch // 2 + h, y0), (sx + h, y0)]
+        draw.polygon(poly, fill=col_a)
+
+
+def gen_eva_boot_logo(out_png: Path) -> None:
+    """Render 280x280 RGBA NERV / MAGI 3-core crimson-amber emblem (2x supersampled)."""
+    sz = 560
+    im = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im, "RGBA")
+    cx, cy = sz // 2, sz // 2
+
+    amber = (255, 122, 0, 255)
+    crimson = (229, 25, 45, 255)
+    green = (74, 246, 38, 255)
+    dark = (10, 11, 14, 235)
+    panel = (20, 22, 29, 245)
+    white = (244, 239, 230, 255)
+
+    # Outer octagonal A.T. Field crimson-amber ring
+    def oct_pts(radius: float):
+        pts = []
+        for i in range(8):
+            a = math.radians(22.5 + i * 45.0)
+            pts.append((cx + radius * math.cos(a), cy + radius * math.sin(a)))
+        return pts
+
+    d.polygon(oct_pts(244), fill=dark, outline=crimson, width=10)
+    d.polygon(oct_pts(224), outline=amber, width=4)
+
+    # Subtle internal hexagonal honeycomb bus lines
+    d.line([(cx, cy - 115), (cx, cy + 52)], fill=(255, 122, 0, 160), width=4)
+    d.line([(cx - 96, cy + 52), (cx + 96, cy + 52)], fill=(255, 122, 0, 160), width=4)
+
+    # 3 MAGI geometric core modules (B2 top, M1 bottom-left, C3 bottom-right)
+    def core_hex(bx: int, by: int, bw: int, bh: int, border_col, led_col, label: str):
+        cut = 16
+        poly = [
+            (bx - bw // 2 + cut, by - bh // 2),
+            (bx + bw // 2 - cut, by - bh // 2),
+            (bx + bw // 2, by - bh // 2 + cut),
+            (bx + bw // 2, by + bh // 2 - cut),
+            (bx + bw // 2 - cut, by + bh // 2),
+            (bx - bw // 2 + cut, by + bh // 2),
+            (bx - bw // 2, by + bh // 2 - cut),
+            (bx - bw // 2, by - bh // 2 + cut),
+        ]
+        d.polygon(poly, fill=panel, outline=border_col, width=5)
+        d.rectangle([bx - bw // 2 + 16, by - 12, bx - bw // 2 + 28, by + 12], fill=led_col)
+        f_core = ImageFont.truetype(FONT_DISPLAY, 40)
+        bb = d.textbbox((0, 0), label, font=f_core)
+        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+        d.text((bx + 10 - tw / 2 - bb[0], by - th / 2 - bb[1]), label, font=f_core, fill=white)
+
+    core_hex(cx, cy - 86, 152, 74, amber, green, "B-2")
+    core_hex(cx - 96, cy + 28, 156, 74, amber, amber, "M-1")
+    core_hex(cx + 96, cy + 28, 156, 74, crimson, crimson, "C-3")
+
+    # Central crimson emblem bar + "NERV // MAGI"
+    d.rectangle([cx - 148, cy + 92, cx + 148, cy + 148], fill=crimson)
+    d.rectangle([cx - 148, cy + 92, cx - 134, cy + 148], fill=amber)
+    d.rectangle([cx + 134, cy + 92, cx + 148, cy + 148], fill=amber)
+    f_brand = ImageFont.truetype(FONT_DISPLAY, 44)
+    bb = d.textbbox((0, 0), "NERV // MAGI", font=f_brand)
+    tw, th = bb[2] - bb[0], bb[3] - bb[1]
+    d.text((cx - tw / 2 - bb[0], cy + 120 - th / 2 - bb[1]), "NERV // MAGI", font=f_brand, fill=white)
+
+    out_im = im.resize((280, 280), Image.Resampling.LANCZOS)
+    out_im.save(out_png, "PNG", optimize=True)
+
+
+def gen_eva_quick_intro(base: Image.Image):
+    """36-frame (1.20s @ 30fps) fast NERV hazard flash -> MAGI triad lock -> dissolve to eva.jpg."""
+    dark = Image.new("RGB", (W, H), (10, 11, 14))
+    amber = (255, 122, 0)
+    crimson = (229, 25, 45)
+    green = (74, 246, 38)
+    total = 36
+    f_big = ImageFont.truetype(FONT_DISPLAY, 38)
+    f_sm = ImageFont.truetype(FONT_DISPLAY, 18)
+
+    for f in range(total):
+        t = f / float(total - 1)
+        if f < 10:
+            # Fast NERV hazard warning flash
+            frame = dark.copy()
+            ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            od = ImageDraw.Draw(ov, "RGBA")
+            a = int(230 * ease_out_cubic((f + 1) / 10.0))
+            _draw_hazard_rgba(od, 0, 0, W, 24, 28, (amber[0], amber[1], amber[2], a), (10, 11, 14, a))
+            _draw_hazard_rgba(od, 0, H - 24, W, H, 28, (amber[0], amber[1], amber[2], a), (10, 11, 14, a))
+            half_w = int(170 * ease_out_cubic((f + 1) / 10.0))
+            od.rectangle([W // 2 - half_w, H // 2 - 2, W // 2 + half_w, H // 2 + 2], fill=(crimson[0], crimson[1], crimson[2], 240))
+            frame = Image.alpha_composite(frame.convert("RGBA"), ov).convert("RGB")
+        elif f < 24:
+            # MAGI 3-core triad lock
+            p = (f - 10) / 14.0
+            reveal = ease_in_out(p) * 0.45
+            frame = Image.blend(dark, base, reveal)
+            ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            od = ImageDraw.Draw(ov, "RGBA")
+            _draw_hazard_rgba(od, 0, 0, W, 22, 28, (amber[0], amber[1], amber[2], 210), (10, 11, 14, 220))
+            _draw_hazard_rgba(od, 0, H - 22, W, H, 28, (amber[0], amber[1], amber[2], 210), (10, 11, 14, 220))
+            cores = [
+                (W // 2, H // 2 - 58, "B-2", f >= 12),
+                (W // 2 - 68, H // 2 + 12, "M-1", f >= 15),
+                (W // 2 + 68, H // 2 + 12, "C-3", f >= 18),
+            ]
+            for cx, cy, lbl, locked in cores:
+                col = (green[0], green[1], green[2], 235) if locked else (amber[0], amber[1], amber[2], 190)
+                od.rectangle([cx - 50, cy - 22, cx + 50, cy + 22], fill=(16, 18, 24, 225), outline=col, width=2)
+                bb = od.textbbox((0, 0), lbl, font=f_sm)
+                od.text((cx - (bb[2] - bb[0]) / 2, cy - (bb[3] - bb[1]) / 2 - bb[1]), lbl, font=f_sm, fill=(244, 239, 230, 255))
+            bb = od.textbbox((0, 0), "MAGI LINKED", font=f_big)
+            od.text((W // 2 - (bb[2] - bb[0]) / 2, H // 2 + 64), "MAGI LINKED", font=f_big, fill=(amber[0], amber[1], amber[2], 240))
+            frame = Image.alpha_composite(frame.convert("RGBA"), ov).convert("RGB")
+        else:
+            # Smooth dissolve into standby wallpaper
+            p = ease_in_out((f - 24) / float(total - 1 - 24))
+            frame = Image.blend(Image.blend(dark, base, 0.45), base, p)
+        yield frame.tobytes()
+
+
+def gen_eva_intro(base: Image.Image):
+    dark = Image.new("RGB", (W, H), (10, 11, 14))
+    amber = (255, 122, 0)
+    green = (74, 246, 38)
+    total = 75
+    for f in range(total):
+        t = f / float(total - 1)
+        reveal = ease_in_out(min(1.0, max(0.0, (t - 0.08) / 0.78)))
+        frame = Image.blend(dark, base, reveal)
+        ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        od = ImageDraw.Draw(ov, "RGBA")
+        if t < 0.85:
+            fade = math.sin(math.pi * (t / 0.85))
+            sy = int(H * (t / 0.85))
+            od.rectangle([0, max(0, sy - 3), W, min(H, sy + 3)], fill=(amber[0], amber[1], amber[2], int(155 * fade)))
+            pts = []
+            for x in range(18, W - 18, 4):
+                wy = H // 2 + int(22 * math.sin(x * 0.055 + t * 14.0) * fade)
+                pts.append((x, wy))
+            if len(pts) > 1:
+                od.line(pts, fill=(green[0], green[1], green[2], int(185 * fade)), width=2)
+        yield Image.alpha_composite(frame.convert("RGBA"), ov).convert("RGB").tobytes()
+
+
+def gen_eva_loop(base: Image.Image):
+    base_rgba = base.convert("RGBA")
+    amber = (255, 122, 0)
+    crimson = (229, 25, 45)
+    green = (74, 246, 38)
+    total = 90
+    for f in range(total):
+        t = f / float(total)
+        ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        od = ImageDraw.Draw(ov, "RGBA")
+        # Subtle CRT scanlines
+        for y in range(0, H, 6):
+            od.line([(0, y), (W, y)], fill=(0, 0, 0, 22), width=1)
+        # Breathing neon-green dual-harmonic sync wave pulse in lower telemetry band
+        breath = 0.55 + 0.45 * math.sin(2.0 * math.pi * t)
+        wave_y = 548
+        pts1 = []
+        pts2 = []
+        for x in range(20, W - 20, 4):
+            ph = (x - 20) * 0.065 + 2.0 * math.pi * t * 2.0
+            y1 = wave_y + int((11.0 * breath) * math.sin(ph) + 4.0 * math.sin(ph * 2.0 - 2.0 * math.pi * t))
+            y2 = wave_y + int((7.0 * breath) * math.sin(ph * 1.5 - 2.0 * math.pi * t * 3.0))
+            pts1.append((x, y1))
+            pts2.append((x, y2))
+        if len(pts2) > 1:
+            od.line(pts2, fill=(amber[0], amber[1], amber[2], int(75 + 45 * breath)), width=1)
+        if len(pts1) > 1:
+            od.line(pts1, fill=(green[0], green[1], green[2], int(105 + 75 * breath)), width=2)
+        # Top/bottom subtle NERV micro hazard pulse
+        pulse_a = int(38 + 52 * (0.5 + 0.5 * math.sin(2.0 * math.pi * t)))
+        od.rectangle([14, 16, 78, 20], fill=(amber[0], amber[1], amber[2], pulse_a))
+        od.rectangle([W - 54, 16, W - 14, 20], fill=(crimson[0], crimson[1], crimson[2], pulse_a))
+        # Sweeping faint amber telemetry scanline
+        scan_y = int((t * H)) % H
+        od.rectangle([0, scan_y, W, min(H, scan_y + 2)], fill=(amber[0], amber[1], amber[2], 32))
+        yield Image.alpha_composite(base_rgba, ov).convert("RGB").tobytes()
+
+
 IMAGE_THEMES = [
     {
         "key": "rhine",
@@ -719,6 +926,21 @@ IMAGE_THEMES = [
         "intro_crf": 24,
         "loop_crf": 24,
     },
+    {
+        "key": "eva",
+        "theme_index": 6,
+        "theme_name": "新世纪福音战士 · NERV",
+        "egg_name": "初号机觉醒",
+        "uuid": "3de46ad7-11a1-4eda-bb64-a692f5873a07",
+        "name": "待机 · NERV 终端",
+        "desc": "新世纪福音战士 NERV / MAGI 高清待机空素材",
+        "intro_fn": gen_eva_intro,
+        "loop_fn": gen_eva_loop,
+        "boot_logo_fn": gen_eva_boot_logo,
+        "quick_intro_fn": gen_eva_quick_intro,
+        "intro_crf": 24,
+        "loop_crf": 24,
+    },
 ]
 
 
@@ -748,6 +970,10 @@ def generate_image_theme(spec: dict):
     loop_mp4 = pack_dir / "loop.mp4"
     encode_raw_frames(intro_mp4, spec["intro_fn"](base), crf=spec["intro_crf"], gop=75)
     encode_raw_frames(loop_mp4, spec["loop_fn"](base), crf=spec["loop_crf"], gop=90)
+    if "boot_logo_fn" in spec:
+        spec["boot_logo_fn"](pack_dir / "boot_logo.png")
+    if "quick_intro_fn" in spec:
+        encode_raw_frames(pack_dir / "quick_intro.mp4", spec["quick_intro_fn"](base), crf=24, gop=36)
 
     write_epconfig(
         pack_dir,
@@ -769,15 +995,23 @@ def generate_image_theme(spec: dict):
 
 
 def main():
+    ap = argparse.ArgumentParser(description="Generate ArkEPass theme packs")
+    ap.add_argument("--only", default="", help="Only generate one theme id (e.g. eva)")
+    args = ap.parse_args()
+    only = args.only.strip().lower()
+
     # Clean redundant assets/fallback/<non-prts> directories so only PRTS stays in ROMFS tree
-    for stale_key in ("rhine", "endfield", "starrail", "zzz", "genshin"):
+    for stale_key in ("rhine", "endfield", "starrail", "zzz", "genshin", "eva"):
         stale_dir = FALLBACK_ROOT / stale_key
         if stale_dir.exists():
             shutil.rmtree(stale_dir)
             print(f"[clean] removed redundant {stale_dir}")
 
-    generate_prts()
+    if not only or only == "prts":
+        generate_prts()
     for spec in IMAGE_THEMES:
+        if only and spec["key"] != only:
+            continue
         generate_image_theme(spec)
 
 

@@ -8,11 +8,13 @@ ceremonies for ArkEPass RTOS (rendered at 2x supersampling 720x1280 -> Lanczos 3
   3. starrail - Astral Express Warp & Boarding Pass Ceremony
   4. zzz      - H.D.D. / Inter-Knot CRT Street-Tech Boot
   5. genshin  - Celestia Seven-Elements Loading Ceremony
+  6. eva      - NERV Central Dogma / MAGI-01 Supercomputer Boot Ceremony
 
 Each sequence ends with a crisp 200ms official character lore glitch flash and
 dissolves smoothly into the theme's exact standby frame.
 Also outputs a 6-frame contact sheet per theme for immediate visual inspection.
 """
+import argparse
 import math
 import os
 import shutil
@@ -813,7 +815,186 @@ def gen_genshin_frames(standby: Image.Image, egg: Image.Image):
         yield im
 
 
-def encode_ceremony(theme_id: str, frame_gen):
+# =============================================================================
+# 6. EVA - NERV CENTRAL DOGMA / MAGI-01 SUPERCOMPUTER BOOT CEREMONY
+# =============================================================================
+def gen_eva_frames(standby: Image.Image, egg: Image.Image):
+    VOID = (10, 11, 14)
+    PANEL = (20, 22, 29)
+    AMBER = (255, 122, 0)
+    AMBER_DIM = (118, 62, 16)
+    CRIMSON = (229, 25, 45)
+    GREEN = (74, 246, 38)
+    WHITE = (244, 239, 230)
+    GRID = (58, 42, 28)
+
+    def draw_hazard(d: ImageDraw.ImageDraw, x0: int, y0: int, x1: int, y1: int, pitch: int = 44, col=AMBER):
+        d.rectangle([x0, y0, x1, y1], fill=VOID)
+        h = y1 - y0
+        for sx in range(x0 - h, x1 + pitch, pitch):
+            d.polygon([(sx, y1), (sx + pitch // 2, y1), (sx + pitch // 2 + h, y0), (sx + h, y0)], fill=col)
+
+    def draw_eva_chrome(d: ImageDraw.ImageDraw, f_idx: int, status_txt: str, alert_red: bool = False):
+        # Background subtle telemetry grid
+        for gx in range(60, SW, 60):
+            d.line([(gx, 64), (gx, SH - 64)], fill=(24, 18, 14), width=1)
+        for gy in range(80, SH - 64, 80):
+            d.line([(24, gy), (SW - 24, gy)], fill=(24, 18, 14), width=1)
+        # Top & bottom NERV hazard bars
+        bar_col = CRIMSON if alert_red else AMBER
+        draw_hazard(d, 0, 0, SW, 32, 48, bar_col)
+        draw_hazard(d, 0, SH - 32, SW, SH, 48, bar_col)
+        # Top status telemetry strip
+        d.rectangle([28, 46, SW - 28, 96], fill=PANEL, outline=bar_col, width=2)
+        d.rectangle([28, 46, 40, 96], fill=bar_col)
+        d.text((54, 56), "NERV // MAGI-01 CENTRAL DOGMA", font=font(F_MONO_BD, 20), fill=WHITE)
+        led_col = CRIMSON if (alert_red and (f_idx // 4) % 2 == 0) else GREEN
+        d.ellipse([SW - 64, 62, SW - 46, 80], fill=led_col)
+        # Bottom status bar
+        d.rectangle([28, SH - 94, SW - 28, SH - 46], fill=PANEL, outline=GRID, width=2)
+        d.text((46, SH - 80), status_txt, font=font(F_MONO_BD, 18), fill=AMBER)
+        d.text((SW - 170, SH - 80), f"FRM {f_idx:03d}/288", font=font(F_MONO, 17), fill=WHITE)
+
+    def draw_octagon(d: ImageDraw.ImageDraw, cx: float, cy: float, r: float, col, width: int = 5):
+        pts = []
+        for i in range(8):
+            a = math.radians(22.5 + i * 45.0)
+            pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+        d.polygon(pts, outline=col, width=width)
+
+    for f in range(N_FRAMES):
+        im = Image.new("RGB", (SW, SH), VOID)
+        d = ImageDraw.Draw(im)
+        cx, cy = SW // 2, SH // 2
+
+        if f < 36:
+            # Act 1: CRT scanline ignition + high-voltage amber horizontal beam expanding
+            p = ease_out(f / 30.0)
+            beam_w = int(lerp(24, SW - 48, p))
+            beam_h = int(lerp(3, 180, clamp01((f - 10) / 22.0)))
+            d.rectangle([cx - beam_w // 2, cy - beam_h // 2, cx + beam_w // 2, cy + beam_h // 2],
+                        fill=PANEL, outline=AMBER, width=3)
+            d.line([(cx - beam_w // 2, cy), (cx + beam_w // 2, cy)], fill=WHITE if f < 14 else AMBER, width=3)
+            if f >= 14:
+                a = clamp01((f - 14) / 18.0)
+                draw_centered_text(d, cx, cy - 26, "MAGI SYSTEM BOOT", font=font(F_BEBAS, 54), fill=lerp_rgb(VOID, AMBER, a), spacing=5)
+                draw_centered_text(d, cx, cy + 36, "INITIALIZING NERV TERMINAL...", font=font(F_MONO, 20), fill=lerp_rgb(VOID, WHITE, a))
+            draw_hazard(d, 0, 0, SW, int(32 * p), 48, AMBER)
+            draw_hazard(d, 0, SH - int(32 * p), SW, SH, 48, AMBER)
+
+        elif f < 102:
+            # Act 2: MELCHIOR-1 / BALTHASAR-2 / CASPER-3 sequential ACCEPT lock
+            draw_eva_chrome(d, f, "MAGI CONSENSUS // 3-CORE VOTING")
+            local = f - 36
+            draw_centered_text(d, cx, 170, "MAGI SUPERCOMPUTER", font=font(F_BEBAS, 56), fill=AMBER, spacing=6)
+            draw_centered_text(d, cx, 222, "SUPERCOMPUTER CONSENSUS CHECK", font=font(F_MONO, 20), fill=WHITE, spacing=2)
+
+            # Bus lines linking the 3 cores
+            d.line([(cx, 390), (cx, 560)], fill=AMBER_DIM, width=5)
+            d.line([(185, 560), (535, 560)], fill=AMBER_DIM, width=5)
+
+            cores = [
+                (cx, 360, "BALTHASAR-2", "CORE 02", local >= 18),
+                (185, 620, "MELCHIOR-1", "CORE 01", local >= 36),
+                (535, 620, "CASPER-3", "CORE 03", local >= 52),
+            ]
+            for bx, by, name, sub, accepted in cores:
+                w2, h2 = 148, 92
+                bcol = GREEN if accepted else AMBER
+                d.rectangle([bx - w2, by - h2, bx + w2, by + h2], fill=PANEL, outline=bcol, width=4)
+                d.rectangle([bx - w2, by - h2, bx + w2, by - h2 + 30], fill=bcol)
+                draw_centered_text(d, bx, by - h2 + 15, sub, font=font(F_MONO_BD, 18), fill=VOID)
+                draw_centered_text(d, bx, by - 12, name, font=font(F_BEBAS, 34), fill=WHITE, spacing=2)
+                st_txt = "ACCEPT" if accepted else "VOTING..."
+                st_col = GREEN if accepted else AMBER
+                d.rectangle([bx - 82, by + 24, bx + 82, by + 64], fill=VOID, outline=st_col, width=2)
+                draw_centered_text(d, bx, by + 44, st_txt, font=font(F_MONO_BD, 22), fill=st_col)
+
+            accepted_cnt = sum(1 for _, _, _, _, ok in cores if ok)
+            draw_centered_text(d, cx, 860, f"CONSENSUS: {accepted_cnt} / 3 CORES ONLINE",
+                               font=font(F_MONO_BD, 24), fill=GREEN if accepted_cnt == 3 else AMBER)
+
+        elif f < 166:
+            # Act 3: Dual-harmonic sync curve 00.0% -> 400.0% + PATTERN BLUE / NORMAL
+            local = f - 102
+            prog = ease_in_out(local / 58.0)
+            sync_val = prog * 400.0
+            is_blue = 18 <= local < 42
+            draw_eva_chrome(d, f, "SYNC RATIO TELEMETRY // LCL ACTIVE", alert_red=is_blue)
+
+            # Oscilloscope frame
+            sx0, sy0, sx1, sy1 = 44, 210, SW - 44, 610
+            d.rectangle([sx0, sy0, sx1, sy1], fill=(8, 12, 10), outline=AMBER, width=4)
+            for gx in range(sx0 + 56, sx1, 56):
+                d.line([(gx, sy0), (gx, sy1)], fill=GRID, width=1)
+            for gy in range(sy0 + 50, sy1, 50):
+                d.line([(sx0, gy), (sx1, gy)], fill=GRID, width=1)
+            mid_y = (sy0 + sy1) // 2
+            d.line([(sx0, mid_y), (sx1, mid_y)], fill=AMBER_DIM, width=2)
+
+            # Dual harmonic neon-green & amber curves
+            amp = 32.0 + 115.0 * prog
+            pts_g = []
+            pts_a = []
+            for x in range(sx0 + 8, sx1 - 8, 6):
+                u = (x - sx0) * 0.032 + f * 0.24
+                yg = mid_y - int(amp * math.sin(u) + (amp * 0.25) * math.sin(u * 2.0 - f * 0.18))
+                ya = mid_y - int((amp * 0.72) * math.sin(u * 1.4 - f * 0.30))
+                yg = max(sy0 + 8, min(sy1 - 8, yg))
+                ya = max(sy0 + 8, min(sy1 - 8, ya))
+                pts_g.append((x, yg))
+                pts_a.append((x, ya))
+            d.line(pts_a, fill=AMBER, width=3)
+            d.line(pts_g, fill=GREEN, width=5)
+
+            draw_centered_text(d, cx, 710, "SYNCHRONIZATION RATIO", font=font(F_MONO_BD, 24), fill=AMBER, spacing=3)
+            draw_centered_text(d, cx, 795, f"{sync_val:05.1f}%", font=font(F_BEBAS, 108), fill=GREEN if sync_val >= 100.0 else WHITE, spacing=4)
+
+            badge_col = (30, 144, 255) if is_blue else GREEN
+            badge_txt = "PATTERN BLUE // DETECTED" if is_blue else "PATTERN: NORMAL"
+            d.rectangle([110, 880, SW - 110, 944], fill=badge_col)
+            draw_centered_text(d, cx, 912, badge_txt, font=font(F_MONO_BD, 24), fill=VOID)
+
+        elif f < 212:
+            # Act 4: Expanding octagonal amber/crimson A.T. Field halo + ENTRY PLUG INSERTED
+            local = f - 166
+            p = ease_out(local / 40.0)
+            draw_eva_chrome(d, f, "A.T. FIELD DEPLOYMENT // PLUG DEPTH +42", alert_red=(local < 22))
+            acy = cy - 60
+            for k in range(5):
+                rr = (55 + k * 54) * (0.45 + 0.65 * p)
+                col = CRIMSON if (k % 2 == 0) else AMBER
+                draw_octagon(d, cx, acy, rr, col, width=6 - min(4, k))
+            # Center crosshair reticle
+            d.line([(cx - 46, acy), (cx + 46, acy)], fill=WHITE, width=3)
+            d.line([(cx, acy - 46), (cx, acy + 46)], fill=WHITE, width=3)
+            d.rectangle([90, 820, SW - 90, 896], fill=CRIMSON)
+            draw_centered_text(d, cx, 858, "ENTRY PLUG INSERTED", font=font(F_BEBAS, 50), fill=WHITE, spacing=4)
+            draw_centered_text(d, cx, 946, "A.T. FIELD NEUTRALIZED  //  LCL PRESSURIZED",
+                               font=font(F_MONO_BD, 20), fill=AMBER)
+
+        else:
+            # Act 5: NERV TERMINAL READY (and Act 6 egg flash + dissolve)
+            local = ease_out((f - 212) / 28.0)
+            draw_eva_chrome(d, f, "NERV TERMINAL READY // ALL SYSTEMS NOMINAL")
+            draw_octagon(d, cx, cy - 110, 128 * (0.85 + 0.15 * local), AMBER, width=5)
+            draw_octagon(d, cx, cy - 110, 96 * (0.85 + 0.15 * local), CRIMSON, width=3)
+            draw_centered_text(d, cx, cy - 110, "NERV", font=font(F_BEBAS, 76), fill=CRIMSON, spacing=8)
+            draw_centered_text(d, cx, cy + 72, "NERV TERMINAL READY", font=font(F_BEBAS, 56), fill=WHITE, spacing=5)
+            draw_centered_text(d, cx, cy + 132, "新世纪福音战士 · 适格者端末已就绪",
+                               font=font(F_SANS_CN_BD, 28), fill=AMBER)
+            draw_centered_text(d, cx, cy + 186, "GOD'S IN HIS HEAVEN. ALL'S RIGHT WITH THE WORLD.",
+                               font=font(F_MONO, 16), fill=(180, 152, 120))
+
+        # Subtle CRT horizontal scanline overlay across the ceremony
+        for sy in range(0, SH, 10):
+            d.line([(0, sy), (SW, sy)], fill=(0, 0, 0), width=1)
+
+        im = apply_ending_egg_and_dissolve(im, f, egg, standby, egg_start=248, egg_len=6, tint=(229, 25, 45))
+        yield im
+
+
+def encode_ceremony(theme_id: str, frame_gen, sheet_out: Path | None = None):
     ff = shutil.which("ffmpeg") or shutil.which("ffmpeg.exe")
     assert ff, "ffmpeg not found"
     theme_dir = OUT_DIR / theme_id
@@ -834,8 +1015,8 @@ def encode_ceremony(theme_id: str, frame_gen):
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     assert proc.stdin is not None
 
-    # Save 6 keyframes for visual inspection contact sheet
-    key_indices = [12, 55, 115, 165, 215, 250]
+    # Save 6 keyframes for visual inspection contact sheet (covers all 6 acts + egg flash)
+    key_indices = [18, 76, 134, 188, 230, 250]
     sheet_imgs = {}
 
     for idx, img_2x in enumerate(frame_gen):
@@ -849,6 +1030,17 @@ def encode_ceremony(theme_id: str, frame_gen):
     if rc != 0:
         raise RuntimeError(f"ffmpeg failed for {theme_id} (rc={rc})")
 
+    if sheet_out is not None and len(sheet_imgs) == len(key_indices):
+        pad = 12
+        cols, rows = 3, 2
+        sheet = Image.new("RGB", (cols * W + (cols + 1) * pad, rows * H + (rows + 1) * pad), (10, 11, 14))
+        for i, kidx in enumerate(key_indices):
+            r, c = divmod(i, cols)
+            sheet.paste(sheet_imgs[kidx], (pad + c * (W + pad), pad + r * (H + pad)))
+        sheet_out.parent.mkdir(parents=True, exist_ok=True)
+        sheet.save(sheet_out, "PNG", optimize=True)
+        print(f"[OK] {theme_id:10s} contact sheet -> {sheet_out}")
+
     if theme_id == "prts":
         FALLBACK_PRTS_DIR.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(out_mp4, FALLBACK_PRTS_DIR / "intro.mp4")
@@ -857,22 +1049,31 @@ def encode_ceremony(theme_id: str, frame_gen):
 
 
 def main():
+    ap = argparse.ArgumentParser(description="Generate ArkEPass startup ceremony videos")
+    ap.add_argument("--only", default="", help="Only generate one theme id (e.g. eva)")
+    ap.add_argument("--sheet-out", default="", help="Optional path to save 6-frame contact sheet PNG")
+    args = ap.parse_args()
+    only = args.only.strip().lower()
+    sheet_out = Path(args.sheet_out) if args.sheet_out else None
+
     src = REPO / "assets" / "fallback_src"
     prts_egg = REPO / "third_party" / "drm_app_neo" / "assets" / "fallback" / "pr_glitch.jpg"
 
     jobs = [
-        ("rhine",    gen_rhine_frames,    load_img_scaled(src / "rhine.jpg"),    load_img_scaled(src / "rhine_egg.jpg")),
-        ("prts",     gen_prts_frames,     load_standby_prts(),                   load_img_scaled(prts_egg)),
-        ("endfield", gen_endfield_frames, load_img_scaled(src / "endfield.jpg"), load_img_scaled(src / "endfield_egg.jpg")),
-        ("starrail", gen_starrail_frames, load_img_scaled(src / "starrail.jpg"), load_img_scaled(src / "starrail_egg.jpg")),
-        ("zzz",      gen_zzz_frames,      load_img_scaled(src / "zzz.jpg"),      load_img_scaled(src / "zzz_egg.jpg")),
-        ("genshin",  gen_genshin_frames,  load_img_scaled(src / "genshin.jpg"),  load_img_scaled(src / "genshin_egg.jpg")),
+        ("rhine",    gen_rhine_frames,    lambda: load_img_scaled(src / "rhine.jpg"),    lambda: load_img_scaled(src / "rhine_egg.jpg")),
+        ("prts",     gen_prts_frames,     load_standby_prts,                             lambda: load_img_scaled(prts_egg)),
+        ("endfield", gen_endfield_frames, lambda: load_img_scaled(src / "endfield.jpg"), lambda: load_img_scaled(src / "endfield_egg.jpg")),
+        ("starrail", gen_starrail_frames, lambda: load_img_scaled(src / "starrail.jpg"), lambda: load_img_scaled(src / "starrail_egg.jpg")),
+        ("zzz",      gen_zzz_frames,      lambda: load_img_scaled(src / "zzz.jpg"),      lambda: load_img_scaled(src / "zzz_egg.jpg")),
+        ("genshin",  gen_genshin_frames,  lambda: load_img_scaled(src / "genshin.jpg"),  lambda: load_img_scaled(src / "genshin_egg.jpg")),
+        ("eva",      gen_eva_frames,      lambda: load_img_scaled(src / "eva.jpg"),      lambda: load_img_scaled(src / "eva_egg.jpg")),
     ]
-    for tid, fn, standby, egg in jobs:
-        encode_ceremony(tid, fn(standby, egg))
+    for tid, fn, standby_fn, egg_fn in jobs:
+        if only and tid != only:
+            continue
+        encode_ceremony(tid, fn(standby_fn(), egg_fn()), sheet_out=sheet_out if (only and tid == only) else None)
 
-    print("[DONE] Synced 6 startup ceremonies to", OUT_DIR, "and", FALLBACK_PRTS_DIR / "intro.mp4")
-    print("[DONE] Master contact sheet:", OUT_DIR / "all_6_ceremonies_sheet.png")
+    print("[DONE] Synced startup ceremonies to", OUT_DIR)
 
 
 if __name__ == "__main__":

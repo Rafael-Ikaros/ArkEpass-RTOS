@@ -314,4 +314,5 @@ export const OFFICIAL_THEMES = [
   { id: 'starrail', index: 3, name: '崩坏：星穹铁道', sub: '外置包 · STAR RAIL', accent: '#E6C775', bg: '#0D1326', egg: '开拓星神', builtin: false },
   { id: 'zzz', index: 4, name: '绝区零', sub: '外置包 · H.D.D.', accent: '#C8F900', bg: '#141518', egg: '挽昼', builtin: false },
   { id: 'genshin', index: 5, name: '原神', sub: '外置包 · TEYVAT', accent: '#B89862', bg: '#F5F3EE', egg: '天理维系者', builtin: false },
+  { id: 'eva', index: 6, name: '新世纪福音战士 · NERV', sub: '外置包 · NERV // MAGI', accent: '#FF7A00', bg: '#0A0B0E', egg: '初号机觉醒', builtin: false },
 ] as const;

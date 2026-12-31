@@ -80,12 +80,12 @@ static bool sync_file_if_changed(const char *src, const char *dst)
 
 static void sync_theme_packs(const char *repo_root)
 {
-    static const char *const k_themes[6] = { "rhine", "prts", "endfield", "starrail", "zzz", "genshin" };
+    static const char *const k_themes[7] = { "rhine", "prts", "endfield", "starrail", "zzz", "genshin", "eva" };
     static const char *const k_files[8] = {
         "epconfig.json", "theme.json", "intro.jpg", "easter_egg.jpg",
         "boot_logo.png", "intro.mp4", "quick_intro.mp4", "loop.mp4"
     };
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 7; i++) {
         char dst_dir[600];
         snprintf(dst_dir, sizeof(dst_dir), "%s/themes/%s", s_nand_dir, k_themes[i]);
         mkdir_p(dst_dir);

@@ -225,7 +225,7 @@ jobs:
               names = zf.namelist()
               print(f"Themes ZIP entries ({tpaths[0]}): {len(names)} files")
               assert "README.txt" in names and "SHA256SUMS" in names, f"Missing README/SHA256SUMS in {tpaths[0]}"
-              for tid in ("rhine", "prts", "endfield", "starrail", "zzz", "genshin"):
+              for tid in ("rhine", "prts", "endfield", "starrail", "zzz", "genshin", "eva"):
                   req = f"assets/theme_packs/{tid}/theme.json"
                   assert req in names, f"Missing {req} in {tpaths[0]}"
           with open("dist/update-manifest.json", encoding="utf-8") as mf:

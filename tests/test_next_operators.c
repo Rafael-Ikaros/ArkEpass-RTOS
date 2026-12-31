@@ -219,6 +219,68 @@ static void test_v2_custom_and_pass_cards(void)
     rmdir(dir);
 }
 
+static void test_eva_pass_card(void)
+{
+    const char *tmp = getenv("TMPDIR");
+    if (!tmp || !tmp[0]) tmp = "/tmp";
+    char dir[256];
+    snprintf(dir, sizeof(dir), "%s/epass_test_eva_XXXXXX", tmp);
+    assert(mkdtemp(dir) != NULL);
+
+    char loop_p[300], cfg_p[300];
+    snprintf(loop_p, sizeof(loop_p), "%s/loop.mp4", dir);
+    snprintf(cfg_p, sizeof(cfg_p), "%s/epconfig.json", dir);
+    write_text(loop_p, "dummy");
+    write_text(cfg_p,
+        "{\n"
+        "  \"version\": 2,\n"
+        "  \"uuid\": \"55555555-2222-4333-8444-555555555555\",\n"
+        "  \"name\": \"SHINJI IKARI\",\n"
+        "  \"description\": \"EVA NERV MAGI overlay test\",\n"
+        "  \"screen\": \"360x640\",\n"
+        "  \"loop\": { \"file\": \"loop.mp4\" },\n"
+        "  \"overlay\": {\n"
+        "    \"type\": \"eva\",\n"
+        "    \"options\": {\n"
+        "      \"appear_time\": 120000,\n"
+        "      \"name\": \"EVA-01 TEST TYPE\",\n"
+        "      \"alias\": \"SHINJI IKARI // THIRD CHILDREN\",\n"
+        "      \"group\": \"NERV // TOKYO-3\",\n"
+        "      \"role\": \"THIRD CHILDREN\",\n"
+        "      \"code\": \"EVA-01\",\n"
+        "      \"tag\": \"A.T. FIELD\",\n"
+        "      \"quote\": \"GOD'S IN HIS HEAVEN.\",\n"
+        "      \"detail\": \"INTERNAL BATTERY 05:00 // PLUG DEPTH +42\",\n"
+        "      \"rating\": 5,\n"
+        "      \"color\": \"#FF7A00\"\n"
+        "    }\n"
+        "  }\n"
+        "}\n");
+
+    prts_t prts = {0};
+    prts_operator_entry_t op = {0};
+    assert(prts_operator_try_load(&prts, &op, dir, PRTS_SOURCE_NAND, 0) == 0);
+    assert(op.opinfo_params.type == OPINFO_TYPE_EVA);
+    assert(op.opinfo_params.appear_time == 120000);
+    assert(op.opinfo_params.color == 0xFFFF7A00u);
+    assert(op.opinfo_params.profile != NULL);
+    assert(strcmp(op.opinfo_params.profile->name, "EVA-01 TEST TYPE") == 0);
+    assert(strcmp(op.opinfo_params.profile->alias, "SHINJI IKARI // THIRD CHILDREN") == 0);
+    assert(strcmp(op.opinfo_params.profile->group, "NERV // TOKYO-3") == 0);
+    assert(strcmp(op.opinfo_params.profile->role, "THIRD CHILDREN") == 0);
+    assert(strcmp(op.opinfo_params.profile->code, "EVA-01") == 0);
+    assert(strcmp(op.opinfo_params.profile->tag, "A.T. FIELD") == 0);
+    assert(strcmp(op.opinfo_params.profile->quote, "GOD'S IN HIS HEAVEN.") == 0);
+    assert(strcmp(op.opinfo_params.profile->detail, "INTERNAL BATTERY 05:00 // PLUG DEPTH +42") == 0);
+    assert(op.opinfo_params.profile->rating == 5);
+    prts_operator_entry_free(&op);
+
+    unlink(cfg_p);
+    unlink(loop_p);
+    rmdir(dir);
+    printf("  [PASS] epconfig overlay.type=\"eva\" (NERV / MAGI pass profile)\n");
+}
+
 static void test_asset_log_append_rotate_and_long_path(void)
 {
     const char *tmp = getenv("TMPDIR");
@@ -325,6 +387,7 @@ int main(void)
 {
     test_fallback_pack();
     test_v2_custom_and_pass_cards();
+    test_eva_pass_card();
     test_asset_log_append_rotate_and_long_path();
     printf("test_next_operators: ALL PASSED\n");
     return 0;

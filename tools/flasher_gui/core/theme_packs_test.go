@@ -42,10 +42,10 @@ func createFakeThemePacks(t *testing.T) string {
 
 func TestOfficialThemesAndLocalInspect(t *testing.T) {
 	themes := OfficialThemes()
-	if len(themes) != 6 {
-		t.Fatalf("expected 6 official themes, got %d", len(themes))
+	if len(themes) != 7 {
+		t.Fatalf("expected 7 official themes, got %d", len(themes))
 	}
-	wantIDs := []string{"rhine", "prts", "endfield", "starrail", "zzz", "genshin"}
+	wantIDs := []string{"rhine", "prts", "endfield", "starrail", "zzz", "genshin", "eva"}
 	for i, id := range wantIDs {
 		if themes[i].ID != id || int(themes[i].Index) != i {
 			t.Fatalf("theme[%d] = %+v, want id=%s index=%d", i, themes[i], id, i)
@@ -59,7 +59,7 @@ func TestOfficialThemesAndLocalInspect(t *testing.T) {
 	defer SetThemeCacheRootOverride("")
 
 	gotRoot, list, allReady := InspectLocalThemePacks()
-	if gotRoot != root || !allReady || len(list) != 6 {
+	if gotRoot != root || !allReady || len(list) != 7 {
 		t.Fatalf("InspectLocalThemePacks failed: root=%q allReady=%v len=%d", gotRoot, allReady, len(list))
 	}
 	for _, st := range list {
@@ -119,7 +119,7 @@ func TestThemePacksInstallApplyAndFileEnrichAPI(t *testing.T) {
 		t.Fatalf("decode /api/themes/list failed: %v", err)
 	}
 	_ = resp.Body.Close()
-	if !listRes.OK || !listRes.PacksReady || listRes.DeviceTheme != 1 || listRes.DeviceThemeID != "prts" || listRes.FlashThemeID != "prts" || len(listRes.Themes) != 6 {
+	if !listRes.OK || !listRes.PacksReady || listRes.DeviceTheme != 1 || listRes.DeviceThemeID != "prts" || listRes.FlashThemeID != "prts" || len(listRes.Themes) != 7 {
 		t.Fatalf("unexpected /api/themes/list response: %+v", listRes)
 	}
 

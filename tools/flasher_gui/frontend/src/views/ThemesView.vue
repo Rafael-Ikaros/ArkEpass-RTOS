@@ -28,7 +28,7 @@ const packsReady = ref(false);
 const storeLoaded = ref(false);
 const zipInput = ref<HTMLInputElement | null>(null);
 
-const OFFICIAL_IDS = new Set(['rhine', 'prts', 'endfield', 'starrail', 'zzz', 'genshin']);
+const OFFICIAL_IDS = new Set(['rhine', 'prts', 'endfield', 'starrail', 'zzz', 'genshin', 'eva']);
 const officialList = computed(() => themes.value.filter((t) => !t.is_custom && OFFICIAL_IDS.has(t.id)));
 const communityList = computed(() => themes.value.filter((t) => !t.is_custom && !OFFICIAL_IDS.has(t.id)));
 const customList = computed(() => themes.value.filter((t) => t.is_custom));

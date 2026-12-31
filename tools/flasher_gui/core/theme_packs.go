@@ -89,6 +89,7 @@ var officialThemes = []OfficialThemeMeta{
 	{ID: "starrail", Index: 3, Name: "崩坏：星穹铁道", Accent: "#E6C775", IsDark: true, EasterEgg: "开拓星神"},
 	{ID: "zzz", Index: 4, Name: "绝区零", Accent: "#C8F900", IsDark: true, EasterEgg: "挽昼"},
 	{ID: "genshin", Index: 5, Name: "原神", Accent: "#B89862", IsDark: false, EasterEgg: "天理维系者"},
+	{ID: "eva", Index: 6, Name: "新世纪福音战士 · NERV", Accent: "#FF7A00", IsDark: true, EasterEgg: "初号机觉醒"},
 }
 
 var themePackCoreFiles = []string{

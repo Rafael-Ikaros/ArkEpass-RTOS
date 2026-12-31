@@ -22,6 +22,7 @@ const OFFICIAL_THEMES = [
   { id: 'starrail', index: 3, name: '崩坏：星穹铁道', sub: 'STAR RAIL', accent: '#E6C775', bg: '#0D1326', dark: true, egg: '开拓星神' },
   { id: 'zzz', index: 4, name: '绝区零', sub: 'H.D.D.', accent: '#C8F900', bg: '#141518', dark: true, egg: '挽昼' },
   { id: 'genshin', index: 5, name: '原神', sub: 'TEYVAT', accent: '#B89862', bg: '#F5F3EE', dark: false, egg: '天理维系者' },
+  { id: 'eva', index: 6, name: '新世纪福音战士 · NERV', sub: 'NERV // MAGI', accent: '#FF7A00', bg: '#0A0B0E', dark: true, egg: '初号机觉醒' },
 ];
 
 const THEME_PACK_FILES = [

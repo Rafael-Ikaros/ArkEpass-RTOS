@@ -25,7 +25,7 @@ typedef struct pass_design {
 extern const pass_design_t theme_bangdream, theme_manosaba;
 extern const pass_design_t theme_starrail, theme_genshin;
 extern const pass_design_t theme_zzz, theme_wuwa;
-extern const pass_design_t theme_danganronpa;
+extern const pass_design_t theme_danganronpa, theme_eva;
 const pass_design_t *pass_design_for(opinfo_type_t type);
 
 enum { THEME_ONE = 1024 };

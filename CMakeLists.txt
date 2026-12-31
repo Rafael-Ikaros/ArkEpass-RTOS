@@ -482,6 +482,7 @@ if(EPASS_BUILD_SIMULATOR)
         ${NEXT_UI_SRC}/overlay/pass_signal.c
         ${NEXT_UI_SRC}/overlay/pass_celestial.c
         ${NEXT_UI_SRC}/overlay/pass_verdict.c
+        ${NEXT_UI_SRC}/overlay/pass_eva.c
         ${NEXT_UI_SRC}/prts/operators.c
         ${NEXT_UI_SRC}/prts/prts.c
     )
@@ -1329,6 +1330,7 @@ if(NOT EPASS_BIGSCREEN_LITE)
         ${NEXT_UI_SRC}/overlay/pass_signal.c
         ${NEXT_UI_SRC}/overlay/pass_celestial.c
         ${NEXT_UI_SRC}/overlay/pass_verdict.c
+        ${NEXT_UI_SRC}/overlay/pass_eva.c
         ${NEXT_UI_SRC}/prts/operators.c
         ${NEXT_UI_SRC}/prts/prts.c
         ${NEXT_UI_SRC}/utils/code128.c

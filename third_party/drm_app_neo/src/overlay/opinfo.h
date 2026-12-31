@@ -22,6 +22,7 @@ typedef enum {
     OPINFO_TYPE_ZZZ,
     OPINFO_TYPE_WUWA,
     OPINFO_TYPE_DANGANRONPA,
+    OPINFO_TYPE_EVA,
 } opinfo_type_t;
 
 // ============================================================================

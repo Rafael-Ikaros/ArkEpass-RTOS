@@ -10,6 +10,7 @@ const pass_design_t *pass_design_for(opinfo_type_t type){
         case OPINFO_TYPE_ZZZ:         return &theme_zzz;
         case OPINFO_TYPE_WUWA:        return &theme_wuwa;
         case OPINFO_TYPE_DANGANRONPA: return &theme_danganronpa;
+        case OPINFO_TYPE_EVA:         return &theme_eva;
         default: return NULL;
     }
 }

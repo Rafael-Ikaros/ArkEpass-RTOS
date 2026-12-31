@@ -80,7 +80,7 @@ import com.arkepass.companion.ui.theme.ArkTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val OFFICIAL_THEME_IDS = setOf("rhine", "prts", "endfield", "starrail", "zzz", "genshin")
+private val OFFICIAL_THEME_IDS = setOf("rhine", "prts", "endfield", "starrail", "zzz", "genshin", "eva")
 
 private enum class OpInstallPhase { Running, Success, Error }
 

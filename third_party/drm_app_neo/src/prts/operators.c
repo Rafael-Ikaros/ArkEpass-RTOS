@@ -485,6 +485,7 @@ static opinfo_type_t profile_type(const char *token)
         {"zzz", OPINFO_TYPE_ZZZ},
         {"wuwa", OPINFO_TYPE_WUWA},
         {"danganronpa_v3", OPINFO_TYPE_DANGANRONPA},
+        {"eva", OPINFO_TYPE_EVA},
     };
     for(size_t i = 0; i < sizeof(types)/sizeof(types[0]); ++i)
         if(!strcmp(token, types[i].token)) return types[i].type;

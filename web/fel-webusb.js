@@ -352,6 +352,7 @@ const OFFICIAL_THEME_INDEX_BY_ID = {
   starrail: 3,
   zzz: 4,
   genshin: 5,
+  eva: 6,
 };
 
 function readCString(bytes) {
