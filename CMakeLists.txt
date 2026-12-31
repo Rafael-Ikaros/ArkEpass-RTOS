@@ -964,6 +964,34 @@ target_compile_definitions(epass_app_lilith_pet_obj PRIVATE ${EPASS_APPS_COMMON_
 target_compile_options(epass_app_lilith_pet_obj PRIVATE ${EPASS_DYN_APP_OPTS} -include ${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h)
 target_link_libraries(epass_app_lilith_pet_obj PRIVATE lvgl)
 
+add_library(epass_app_gal_launcher_obj OBJECT
+    port/epass_apps/gal_launcher/gal_launcher.c
+    port/epass_apps/gal_launcher/gal_engine.c
+    port/epass_apps/gal_launcher/gal_vfs.c
+    port/epass_apps/gal_launcher/gal_enc.c
+    port/epass_apps/gal_launcher/gal_fs.c
+    port/epass_apps/gal_launcher/xp3.c
+    port/epass_apps/gal_launcher/vendor/miniz/miniz_tinfl.c
+)
+target_include_directories(epass_app_gal_launcher_obj PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/port/epass_apps/gal_launcher
+    ${CMAKE_CURRENT_SOURCE_DIR}/port/epass_apps/gal_launcher/vendor/miniz
+    ${EPASS_APPS_COMMON_INC}
+)
+target_compile_definitions(epass_app_gal_launcher_obj PRIVATE
+    ${EPASS_APPS_COMMON_DEFS}
+    EPASS_PLATFORM_F1C=1
+    PATH_MAX=256
+    GAL_LAUNCHER_VERSION="1.7.3"
+)
+target_compile_options(epass_app_gal_launcher_obj PRIVATE
+    ${EPASS_DYN_APP_OPTS}
+    -include ${CMAKE_CURRENT_SOURCE_DIR}/port/ffconf.h
+    -Wno-unused-function
+    -Wno-format-truncation
+)
+target_link_libraries(epass_app_gal_launcher_obj PRIVATE lvgl)
+
 add_library(epass_app_bilibili_obj OBJECT
     port/epass_apps/bilibili_rtos.c
 )
@@ -1166,6 +1194,9 @@ epass_pack_epapp("epniccc" epass_app_epniccc_obj "app_epniccc_main"
 epass_pack_epapp("lilith_pet" epass_app_lilith_pet_obj "app_lilith_pet_main"
     "莉莉丝桌宠" "60FPS SSAA-2× 互动桌宠（默认含基础版 60MB，支持 5 档作息与 13 套选装服装扩展包，扩展包推荐存 SD 卡）"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/lilith_pet.png" "" "" FALSE "" TRUE)
+epass_pack_epapp("gal_launcher" epass_app_gal_launcher_obj "app_gal_launcher_main"
+    "gal启动器" "KAG3 / XP3 视觉小说引擎，支持横屏阅读、50槽存档、CG鉴赏与后日谈"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/gal_launcher.png" ".xp3" "" TRUE "" FALSE)
 
 set(EPAPP_SYMTAB_C "${CMAKE_CURRENT_BINARY_DIR}/generated/epapp_symtab.c")
 add_custom_command(

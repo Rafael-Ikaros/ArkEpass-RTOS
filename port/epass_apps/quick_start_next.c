@@ -518,7 +518,7 @@ static void render_page(qs_ctx_t *ctx)
         lv_obj_t *c2 = make_panel(th, ctx->body, cw, 14, 10, th->card_sub, th->border, th->sec);
         add_section_head(th, c2, UI_ICON_BOX_ARCHIVE, "多端客户端与云端资源", th->sec, cw - 28 * sc);
         add_lbl(c2,
-                "同时提供 Windows / Linux 桌面工具箱与 Android 配套端，内置 1,180 干员库与 13 款云端应用（大体积扩展包推荐装至 TF 卡）。",
+                "同时提供 Windows / Linux 桌面工具箱与 Android 配套端，内置 1,180 干员库与 14 款云端应用（大体积扩展包推荐装至 TF 卡）。",
                 qs_fbody(12), th->muted, cw - 28 * sc);
 
         update_live_page_data(ctx);

@@ -1,0 +1,21 @@
+{
+  "version": "1.7.3",
+  "author": "ArkEPass Community / ArkEPass Official",
+  "category": "game",
+  "needs_file": false,
+  "storage_hint": "支持 XP3 与解包文件夹(story.json)视觉小说；默认勾选 2.4 MB 扩展中文字库补齐生僻字，大型游戏包请放 SD 卡 /sd/games/",
+  "data_packs": [
+    {
+      "id": "gal_font",
+      "name": "扩展中文字库（8195 码位 · 推荐）",
+      "desc": "SourceHanSansSC 静态子集，补全系统精简字库缺少的生僻汉字（如 柊/䌷/紬 等），不修改系统字库",
+      "rel_path": "gal_font.otf",
+      "required": false,
+      "default_selected": true,
+      "recommended_storage": "auto",
+      "size": 2455776,
+      "sha256": "efde0d712e1eea65973ee52db640e85e904f6b907802d66980697499a7b0422b",
+      "download_url": "https://github.com/Rafael-Ikaros/ArkEpass-RTOS/releases/download/app-packs-gal/gal_font.otf"
+    }
+  ]
+}

@@ -18,6 +18,9 @@ CORE_SDK_SYMS = [
     "strcpy", "strncpy", "strchr", "strrchr", "strstr",
     "snprintf", "vsnprintf", "printf", "puts",
     "atoi", "strtol", "strtoul", "strtod", "qsort",
+    "fopen", "fread", "fwrite", "fclose", "fseek", "ftell",
+    "opendir", "readdir", "closedir", "mkdir", "unlink", "remove", "rename",
+    "f_open", "f_write", "f_close",
     "vTaskDelay", "xTaskCreate", "vTaskDelete",
     "bsp_timer_get_us64", "bsp_disp_video_enable", "bsp_disp_video_set_fb",
     "bsp_disp_wait_vsync", "bsp_disp_get_vsync_count",
@@ -34,6 +37,7 @@ CORE_SDK_SYMS = [
     "h264_dpb_end_frame", "h264_dpb_abort_frame", "h264_dpb_next_output",
     "h264_dpb_set_on_screen", "h264_dpb_mark_displayed",
     "hal_input_init", "hal_input_next_event", "hal_input_destroy",
+    "hal_run", "hal_idle",
     "hal_freertos_stop_requested", "font_get",
     "vfs_storage_active_data_drive", "vfs_storage_is_nand_mounted", "vfs_storage_is_sd_mounted",
     "game_platform_init", "game_platform_init_ex",
@@ -46,7 +50,13 @@ CORE_SDK_SYMS = [
     "game_draw_rect", "game_draw_text", "game_draw_number",
     "game_logical_x", "game_logical_y",
     "lv_screen_active", "lv_timer_handler", "lv_obj_create", "lv_label_create",
-    "lv_label_set_text", "lv_obj_set_pos", "lv_obj_set_size",
+    "lv_label_set_text", "lv_label_set_text_fmt", "lv_label_set_long_mode",
+    "lv_obj_set_pos", "lv_obj_set_size", "lv_obj_set_width", "lv_obj_set_height",
+    "lv_obj_align", "lv_obj_clean", "lv_obj_invalidate", "lv_obj_set_hidden",
+    "lv_image_create", "lv_image_set_src", "lv_image_set_inner_align",
+    "lv_image_cache_drop", "lv_image_decoder_get_info",
+    "lv_freetype_font_create", "lv_freetype_font_delete",
+    "lv_font_get_glyph_dsc",
 ]
 
 
