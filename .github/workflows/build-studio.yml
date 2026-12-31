@@ -139,7 +139,8 @@ jobs:
             $env:CGO_ENABLED = "0"
             $sidecarOut = Join-Path $studioBin "arkepass-sidecar.exe"
             $ldflags = "-s -w -X main.AppVersion=$($env:RELEASE_TAG) -X main.AppCommit=$($env:SHORT_SHA) -X main.AppBuildDate=$($env:BUILD_DATE)"
-            & go build -ldflags=$ldflags -o $sidecarOut .
+            Write-Host "go build ldflags: $ldflags"
+            & go build -ldflags $ldflags -o $sidecarOut .
             if ($LASTEXITCODE -ne 0) {
               throw "go build arkepass-sidecar.exe failed with exit code $LASTEXITCODE"
             }
@@ -433,10 +434,11 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ steps.ver.outputs.release_tag }}
         run: |
           set -euo pipefail
-          if ! gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+          if ! gh release view "${RELEASE_TAG}" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             echo "::warning::GitHub Release ${RELEASE_TAG} does not exist yet; skipping release upload."
             exit 0
           fi
@@ -444,7 +446,7 @@ jobs:
           SETUP_ASSET="dist-studio/ArkEPass-Studio-Win64-${RELEASE_TAG}-Setup.exe"
           PORTABLE_ASSET="dist-studio/ArkEPass-Studio-Win64-${RELEASE_TAG}-Portable.zip"
 
-          gh release download "${RELEASE_TAG}" -p "SHA256SUMS" -D dist-studio --clobber || true
+          gh release download "${RELEASE_TAG}" -R "${GITHUB_REPOSITORY}" -p "SHA256SUMS" -D dist-studio --clobber || true
 
           python - <<'PY'
           import hashlib
@@ -486,7 +488,7 @@ jobs:
           print(sums_path.read_text(encoding="utf-8"))
           PY
 
-          gh release upload "${RELEASE_TAG}" \
+          gh release upload "${RELEASE_TAG}" -R "${GITHUB_REPOSITORY}" \
             "${SETUP_ASSET}" \
             "${PORTABLE_ASSET}" \
             dist-studio/SHA256SUMS \
