@@ -20,6 +20,7 @@ const (
 	StoreOperators = "operators"
 	StoreApps      = "apps"
 	StoreThemes    = "themes"
+	StoreReleases  = "releases"
 )
 
 // StoreAsset describes one large downloadable asset referenced by a store index.

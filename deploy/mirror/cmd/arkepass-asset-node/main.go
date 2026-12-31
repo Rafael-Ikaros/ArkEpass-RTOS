@@ -23,13 +23,15 @@ func main() {
 	}
 
 	node := assetsync.New(ctx, assetsync.Options{
-		DataDir:              cfg.DataDir,
-		GitHubRepo:           cfg.GitHubRepo,
-		GitHubToken:          cfg.GitHubToken,
-		GitHubRawBase:        cfg.GitHubRawBase,
-		UpstreamMirrorPrefix: cfg.UpstreamMirrorPrefix,
-		InternalSyncToken:    cfg.InternalSyncToken,
-		SyncConcurrency:      cfg.SyncConcurrency,
+		DataDir:               cfg.DataDir,
+		GitHubRepo:            cfg.GitHubRepo,
+		GitHubToken:           cfg.GitHubToken,
+		GitHubAPIBase:         cfg.GitHubAPIBase,
+		GitHubRawBase:         cfg.GitHubRawBase,
+		UpstreamMirrorPrefix:  cfg.UpstreamMirrorPrefix,
+		InternalSyncToken:     cfg.InternalSyncToken,
+		RetainReleaseVersions: cfg.FWRetainVersions,
+		SyncConcurrency:       cfg.SyncConcurrency,
 		SyncInterval:         cfg.SyncInterval,
 		AutoTranscodeHEVC:    cfg.AutoTranscodeHEVC,
 		TranscodeConcurrency: cfg.TranscodeConcurrency,

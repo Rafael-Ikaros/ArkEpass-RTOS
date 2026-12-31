@@ -1,8 +1,10 @@
 package assetsync
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -336,5 +338,162 @@ func TestAssetNodeColdStart302FallbackAndLiveProgress(t *testing.T) {
 	stDone := node.Status()
 	if stDone.Running || stDone.FileCount != 2 || stDone.LastReport.Downloaded != 2 {
 		t.Fatalf("unexpected final status after sync: %+v", stDone)
+	}
+}
+
+func TestAssetNodeReleaseOffloadSyncServeFallbackAndPrune(t *testing.T) {
+	studioV152 := []byte("STUDIO-SETUP-V152-PAYLOAD")
+	hugeZipV152 := bytes.Repeat([]byte("Z"), 128) // >= 64 byte test threshold
+	smallEpuV152 := []byte("SMALL-EPU")
+	studioV151 := []byte("STUDIO-PORTABLE-V151-PAYLOAD")
+	studioV150 := []byte("STUDIO-OLD-V150-SHOULD-NOT-SYNC")
+
+	sumsV152 := fmt.Sprintf(
+		"%s  ArkEPass-Studio-Win64-v1.5.2-Setup.exe\n%s  ArkEPass-Huge-v1.5.2.zip\n%s  epass-universal.epu\n",
+		storeutil.SHA256Bytes(studioV152), storeutil.SHA256Bytes(hugeZipV152), storeutil.SHA256Bytes(smallEpuV152),
+	)
+	sumsV151 := fmt.Sprintf("%s  ArkEPass-Studio-Win64-v1.5.1-Portable.zip\n", storeutil.SHA256Bytes(studioV151))
+
+	var dlCount atomic.Int32
+	var transcodeCalls atomic.Int32
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/test/repo/store-operators/index.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{"schema": 1, "operators": []any{}})
+		case "/test/repo/store-apps/index.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{"schema": 1, "apps": []any{}})
+		case "/test/repo/store-themes/index.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{"schema": 1, "themes": []any{}})
+		case "/repos/test/repo/releases":
+			rels := []map[string]any{
+				{"tag_name": "v1.6.0-draft", "draft": true, "prerelease": false},
+				{"tag_name": "v1.6.0-rc1", "draft": false, "prerelease": true},
+				{"tag_name": "operator-packs-community", "draft": false, "prerelease": false},
+				{"tag_name": "app-packs-lilith", "draft": false, "prerelease": false},
+				{"tag_name": "theme-packs-extra", "draft": false, "prerelease": false},
+				{
+					"tag_name": "v1.5.2",
+					"assets": []map[string]any{
+						{"name": "SHA256SUMS", "size": len(sumsV152), "browser_download_url": srvURL + "/dl/v1.5.2/SHA256SUMS"},
+						{"name": "ArkEPass-Studio-Win64-v1.5.2-Setup.exe", "size": len(studioV152), "browser_download_url": srvURL + "/dl/v1.5.2/ArkEPass-Studio-Win64-v1.5.2-Setup.exe"},
+						{"name": "ArkEPass-Huge-v1.5.2.zip", "size": len(hugeZipV152), "browser_download_url": srvURL + "/dl/v1.5.2/ArkEPass-Huge-v1.5.2.zip"},
+						{"name": "epass-universal.epu", "size": len(smallEpuV152), "browser_download_url": srvURL + "/dl/v1.5.2/epass-universal.epu"},
+					},
+				},
+				{
+					"tag_name": "v1.5.1",
+					"assets": []map[string]any{
+						{"name": "SHA256SUMS", "size": len(sumsV151), "browser_download_url": srvURL + "/dl/v1.5.1/SHA256SUMS"},
+						{"name": "ArkEPass-Studio-Win64-v1.5.1-Portable.zip", "size": len(studioV151), "browser_download_url": srvURL + "/dl/v1.5.1/ArkEPass-Studio-Win64-v1.5.1-Portable.zip"},
+					},
+				},
+				{
+					"tag_name": "v1.5.0",
+					"assets": []map[string]any{
+						{"name": "ArkEPass-Studio-Win64-v1.5.0-Setup.exe", "size": len(studioV150), "browser_download_url": srvURL + "/dl/v1.5.0/ArkEPass-Studio-Win64-v1.5.0-Setup.exe"},
+					},
+				},
+			}
+			_ = json.NewEncoder(w).Encode(rels)
+		case "/dl/v1.5.2/SHA256SUMS":
+			_, _ = w.Write([]byte(sumsV152))
+		case "/dl/v1.5.1/SHA256SUMS":
+			_, _ = w.Write([]byte(sumsV151))
+		case "/dl/v1.5.2/ArkEPass-Studio-Win64-v1.5.2-Setup.exe":
+			dlCount.Add(1)
+			_, _ = w.Write(studioV152)
+		case "/dl/v1.5.2/ArkEPass-Huge-v1.5.2.zip":
+			dlCount.Add(1)
+			_, _ = w.Write(hugeZipV152)
+		case "/dl/v1.5.1/ArkEPass-Studio-Win64-v1.5.1-Portable.zip":
+			dlCount.Add(1)
+			_, _ = w.Write(studioV151)
+		case "/dl/v1.5.2/epass-universal.epu", "/dl/v1.5.0/ArkEPass-Studio-Win64-v1.5.0-Setup.exe":
+			t.Errorf("Server B should not download small or out-of-window asset %s", r.URL.Path)
+			http.Error(w, "unexpected download", http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+
+	dataDir := t.TempDir()
+	// Pre-create an expired release asset under files/releases/v1.4.9/ to verify pruning.
+	expiredFile := filepath.Join(dataDir, "files", "releases", "v1.4.9", "ArkEPass-Studio-Win64-v1.4.9-Setup.exe")
+	if err := os.MkdirAll(filepath.Dir(expiredFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(expiredFile, []byte("EXPIRED-STUDIO"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	node := New(context.Background(), Options{
+		DataDir:                  dataDir,
+		GitHubRepo:               "test/repo",
+		GitHubAPIBase:            srv.URL,
+		GitHubRawBase:            srv.URL,
+		RetainReleaseVersions:    2,
+		LargeAssetThresholdBytes: 64,
+		AutoTranscodeHEVC:        true,
+		TranscodeZipFn: func(ctx context.Context, zipPath string) (bool, int64, string, []string, error) {
+			transcodeCalls.Add(1)
+			return false, 0, "", nil, nil
+		},
+		SyncConcurrency: 2,
+		HTTPClient:      srv.Client(),
+	})
+
+	rep1, err := node.Sync(context.Background())
+	if err != nil {
+		t.Fatalf("release sync round 1 failed: %v", err)
+	}
+	if rep1.Indexed != 3 || rep1.Downloaded != 3 || rep1.Pruned != 1 {
+		t.Fatalf("unexpected round 1 report: %+v", rep1)
+	}
+	if transcodeCalls.Load() != 0 {
+		t.Fatalf("releases assets must NEVER be transcoded, got %d calls", transcodeCalls.Load())
+	}
+	if _, err := os.Stat(expiredFile); !os.IsNotExist(err) {
+		t.Fatalf("expected expired v1.4.9 release file to be pruned")
+	}
+	if _, err := os.Stat(filepath.Dir(expiredFile)); !os.IsNotExist(err) {
+		t.Fatalf("expected empty expired v1.4.9 directory to be cleaned up")
+	}
+
+	// Round 2 must be completely idempotent (3 skipped, 0 downloaded).
+	rep2, err := node.Sync(context.Background())
+	if err != nil {
+		t.Fatalf("release sync round 2 failed: %v", err)
+	}
+	if rep2.Downloaded != 0 || rep2.Skipped != 3 || dlCount.Load() != 3 {
+		t.Fatalf("expected idempotent round 2, got rep=%+v dlCount=%d", rep2, dlCount.Load())
+	}
+
+	mux := http.NewServeMux()
+	node.Register(mux)
+
+	// Synced large release asset served 200 OK with Range, CORS, and immutable Cache-Control.
+	getRec := httptest.NewRecorder()
+	mux.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/files/releases/v1.5.2/ArkEPass-Studio-Win64-v1.5.2-Setup.exe", nil))
+	if getRec.Code != http.StatusOK || getRec.Body.String() != string(studioV152) {
+		t.Fatalf("expected 200 OK for synced release asset, got HTTP %d body=%q", getRec.Code, getRec.Body.String())
+	}
+	if getRec.Header().Get("Accept-Ranges") != "bytes" ||
+		getRec.Header().Get("Access-Control-Allow-Origin") != "*" ||
+		getRec.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
+		t.Fatalf("unexpected headers on /files/releases response: %+v", getRec.Header())
+	}
+
+	// Unsynced indexed release asset falls back 302 Found to upstream GitHub URL.
+	wantUpstream := "https://github.com/test/repo/releases/download/v1.5.3/ArkEPass-Studio-Win64-v1.5.3-Setup.exe"
+	if err := node.SetCatalogEntry(storeutil.StoreReleases, "v1.5.3/ArkEPass-Studio-Win64-v1.5.3-Setup.exe", wantUpstream); err != nil {
+		t.Fatal(err)
+	}
+	fbRec := httptest.NewRecorder()
+	mux.ServeHTTP(fbRec, httptest.NewRequest(http.MethodGet, "/files/releases/v1.5.3/ArkEPass-Studio-Win64-v1.5.3-Setup.exe", nil))
+	if fbRec.Code != http.StatusFound || fbRec.Header().Get("Location") != wantUpstream {
+		t.Fatalf("expected 302 upstream fallback for unsynced release asset, got HTTP %d loc=%q", fbRec.Code, fbRec.Header().Get("Location"))
 	}
 }

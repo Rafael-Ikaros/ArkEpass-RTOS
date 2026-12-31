@@ -23,8 +23,9 @@ import (
 )
 
 const (
-	UpdateManifestSchema = 1
-	maxExtractedFileSize = 256 * 1024 * 1024 // 256 MiB safety cap
+	UpdateManifestSchema            = 1
+	maxExtractedFileSize            = 256 * 1024 * 1024 // 256 MiB safety cap
+	DefaultLargeAssetThresholdBytes = 64 * 1024 * 1024  // 64 MiB default offload threshold
 )
 
 // AssetInfo matches tools/flasher_gui/core/updater.go AssetInfo.
@@ -88,7 +89,7 @@ type UpdateManifest struct {
 // ReleaseFile describes a single downloadable file in /api/v1/releases.json.
 type ReleaseFile struct {
 	Name      string `json:"name"`
-	Kind      string `json:"kind"` // "epu" | "sdcard" | "apk" | "toolbox" | "bundle" | "metadata" | "other"
+	Kind      string `json:"kind"` // "epu" | "sdcard" | "apk" | "toolbox" | "studio" | "bundle" | "metadata" | "other"
 	Variant   string `json:"variant,omitempty"`
 	Extracted bool   `json:"extracted,omitempty"`
 	Size      int64  `json:"size"`
@@ -125,14 +126,16 @@ type Status struct {
 
 // Options configures the firmware sync engine.
 type Options struct {
-	DataDir              string
-	GitHubRepo           string
-	GitHubToken          string
-	GitHubAPIBase        string
-	UpstreamMirrorPrefix string
-	HubPublicURL         string
-	RetainVersions       int
-	HTTPClient           *http.Client
+	DataDir                  string
+	GitHubRepo               string
+	GitHubToken              string
+	GitHubAPIBase            string
+	UpstreamMirrorPrefix     string
+	HubPublicURL             string
+	AssetNodePublicURL       string
+	LargeAssetThresholdBytes int64
+	RetainVersions           int
+	HTTPClient               *http.Client
 }
 
 type githubRelease struct {
@@ -161,6 +164,7 @@ type Syncer struct {
 	retainedTags []string
 	totalBytes   int64
 	fileHashes   map[string]string // "<tag>/<filename>" -> sha256
+	offloaded    map[string]string // "<tag>/<filename>" -> Server B public URL
 }
 
 func New(opts Options) *Syncer {
@@ -170,8 +174,12 @@ func New(opts Options) *Syncer {
 	if opts.GitHubAPIBase == "" {
 		opts.GitHubAPIBase = "https://api.github.com"
 	}
+	if opts.LargeAssetThresholdBytes <= 0 {
+		opts.LargeAssetThresholdBytes = DefaultLargeAssetThresholdBytes
+	}
 	opts.GitHubAPIBase = strings.TrimRight(opts.GitHubAPIBase, "/")
 	opts.HubPublicURL = strings.TrimRight(opts.HubPublicURL, "/")
+	opts.AssetNodePublicURL = strings.TrimRight(strings.TrimSpace(opts.AssetNodePublicURL), "/")
 	c := opts.HTTPClient
 	if c == nil {
 		c = &http.Client{Timeout: 5 * time.Minute}
@@ -180,7 +188,22 @@ func New(opts Options) *Syncer {
 		opts:       opts,
 		client:     c,
 		fileHashes: make(map[string]string),
+		offloaded:  make(map[string]string),
 	}
+}
+
+// IsLargeReleaseAsset reports whether a GitHub Release asset should be offloaded to Server B
+// (arkepass-asset-node) rather than mirrored on Server A's small-bandwidth VPS.
+// Metadata files (update-manifest.json, SHA256SUMS) are never offloaded.
+func IsLargeReleaseAsset(name string, size int64, threshold int64) bool {
+	low := strings.ToLower(filepath.Base(strings.TrimSpace(name)))
+	if low == "" || low == "update-manifest.json" || low == "sha256sums" {
+		return false
+	}
+	if strings.HasPrefix(low, "arkepass-studio-") {
+		return true
+	}
+	return threshold > 0 && size >= threshold
 }
 
 func (s *Syncer) fwRoot() string {
@@ -254,6 +277,7 @@ func (s *Syncer) syncOnce(ctx context.Context) error {
 
 	keepTags := make(map[string]bool, len(selected))
 	newHashes := make(map[string]string)
+	newOffloaded := make(map[string]string)
 	var records []ReleaseRecord
 	var latestManifest *UpdateManifest
 	var totalBytes int64
@@ -296,6 +320,23 @@ func (s *Syncer) syncOnce(ctx context.Context) error {
 			dst := filepath.Join(tagDir, safeName)
 			expectedHash := sums[safeName]
 
+			if s.opts.AssetNodePublicURL != "" && IsLargeReleaseAsset(safeName, a.Size, s.opts.LargeAssetThresholdBytes) {
+				// Offload large release asset to Server B: never download on Server A,
+				// and remove any stale local file to reclaim VPS disk space.
+				_ = os.Remove(dst)
+				offloadURL := s.offloadedAssetURL(tag, safeName)
+				newOffloaded[tag+"/"+safeName] = offloadURL
+				filesByName[safeName] = ReleaseFile{
+					Name:    safeName,
+					Kind:    classifyAssetKind(safeName),
+					Variant: classifyAssetVariant(safeName),
+					Size:    a.Size,
+					SHA256:  expectedHash,
+					URL:     offloadURL,
+				}
+				continue
+			}
+
 			var size int64
 			var hash string
 			if existingSize, existingHash, serr := storeutil.SHA256File(dst); serr == nil && existingSize > 0 {
@@ -333,12 +374,15 @@ func (s *Syncer) syncOnce(ctx context.Context) error {
 			return fmt.Errorf("release %s local extract: %w", tag, err)
 		}
 
-		// Collect sorted file list & hashes.
+		// Collect sorted file list & hashes (offloaded Server B files do not count toward Server A disk bytes).
 		var fileList []ReleaseFile
 		for _, f := range filesByName {
 			fileList = append(fileList, f)
-			newHashes[tag+"/"+f.Name] = f.SHA256
-			totalBytes += f.Size
+			key := tag + "/" + f.Name
+			newHashes[key] = f.SHA256
+			if _, isOffloaded := newOffloaded[key]; !isOffloaded {
+				totalBytes += f.Size
+			}
 		}
 		sort.Slice(fileList, func(i, j int) bool { return fileList[i].Name < fileList[j].Name })
 
@@ -406,6 +450,7 @@ func (s *Syncer) syncOnce(ctx context.Context) error {
 	s.retainedTags = retained
 	s.totalBytes = totalBytes
 	s.fileHashes = newHashes
+	s.offloaded = newOffloaded
 	s.mu.Unlock()
 	return nil
 }
@@ -439,7 +484,12 @@ func (s *Syncer) extractMissingFromBundles(tag, tagDir string, filesByName map[s
 			continue
 		}
 
-		zr, err := zip.OpenReader(filepath.Join(tagDir, b.Name))
+		bundlePath := filepath.Join(tagDir, b.Name)
+		if _, serr := os.Stat(bundlePath); serr != nil {
+			// Skip bundles offloaded to Server B (not stored locally on Server A).
+			continue
+		}
+		zr, err := zip.OpenReader(bundlePath)
 		if err != nil {
 			return fmt.Errorf("open bundle %s: %w", b.Name, err)
 		}
@@ -635,6 +685,9 @@ func (s *Syncer) buildLatestManifest(tag string, rel githubRelease, upstreamRaw 
 			a.Name = name
 			a.URL = s.assetPublicURL(tag, name)
 			if rf, ok := byName[name]; ok {
+				if rf.URL != "" {
+					a.URL = rf.URL
+				}
 				a.Size = rf.Size
 				a.SHA256 = rf.SHA256
 			}
@@ -686,6 +739,10 @@ func (s *Syncer) buildLatestManifest(tag string, rel githubRelease, upstreamRaw 
 
 func (s *Syncer) assetPublicURL(tag, filename string) string {
 	return fmt.Sprintf("%s/files/firmware/%s/%s", s.opts.HubPublicURL, url.PathEscape(tag), url.PathEscape(filename))
+}
+
+func (s *Syncer) offloadedAssetURL(tag, filename string) string {
+	return fmt.Sprintf("%s/files/%s/%s/%s", s.opts.AssetNodePublicURL, storeutil.StoreReleases, url.PathEscape(tag), url.PathEscape(filename))
 }
 
 // HandleManifest serves GET /api/v1/update-manifest.json.
@@ -766,9 +823,24 @@ func (s *Syncer) HandleFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	key := tag + "/" + filename
+	s.mu.RLock()
+	offloadURL := s.offloaded[key]
+	s.mu.RUnlock()
+	if offloadURL != "" {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Redirect(w, r, offloadURL, http.StatusFound)
+		return
+	}
+
 	fullPath := filepath.Join(s.fwRoot(), tag, filename)
 	f, err := os.Open(fullPath)
 	if err != nil {
+		if s.opts.AssetNodePublicURL != "" && IsLargeReleaseAsset(filename, 0, s.opts.LargeAssetThresholdBytes) {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Redirect(w, r, s.offloadedAssetURL(tag, filename), http.StatusFound)
+			return
+		}
 		http.NotFound(w, r)
 		return
 	}
@@ -816,6 +888,7 @@ func shouldDownloadAsset(name string) bool {
 		strings.HasSuffix(low, ".img.zip") ||
 		strings.HasSuffix(low, ".apk") ||
 		strings.HasSuffix(low, ".zip") ||
+		strings.HasSuffix(low, ".tar.gz") ||
 		strings.HasSuffix(low, ".exe") ||
 		low == "update-manifest.json" ||
 		low == "sha256sums"
@@ -826,6 +899,8 @@ func classifyAssetKind(name string) string {
 	switch {
 	case low == "update-manifest.json" || low == "sha256sums":
 		return "metadata"
+	case strings.HasPrefix(low, "arkepass-studio-"):
+		return "studio"
 	case strings.HasSuffix(low, ".epu"):
 		return "epu"
 	case strings.HasSuffix(low, ".img.zip"):

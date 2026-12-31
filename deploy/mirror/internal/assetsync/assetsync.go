@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/fwsync"
 	"github.com/Rafael-Ikaros/ArkEpass-RTOS/deploy/mirror/internal/storeutil"
 )
 
@@ -40,23 +41,26 @@ type TranscodeZipFunc func(ctx context.Context, zipPath string) (transcoded bool
 
 // Options configures Server B's incremental large-asset synchronization and static distribution.
 type Options struct {
-	DataDir              string
-	GitHubRepo           string
-	GitHubToken          string
-	GitHubRawBase        string
-	UpstreamMirrorPrefix string
-	InternalSyncToken    string
-	SyncConcurrency      int
-	SyncInterval         time.Duration
-	AutoTranscodeHEVC    bool
-	TranscodeConcurrency int
-	FFmpegPath           string
-	FFprobePath          string
-	TranscodeZipFn       TranscodeZipFunc
-	OperatorsBranch      string
-	AppsBranch           string
-	ThemesBranch         string
-	HTTPClient           *http.Client
+	DataDir                  string
+	GitHubRepo               string
+	GitHubToken              string
+	GitHubAPIBase            string
+	GitHubRawBase            string
+	UpstreamMirrorPrefix     string
+	InternalSyncToken        string
+	RetainReleaseVersions    int
+	LargeAssetThresholdBytes int64
+	SyncConcurrency          int
+	SyncInterval             time.Duration
+	AutoTranscodeHEVC        bool
+	TranscodeConcurrency     int
+	FFmpegPath               string
+	FFprobePath              string
+	TranscodeZipFn           TranscodeZipFunc
+	OperatorsBranch          string
+	AppsBranch               string
+	ThemesBranch             string
+	HTTPClient               *http.Client
 }
 
 // SyncReport summarizes one completed sync cycle.
@@ -118,8 +122,19 @@ func New(baseCtx context.Context, opts Options) *Node {
 	if opts.SyncInterval <= 0 {
 		opts.SyncInterval = 6 * time.Hour
 	}
+	if opts.RetainReleaseVersions <= 0 {
+		opts.RetainReleaseVersions = 2
+	}
+	if opts.LargeAssetThresholdBytes <= 0 {
+		opts.LargeAssetThresholdBytes = fwsync.DefaultLargeAssetThresholdBytes
+	}
+	rawWasCustom := strings.TrimSpace(opts.GitHubRawBase) != "" &&
+		strings.TrimRight(strings.TrimSpace(opts.GitHubRawBase), "/") != "https://raw.githubusercontent.com"
 	if opts.GitHubRawBase == "" {
 		opts.GitHubRawBase = "https://raw.githubusercontent.com"
+	}
+	if opts.GitHubAPIBase == "" && !rawWasCustom {
+		opts.GitHubAPIBase = "https://api.github.com"
 	}
 	if opts.OperatorsBranch == "" {
 		opts.OperatorsBranch = "store-operators"
@@ -130,6 +145,7 @@ func New(baseCtx context.Context, opts Options) *Node {
 	if opts.ThemesBranch == "" {
 		opts.ThemesBranch = "store-themes"
 	}
+	opts.GitHubAPIBase = strings.TrimRight(strings.TrimSpace(opts.GitHubAPIBase), "/")
 	opts.GitHubRawBase = strings.TrimRight(opts.GitHubRawBase, "/")
 	opts.InternalSyncToken = strings.TrimSpace(opts.InternalSyncToken)
 
@@ -430,6 +446,37 @@ func (n *Node) Sync(ctx context.Context) (SyncReport, error) {
 		n.mu.Unlock()
 	}
 
+	// Also index large GitHub Release assets (e.g. ArkEPass-Studio-* or >= LargeAssetThresholdBytes)
+	// offloaded from Server A so Server B serves /files/releases/<tag>/<filename> at full bandwidth.
+	if n.opts.GitHubAPIBase != "" && n.opts.GitHubRepo != "" {
+		relAssets, relErr := n.fetchLargeReleaseAssets(ctx)
+		if relErr != nil {
+			indexErrs = append(indexErrs, fmt.Sprintf("%s index fetch: %v", storeutil.StoreReleases, relErr))
+		} else {
+			succeededStores[storeutil.StoreReleases] = true
+			relCatalog := make(map[string]string, len(relAssets))
+			for _, a := range relAssets {
+				key := a.Store + "/" + a.RelPath
+				relCatalog[key] = storeutil.ApplyMirrorURL(a.UpstreamURL, n.opts.UpstreamMirrorPrefix)
+				allAssets = append(allAssets, a)
+			}
+			n.mu.Lock()
+			for k, v := range relCatalog {
+				n.catalog[k] = v
+			}
+			prefix := storeutil.StoreReleases + "/"
+			for k := range n.catalog {
+				if strings.HasPrefix(k, prefix) {
+					if _, ok := relCatalog[k]; !ok {
+						delete(n.catalog, k)
+					}
+				}
+			}
+			n.lastReport.Indexed = len(allAssets)
+			n.mu.Unlock()
+		}
+	}
+
 	var downloaded, skipped, transcoded atomic.Int64
 	var dlErrsMu sync.Mutex
 	var dlErrs []string
@@ -675,8 +722,16 @@ func isUpToDate(dst string, expectedSize int64, expectedSHA256 string) bool {
 
 func pruneStoreOrphans(storeDir string, keep map[string]bool) int {
 	pruned := 0
+	var dirs []string
+	cleanRoot := filepath.Clean(storeDir)
 	_ = filepath.WalkDir(storeDir, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if filepath.Clean(p) != cleanRoot {
+				dirs = append(dirs, p)
+			}
 			return nil
 		}
 		if strings.HasSuffix(p, ".tmp") {
@@ -689,7 +744,101 @@ func pruneStoreOrphans(storeDir string, keep map[string]bool) int {
 		}
 		return nil
 	})
+	for i := len(dirs) - 1; i >= 0; i-- {
+		_ = os.Remove(dirs[i])
+	}
 	return pruned
+}
+
+type githubReleaseEntry struct {
+	TagName    string `json:"tag_name"`
+	Draft      bool   `json:"draft"`
+	Prerelease bool   `json:"prerelease"`
+	Assets     []struct {
+		Name               string `json:"name"`
+		Size               int64  `json:"size"`
+		BrowserDownloadURL string `json:"browser_download_url"`
+	} `json:"assets"`
+}
+
+func isEligibleOfficialRelease(r githubReleaseEntry) bool {
+	if r.Draft || r.Prerelease {
+		return false
+	}
+	tag := strings.TrimSpace(r.TagName)
+	if tag == "" || strings.Contains(tag, "/") || strings.Contains(tag, "\\") || strings.Contains(tag, "..") {
+		return false
+	}
+	low := strings.ToLower(tag)
+	if strings.HasPrefix(low, "operator-packs-") ||
+		strings.HasPrefix(low, "app-packs-") ||
+		strings.HasPrefix(low, "theme-packs-") {
+		return false
+	}
+	return true
+}
+
+func (n *Node) fetchLargeReleaseAssets(ctx context.Context) ([]storeutil.StoreAsset, error) {
+	apiURL := fmt.Sprintf("%s/repos/%s/releases?per_page=30", n.opts.GitHubAPIBase, n.opts.GitHubRepo)
+	raw, code, err := n.fetchIndexWithTimeout(ctx, apiURL)
+	if err != nil {
+		return nil, err
+	}
+	if code != http.StatusOK {
+		return nil, fmt.Errorf("github releases API returned HTTP %d", code)
+	}
+	var all []githubReleaseEntry
+	if err := json.Unmarshal(raw, &all); err != nil {
+		return nil, fmt.Errorf("parse github releases JSON: %w", err)
+	}
+
+	var selected []githubReleaseEntry
+	for _, r := range all {
+		if !isEligibleOfficialRelease(r) {
+			continue
+		}
+		selected = append(selected, r)
+		if len(selected) >= n.opts.RetainReleaseVersions {
+			break
+		}
+	}
+
+	var out []storeutil.StoreAsset
+	for _, rel := range selected {
+		tag := strings.TrimSpace(rel.TagName)
+		sums := make(map[string]string)
+		for _, a := range rel.Assets {
+			if strings.EqualFold(strings.TrimSpace(a.Name), "SHA256SUMS") {
+				sumsURL := storeutil.ApplyMirrorURL(a.BrowserDownloadURL, n.opts.UpstreamMirrorPrefix)
+				if b, sc, serr := n.fetchIndexWithTimeout(ctx, sumsURL); serr == nil && sc == http.StatusOK {
+					sums = fwsync.ParseSHA256Sums(string(b))
+				}
+				break
+			}
+		}
+
+		for _, a := range rel.Assets {
+			safeName := filepath.Base(strings.TrimSpace(a.Name))
+			if safeName == "" || safeName == "." || safeName == ".." {
+				continue
+			}
+			if !fwsync.IsLargeReleaseAsset(safeName, a.Size, n.opts.LargeAssetThresholdBytes) {
+				continue
+			}
+			relPath, cerr := storeutil.CleanRelPath(tag + "/" + safeName)
+			if cerr != nil {
+				continue
+			}
+			out = append(out, storeutil.StoreAsset{
+				Store:       storeutil.StoreReleases,
+				RelPath:     relPath,
+				UpstreamURL: a.BrowserDownloadURL,
+				SHA256:      sums[safeName],
+				Size:        a.Size,
+			})
+		}
+	}
+	return out, nil
 }
 
 func scanDiskUsage(root string) (int, int64) {
@@ -1009,7 +1158,7 @@ func (n *Node) Status() Status {
 	return st
 }
 
-// HandleFiles serves GET /files/{operators,apps,themes}/<relpath> with Range, immutable cache, CORS,
+// HandleFiles serves GET /files/{operators,apps,themes,releases}/<relpath> with Range, immutable cache, CORS,
 // and 302 Found upstream redirect fallback when a valid indexed file has not finished syncing yet.
 func (n *Node) HandleFiles(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -1032,7 +1181,10 @@ func (n *Node) HandleFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	storeKind := trimmed[:slash]
-	if storeKind != storeutil.StoreOperators && storeKind != storeutil.StoreApps && storeKind != storeutil.StoreThemes {
+	if storeKind != storeutil.StoreOperators &&
+		storeKind != storeutil.StoreApps &&
+		storeKind != storeutil.StoreThemes &&
+		storeKind != storeutil.StoreReleases {
 		http.NotFound(w, r)
 		return
 	}
@@ -1076,6 +1228,13 @@ func (n *Node) HandleFiles(w http.ResponseWriter, r *http.Request) {
 	if catalogEmpty {
 		if rawBranchBase := n.rawBranchBase(storeKind); rawBranchBase != "" {
 			fallbackURL := storeutil.ApplyMirrorURL(rawBranchBase+"/"+rel, n.opts.UpstreamMirrorPrefix)
+			w.Header().Set("Cache-Control", "no-cache")
+			http.Redirect(w, r, fallbackURL, http.StatusFound)
+			return
+		}
+		if storeKind == storeutil.StoreReleases && n.opts.GitHubRepo != "" && strings.Count(rel, "/") == 1 {
+			ghReleaseURL := fmt.Sprintf("https://github.com/%s/releases/download/%s", n.opts.GitHubRepo, rel)
+			fallbackURL := storeutil.ApplyMirrorURL(ghReleaseURL, n.opts.UpstreamMirrorPrefix)
 			w.Header().Set("Cache-Control", "no-cache")
 			http.Redirect(w, r, fallbackURL, http.StatusFound)
 			return

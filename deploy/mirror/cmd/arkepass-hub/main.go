@@ -48,6 +48,7 @@ func main() {
 		GitHubAPIBase:        cfg.GitHubAPIBase,
 		UpstreamMirrorPrefix: cfg.UpstreamMirrorPrefix,
 		HubPublicURL:         cfg.HubPublicURL,
+		AssetNodePublicURL:   cfg.AssetNodePublicURL,
 		RetainVersions:       cfg.FWRetainVersions,
 	})
 

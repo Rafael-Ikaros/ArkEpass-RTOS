@@ -64,9 +64,11 @@ type AssetConfig struct {
 	DataDir              string
 	GitHubRepo           string
 	GitHubToken          string
+	GitHubAPIBase        string
 	GitHubRawBase        string
 	UpstreamMirrorPrefix string
 	InternalSyncToken    string
+	FWRetainVersions     int
 	SyncInterval         time.Duration
 	SyncConcurrency      int
 	AutoTranscodeHEVC    bool
@@ -130,9 +132,11 @@ func LoadAssetConfig() AssetConfig {
 		DataDir:              envOr("DATA_DIR", "/data"),
 		GitHubRepo:           strings.Trim(envOr("GITHUB_REPO", DefaultGitHubRepo), "/"),
 		GitHubToken:          strings.TrimSpace(os.Getenv("GITHUB_TOKEN")),
+		GitHubAPIBase:        trimTrailingSlash(envOr("GITHUB_API_BASE", DefaultGitHubAPIBase)),
 		GitHubRawBase:        trimTrailingSlash(envOr("GITHUB_RAW_BASE", DefaultGitHubRawBase)),
 		UpstreamMirrorPrefix: strings.TrimSpace(os.Getenv("UPSTREAM_MIRROR_PREFIX")),
 		InternalSyncToken:    strings.TrimSpace(os.Getenv("INTERNAL_SYNC_TOKEN")),
+		FWRetainVersions:     envInt("FW_RETAIN_VERSIONS", 2, 1, 20),
 		SyncInterval:         envDuration("SYNC_INTERVAL", 6*time.Hour),
 		SyncConcurrency:      envInt("SYNC_CONCURRENCY", 4, 1, 32),
 		AutoTranscodeHEVC:    envBool("AUTO_TRANSCODE_HEVC", true),
